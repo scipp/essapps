@@ -8,18 +8,20 @@ An output should be a group, so that its type shows what it is, such as
 
 from __future__ import annotations
 
+import functools
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
 import panel as pn
 import plopp as pp
-import scipp as sc
 from plopp.core.typing import FigureLike as Figure
 from pydantic.fields import FieldInfo
 
 from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, SpecId, Status
 from ess.apps.plotting import Plot, read_inputs, slider_dims
+from ess.apps.protocol import Selection
+from ess.apps.selection import selected
 from ess.spec import field_types
 
 from .graph import Graph
@@ -30,6 +32,9 @@ _PROVENANCE = 'Provenance'
 
 Plots = Mapping[SpecId, Mapping[str, Plot]]
 """Plots by the name of a view, for the records of a spec."""
+
+_Keys = tuple[str, ...]
+"""Where an array is in an output: a field of a group or a key of a mapping, each."""
 
 
 class Outputs:
@@ -204,31 +209,56 @@ class Outputs:
             return pn.pane.Markdown(f'{view} failed: `{type(error).__name__}: {error}`')
 
     def _plot(self, record: Record, name: str) -> list[Any]:
-        """A figure for each array field of the output."""
+        """A figure for each array field of the output, and each array in a mapping."""
         label = self._listing.output_label(record.ref(name))
         if record.id in self._listing.specs:
             group = self._listing.is_group(record, name)
         else:  # read as stored: only the value shows whether it is a group
             group = set(self._fields) != {name}
-        arrays = {
-            (f'{label} {n}' if group else label): (n if group else None, info)
-            for n, info in self._fields.items()
-            if isinstance(info, ArrayInfo)
-        }
+        fields: dict[str, tuple[_Keys, ArrayInfo]] = {}  # by title
+        entries: dict[str, tuple[_Keys, ArrayInfo]] = {}  # of a mapping, by title
+        for n, info in self._fields.items():
+            title, path = (f'{label} {n}', (n,)) if group else (label, ())
+            if isinstance(info, ArrayInfo):
+                fields[title] = (path, info)
+            elif isinstance(info, Mapping):  # such as an array per detector bank
+                entries |= {
+                    f'{title} {key}': ((*path, key), entry)
+                    for key, entry in info.items()
+                    if isinstance(entry, ArrayInfo)
+                }
+
+        @functools.cache
+        def whole() -> Any:
+            return self._client.output(record, name)
+
+        def read(select: Selection) -> Any:
+            return self._client.output(record, name, select=select)
+
+        def cut_of(path: _Keys) -> Callable[[Selection], Any]:
+            # A selection slices each array of an output that has the dimension,
+            # but the arrays of a mapping differ in sizes. So such an array is
+            # read whole once, and cut here.
+            return lambda select: selected(_field(whole(), path), select)
+
         cuts = [
-            _Cut(self._client, record, name, field, title, info.sizes)
-            for title, (field, info) in arrays.items()
+            _Cut(read, path, title, info.sizes)
+            for title, (path, info) in fields.items()
             if slider_dims(info.sizes)
         ]
-        views: list[Any] = [cut.view for cut in cuts]
-        plain = {t: f for t, (f, i) in arrays.items() if not slider_dims(i.sizes)}
-        if plain:
+        views: list[Any] = []
+        if plain := {t: p for t, (p, i) in fields.items() if not slider_dims(i.sizes)}:
             # Drawn from the first cut, which holds whole each field that lacks
             # the dimensions of its sliders.
-            value = cuts[0].value if cuts else self._client.output(record, name)
+            value = cuts[0].value if cuts else whole()
             if value is not None:
-                views = [_figure(t, _field(value, f)) for t, f in plain.items()] + views
-        return views
+                views += [_figure(t, _field(value, p)) for t, p in plain.items()]
+        for title, (path, info) in entries.items():
+            if slider_dims(info.sizes):
+                cuts.append(_Cut(cut_of(path), (), title, info.sizes))
+            else:
+                views.append(_figure(title, _field(whole(), path)))
+        return views + [cut.view for cut in cuts]
 
     def remove(self) -> None:
         """Releases the record of the output selected, and stops listing its outputs."""
@@ -248,26 +278,23 @@ class Outputs:
 
 class _Cut:
     """
-    The sliders of an array field of more than two dimensions, and the plot of
-    the cut they pick.
+    The sliders of an array of more than two dimensions, and the plot of the cut
+    they pick.
 
-    A slider reads and draws the cut once it is released. ``value`` holds the
-    output as last read.
+    A slider calls ``read`` with the selection, and draws the array at ``path``
+    of what it returns, once the slider is released. ``value`` holds what
+    ``read`` returned last.
     """
 
     def __init__(
         self,
-        client: Client,
-        record: Record,
-        name: str,
-        field: str | None,
+        read: Callable[[Selection], Any],
+        path: _Keys,
         title: str,
         sizes: Mapping[str, int],
     ) -> None:
-        self._client = client
-        self._record = record
-        self._name = name
-        self._field = field
+        self._read = read
+        self._path = path
         self._title = title
         self.value: Any = None
         self.sliders = {
@@ -284,20 +311,23 @@ class _Cut:
         select = {dim: slider.value for dim, slider in self.sliders.items()}
         where = ', '.join(f'{dim}={i}' for dim, i in select.items())
         try:
-            self.value = self._client.output(self._record, self._name, select=select)
+            self.value = self._read(select)
         except NotReadable as error:
             shown = pn.pane.Markdown(f'{self._title}: not readable: {error}')
         else:
-            array = _field(self.value, self._field)
+            array = _field(self.value, self._path)
             shown = _figure(f'{self._title} ({where})', array)
         self.view.objects = [*self.sliders.values(), shown]
 
 
-def _field(value: Any, field: str | None) -> Any:
-    """The array ``field`` of a group or a ``DataGroup``, or ``value`` for ``None``."""
-    if field is None:
-        return value
-    return value[field] if isinstance(value, sc.DataGroup) else getattr(value, field)
+def _field(value: Any, path: _Keys) -> Any:
+    """
+    The array at ``path`` in ``value``: each key is a field of a group, or a key
+    of a mapping such as a ``DataGroup``.
+    """
+    for key in path:
+        value = value[key] if isinstance(value, Mapping) else getattr(value, key)
+    return value
 
 
 def _about(info: FieldInfo) -> str | None:
@@ -313,9 +343,15 @@ def _about(info: FieldInfo) -> str | None:
     return None
 
 
-def _summary(fields: Mapping[str, Any]) -> str:
-    """The fields of an output, each in brief."""
-    return '\n'.join(f'- {n}: {_brief(v)}' for n, v in fields.items())
+def _summary(fields: Mapping[str, Any], indent: str = '') -> str:
+    """The fields of an output, each in brief, and a mapping as a nested list."""
+    lines = []
+    for n, value in fields.items():
+        if isinstance(value, Mapping):
+            lines += [f'{indent}- {n}:', _summary(value, indent + '  ')]
+        else:
+            lines.append(f'{indent}- {n}: {_brief(value)}')
+    return '\n'.join(lines)
 
 
 def _brief(value: Any) -> str:
