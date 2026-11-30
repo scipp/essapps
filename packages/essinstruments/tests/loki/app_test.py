@@ -31,6 +31,7 @@ class Session:
     masks: Record
     centre: Record
     angles: Record
+    can: Record
     iofq: Record
 
 
@@ -38,7 +39,7 @@ class Session:
 def session(
     files: FolderFiles, mask_file: Path, direct_beam: Path
 ) -> Iterator[Session]:
-    """The app with every step, up to I(Q) of one run, computed."""
+    """The app with every step, up to I(Q) of a sample minus a can, computed."""
     with local(proposal='p1', files=files, bind=BINDINGS) as client:
         app = App(client, plots=PLOTS)
 
@@ -68,26 +69,31 @@ def session(
                 'shapes': [{'start': 0.0, 'stop': 0.2}],
             },
         )
+        settings = {
+            'empty_beam': file(run=1),
+            'direct_beam': file(path=direct_beam),
+            'masks': angles.ref('masks'),
+            'beam_centre': centre.ref('centre'),
+            'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
+            'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
+            'banks': TWO_BANKS,
+        }
+        can = submit(
+            'I(Q)', {**settings, 'run': file(run=2), 'transmission': file(run=2)}
+        )
         iofq = submit(
             'I(Q)',
             {
-                'sample': file(run=1),
-                'sample_transmission': file(run=1),
-                'can': file(run=2),
-                'can_transmission': file(run=2),
-                'empty_beam': file(run=1),
-                'direct_beam': file(path=direct_beam),
-                'masks': angles.ref('masks'),
-                'beam_centre': centre.ref('centre'),
-                'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
-                'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
-                'banks': TWO_BANKS,
+                **settings,
+                'run': file(run=1),
+                'transmission': file(run=1),
+                'background': can.ref('iofq'),
             },
         )
-        yield Session(app, detector, masks, centre, angles, iofq)
+        yield Session(app, detector, masks, centre, angles, can, iofq)
 
 
-def test_masks_then_centre_then_angles_then_one_run_are_computed(
+def test_masks_then_centre_then_angles_then_a_can_and_a_sample_are_computed(
     session: Session,
 ) -> None:
     client = session.app.client
@@ -97,6 +103,7 @@ def test_masks_then_centre_then_angles_then_one_run_are_computed(
         session.masks,
         session.centre,
         session.angles,
+        session.can,
         session.iofq,
     ):
         assert client.failure(record) is None
@@ -104,6 +111,7 @@ def test_masks_then_centre_then_angles_then_one_run_are_computed(
     assert session.iofq.request.params['beam_centre'] == session.centre.ref('centre')
     assert session.iofq.request.params['masks'] == session.angles.ref('masks')
     assert session.iofq.request.params['banks'] == TWO_BANKS
+    assert session.iofq.request.params['background'] == session.can.ref('iofq')
 
 
 def by_title(figure: Any) -> dict[str, Any]:
@@ -125,7 +133,7 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
         (session.centre, 'centre', 'Centre on image'),
         (session.angles, 'masks', 'Masks on image'),
         (session.iofq, 'iofq', 'I(Q)'),
-        (session.iofq, 'transmission', 'Transmission'),
+        (session.iofq, 'transmission_fraction', 'Transmission'),
     ]:
         outputs.select(record, name)
         outputs.views.value = view
@@ -155,5 +163,5 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     (iofq,) = drawn[session.iofq.id, 'I(Q)'].axes
     assert iofq.get_yscale() == 'log'
     (transmission,) = drawn[session.iofq.id, 'Transmission'].axes
-    legend = transmission.get_legend()
-    assert [t.get_text() for t in legend.get_texts()] == ['sample', 'can']
+    assert transmission.get_title() == 'Transmission'
+    assert transmission.get_legend() is None  # the one curve of the run

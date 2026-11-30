@@ -53,8 +53,6 @@ def masks(client: Client, detector: Record, mask_file: Path) -> Record:
 @pytest.fixture
 def iofq_settings(direct_beam: Path, beam_centre: BeamCentre) -> dict[str, object]:
     return {
-        'can': file(run=2),
-        'can_transmission': file(run=2),
         'empty_beam': file(run=1),
         'direct_beam': file(path=direct_beam),
         'beam_centre': beam_centre.model_dump(),
@@ -71,7 +69,7 @@ def test_masks_then_iofq_is_iofq_of_the_values_referenced(
     iofq_values: dict[str, object],
     direct_beam: Path,
 ) -> None:
-    runs = {'sample': file(run=1), 'sample_transmission': file(run=1)}
+    runs = {'run': file(run=1), 'transmission': file(run=1)}
     params = {**iofq_settings, **runs, 'masks': masks.ref('masks')}
     iofq = client.compute(IOFQ, params=params)
 
@@ -123,8 +121,8 @@ def test_a_beam_centre_found_is_referenced_by_a_mask_and_by_iofq(
     )
     iofq = {
         **iofq_settings,
-        'sample': file(run=1),
-        'sample_transmission': file(run=1),
+        'run': file(run=1),
+        'transmission': file(run=1),
         'masks': referenced.ref('masks'),
     }
     with_reference = client.compute(
@@ -167,7 +165,7 @@ def test_an_angle_mask_changes_iofq(
             'shapes': [{'start': 3.0, 'stop': 180.0}],
         },
     )
-    runs = {'sample': file(run=1), 'sample_transmission': file(run=1)}
+    runs = {'run': file(run=1), 'transmission': file(run=1)}
     settings = {**iofq_settings, **runs}
     without = client.compute(IOFQ, params={**settings, 'masks': masks.ref('masks')})
     with_angles = client.compute(
@@ -211,33 +209,33 @@ def test_a_mask_without_ranges_is_refused_at_submit(
         )
 
 
-def test_batch_through_a_stage_with_one_can(
+def test_each_sample_of_a_stage_subtracts_the_one_record_of_the_can(
     client: Client, masks: Record, iofq_settings: dict[str, object]
 ) -> None:
-    template = Template(
-        IOFQ,
-        params={**iofq_settings, 'masks': masks.ref('masks')},
-        blanks=('sample', 'sample_transmission'),
+    settings = {**iofq_settings, 'masks': masks.ref('masks')}
+    can = client.submit(
+        IOFQ, params={**settings, 'run': file(run=2), 'transmission': file(run=2)}
     )
-    stage = client.stage(template)
-    records = {
-        run: client.submit(
-            stage,
-            params={'sample': file(run=run), 'sample_transmission': file(run=1)},
+    stage = client.stage(
+        Template(
+            IOFQ,
+            params={**settings, 'background': can.ref('iofq')},
+            blanks=('run', 'transmission'),
         )
-        for run in (1, 2)
-    }
+    )
+    runs = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 3)}
+    records = {run: client.submit(stage, params=params) for run, params in runs.items()}
     client.wait(list(records.values()))
-    plain = client.compute(
-        template.fill(
-            params={'sample': file(run=2), 'sample_transmission': file(run=1)}
+
+    can_iofq = client.output(can, 'iofq').intensity
+    for run, record in records.items():
+        assert record.request.params['background'] == can.ref('iofq')
+        alone = client.compute(IOFQ, params={**settings, **runs[run]})
+        assert sc.identical(
+            client.output(record, 'iofq').intensity,
+            client.output(alone, 'iofq').intensity - can_iofq,
+            equal_nan=True,
         )
-    )
-    assert sc.identical(
-        client.output(records[2], 'iofq').intensity,
-        client.output(plain, 'iofq').intensity,
-        equal_nan=True,
-    )
 
 
 def test_a_file_of_another_kind_is_refused(
@@ -248,8 +246,8 @@ def test_a_file_of_another_kind_is_refused(
             IOFQ,
             params={
                 **iofq_settings,
-                'sample': file(path=mask_file),
-                'sample_transmission': file(run=1),
+                'run': file(path=mask_file),
+                'transmission': file(run=1),
                 'masks': masks.ref('masks'),
             },
         )
@@ -263,8 +261,8 @@ def test_a_typed_beam_centre_without_a_distance_is_refused_at_submit(
             IOFQ,
             params={
                 **iofq_settings,
-                'sample': file(run=1),
-                'sample_transmission': file(run=1),
+                'run': file(run=1),
+                'transmission': file(run=1),
                 'masks': masks.ref('masks'),
                 'beam_centre': {'x': 0.01, 'y': 0.01, 'z': 0.0},
             },

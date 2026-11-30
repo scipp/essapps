@@ -11,8 +11,11 @@ next::
                                          'mask_files': [file(path=mask_file)]})
     centre = client.submit(BEAM_CENTRE, params={'detector': detector.ref('detector'),
                                                 'masks': masks.ref('masks')})
-    iofq = client.submit(IOFQ, params={'masks': masks.ref('masks'),
-                                       'beam_centre': centre.ref('centre'), ...})
+    can = client.submit(IOFQ, params={'run': file(run=29871),
+                                      'masks': masks.ref('masks'),
+                                      'beam_centre': centre.ref('centre'), ...})
+    iofq = client.submit(IOFQ, params={'run': file(run=29869),
+                                       'background': can.ref('iofq'), ...})
 
 The detector is loaded once. The specs that read it accept it by reference and
 return only small outputs. So the request of such a record refers to the detector
@@ -23,9 +26,11 @@ A value that can serve several samples has a spec of its own. The masks hold for
 experiment. One beam centre can serve the samples of a sample changer, while a more
 invasive change of sample needs its own.
 
-I(Q) accepts the masks as computed, not their files. So the can's branch of its
-graph does not depend on the sample, and a stage with the sample blank reduces the
-can once.
+I(Q) is that of one run, a sample or a can. The I(Q) of a sample refers to the
+record of its can as ``background``, so the can is reduced once for all its
+samples. Nothing checks that the can's record has the masks, beam centre,
+wavelength bins and banks of the sample; only differing Q bins or units are
+rejected.
 
 The detector, the masks, and I(Q) hold all banks of the detector, so a request has
 the same shape for one bank or nine. I(Q) is one curve over the banks that its
@@ -39,13 +44,11 @@ import scipp as sc
 from pydantic import BaseModel, Field, model_validator
 
 from ess.spec import (
-    BackgroundRunFile,
     EmptyBeamRunFile,
     File,
     MaskFile,
     Referenced,
     RunFile,
-    SampleRunFile,
     TransmissionRunFile,
     WorkflowSpec,
 )
@@ -130,20 +133,14 @@ class Corrections(BaseModel):
 
 class IofQ(BaseModel, arbitrary_types_allowed=True):
     """
-    I(Q) of a sample minus that of its can, with the title and run number of the
-    sample's file. An NXcanSAS file holds both, and its writer has only the outputs.
+    I(Q) of a run, minus a background if its request gives one, with the title and
+    run number of the run's file. An NXcanSAS file holds both, and its writer has
+    only the outputs.
     """
 
     intensity: sc.DataArray
     title: str | None
     run: str | None
-
-
-class TransmissionCurves(BaseModel, arbitrary_types_allowed=True):
-    """The transmission fraction of the sample and of the can, by wavelength."""
-
-    sample: sc.DataArray
-    can: sc.DataArray
 
 
 class CalibratedDetectorParams(BaseModel):
@@ -274,13 +271,11 @@ CREATE_MASK = WorkflowSpec(
 
 
 class IofQParams(BaseModel):
-    sample: SampleRunFile = Field(description='The sample run.')
-    sample_transmission: TransmissionRunFile = Field(
-        description='The transmission run of the sample.'
+    run: RunFile = Field(
+        description='The run whose I(Q) to compute: a sample or a can.'
     )
-    can: BackgroundRunFile = Field(description='The run of the empty can.')
-    can_transmission: TransmissionRunFile = Field(
-        description='The transmission run of the can.'
+    transmission: TransmissionRunFile = Field(
+        description='The transmission run of the run.'
     )
     empty_beam: EmptyBeamRunFile = Field(description='The empty-beam run.')
     direct_beam: DirectBeamFile | None = Field(
@@ -299,19 +294,26 @@ class IofQParams(BaseModel):
         min_length=1,
         description='The banks whose counts are summed into the one I(Q).',
     )
+    background: Referenced[IofQ] | None = Field(
+        default=None,
+        description='An I(Q) to subtract, such as that of the can, with the same Q '
+        'bins. None subtracts nothing.',
+    )
 
 
-class IofQOutputs(BaseModel):
+class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
     iofq: IofQ
-    transmission: TransmissionCurves
+    transmission_fraction: sc.DataArray = Field(
+        description='The transmission fraction of the run, by wavelength.'
+    )
 
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
     version=2,
     title='I(Q)',
-    description='I(Q) of one sample run, minus that of one can run, over the '
-    'banks given.',
+    description='I(Q) of one run, a sample or a can, over the banks given, minus a '
+    'background if one is given.',
     params=IofQParams,
     outputs=IofQOutputs,
 )

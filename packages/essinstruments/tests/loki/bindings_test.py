@@ -22,6 +22,7 @@ from ess.instruments.loki.specs import (
     BeamCentreParams,
     CreateMaskParams,
     DetectorImage,
+    IofQ,
     IofQOutputs,
     IofQParams,
     MasksParams,
@@ -30,14 +31,12 @@ from ess.instruments.loki.specs import (
 from ess.loki.workflow import DETECTOR_BANK_SIZES
 from ess.reduce.masking import write_pixel_masks
 from ess.sans.types import (
-    BackgroundRun,
     BackgroundSubtractedIofQ,
     DirectBeam,
     Filename,
+    IntensityQ,
     NeutronSourcePosition,
     NeXusDetectorName,
-    NormalizedQ,
-    Numerator,
     Position,
     SampleRun,
 )
@@ -75,6 +74,13 @@ def one_bank(iofq_values: dict[str, Any], file_masks: PixelMasks) -> IofQOutputs
     return iofq(
         iofq_values, masks=file_masks, direct_beam=None, banks=['loki_detector_0']
     )
+
+
+@pytest.fixture(scope='session')
+def can(iofq_values: dict[str, Any], can_file: Path, file_masks: PixelMasks) -> IofQ:
+    """The I(Q) of the can file over two banks, with its own transmission run."""
+    values = iofq_values | {'run': can_file, 'transmission': can_file}
+    return iofq(values, masks=file_masks, direct_beam=None, banks=TWO_BANKS).iofq
 
 
 def no_masks(detector: DetectorImage) -> PixelMasks:
@@ -387,18 +393,73 @@ def test_an_angle_mask_over_masks_without_a_bank_of_the_detector_is_refused() ->
         )
 
 
-def test_iofq_of_one_bank_is_that_of_plain_esssans(
+def test_iofq_without_a_background_is_that_of_the_sample_run_of_plain_esssans(
     one_bank: IofQOutputs, iofq_values: dict[str, Any], mask_file: Path
 ) -> None:
     workflow = esssans_workflow(iofq_values, [mask_file])
     workflow[NeXusDetectorName] = 'loki_detector_0'
-    expected = workflow.compute(BackgroundSubtractedIofQ)
+    expected = workflow.compute(IntensityQ[SampleRun])
     assert sc.identical(one_bank.iofq.intensity, expected, equal_nan=True)
     assert_has_finite_non_zero_values(one_bank.iofq.intensity)
     assert one_bank.iofq.title == 'loki'
     assert one_bank.iofq.run == '29868'
-    assert one_bank.transmission.sample.sizes == {'wavelength': 35}
-    assert one_bank.transmission.can.sizes == {'wavelength': 35}
+    assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
+
+
+def test_iofq_minus_the_iofq_of_a_can_is_that_of_one_workflow_of_plain_esssans(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    mask_file: Path,
+    can_file: Path,
+    can: IofQ,
+) -> None:
+    outputs = iofq(
+        iofq_values,
+        masks=file_masks,
+        direct_beam=None,
+        banks=TWO_BANKS,
+        background=can,
+    )
+
+    workflow = esssans_workflow(iofq_values, [mask_file], can=can_file)
+    expected = iofq_over_banks(workflow, TWO_BANKS)({})[BackgroundSubtractedIofQ]
+    assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(outputs.iofq.intensity)
+    assert outputs.iofq.run == '29868'
+
+
+@pytest.mark.parametrize(
+    ('change', 'match'),
+    [
+        (
+            lambda da: da.assign_coords(Q=da.coords['Q'] * 2),
+            r'the Q bins of the background, 100 bins from 0\.02 to 0\.6 1/Å, differ '
+            r'from those of the run, 100 bins from 0\.01 to 0\.3 1/Å; reduce the '
+            'background with the same q',
+        ),
+        (
+            lambda da: da * sc.scalar(1.0, unit='counts'),
+            r'the unit of the background, counts, differs from that of the run, '
+            'dimensionless',
+        ),
+    ],
+)
+def test_a_background_of_other_q_bins_or_unit_is_refused(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    can: IofQ,
+    change: Any,
+    match: str,
+) -> None:
+    other = can.model_copy(update={'intensity': change(can.intensity)})
+    with pytest.raises(ValueError, match=match):
+        iofq(
+            iofq_values,
+            masks=file_masks,
+            direct_beam=None,
+            banks=['loki_detector_0'],
+            background=other,
+        )
 
 
 def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
@@ -418,7 +479,8 @@ def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
 
     workflow = esssans_workflow(iofq_values, [mask_file])
     workflow.insert(curve)
-    expected = iofq_over_banks(workflow, TWO_BANKS)({})[BackgroundSubtractedIofQ]
+    key = IntensityQ[SampleRun]
+    expected = iofq_over_banks(workflow, TWO_BANKS, outputs=(key,))({})[key]
     assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
     assert_has_finite_non_zero_values(outputs.iofq.intensity)
 
@@ -444,8 +506,8 @@ def test_the_masks_of_a_bank_leave_out_pixels_of_that_bank_only(
 
 
 def iofq_stage_values(values: dict[str, Any], **params: Any) -> dict[str, Any]:
-    """The values of I(Q) for a stage with the sample blank."""
-    return {k: v for k, v in values.items() if k != 'sample'} | params
+    """The values of I(Q) for a stage with the run blank."""
+    return {k: v for k, v in values.items() if k != 'run'} | params
 
 
 @pytest.mark.parametrize(
@@ -466,7 +528,7 @@ def test_iofq_refuses_banks_that_are_unknown_empty_or_repeated(
         iofq_values, masks=file_masks, direct_beam=None, banks=banks
     )
     with pytest.raises(ValueError, match=match):
-        bindings.iofq_binding.make_stage(fixed, ('sample',))
+        bindings.iofq_binding.make_stage(fixed, ('run',))
 
 
 def test_iofq_refuses_a_direct_beam_file_without_a_bank_of_the_request(
@@ -479,7 +541,7 @@ def test_iofq_refuses_a_direct_beam_file_without_a_bank_of_the_request(
         banks=['loki_detector_0', 'loki_detector_2'],
     )
     with pytest.raises(ValueError, match=r"banks \['loki_detector_2'\]"):
-        bindings.iofq_binding.make_stage(fixed, ('sample',))
+        bindings.iofq_binding.make_stage(fixed, ('run',))
 
 
 def test_a_direct_beam_file_of_one_curve_is_refused(
@@ -510,33 +572,25 @@ def test_a_direct_beam_that_is_not_a_dimensionless_curve_in_wavelength_is_refuse
         bindings.read_direct_beams(path)
 
 
-def test_the_cans_branch_of_iofq_does_not_depend_on_the_sample(
-    iofq_values: dict[str, Any], file_masks: PixelMasks
-) -> None:
-    fixed = iofq_stage_values(
-        iofq_values, masks=file_masks, direct_beam=None, banks=TWO_BANKS
-    )
-    del fixed['sample_transmission']
-    pipeline = bindings.iofq_binding.pipeline(fixed)
-    pipeline[NeXusDetectorName] = 'loki_detector_0'
-    # With no sample run set, this would raise if the can's branch needed one.
-    assert pipeline.compute(NormalizedQ[BackgroundRun, Numerator]).sum().value > 0
-
-
-def test_a_stage_with_the_sample_blank_gives_the_plain_results(
+def test_a_stage_with_the_run_blank_gives_the_plain_results(
     iofq_values: dict[str, Any],
     file_masks: PixelMasks,
     direct_beam: Path,
     coda_file: Path,
     can_file: Path,
+    can: IofQ,
 ) -> None:
     fixed = iofq_stage_values(
-        iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
+        iofq_values,
+        masks=file_masks,
+        direct_beam=direct_beam,
+        banks=TWO_BANKS,
+        background=can,
     )
     check_caching(
         bindings.iofq_binding,
         fixed,
-        [{'sample': s} for s in (coda_file, can_file, coda_file)],
+        [{'run': s} for s in (coda_file, can_file, coda_file)],
         rtol=1e-5,
     )
 

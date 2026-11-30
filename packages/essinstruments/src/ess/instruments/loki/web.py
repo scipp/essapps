@@ -37,9 +37,10 @@ row per sample run and the transmission run of its sample
 (:data:`~.specs.BANK_HISTOGRAM`) for one of SciCat, with a row per raw run. The tab
 "Output" writes I(Q) as NXcanSAS (:mod:`.writers`), and any output as scipp HDF5.
 
-The settings of I(Q) refer to the masks by a record. So reduce the detector and the
-masks first, on the workspace, before the page opens it. With the run of the can
-and a mask file of the folder, write two templates::
+The settings of I(Q) refer to the masks and to the I(Q) of the can by records. So
+reduce the detector, the masks and the can first, on the workspace, before the page
+opens it. With the runs of the can and its transmission run, and a mask file of the
+folder, write three templates::
 
     # detector.yaml
     spec: {name: loki-calibrated-detector, version: 2}
@@ -51,17 +52,31 @@ and a mask file of the folder, write two templates::
       detector: {'@latest': detector, output: detector}
       mask_files: [path:calibration/beamstop.nxs]
 
-and run two commands::
+    # can.yaml
+    spec: {name: loki-iofq, version: 2}
+    params:
+      run: 70001
+      transmission: 70002
+      empty_beam: 70002
+      direct_beam: null
+      masks: {'@latest': masks, output: masks}
+      beam_centre: {x: 0.0, y: 0.0, z: 5.0}
+      wavelength: {start: 3.0, stop: 10.0, num_bins: 35}
+      q: {start: 0.01, stop: 1.0, num_bins: 100}
+
+and run three commands::
 
     B="essbatch -w ROOT/NAME -b ess.instruments.loki.bindings:BINDINGS"
     $B reduce detector.yaml -l detector
     $B reduce masks.yaml -l masks
+    $B reduce can.yaml -l can
 
 ``essbatch reduce`` persists the outputs, so the page then offers the masks under
-"Masks", "From a result". ``path:`` refers to a file by its path in the folder, as
-``files.csv`` lists it. The page lists the detector and the masks as batches of one
-row each. So it makes no batch of I(Q) when it opens the workspace: make it with
-"New batch".
+"Masks", "From a result", and the can under "Background". ``path:`` refers to a file
+by its path in the folder, as ``files.csv`` lists it. The page lists the detector,
+the masks and the can as batches of one row each. So it makes no batch of I(Q) when
+it opens the workspace: make it with "New batch", with the masks, beam centre, bins
+and banks of the can.
 """
 
 from __future__ import annotations

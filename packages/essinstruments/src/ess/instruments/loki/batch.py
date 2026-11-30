@@ -30,10 +30,8 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
 
     make one row, keyed by the run::
 
-        {'1': {'run': 1, 'name': 'water', 'sample': <file of run 1>,
-               'sample_transmission': <file of run 3>}}
-
-    ``run`` is empty if the run is not a number.
+        {'1': {'name': 'water', 'run': <file of run 1>,
+               'transmission': <file of run 3>}}
     """
     # A file source lists files in no promised order, and the last transmission
     # run must not depend on it.
@@ -50,15 +48,14 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
         rows.append(
             {
                 KEY: str(f.metadata.get('run', f.ref.file)),
-                'run': _run_number(f),
                 'name': None if name is None else str(name),
-                'sample': cell_of(f.ref),
-                'sample_transmission': transmissions.get(name),
+                'run': cell_of(f.ref),
+                'transmission': transmissions.get(name),
             }
         )
-    columns = [KEY, 'run', 'name', 'sample', 'sample_transmission']
+    columns = [KEY, 'name', 'run', 'transmission']
     frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({'run': 'Int64', 'name': 'string'})
+    return frame.astype({'name': 'string'})
 
 
 def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
@@ -103,12 +100,12 @@ def _measured(f: FileInfo) -> tuple[int, str]:
 
 SAMPLE_RUNS = RowSource(
     pair_by_sample,
-    source_columns=('sample', 'sample_transmission'),
+    source_columns=('run', 'transmission'),
     description='A row per run of role sample in files.csv, keyed by its run '
-    'number. Its sample_transmission is the run of role transmission whose '
-    'sample in files.csv is that of the sample run; of several, the one with '
-    'the highest run number, whether measured before or after the sample run. '
-    'A sample run without a sample name has no transmission run.',
+    'number. Its transmission is the run of role transmission whose sample in '
+    'files.csv is that of the sample run; of several, the one with the highest '
+    'run number, whether measured before or after the sample run. A sample run '
+    'without a sample name has no transmission run.',
 )
 """A row per sample run, paired by :func:`pair_by_sample`."""
 RAW_RUNS = RowSource(
@@ -121,4 +118,7 @@ RAW_RUNS = RowSource(
 SOURCES = {'sample-runs': SAMPLE_RUNS, 'raw-runs': RAW_RUNS}
 """The sources of LoKI's batches, by name."""
 STAGED = frozenset({IOFQ.name})
-"""The specs whose batches run through one stage, so that the can is reduced once."""
+"""
+The specs whose batches run through one stage, so that what does not depend on the
+run, such as the monitors of the empty beam, is computed once.
+"""

@@ -13,7 +13,9 @@ I(Q) is a pipeline binding, so that it can run in stages. Its stages are those o
 :func:`.banks.iofq_over_banks`: one per bank, and a final one over the sums. The
 masks and the direct beam reach each bank through providers that read
 ``NeXusDetectorName``, so that the masks may be a blank. This replaces esssans'
-providers that read them from files.
+providers that read them from files. The run of a request, a sample or a can, is
+esssans' ``SampleRun``. The final stage subtracts the background, an I(Q) that
+another record computed.
 
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
@@ -33,8 +35,6 @@ from ess import sans
 from ess.loki import LokiWorkflow
 from ess.reduce.nexus import open_nexus_file
 from ess.sans.types import (
-    BackgroundRun,
-    BackgroundSubtractedIofQ,
     BeamCenter,
     CorrectedDetector,
     CorrectForGravity,
@@ -43,6 +43,7 @@ from ess.sans.types import (
     EmptyBeamRun,
     EmptyDetector,
     Filename,
+    IntensityQ,
     Measurement,
     NeutronSourcePosition,
     NeXusDetectorName,
@@ -89,7 +90,6 @@ from .specs import (
     MasksOutputs,
     MasksParams,
     PixelMasks,
-    TransmissionCurves,
 )
 
 _ANGLE_RANGES = 'angle ranges'
@@ -97,6 +97,9 @@ _ANGLE_RANGES = 'angle ranges'
 
 DirectBeams = NewType('DirectBeams', sc.DataGroup)
 """The direct-beam function of each bank, by bank."""
+
+Background = NewType('Background', sc.DataArray)
+"""The I(Q) to subtract from that of the run, or ``None``."""
 
 
 @cache
@@ -292,19 +295,41 @@ def _uncertainties(corrections: Corrections) -> UncertaintyBroadcastMode:
     return UncertaintyBroadcastMode[corrections.uncertainties]
 
 
-def _iofq(
-    intensity: BackgroundSubtractedIofQ, measurement: Measurement[SampleRun]
-) -> IofQ:
-    return IofQ(
-        intensity=intensity, title=measurement.title, run=measurement.run_number
+def _describe_edges(edges: sc.Variable) -> str:
+    return (
+        f'{edges.size - 1} bins from {edges[0].value:g} to {edges[-1].value:g} '
+        f'{edges.unit}'
     )
 
 
-def _transmission(
-    sample: TransmissionFraction[SampleRun],
-    can: TransmissionFraction[BackgroundRun],
-) -> TransmissionCurves:
-    return TransmissionCurves(sample=sample, can=can)
+def _subtract(intensity: sc.DataArray, background: sc.DataArray) -> sc.DataArray:
+    """``intensity`` minus ``background``; the variances add, as of independent runs."""
+    edges, other = intensity.coords['Q'], background.coords['Q']
+    if not sc.identical(edges, other):
+        raise ValueError(
+            f'the Q bins of the background, {_describe_edges(other)}, differ from '
+            f'those of the run, {_describe_edges(edges)}; reduce the background '
+            'with the same q'
+        )
+    if intensity.unit != background.unit:
+        raise ValueError(
+            f'the unit of the background, {background.unit}, differs from that of '
+            f'the run, {intensity.unit}; reduce the background with the same '
+            'settings'
+        )
+    return intensity - background
+
+
+def _iofq(
+    intensity: IntensityQ[SampleRun],
+    background: Background,
+    measurement: Measurement[SampleRun],
+) -> IofQ:
+    if background is not None:
+        intensity = _subtract(intensity, background)
+    return IofQ(
+        intensity=intensity, title=measurement.title, run=measurement.run_number
+    )
 
 
 def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
@@ -320,10 +345,11 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
         _correct_for_gravity,
         _uncertainties,
         _iofq,
-        _transmission,
     ):
         pipeline.insert(provider)
     pipeline[ReturnEvents] = False
+    background = fixed['background']
+    pipeline[Background] = None if background is None else background.intensity
     if (path := fixed['direct_beam']) is None:
         pipeline[DirectBeam] = None
     else:
@@ -387,13 +413,13 @@ iofq_binding = PipelineBinding(
     IOFQ,
     _iofq_pipeline,
     keys={
-        'sample': (Filename[SampleRun],),
-        'sample_transmission': (Filename[TransmissionRun[SampleRun]],),
-        'can': (Filename[BackgroundRun],),
-        'can_transmission': (Filename[TransmissionRun[BackgroundRun]],),
+        'run': (Filename[SampleRun],),
+        'transmission': (Filename[TransmissionRun[SampleRun]],),
         'empty_beam': (Filename[EmptyBeamRun],),
         'direct_beam': (),
         'banks': (),
+        'background': (),
+        'transmission_fraction': (TransmissionFraction[SampleRun],),
     },
     make_cut=_iofq_over_banks,
 )

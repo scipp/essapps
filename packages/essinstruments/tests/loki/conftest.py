@@ -52,29 +52,32 @@ BEAM = (0.05, -0.05)
 """Where the beam of :func:`beam_file` hits the rear bank, x and y in m."""
 
 RUNS = {
-    'sample': SampleRun,
-    'sample_transmission': TransmissionRun[SampleRun],
-    'can': BackgroundRun,
-    'can_transmission': TransmissionRun[BackgroundRun],
+    'run': SampleRun,
+    'transmission': TransmissionRun[SampleRun],
     'empty_beam': EmptyBeamRun,
 }
 """The run of esssans that each file of I(Q) sets."""
 
 
 def esssans_workflow(
-    values: Mapping[str, Any], mask_files: Sequence[Path] = ()
+    values: Mapping[str, Any],
+    mask_files: Sequence[Path] = (),
+    can: Path | None = None,
 ) -> sciline.Pipeline:
     """
     LoKI's workflow of esssans for the values of I(Q) that :func:`iofq_values`
-    holds, without a direct beam. A run left out of ``values`` is not set.
+    holds, without a direct beam.
 
-    esssans reads the masks from ``mask_files``. Without them, no pixel is masked,
-    and the can's branch does not depend on the sample, as in the binding of I(Q).
+    esssans reads the masks from ``mask_files``. Without them, no pixel is masked.
+    ``can`` is the file of the background run and of its transmission run; without
+    it, the background run is not set.
     """
     workflow = loki.LokiWorkflow()
     for name, run in RUNS.items():
-        if name in values:
-            workflow[Filename[run]] = str(values[name])
+        workflow[Filename[run]] = str(values[name])
+    if can is not None:
+        workflow[Filename[BackgroundRun]] = str(can)
+        workflow[Filename[TransmissionRun[BackgroundRun]]] = str(can)
     workflow[WavelengthBins] = edges_to_variable(values['wavelength'], dim='wavelength')
     workflow[QBins] = edges_to_variable(values['q'], dim='Q')
     workflow[CorrectForGravity] = values['corrections'].gravity
@@ -223,15 +226,14 @@ def beam_centre() -> BeamCentre:
 
 
 @pytest.fixture(scope='session')
-def iofq_values(
-    coda_file: Path, can_file: Path, beam_centre: BeamCentre
-) -> dict[str, object]:
-    """The values of I(Q) other than its masks, direct beam, and banks."""
+def iofq_values(coda_file: Path, beam_centre: BeamCentre) -> dict[str, object]:
+    """
+    The values of I(Q) of the coda file other than its masks, direct beam, banks,
+    and background.
+    """
     return {
-        'sample': coda_file,
-        'sample_transmission': coda_file,
-        'can': can_file,
-        'can_transmission': can_file,
+        'run': coda_file,
+        'transmission': coda_file,
         'empty_beam': coda_file,
         'beam_centre': beam_centre,
         'wavelength': WAVELENGTH,

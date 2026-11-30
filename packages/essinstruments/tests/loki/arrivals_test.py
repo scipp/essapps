@@ -58,7 +58,7 @@ def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     instrument = Instrument(folder)
     client, files, definitions = opened(folder)
     with client:
-        given = settings(client, instrument) | {'banks': ONE_BANK}
+        given = settings(client, instrument, banks=ONE_BANK)
         app = create_app(build(client, files, definitions, settings=given, follow=True))
         page = TestClient(app).get('/').url
         yield TestClient(app, base_url=str(page)), instrument, client
@@ -102,18 +102,16 @@ def test_the_iofq_of_a_sample_minus_the_can_is_not_zero_and_has_the_samples_run(
     sample = instrument.measure('sample', 'water', PULSES)
     run = str(instrument.next_run - 1)
     with opened(instrument.directory)[0] as client:
+        given = settings(client, instrument, banks=ONE_BANK)
         iofq = client.compute(
             IOFQ,
-            params=settings(client, instrument)
-            | {
-                'sample': sample,
-                'sample_transmission': instrument.empty_beam,
-                'banks': ONE_BANK,
-            },
+            params=given | {'run': sample, 'transmission': instrument.empty_beam},
         )
         result = client.output(iofq, 'iofq')
+        (can,) = client.records(label='can')
 
     values = result.intensity.values
     assert (np.isfinite(values) & (values != 0)).any()
+    assert given['background'] == can.ref('iofq')
     assert result.run == run
     assert read_metadata(instrument.directory / 'raw' / f'{run}.nxs')['run'] == run

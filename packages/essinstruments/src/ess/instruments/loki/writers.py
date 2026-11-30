@@ -36,7 +36,7 @@ NXCANSAS = Writer(
     name='nxcansas',
     title='NXcanSAS',
     description='I(Q) as iofq.h5, an NXcanSAS file with the title and run of the '
-    'sample.',
+    'run whose I(Q) it is. The file does not name a background subtracted from it.',
     outputs=('iofq',),
     write=_nxcansas,
 )

@@ -29,10 +29,8 @@ def info(run: int, **metadata: object) -> FileInfo:
 
 def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
     assert dtypes(IofQParams) == {
-        'sample': 'string',
-        'sample_transmission': 'string',
-        'can': 'string',
-        'can_transmission': 'string',
+        'run': 'string',
+        'transmission': 'string',
         'empty_beam': 'string',
         'direct_beam': 'string',
         'masks': 'string',
@@ -41,6 +39,7 @@ def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
         'q': 'object',
         'corrections': 'object',
         'banks': 'object',
+        'background': 'string',
     }
 
 
@@ -55,12 +54,7 @@ def test_a_sample_run_pairs_with_the_last_transmission_run_of_its_sample() -> No
     )
 
     assert rows.to_dict('index') == {
-        '1': {
-            'run': 1,
-            'name': 'water',
-            'sample': 'uuid:1',
-            'sample_transmission': 'uuid:3',
-        }
+        '1': {'name': 'water', 'run': 'uuid:1', 'transmission': 'uuid:3'}
     }
 
 
@@ -75,19 +69,18 @@ def test_the_rows_do_not_depend_on_the_order_the_files_are_listed_in() -> None:
     rows = pair_by_sample(files)
 
     pd.testing.assert_frame_equal(rows, pair_by_sample(files[::-1]))
-    assert rows['sample_transmission'].to_dict() == {'2': 'uuid:11', '10': 'uuid:11'}
+    assert rows['transmission'].to_dict() == {'2': 'uuid:11', '10': 'uuid:11'}
 
 
-def test_the_run_of_a_row_is_its_run_number_and_empty_without_one() -> None:
+def test_a_row_is_keyed_by_its_run_or_by_its_file_without_one() -> None:
     rows = pair_by_sample(
         [
             info(342, role='sample', sample='water'),
             FileInfo(FileRef(file='uuid:x'), {'role': 'sample', 'sample': 'oil'}),
-            FileInfo(FileRef(file='uuid:y'), {'run': 'tmp', 'role': 'sample'}),
         ]
     )
 
-    assert rows['run'].to_dict() == {'342': 342, 'uuid:x': None, 'tmp': None}
+    assert list(rows.index) == ['342', 'uuid:x']
 
 
 def test_a_sample_measured_twice_has_two_rows() -> None:
@@ -108,7 +101,7 @@ def test_a_sample_measured_twice_has_two_rows() -> None:
 def test_a_sample_run_without_a_partner_has_an_empty_cell(
     files: list[FileInfo],
 ) -> None:
-    assert pd.isna(pair_by_sample(files).at['1', 'sample_transmission'])
+    assert pd.isna(pair_by_sample(files).at['1', 'transmission'])
 
 
 def test_other_runs_make_no_row() -> None:
@@ -119,7 +112,7 @@ def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
     with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
         batch = Batch(client, IOFQ, label='iofq', table=rows_of(client, SAMPLE_RUNS))
 
-    assert batch.parameter_columns == ('sample', 'sample_transmission')
+    assert batch.parameter_columns == ('run', 'transmission')
 
 
 @pytest.fixture
@@ -152,8 +145,6 @@ def test_a_batch_of_iofq_over_real_workflows(
         },
     )
     settings = {
-        'can': file(run=2),
-        'can_transmission': file(run=2),
         'empty_beam': file(run=1),
         'direct_beam': file(path=direct_beam),
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
@@ -162,6 +153,10 @@ def test_a_batch_of_iofq_over_real_workflows(
         'beam_centre': beam_centre.model_dump(),
         'banks': ['loki_detector_0', 'loki_detector_1'],
     }
+    can = client.submit(
+        IOFQ, params={**settings, 'run': file(run=2), 'transmission': file(run=2)}
+    )
+    settings['background'] = can.ref('iofq')
     batch = Batch(
         client,
         IOFQ,

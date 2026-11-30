@@ -101,10 +101,9 @@ def iofq_curve(outputs: IofQOutputs) -> Figure:
     return pp.plot(outputs.iofq.intensity, norm='log', title='I(Q)')
 
 
-def transmission_curves(outputs: IofQOutputs) -> Figure:
-    """The transmission of the sample and of the can, by wavelength."""
-    curves = outputs.transmission
-    return pp.plot({'sample': curves.sample, 'can': curves.can}, title='Transmission')
+def transmission_curve(outputs: IofQOutputs) -> Figure:
+    """The transmission fraction of the run, by wavelength."""
+    return pp.plot(outputs.transmission_fraction, title='Transmission')
 
 
 _MASKS_ON_IMAGE = Plot(masks_on_image, inputs=('detector',))
@@ -118,6 +117,6 @@ PLOTS = {
     },
     SpecId.of(IOFQ): {
         'I(Q)': Plot(iofq_curve),
-        'Transmission': Plot(transmission_curves),
+        'Transmission': Plot(transmission_curve),
     },
 }

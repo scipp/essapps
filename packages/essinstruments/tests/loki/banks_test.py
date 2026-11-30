@@ -51,16 +51,14 @@ def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
 
 
 @pytest.fixture(scope='session')
-def workflow(iofq_values: dict[str, Any]) -> sciline.Pipeline:
-    return esssans_workflow(iofq_values)
+def workflow(iofq_values: dict[str, Any], can_file: Path) -> sciline.Pipeline:
+    return esssans_workflow(iofq_values, can=can_file)
 
 
 @pytest.fixture(scope='session')
 def sample_only(iofq_values: dict[str, Any]) -> sciline.Pipeline:
     """The workflow without the files of the can."""
-    return esssans_workflow(
-        {k: v for k, v in iofq_values.items() if k not in ('can', 'can_transmission')}
-    )
+    return esssans_workflow(iofq_values)
 
 
 @pytest.fixture(scope='session')

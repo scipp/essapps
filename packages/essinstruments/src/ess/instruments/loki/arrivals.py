@@ -12,7 +12,8 @@ The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
 the can is not 0. The run numbers, sample names, roles, masks and beam centre are
-made up here.
+made up here. The I(Q) of the can is a record with the label ``can``, which the
+settings of the batch refer to as ``background``.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import argparse
 import functools
 import sys
 import tempfile
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,7 @@ from ess.spec import FileRef
 
 from .bindings import BINDINGS
 from .copies import copy_run
-from .specs import CALIBRATED_DETECTOR, MASKS
+from .specs import BANKS, CALIBRATED_DETECTOR, IOFQ, MASKS
 from .web import build
 
 FIRST_RUN = 70001
@@ -133,11 +135,15 @@ class Instrument:
         return FileRef(file=f'path:{name}')
 
 
-def settings(client: Client, instrument: Instrument) -> dict[str, Any]:
+def settings(
+    client: Client, instrument: Instrument, banks: Sequence[str] = BANKS
+) -> dict[str, Any]:
     """
-    Returns the settings of I(Q) for the runs of ``instrument``.
+    Returns the settings of I(Q) of the sample runs of ``instrument``, over
+    ``banks``.
 
-    Reduces and persists the detector and its masks for the settings to refer to.
+    Reduces and persists the detector, its masks, and the I(Q) of the can, with
+    the label ``can``, for the settings to refer to.
     """
     detector = client.submit(
         CALIBRATED_DETECTOR, params={'run': instrument.can}, persist=True
@@ -151,11 +157,7 @@ def settings(client: Client, instrument: Instrument) -> dict[str, Any]:
         label='masks',
         persist=True,
     )
-    if set(map(str, client.wait([detector, masks]))) != {'completed'}:
-        raise RuntimeError(f'detector and masks: {client.failure([detector, masks])}')
-    return {
-        'can': instrument.can,
-        'can_transmission': instrument.empty_beam,
+    shared = {
         'empty_beam': instrument.empty_beam,
         'direct_beam': None,
         'masks': masks.ref('masks'),
@@ -163,7 +165,22 @@ def settings(client: Client, instrument: Instrument) -> dict[str, Any]:
         # The monitors of the raw file count nothing outside 3-10 Å.
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
         'q': {'start': 0.01, 'stop': 1.0, 'num_bins': 100},
+        'banks': list(banks),
     }
+    can = client.submit(
+        IOFQ,
+        params={
+            **shared,
+            'run': instrument.can,
+            'transmission': instrument.empty_beam,
+        },
+        label='can',
+        persist=True,
+    )
+    reduced = [detector, masks, can]
+    if set(map(str, client.wait(reduced))) != {'completed'}:
+        raise RuntimeError(f'detector, masks and can: {client.failure(reduced)}')
+    return shared | {'background': can.ref('iofq')}
 
 
 def _say(text: str) -> None:
@@ -210,7 +227,7 @@ def main() -> None:
     client, files, definitions = open_workspace(
         directory, header, BINDINGS, allowed=file_sources(['local'])
     )
-    _say(f'folder {directory}; reducing the detector and the masks')
+    _say(f'folder {directory}; reducing the detector, the masks and the can')
     with client:
         given = settings(client, instrument)
 
