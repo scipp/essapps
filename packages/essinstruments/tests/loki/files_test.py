@@ -6,13 +6,13 @@ import h5py
 from ess.instruments.loki.files import read_metadata
 
 
-def test_a_file_of_the_detector_test_is_a_raw_file_of_the_run_in_its_name(
-    sample: Path,
-) -> None:
-    assert read_metadata(sample) == {
+def test_a_raw_file_of_loki_has_its_run_pid_sample_and_title(coda_file: Path) -> None:
+    assert read_metadata(coda_file) == {
         'kind': 'raw',
-        'run': '60339',
-        'title': 'My experiment',
+        'run': '29868',
+        'pid': '20.500.12269/99999902-9868-5737-8631-ee18b11f19e9',
+        'sample': 'Sample2',
+        'title': 'loki',
     }
 
 
@@ -64,8 +64,14 @@ def test_a_file_with_an_entry_uuid_has_the_pid_the_catalogue_lists_it_by(
     }
 
 
-def test_an_xml_file_is_a_mask(mask_file: Path) -> None:
+def test_a_file_of_masks_by_bank_is_a_mask(mask_file: Path) -> None:
     assert read_metadata(mask_file) == {'kind': 'mask'}
+
+
+def test_an_xml_file_is_a_mask(tmp_path: Path) -> None:
+    (tmp_path / 'ids.xml').write_text('<detector-masking/>')
+
+    assert read_metadata(tmp_path / 'ids.xml') == {'kind': 'mask'}
 
 
 def test_a_file_that_scipp_wrote_is_a_calibration_without_a_role(

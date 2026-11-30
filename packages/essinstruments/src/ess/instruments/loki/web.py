@@ -42,14 +42,14 @@ masks first, on the workspace, before the page opens it. With the run of the can
 and a mask file of the folder, write two templates::
 
     # detector.yaml
-    spec: {name: loki-calibrated-detector, version: 1}
+    spec: {name: loki-calibrated-detector, version: 2}
     params: {run: 70001}
 
     # masks.yaml
-    spec: {name: loki-masks, version: 1}
+    spec: {name: loki-masks, version: 2}
     params:
       detector: {'@latest': detector, output: detector}
-      mask_files: [path:calibration/mask_new_July2022.xml]
+      mask_files: [path:calibration/beamstop.nxs]
 
 and run two commands::
 

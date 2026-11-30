@@ -4,12 +4,14 @@
 Serves the LoKI batch page (:mod:`.web`) on a new folder into which runs arrive
 over time, as if the instrument wrote them.
 
-It needs the extra ``[loki-app]`` and esssans' tutorial data, which
-``ess.loki.data`` downloads at the first start.
+It needs the extra ``[loki-app]`` and esssans' test data, which ``ess.loki.data``
+downloads at the first start.
 ``python -m ess.instruments.loki.arrivals --help`` lists the options.
 
-The data and the I(Q) workflow are real. The run numbers, sample names and roles
-are made up here.
+The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
+nine banks, whose counts are noise, with the events of some of its pulses only.
+So the I(Q) of each sample minus the can is not 0. The run numbers, sample names,
+roles, masks and beam centre are made up here.
 """
 
 from __future__ import annotations
@@ -20,11 +22,13 @@ import os
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import h5py
+import numpy as np
+import scipp as sc
 from ess.batch import (
     Header,
     WorkspaceHeader,
@@ -34,56 +38,74 @@ from ess.batch import (
 )
 from ess.batch.web.api import STATIC, create_app, every
 from ess.loki import data
+from ess.reduce.masking import write_pixel_masks
 
 from ess.apps import Client, file
 from ess.apps.folder import write_files_table
 from ess.spec import FileRef
 
 from .bindings import BINDINGS
-from .specs import CALIBRATED_DETECTOR, MASKS
+from .specs import BANKS, CALIBRATED_DETECTOR, MASKS
 from .web import build
 
 FIRST_RUN = 70001
 
-TUTORIAL: dict[int, Callable[[], Any]] = {
-    60387: data.loki_tutorial_agbeh_sample_run,
-    60386: data.loki_tutorial_agbeh_transmission_run,
-    60385: data.loki_tutorial_porous_silica_sample_run,
-    60384: data.loki_tutorial_porous_silica_transmission_run,
-    60395: data.loki_tutorial_isis_polymer_sample_run,
-    60394: data.loki_tutorial_sample_transmission_run,
-    60389: data.loki_tutorial_deut_sds_sample_run,
-    60388: data.loki_tutorial_deut_sds_transmission_run,
-    60339: data.loki_tutorial_sample_run_60339,
-    60250: data.loki_tutorial_sample_run_60250,
-    60393: data.loki_tutorial_background_run_60393,
-    60392: data.loki_tutorial_run_60392,
-}
-"""The runs of esssans' LoKI tutorial (Larmor, 2022) that the arrivals copy."""
-
 EXPERIMENT = (
-    ('AgBeh', 'sample', 60387),
-    ('AgBeh', 'transmission', 60386),
-    ('porous silica', 'sample', 60385),
-    ('porous silica', 'transmission', 60384),
-    ('ISIS polymer', 'sample', 60395),
-    ('ISIS polymer', 'transmission', 60394),
-    ('d-SDS', 'sample', 60389),
-    ('d-SDS', 'transmission', 60388),
-    ('tutorial sample', 'sample', 60339),
-    ('tutorial sample', 'transmission', 60394),
-    ('tutorial sample', 'sample', 60250),  # measured again: a second row
-    ('tutorial sample', 'transmission', 60394),  # a newer transmission run
+    ('AgBeh', 'sample', 5),
+    ('AgBeh', 'transmission', 5),
+    ('porous silica', 'sample', 4),
+    ('porous silica', 'transmission', 5),
+    ('ISIS polymer', 'sample', 3),
+    ('ISIS polymer', 'transmission', 5),
+    ('d-SDS', 'sample', 2),
+    ('d-SDS', 'transmission', 5),
+    ('water', 'sample', 5),
+    ('water', 'transmission', 5),
+    ('water', 'sample', 4),  # measured again: a second row
+    ('water', 'transmission', 5),  # a newer transmission run
 )
 """
-The runs that arrive, in order, as ``(sample, role, tutorial run)``.
+The runs that arrive, in order, as ``(sample, role, pulses)``: the number of
+pulses whose events the run holds, of the :data:`PULSES` of the raw file.
 
-The last transmission run changes no row. The two rows of ``tutorial sample``
-retain the transmission run they were added with.
+The last transmission run changes no row. The two rows of ``water`` retain the
+transmission run they were added with.
 """
 
-BEAM_CENTRE = {'x': -0.02914868, 'y': -0.01816138, 'z': 4.11610}
-"""The beam centre of these runs, from esssans' tutorial."""
+PULSES = 5
+"""The pulses of the raw file."""
+
+CAN_PULSES = 1
+"""The pulses of the can, fewer than those of any sample."""
+
+BEAM_CENTRE = {'x': 0.0, 'y': 0.0, 'z': 5.0}
+"""On the axis, at the rear bank: the counts are noise and show no beam."""
+
+
+def copy_run(
+    source: Path, target: Path, *, pulses: int, run: str | None = None
+) -> None:
+    """
+    Writes a copy of the raw file ``source`` to ``target``, with the events of
+    only the first ``pulses`` pulses in each detector bank. The monitors keep all.
+
+    With ``run``, the copy states ``run`` as its ``entry_identifier``, and has no
+    ``entry_identifier_uuid``, so that a file source tells it from ``source``.
+    """
+    shutil.copyfile(source, target)
+    with h5py.File(target, 'r+') as f:
+        for bank in BANKS:
+            events = f[f'entry/instrument/{bank}/data']
+            index = events['event_index'][()]
+            kept = int(index[pulses])
+            events['event_index'][...] = np.minimum(index, kept)
+            for name in ('event_id', 'event_time_offset'):
+                values, attrs = events[name][:kept], dict(events[name].attrs)
+                del events[name]
+                events.create_dataset(name, data=values).attrs.update(attrs)
+        if run is not None:
+            del f['entry/entry_identifier'], f['entry/entry_identifier_uuid']
+            f['entry/entry_identifier'] = run
 
 
 def arrivals(count: int) -> list[tuple[str, str, int]]:
@@ -91,13 +113,13 @@ def arrivals(count: int) -> list[tuple[str, str, int]]:
     Returns the first ``count`` arrivals of :data:`EXPERIMENT`, repeated with
     numbered samples::
 
-        arrivals(13)[-1]  # ('AgBeh #2', 'sample', 60387)
+        arrivals(13)[-1]  # ('AgBeh #2', 'sample', 5)
     """
     plan = []
     for i in range(count):
-        sample, role, source = EXPERIMENT[i % len(EXPERIMENT)]
+        sample, role, pulses = EXPERIMENT[i % len(EXPERIMENT)]
         repeat = i // len(EXPERIMENT)
-        plan.append((f'{sample} #{repeat + 1}' if repeat else sample, role, source))
+        plan.append((f'{sample} #{repeat + 1}' if repeat else sample, role, pulses))
     return plan
 
 
@@ -117,35 +139,41 @@ class Instrument:
     """
     Writes runs into ``directory`` and lists each in its ``files.csv``.
 
-    It starts with the mask, the direct beam, the can, and one run that serves
-    as both the can's transmission run and the empty-beam run.
+    It starts with the mask file, the can, and one run that serves as both the
+    can's transmission run and the empty-beam run.
     """
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.rows: list[dict[str, Any]] = []
         self.next_run = FIRST_RUN
+        self._coda = Path(data.loki_coda_file())
+        self._copies: dict[int, Path] = {}  # by the pulses kept
         (directory / 'raw').mkdir(parents=True)
         (directory / 'calibration').mkdir()
-        mask = Path(data.loki_tutorial_mask_filenames()[0])
-        beam = Path(data.loki_tutorial_direct_beam_all_pixels())
-        for source, row in (
-            (mask, {'kind': 'mask'}),
-            (beam, {'kind': 'calibration', 'role': 'direct_beam'}),
-        ):
-            name = f'calibration/{source.name}'
-            shutil.copyfile(source, directory / name)
-            self.rows.append({'file': name, **row})
-        self.mask = directory / 'calibration' / mask.name
-        self.direct_beam = directory / 'calibration' / beam.name
-        self.can = self.measure('background', 'empty can', 60393)
-        self.empty_beam = self.measure(None, None, 60392)
+        self.mask = directory / 'calibration' / 'beamstop.nxs'
+        tube = sc.arange('tube', 56)
+        write_pixel_masks(
+            self.mask,
+            {'loki_detector_0': {'beamstop': (tube >= 24) & (tube < 32)}},
+            instrument='LOKI',
+        )
+        self.rows.append({'file': 'calibration/beamstop.nxs', 'kind': 'mask'})
+        self.can = self.measure('background', 'empty can', CAN_PULSES)
+        self.empty_beam = self.measure(None, None, PULSES)
 
-    def measure(self, role: str | None, sample: str | None, source: int) -> FileRef:
-        """Writes the data of tutorial run ``source`` as a run with the next number."""
+    def measure(self, role: str | None, sample: str | None, pulses: int) -> FileRef:
+        """Writes a run with the next number, of the events of ``pulses`` pulses."""
         run, self.next_run = self.next_run, self.next_run + 1
         name = f'raw/{run}.nxs'
-        _place(Path(TUTORIAL[source]()), self.directory / name)
+        target = self.directory / name
+        if pulses == PULSES:
+            _place(self._coda, target)
+        elif pulses in self._copies:
+            _place(self._copies[pulses], target)
+        else:
+            copy_run(self._coda, target, pulses=pulses)
+            self._copies[pulses] = target
         self.rows.append(
             {'file': name, 'run': run, 'kind': 'raw', 'role': role, 'sample': sample}
         )
@@ -177,11 +205,12 @@ def settings(client: Client, instrument: Instrument) -> dict[str, Any]:
         'can': instrument.can,
         'can_transmission': instrument.empty_beam,
         'empty_beam': instrument.empty_beam,
-        'direct_beam': file(path=instrument.direct_beam),
+        'direct_beam': None,
         'masks': masks.ref('masks'),
         'beam_centre': BEAM_CENTRE,
-        'wavelength': {'start': 1.0, 'stop': 13.0, 'num_bins': 200},
-        'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
+        # The monitors of the raw file count nothing outside 3-10 Å.
+        'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
+        'q': {'start': 0.01, 'stop': 1.0, 'num_bins': 100},
     }
 
 
@@ -233,10 +262,10 @@ def main() -> None:
     with client:
         given = settings(client, instrument)
 
-        def arrive(sample: str, role: str, source: int) -> None:
-            ref = instrument.measure(role, sample, source)
+        def arrive(sample: str, role: str, pulses: int) -> None:
+            ref = instrument.measure(role, sample, pulses)
             name = ref.file.removeprefix('path:')
-            _say(f'arrived {name}: {role} run of {sample!r}, data of {source}')
+            _say(f'arrived {name}: {role} run of {sample!r}, {pulses} pulses')
 
         plan = arrivals(args.count)
         for arrival in plan[: args.start]:

@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
-import shutil
 from pathlib import Path
 
-import h5py
 import numpy as np
 import pytest
 import scipp as sc
+from ess.instruments.loki.arrivals import copy_run
 from ess.instruments.loki.specs import BeamCentre, Corrections
 from ess.loki import data
 from ess.reduce.masking import write_pixel_masks
 
+from ess.apps import FolderFiles
 from ess.spec.parameters import QEdges, WavelengthEdges
 
 # The fixtures that hold files of esssans' test data, or values computed from them.
@@ -59,17 +59,7 @@ def can_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     so that the I(Q) of the coda file as sample minus this file as can is not 0.
     """
     path = tmp_path_factory.mktemp('can') / 'can.hdf'
-    shutil.copy(coda_file, path)
-    with h5py.File(path, 'r+') as f:
-        for bank in range(9):
-            events = f[f'entry/instrument/loki_detector_{bank}/data']
-            index = events['event_index'][()]
-            kept = int(index[3])
-            events['event_index'][...] = np.minimum(index, kept)
-            for name in ('event_id', 'event_time_offset'):
-                values, attrs = events[name][:kept], dict(events[name].attrs)
-                del events[name]
-                events.create_dataset(name, data=values).attrs.update(attrs)
+    copy_run(coda_file, path, pulses=3)
     return path
 
 
@@ -142,3 +132,23 @@ def iofq_values(
         'q': QEdges(start=0.01, stop=0.3, num_bins=100),
         'corrections': Corrections(gravity=True, uncertainties='upper_bound'),
     }
+
+
+@pytest.fixture
+def files(
+    coda_file: Path, can_file: Path, mask_file: Path, direct_beam: Path
+) -> FolderFiles:
+    """
+    The coda file as run 1, a sample, and the can file as run 2, the can, with
+    the masks and the direct beam. Run 1 also serves as a transmission run and
+    the empty beam: the role of a raw file only narrows what a form offers.
+    """
+    return FolderFiles(
+        coda_file.parent,
+        [
+            {'file': str(coda_file), 'run': 1, 'role': 'sample'},
+            {'file': str(can_file), 'run': 2, 'role': 'background'},
+            {'file': str(mask_file), 'kind': 'mask'},
+            {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
+        ],
+    )

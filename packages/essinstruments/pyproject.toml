@@ -36,6 +36,9 @@ loki = [
     "esssans>=26.11.0",
     "ipywidgets",  # ess.loki imports it (bank_viewer) but esssans does not declare it
     "essspec[sciline]",
+    # LokiWorkflow unwraps frames with essreduce's numba backend, which essreduce
+    # does not declare. Without numba it warns and uses a slower backend.
+    "numba",
     "scippnexus>=25.06.0",
 ]
 loki-app = [

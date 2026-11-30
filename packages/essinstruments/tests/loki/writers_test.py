@@ -30,11 +30,11 @@ def _iofq(run: str | None) -> IofQ:
 
 
 def test_nxcansas_writes_intensity_title_and_run(tmp_path: Path) -> None:
-    NXCANSAS.write({'iofq': _iofq('60339')}, METADATA, tmp_path)
+    NXCANSAS.write({'iofq': _iofq('29868')}, METADATA, tmp_path)
     with snx.File(tmp_path / 'iofq.h5') as f:
         entry = f['sasentry']
         assert entry['title'][()] == 'My sample'
-        assert str(entry['run'][()]) == '60339'
+        assert str(entry['run'][()]) == '29868'
         data = entry['sasdata'][()]
     np.testing.assert_allclose(data.values, [5.0, 4.0, 3.0, 2.0, 1.0])
     np.testing.assert_allclose(data.variances, [0.5, 0.4, 0.3, 0.2, 0.1])

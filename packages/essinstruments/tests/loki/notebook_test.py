@@ -29,5 +29,5 @@ def test_the_batch_notebook_reduces_and_exports_every_row() -> None:
     namespace = run_notebook('loki-batch.ipynb')
     done, reduced = namespace['done'], namespace['workspace'] / 'reduced'
 
-    assert list(done['status']) == ['done'] * 4
+    assert list(done['status']) == ['done'] * 2
     assert all((reduced / key / 'iofq.h5').is_file() for key in done.index)

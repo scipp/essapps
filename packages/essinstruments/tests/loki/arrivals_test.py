@@ -6,8 +6,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from ess.batch import (
+    CorrectedFiles,
+    FolderDefinitions,
     Header,
     WorkspaceHeader,
     create_workspace,
@@ -22,10 +25,19 @@ from ess.instruments.loki.arrivals import (
     settings,
 )
 from ess.instruments.loki.bindings import BINDINGS
+from ess.instruments.loki.specs import IOFQ
 from ess.instruments.loki.web import build
 from fastapi.testclient import TestClient
 
 from ess.apps import Client
+
+ONE_BANK = ['loki_detector_0']
+HEADER = WorkspaceHeader(Header('Arrivals'))
+
+
+def opened(folder: Path) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
+    """The local workspace in ``folder``, opened with LoKI's bindings."""
+    return open_workspace(folder, HEADER, BINDINGS, allowed=file_sources(['local']))
 
 
 def test_the_experiment_comes_again_with_its_samples_numbered() -> None:
@@ -33,21 +45,18 @@ def test_the_experiment_comes_again_with_its_samples_numbered() -> None:
 
     assert plan[: len(EXPERIMENT)] == list(EXPERIMENT)
     assert plan[len(EXPERIMENT) :] == [
-        ('AgBeh #2', 'sample', 60387),
-        ('AgBeh #2', 'transmission', 60386),
+        ('AgBeh #2', 'sample', 5),
+        ('AgBeh #2', 'transmission', 5),
     ]
 
 
 @pytest.fixture
 def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
-    header = WorkspaceHeader(Header('Arrivals'))
-    folder = create_workspace(tmp_path, 'arrivals', header)
+    folder = create_workspace(tmp_path, 'arrivals', HEADER)
     instrument = Instrument(folder)
-    client, files, definitions = open_workspace(
-        folder, header, BINDINGS, allowed=file_sources(['local'])
-    )
+    client, files, definitions = opened(folder)
     with client:
-        given = settings(client, instrument)
+        given = settings(client, instrument) | {'banks': ONE_BANK}
         app = create_app(build(client, files, definitions, settings=given, follow=True))
         page = TestClient(app).get('/').url
         yield TestClient(app, base_url=str(page)), instrument, client
@@ -81,3 +90,24 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
         'AgBeh': 'done',
         'porous silica': 'done',
     }
+
+
+@pytest.mark.real_data
+def test_the_iofq_of_a_sample_minus_the_can_is_not_zero(tmp_path: Path) -> None:
+    instrument = Instrument(create_workspace(tmp_path, 'arrivals', HEADER))
+    sample, transmission = (
+        instrument.measure(role, 'water', pulses) for _, role, pulses in EXPERIMENT[-2:]
+    )
+    with opened(instrument.directory)[0] as client:
+        iofq = client.compute(
+            IOFQ,
+            params=settings(client, instrument)
+            | {
+                'sample': sample,
+                'sample_transmission': transmission,
+                'banks': ONE_BANK,
+            },
+        )
+        values = client.output(iofq, 'iofq').intensity.values
+
+    assert (np.isfinite(values) & (values != 0)).any()
