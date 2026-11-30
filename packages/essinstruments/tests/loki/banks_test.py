@@ -145,9 +145,11 @@ def test_a_value_given_per_call_gives_what_the_workflow_value_gives(
             assert sc.identical(result[key], one_bank[key], equal_nan=True)
 
 
-def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
-    sample_only: sciline.Pipeline, coda_file: Path
-) -> None:
+def with_counted_sample_position(
+    workflow: sciline.Pipeline,
+) -> tuple[sciline.Pipeline, list]:
+    """A copy of ``workflow``, and a list that grows by one at each computation of
+    ``Position[NXsample, SampleRun]``."""
     calls = []
 
     def sample_position(
@@ -156,8 +158,28 @@ def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
         calls.append(transformation)
         return compute_position(transformation)
 
-    counted = sample_only.copy()
+    counted = workflow.copy()
     counted.insert(sample_position)
+    return counted, calls
+
+
+def test_a_value_of_the_run_that_the_banks_read_is_computed_once(
+    sample_only: sciline.Pipeline,
+) -> None:
+    counted, calls = with_counted_sample_position(sample_only)
+    banks = ('loki_detector_0', 'loki_detector_1', 'loki_detector_2')
+    run = iofq_over_banks(counted, banks, outputs=(IntensityQ[SampleRun],))
+
+    run({})
+    run({})
+
+    assert len(calls) == 1
+
+
+def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
+    sample_only: sciline.Pipeline, coda_file: Path
+) -> None:
+    counted, calls = with_counted_sample_position(sample_only)
     banks = ('loki_detector_0', 'loki_detector_1', 'loki_detector_2')
     run = iofq_over_banks(
         counted, banks, inputs=(Filename[SampleRun],), outputs=(IntensityQ[SampleRun],)

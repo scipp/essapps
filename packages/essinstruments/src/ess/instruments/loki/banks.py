@@ -12,14 +12,17 @@ The sums are taken before the monitor term because that term is the same for all
 banks: the final stage multiplies it in once, so its variance enters once and not
 once per bank.
 
-A run stage computes, once per call, the values that the banks read but that do
-not depend on the bank, such as ``Position[NXsample, SampleRun]`` when
-``Filename[SampleRun]`` is an input. Each bank receives them as inputs instead of
-computing them itself.
+The values that the banks read but that do not depend on the bank, such as
+``Position[NXsample, SampleRun]``, are computed once for all banks, by a run
+stage. Those that depend on no input of a call are computed when the function is
+built, and are set as values in the workflow of each bank. The others, such as
+the position when ``Filename[SampleRun]`` is an input, the run stage computes
+once per call, and each bank receives them as inputs.
 
 Each bank, the run stage and the final stage is a ``sciline.Stage``. Between
 calls, a stage holds what does not depend on the inputs of a call: the values that
-the rest reads, and the outputs. So a bank holds each contribution that no input
+the rest reads, and the outputs. The run stage and the banks share the values set
+when the function is built. A bank holds each contribution that no input
 lies before: histograms in Q and wavelength, or events if ``ReturnEvents`` is
 true. With an input before ``BinnedQ``, such as ``QBins``, a bank holds mostly
 ``QDetector[run, Denominator]`` instead, a dense array over its pixels and
@@ -104,6 +107,11 @@ def iofq_over_banks(
 
         workflow.insert(direct_beam)
 
+    Building the function computes the values that the banks read, do not
+    depend on the bank, and depend on no key of ``inputs``. For a run whose
+    ``Filename`` is not in ``inputs``, this reads the file. So an error such as a
+    missing file is raised when building, not by the returned function.
+
     The returned function may be called from several threads at once.
 
     Limits:
@@ -164,8 +172,19 @@ def iofq_over_banks(
     bank_outputs = {_contribution_key(key): key for key in merge_keys}
     bank_workflow = workflow.copy()
     bank_workflow.insert(_numerator_contribution)
-    run_keys = _run_keys(bank_workflow, inputs, tuple(bank_outputs))
-    run_stage = sciline.Stage(bank_workflow, inputs=inputs, outputs=run_keys)
+    run_stage = sciline.Stage(
+        bank_workflow,
+        inputs=inputs,
+        outputs=_bank_reads(bank_workflow, tuple(bank_outputs)),
+    )
+    # Values the workflow holds are not set again: each assignment rebuilds the
+    # graph of the pipeline, about 30 ms for LoKI. sciline holds a value as the
+    # attribute 'value' of its node.
+    nodes = bank_workflow.underlying_graph.nodes
+    for key, value in run_stage.cached_values().items():
+        if key in run_stage.outputs and 'value' not in nodes.get(key, {}):
+            bank_workflow[key] = value
+    run_keys = tuple(k for k in run_stage.per_call_outputs if k not in inputs)
     stages = []
     for bank in banks:
         one_bank = bank_workflow.copy()
@@ -197,17 +216,14 @@ def iofq_over_banks(
     return run
 
 
-def _run_keys(
-    workflow: sciline.Pipeline, inputs: tuple[Key, ...], outputs: tuple[Key, ...]
+def _bank_reads(
+    workflow: sciline.Pipeline, outputs: tuple[Key, ...]
 ) -> tuple[Key, ...]:
     """
-    Keys that do not depend on ``NeXusDetectorName`` but do depend on ``inputs``,
-    and that a provider depending on ``NeXusDetectorName`` reads on the way to
-    ``outputs``.
+    Keys that do not depend on ``NeXusDetectorName`` and that a provider depending
+    on it reads on the way to ``outputs``.
     """
-    per_bank = sciline.Stage(workflow, inputs=(NeXusDetectorName,), outputs=outputs)
-    per_call = sciline.Stage(workflow, inputs=inputs, outputs=per_bank.cached).per_call
-    return tuple(k for k in per_bank.cached if k in per_call and k not in inputs)
+    return sciline.Stage(workflow, inputs=(NeXusDetectorName,), outputs=outputs).cached
 
 
 def _contribution_key(merge_key: Key) -> Key:
