@@ -732,6 +732,45 @@ def test_the_slider_of_an_array_in_a_mapping_cuts_that_array_only(
     assert recording.outputs == [(record.id, 'banks', None)]
 
 
+class Masks(BaseModel, arbitrary_types_allowed=True):
+    """Masks by bank, then by name."""
+
+    masks: dict[str, dict[str, sc.Variable]]
+
+
+class MasksOutputs(BaseModel):
+    masks: Masks
+
+
+def test_the_arrays_of_a_mapping_of_mappings_are_drawn_by_their_keys(
+    run: tuple[FakeFiles, FileRef],
+) -> None:
+    spec = WorkflowSpec(
+        name='masks',
+        version=1,
+        title='Masks',
+        description='Masks by bank.',
+        params=CubeParams,
+        outputs=MasksOutputs,
+    )
+    mask = sc.array(dims=['tube'], values=[True, False, True])
+    outputs = MasksOutputs(
+        masks=Masks(masks={'front': {'beamstop': mask, 'broken': ~mask}, 'rear': {}})
+    )
+    bind = [function_binding(spec, lambda params: outputs)]
+    with local(proposal='p1', files=run[0], bind=bind) as client:
+        record = client.compute(spec)
+        view = Outputs(client, Listing(client))
+
+        view.select(record, 'masks')
+
+    titles = [pane.object.axes[0].get_title() for pane in view.view.objects]
+    assert titles == [
+        f'Masks ({at(record)}) masks front beamstop',
+        f'Masks ({at(record)}) masks front broken',
+    ]
+
+
 class Seen:
     """The outputs a configured plot was called with, and what it draws."""
 

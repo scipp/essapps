@@ -33,7 +33,7 @@ _PROVENANCE = 'Provenance'
 Plots = Mapping[SpecId, Mapping[str, Plot]]
 """Plots by the name of a view, for the records of a spec."""
 
-_Keys = tuple[str, ...]
+_Path = tuple[str, ...]
 """Where an array is in an output: a field of a group or a key of a mapping, each."""
 
 
@@ -215,18 +215,14 @@ class Outputs:
             group = self._listing.is_group(record, name)
         else:  # read as stored: only the value shows whether it is a group
             group = set(self._fields) != {name}
-        fields: dict[str, tuple[_Keys, ArrayInfo]] = {}  # by title
-        entries: dict[str, tuple[_Keys, ArrayInfo]] = {}  # of a mapping, by title
+        fields: dict[str, tuple[_Path, ArrayInfo]] = {}  # by title
+        entries: dict[str, tuple[_Path, ArrayInfo]] = {}  # of a mapping, by title
         for n, info in self._fields.items():
             title, path = (f'{label} {n}', (n,)) if group else (label, ())
             if isinstance(info, ArrayInfo):
                 fields[title] = (path, info)
             elif isinstance(info, Mapping):  # such as an array per detector bank
-                entries |= {
-                    f'{title} {key}': ((*path, key), entry)
-                    for key, entry in info.items()
-                    if isinstance(entry, ArrayInfo)
-                }
+                entries |= _arrays(info, title, path)
 
         @functools.cache
         def whole() -> Any:
@@ -235,7 +231,7 @@ class Outputs:
         def read(select: Selection) -> Any:
             return self._client.output(record, name, select=select)
 
-        def cut_of(path: _Keys) -> Callable[[Selection], Any]:
+        def cut_of(path: _Path) -> Callable[[Selection], Any]:
             # A selection slices each array of an output that has the dimension,
             # but the arrays of a mapping differ in sizes. So such an array is
             # read whole once, and cut here.
@@ -289,7 +285,7 @@ class _Cut:
     def __init__(
         self,
         read: Callable[[Selection], Any],
-        path: _Keys,
+        path: _Path,
         title: str,
         sizes: Mapping[str, int],
     ) -> None:
@@ -320,7 +316,20 @@ class _Cut:
         self.view.objects = [*self.sliders.values(), shown]
 
 
-def _field(value: Any, path: _Keys) -> Any:
+def _arrays(
+    mapping: Mapping[str, Any], title: str, path: _Path
+) -> dict[str, tuple[_Path, ArrayInfo]]:
+    """The arrays in ``mapping`` and in the mappings it holds, by title."""
+    found: dict[str, tuple[_Path, ArrayInfo]] = {}
+    for key, info in mapping.items():
+        if isinstance(info, ArrayInfo):
+            found[f'{title} {key}'] = ((*path, key), info)
+        elif isinstance(info, Mapping):
+            found |= _arrays(info, f'{title} {key}', (*path, key))
+    return found
+
+
+def _field(value: Any, path: _Path) -> Any:
     """
     The array at ``path`` in ``value``: each key is a field of a group, or a key
     of a mapping such as a ``DataGroup``.
