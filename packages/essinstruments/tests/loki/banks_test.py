@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +16,13 @@ from ess.reduce.nexus.workflow import compute_position
 from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
+    BinnedQ,
     Denominator,
     DimsToKeep,
     DirectBeam,
     Filename,
     IntensityQ,
+    NeutronSourcePosition,
     NeXusDetectorName,
     Numerator,
     ReducedQ,
@@ -28,7 +31,7 @@ from ess.sans.types import (
     WavelengthBins,
     WavelengthMask,
 )
-from scippnexus import NXsample
+from scippnexus import NXmoderator, NXsample
 
 from .conftest import esssans_workflow
 
@@ -145,41 +148,52 @@ def test_a_value_given_per_call_gives_what_the_workflow_value_gives(
             assert sc.identical(result[key], one_bank[key], equal_nan=True)
 
 
-def with_counted_sample_position(
+def with_counted_positions(
     workflow: sciline.Pipeline,
-) -> tuple[sciline.Pipeline, list]:
-    """A copy of ``workflow``, and a list that grows by one at each computation of
-    ``Position[NXsample, SampleRun]``."""
-    calls = []
+) -> tuple[sciline.Pipeline, Counter[str]]:
+    """A copy of ``workflow``, and the number of computations of the positions of
+    sample and source of the sample run.
+
+    The banks read the position of the sample. The banks and the monitor term read
+    that of the source.
+    """
+    calls: Counter[str] = Counter()
 
     def sample_position(
         transformation: NeXusTransformation[NXsample, SampleRun],
     ) -> Position[NXsample, SampleRun]:
-        calls.append(transformation)
+        calls['sample'] += 1
+        return compute_position(transformation)
+
+    def source_position(
+        transformation: NeXusTransformation[NXmoderator, SampleRun],
+    ) -> NeutronSourcePosition[SampleRun]:
+        calls['source'] += 1
         return compute_position(transformation)
 
     counted = workflow.copy()
     counted.insert(sample_position)
+    counted.insert(source_position)
     return counted, calls
 
 
-def test_a_value_of_the_run_that_the_banks_read_is_computed_once(
+def test_a_value_of_the_run_that_banks_or_monitors_read_is_computed_once(
     sample_only: sciline.Pipeline,
 ) -> None:
-    counted, calls = with_counted_sample_position(sample_only)
+    counted, calls = with_counted_positions(sample_only)
     banks = ('loki_detector_0', 'loki_detector_1', 'loki_detector_2')
     run = iofq_over_banks(counted, banks, outputs=(IntensityQ[SampleRun],))
 
     run({})
     run({})
 
-    assert len(calls) == 1
+    assert calls == {'sample': 1, 'source': 1}
 
 
-def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
+def test_a_value_of_the_run_that_banks_or_monitors_read_is_computed_once_per_call(
     sample_only: sciline.Pipeline, coda_file: Path
 ) -> None:
-    counted, calls = with_counted_sample_position(sample_only)
+    counted, calls = with_counted_positions(sample_only)
     banks = ('loki_detector_0', 'loki_detector_1', 'loki_detector_2')
     run = iofq_over_banks(
         counted, banks, inputs=(Filename[SampleRun],), outputs=(IntensityQ[SampleRun],)
@@ -187,7 +201,35 @@ def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
 
     run({Filename[SampleRun]: str(coda_file)})
 
-    assert len(calls) == 1
+    assert calls == {'sample': 1, 'source': 1}
+
+
+class RecordingScheduler:
+    """Computes as ``NaiveScheduler`` does and records the keys requested."""
+
+    def __init__(self) -> None:
+        self.requested: set[Any] = set()
+
+    def get(self, graph: Any, keys: list[Any], reporter: Any = None) -> tuple[Any, ...]:
+        self.requested.update(keys)
+        return sciline.scheduler.NaiveScheduler().get(graph, keys, reporter)
+
+
+def test_the_scheduler_given_computes_the_run_the_banks_and_the_outputs(
+    sample_only: sciline.Pipeline,
+) -> None:
+    scheduler = RecordingScheduler()
+    run = iofq_over_banks(
+        sample_only, BANKS[:1], outputs=(IntensityQ[SampleRun],), scheduler=scheduler
+    )
+
+    run({})
+
+    assert {
+        Position[NXsample, SampleRun],
+        BinnedQ[SampleRun, Denominator],
+        IntensityQ[SampleRun],
+    } <= scheduler.requested
 
 
 def test_calls_do_not_change_the_contributions_held_of_one_bank(
@@ -296,6 +338,26 @@ def test_outputs_of_the_sample_run_need_no_background_run(
 
     assert sc.identical(
         result[IntensityQ[SampleRun]], one_bank[IntensityQ[SampleRun]], equal_nan=True
+    )
+
+
+def test_a_background_given_per_call_needs_no_files_of_the_background_run(
+    sample_only: sciline.Pipeline, one_bank: dict
+) -> None:
+    background = IntensityQ[BackgroundRun]
+    run = iofq_over_banks(
+        sample_only,
+        BANKS[:1],
+        inputs=(background,),
+        outputs=(BackgroundSubtractedIofQ,),
+    )
+
+    result = run({background: one_bank[background]})
+
+    assert sc.identical(
+        result[BackgroundSubtractedIofQ],
+        one_bank[BackgroundSubtractedIofQ],
+        equal_nan=True,
     )
 
 

@@ -12,9 +12,11 @@ The sums are taken before the monitor term because that term is the same for all
 banks: the final stage multiplies it in once, so its variance enters once and not
 once per bank.
 
-The values that the banks read but that do not depend on the bank, such as
-``Position[NXsample, SampleRun]``, are computed once for all banks, by a run
-stage. Those that depend on no input of a call are computed when the function is
+The values that the banks or the final stage read but that do not depend on the
+bank, such as ``Position[NXsample, SampleRun]`` or ``MonitorTerm[SampleRun]``, are
+computed once, by a run stage. ``sciline.prepare_stages`` cuts the run stage and
+the final stage from one workflow, so the final stage receives these values as
+inputs. Those that depend on no input of a call are computed when the function is
 built, and are set as values in the workflow of each bank. The others, such as
 the position when ``Filename[SampleRun]`` is an input, the run stage computes
 once per call, and each bank receives them as inputs.
@@ -26,7 +28,7 @@ when the function is built. A bank holds each contribution that no input
 lies before: histograms in Q and wavelength, or events if ``ReturnEvents`` is
 true. With an input before ``BinnedQ``, such as ``QBins``, a bank holds mostly
 ``QDetector[run, Denominator]`` instead, a dense array over its pixels and
-wavelength. The final stage holds values such as the monitor terms.
+wavelength. The run stage holds values such as the monitor terms.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -95,6 +97,7 @@ def iofq_over_banks(
     *,
     inputs: tuple[Key, ...] = (),
     outputs: tuple[Key, ...] = (BackgroundSubtractedIofQ,),
+    scheduler: sciline.scheduler.Scheduler | None = None,
 ) -> Callable[[Mapping[Key, Any]], dict[Key, Any]]:
     """
     Returns a function that computes ``outputs`` from the sums over ``banks``.
@@ -107,8 +110,8 @@ def iofq_over_banks(
 
         workflow.insert(direct_beam)
 
-    Building the function computes the values that the banks read, do not
-    depend on the bank, and depend on no key of ``inputs``. For a run whose
+    Building the function computes what the outputs need that does not depend
+    on the bank and depends on no key of ``inputs``. For a run whose
     ``Filename`` is not in ``inputs``, this reads the file. So an error such as a
     missing file is raised when building, not by the returned function.
 
@@ -139,6 +142,10 @@ def iofq_over_banks(
     outputs:
         Keys the returned function computes. Sample and background run are
         computed only as far as these need them.
+    scheduler:
+        Scheduler of every stage. If not given, one that calls the providers one
+        after another: esssans' loaders run Python code and slow each other down
+        on several threads, and scipp uses several threads within an operation.
 
     Returns
     -------
@@ -164,34 +171,37 @@ def iofq_over_banks(
     if len(set(banks)) != len(banks):
         raise ValueError(f'iofq_over_banks: banks has duplicates: {list(banks)}.')
 
-    final_stage = sciline.Stage(
-        workflow, inputs=(*inputs, *_MERGE_KEYS), outputs=outputs
+    if scheduler is None:
+        scheduler = sciline.scheduler.NaiveScheduler()
+    bank_workflow = workflow.copy()
+    bank_workflow.insert(_numerator_contribution)
+    run_keys = _run_reads(bank_workflow, inputs, outputs)
+    run_stage, final_stage = sciline.prepare_stages(
+        bank_workflow,
+        inputs=(*inputs, *_MERGE_KEYS, *run_keys),
+        outputs=(run_keys, outputs),
+        scheduler=scheduler,
     )
     merge_keys = [key for key in final_stage.inputs if key in _MERGE_KEYS]
     # Output of a bank stage -> input of the final stage that receives the sum.
     bank_outputs = {_contribution_key(key): key for key in merge_keys}
-    bank_workflow = workflow.copy()
-    bank_workflow.insert(_numerator_contribution)
-    run_stage = sciline.Stage(
-        bank_workflow,
-        inputs=inputs,
-        outputs=_bank_reads(bank_workflow, tuple(bank_outputs)),
-    )
     # Values the workflow holds are not set again: each assignment rebuilds the
     # graph of the pipeline, about 30 ms for LoKI. sciline holds a value as the
     # attribute 'value' of its node.
     nodes = bank_workflow.underlying_graph.nodes
     for key, value in run_stage.cached_values().items():
-        if key in run_stage.outputs and 'value' not in nodes.get(key, {}):
+        if key in run_keys and 'value' not in nodes.get(key, {}):
             bank_workflow[key] = value
-    run_keys = tuple(k for k in run_stage.per_call_outputs if k not in inputs)
     stages = []
     for bank in banks:
         one_bank = bank_workflow.copy()
         one_bank[NeXusDetectorName] = bank
         stages.append(
             sciline.Stage(
-                one_bank, inputs=(*inputs, *run_keys), outputs=tuple(bank_outputs)
+                one_bank,
+                inputs=(*inputs, *run_stage.per_call_outputs),
+                outputs=tuple(bank_outputs),
+                scheduler=scheduler,
             )
         )
 
@@ -211,19 +221,22 @@ def iofq_over_banks(
                     if merge_key in sums
                     else value.copy()
                 )
-        return final_stage.run({**_select(values, final_stage.inputs), **sums})
+        return final_stage.run(_select({**call, **sums}, final_stage.inputs))
 
     return run
 
 
-def _bank_reads(
-    workflow: sciline.Pipeline, outputs: tuple[Key, ...]
+def _run_reads(
+    workflow: sciline.Pipeline, inputs: tuple[Key, ...], outputs: tuple[Key, ...]
 ) -> tuple[Key, ...]:
     """
-    Keys that do not depend on ``NeXusDetectorName`` and that a provider depending
-    on it reads on the way to ``outputs``.
+    Keys that ``outputs`` need given ``inputs``, that do not depend on
+    ``NeXusDetectorName``, and that a provider depending on it reads: what the
+    banks and the final stage read of the run.
     """
-    return sciline.Stage(workflow, inputs=(NeXusDetectorName,), outputs=outputs).cached
+    needed = sciline.Stage(workflow, inputs=inputs, outputs=outputs).keys
+    reads = sciline.Stage(workflow, inputs=(NeXusDetectorName,), outputs=outputs)
+    return tuple(k for k in reads.cached if k in needed and k not in inputs)
 
 
 def _contribution_key(merge_key: Key) -> Key:
