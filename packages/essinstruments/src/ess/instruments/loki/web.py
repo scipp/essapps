@@ -63,6 +63,7 @@ folder, write three templates::
       beam_centre: {x: 0.0, y: 0.0, z: 5.0}
       wavelength: {start: 3.0, stop: 10.0, num_bins: 35}
       q: {start: 0.01, stop: 1.0, num_bins: 100}
+      background: null
 
 and run three commands::
 

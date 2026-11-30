@@ -228,8 +228,8 @@ def beam_centre() -> BeamCentre:
 @pytest.fixture(scope='session')
 def iofq_values(coda_file: Path, beam_centre: BeamCentre) -> dict[str, object]:
     """
-    The values of I(Q) of the coda file other than its masks, direct beam, banks,
-    and background.
+    The values of I(Q) of the coda file, without a background, other than its
+    masks, direct beam and banks.
     """
     return {
         'run': coda_file,
@@ -239,6 +239,7 @@ def iofq_values(coda_file: Path, beam_centre: BeamCentre) -> dict[str, object]:
         'wavelength': WAVELENGTH,
         'q': QEdges(start=0.01, stop=0.3, num_bins=100),
         'corrections': Corrections(gravity=True, uncertainties='upper_bound'),
+        'background': None,
     }
 
 

@@ -98,7 +98,13 @@ def centre_on_image(
 
 def iofq_curve(outputs: IofQOutputs) -> Figure:
     """I(Q), on a logarithmic axis."""
-    return pp.plot(outputs.iofq.intensity, norm='log', title='I(Q)')
+    iofq = outputs.iofq
+    title = (
+        'I(Q)'
+        if iofq.background_run is None
+        else f'I(Q) minus run {iofq.background_run}'
+    )
+    return pp.plot(iofq.intensity, norm='log', title=title)
 
 
 def transmission_curve(outputs: IofQOutputs) -> Figure:

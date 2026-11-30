@@ -26,7 +26,7 @@ def _iofq(run: str | None) -> IofQ:
         ),
         coords={'Q': q},
     )
-    return IofQ(intensity=intensity, title='My sample', run=run)
+    return IofQ(intensity=intensity, title='My sample', run=run, background_run=None)
 
 
 def test_nxcansas_writes_intensity_title_and_run(tmp_path: Path) -> None:

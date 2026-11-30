@@ -98,7 +98,7 @@ _ANGLE_RANGES = 'angle ranges'
 DirectBeams = NewType('DirectBeams', sc.DataGroup)
 """The direct-beam function of each bank, by bank."""
 
-Background = NewType('Background', sc.DataArray)
+Background = NewType('Background', IofQ | None)
 """The I(Q) to subtract from that of the run, or ``None``."""
 
 
@@ -296,28 +296,27 @@ def _uncertainties(corrections: Corrections) -> UncertaintyBroadcastMode:
 
 
 def _describe_edges(edges: sc.Variable) -> str:
-    return (
-        f'{edges.size - 1} bins from {edges[0].value:g} to {edges[-1].value:g} '
-        f'{edges.unit}'
-    )
+    """Bin edges in words; two edges, such as I(Q)'s wavelength range, as a range."""
+    bins = f'{edges.size - 1} bins ' if edges.size > 2 else ''
+    return f'{bins}from {edges[0].value:g} to {edges[-1].value:g} {edges.unit}'
 
 
-def _subtract(intensity: sc.DataArray, background: sc.DataArray) -> sc.DataArray:
+_PARAM_OF_COORD = {'Q': 'q', 'wavelength': 'wavelength'}
+"""The parameter of I(Q) that sets each coordinate of its intensity."""
+
+
+def _subtract(intensity: sc.DataArray, background: IofQ) -> sc.DataArray:
     """``intensity`` minus ``background``; the variances add, as of independent runs."""
-    edges, other = intensity.coords['Q'], background.coords['Q']
-    if not sc.identical(edges, other):
-        raise ValueError(
-            f'the Q bins of the background, {_describe_edges(other)}, differ from '
-            f'those of the run, {_describe_edges(edges)}; reduce the background '
-            'with the same q'
-        )
-    if intensity.unit != background.unit:
-        raise ValueError(
-            f'the unit of the background, {background.unit}, differs from that of '
-            f'the run, {intensity.unit}; reduce the background with the same '
-            'settings'
-        )
-    return intensity - background
+    for name, coord in intensity.coords.items():
+        other = background.intensity.coords[name]
+        if not sc.identical(coord, other):
+            raise ValueError(
+                f'the {name} bins of the background, {_describe_edges(other)}, '
+                f'differ from those of the run, {_describe_edges(coord)}; reduce the '
+                f'background, run {background.run}, with the same '
+                f'{_PARAM_OF_COORD.get(name, name)}'
+            )
+    return intensity - background.intensity
 
 
 def _iofq(
@@ -328,8 +327,21 @@ def _iofq(
     if background is not None:
         intensity = _subtract(intensity, background)
     return IofQ(
-        intensity=intensity, title=measurement.title, run=measurement.run_number
+        intensity=intensity,
+        title=measurement.title,
+        run=measurement.run_number,
+        background_run=None if background is None else background.run,
     )
+
+
+def _background(background: IofQ | None) -> Background:
+    if background is not None and background.background_run is not None:
+        raise ValueError(
+            f'background: the I(Q) of run {background.run} has the background of '
+            f'run {background.background_run} subtracted; refer to an I(Q) of the '
+            'can reduced with background None'
+        )
+    return Background(background)
 
 
 def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
@@ -348,8 +360,7 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
     ):
         pipeline.insert(provider)
     pipeline[ReturnEvents] = False
-    background = fixed['background']
-    pipeline[Background] = None if background is None else background.intensity
+    pipeline[Background] = _background(fixed['background'])
     if (path := fixed['direct_beam']) is None:
         pipeline[DirectBeam] = None
     else:

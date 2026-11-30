@@ -79,7 +79,13 @@ def session(
             'banks': TWO_BANKS,
         }
         can = submit(
-            'I(Q)', {**settings, 'run': file(run=2), 'transmission': file(run=2)}
+            'I(Q)',
+            {
+                **settings,
+                'run': file(run=2),
+                'transmission': file(run=2),
+                'background': None,
+            },
         )
         iofq = submit(
             'I(Q)',

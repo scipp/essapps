@@ -154,7 +154,13 @@ def test_a_batch_of_iofq_over_real_workflows(
         'banks': ['loki_detector_0', 'loki_detector_1'],
     }
     can = client.submit(
-        IOFQ, params={**settings, 'run': file(run=2), 'transmission': file(run=2)}
+        IOFQ,
+        params={
+            **settings,
+            'run': file(run=2),
+            'transmission': file(run=2),
+            'background': None,
+        },
     )
     settings['background'] = can.ref('iofq')
     batch = Batch(

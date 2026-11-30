@@ -804,7 +804,7 @@ class Fields:
     and its blanks are one form each::
 
         Fields(IOFQ.params, listing, fields=settings)
-        Fields(IOFQ.params, listing, fields=('sample', 'sample_transmission'))
+        Fields(IOFQ.params, listing, fields=('run', 'transmission'))
 
     Raises ``KeyError`` for a name that is not a parameter of the model.
     """

@@ -50,7 +50,7 @@ ON_AXIS = BeamCentre(x=0.0, y=0.0, z=1.0)
 
 
 def iofq(values: dict[str, Any], **params: Any) -> IofQOutputs:
-    return bindings.iofq_binding.compute(IofQParams(**values, **params))
+    return bindings.iofq_binding.compute(IofQParams(**(values | params)))
 
 
 def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
@@ -403,6 +403,7 @@ def test_iofq_without_a_background_is_that_of_the_sample_run_of_plain_esssans(
     assert_has_finite_non_zero_values(one_bank.iofq.intensity)
     assert one_bank.iofq.title == 'loki'
     assert one_bank.iofq.run == '29868'
+    assert one_bank.iofq.background_run is None
     assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
 
 
@@ -426,32 +427,37 @@ def test_iofq_minus_the_iofq_of_a_can_is_that_of_one_workflow_of_plain_esssans(
     assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
     assert_has_finite_non_zero_values(outputs.iofq.intensity)
     assert outputs.iofq.run == '29868'
+    assert outputs.iofq.background_run == can.run == '2'
 
 
 @pytest.mark.parametrize(
-    ('change', 'match'),
+    ('coord', 'match'),
     [
         (
-            lambda da: da.assign_coords(Q=da.coords['Q'] * 2),
+            'Q',
             r'the Q bins of the background, 100 bins from 0\.02 to 0\.6 1/Å, differ '
             r'from those of the run, 100 bins from 0\.01 to 0\.3 1/Å; reduce the '
-            'background with the same q',
+            'background, run 2, with the same q',
         ),
         (
-            lambda da: da * sc.scalar(1.0, unit='counts'),
-            r'the unit of the background, counts, differs from that of the run, '
-            'dimensionless',
+            'wavelength',
+            r'the wavelength bins of the background, from 6 to 20 Å, differ from '
+            r'those of the run, from 3 to 10 Å; reduce the background, run 2, with '
+            'the same wavelength',
         ),
     ],
 )
-def test_a_background_of_other_q_bins_or_unit_is_refused(
+def test_a_background_of_other_q_bins_or_wavelength_range_is_refused(
     iofq_values: dict[str, Any],
     file_masks: PixelMasks,
     can: IofQ,
-    change: Any,
+    coord: str,
     match: str,
 ) -> None:
-    other = can.model_copy(update={'intensity': change(can.intensity)})
+    da = can.intensity
+    other = can.model_copy(
+        update={'intensity': da.assign_coords({coord: da.coords[coord] * 2})}
+    )
     with pytest.raises(ValueError, match=match):
         iofq(
             iofq_values,
@@ -459,6 +465,24 @@ def test_a_background_of_other_q_bins_or_unit_is_refused(
             direct_beam=None,
             banks=['loki_detector_0'],
             background=other,
+        )
+
+
+def test_a_background_with_a_background_subtracted_is_refused(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, can: IofQ
+) -> None:
+    subtracted = can.model_copy(update={'background_run': '7'})
+    with pytest.raises(
+        ValueError,
+        match=r'the I\(Q\) of run 2 has the background of run 7 subtracted; refer '
+        r'to an I\(Q\) of the can reduced with background None',
+    ):
+        iofq(
+            iofq_values,
+            masks=file_masks,
+            direct_beam=None,
+            banks=['loki_detector_0'],
+            background=subtracted,
         )
 
 

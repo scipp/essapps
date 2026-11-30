@@ -59,6 +59,7 @@ def iofq_settings(direct_beam: Path, beam_centre: BeamCentre) -> dict[str, objec
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
         'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
         'banks': ONE_BANK,
+        'background': None,
     }
 
 

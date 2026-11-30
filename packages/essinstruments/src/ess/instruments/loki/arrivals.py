@@ -173,6 +173,7 @@ def settings(
             **shared,
             'run': instrument.can,
             'transmission': instrument.empty_beam,
+            'background': None,
         },
         label='can',
         persist=True,

@@ -13,7 +13,8 @@ next::
                                                 'masks': masks.ref('masks')})
     can = client.submit(IOFQ, params={'run': file(run=29871),
                                       'masks': masks.ref('masks'),
-                                      'beam_centre': centre.ref('centre'), ...})
+                                      'beam_centre': centre.ref('centre'),
+                                      'background': None, ...})
     iofq = client.submit(IOFQ, params={'run': file(run=29869),
                                        'background': can.ref('iofq'), ...})
 
@@ -28,9 +29,10 @@ invasive change of sample needs its own.
 
 I(Q) is that of one run, a sample or a can. The I(Q) of a sample refers to the
 record of its can as ``background``, so the can is reduced once for all its
-samples. Nothing checks that the can's record has the masks, beam centre,
-wavelength bins and banks of the sample; only differing Q bins or units are
-rejected.
+samples. The binding rejects a background whose Q bins or wavelength range differ
+from those of the sample. It does not compare the masks, the beam centre, the banks,
+or the number of wavelength bins. A background must be an I(Q) without a background
+of its own.
 
 The detector, the masks, and I(Q) hold all banks of the detector, so a request has
 the same shape for one bank or nine. I(Q) is one curve over the banks that its
@@ -141,6 +143,9 @@ class IofQ(BaseModel, arbitrary_types_allowed=True):
     intensity: sc.DataArray
     title: str | None
     run: str | None
+    background_run: str | None = Field(
+        description='The run of the background subtracted, or None if none was.'
+    )
 
 
 class CalibratedDetectorParams(BaseModel):
@@ -275,7 +280,7 @@ class IofQParams(BaseModel):
         description='The run whose I(Q) to compute: a sample or a can.'
     )
     transmission: TransmissionRunFile = Field(
-        description='The transmission run of the run.'
+        description='The transmission run of the same sample or can.'
     )
     empty_beam: EmptyBeamRunFile = Field(description='The empty-beam run.')
     direct_beam: DirectBeamFile | None = Field(
@@ -295,9 +300,8 @@ class IofQParams(BaseModel):
         description='The banks whose counts are summed into the one I(Q).',
     )
     background: Referenced[IofQ] | None = Field(
-        default=None,
-        description='An I(Q) to subtract, such as that of the can, with the same Q '
-        'bins. None subtracts nothing.',
+        description='The I(Q) of the can, to subtract, with the same Q bins and '
+        'wavelength range. None subtracts nothing, as for the can itself.'
     )
 
 
