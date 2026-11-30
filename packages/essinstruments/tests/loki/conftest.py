@@ -26,8 +26,8 @@ from ess.sans.types import (
 
 from ess.spec.parameters import QEdges, WavelengthEdges
 
-# The fixtures that hold files of esssans' tutorial data, or values computed
-# from them.
+# The fixtures that hold files of esssans' tutorial or test data, or values
+# computed from them.
 REAL_DATA = frozenset(
     {
         'tutorial_dir',
@@ -37,6 +37,7 @@ REAL_DATA = frozenset(
         'direct_beam',
         'iofq_values',
         'plain_esssans_iofq',
+        'coda_file',
     }
 )
 
