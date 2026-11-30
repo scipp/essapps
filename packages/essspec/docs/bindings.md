@@ -227,7 +227,7 @@ A parameter that sets no key cannot be a blank, nor can a union of groups, since
 ### Several stages
 
 Some pipelines compute their outputs by a loop over stages outside the graph, such as a sum over detector banks.
-`make_cut=` replaces the one `sciline.Stage` of a stage, and so of a plain request, which is a stage without blanks:
+`make_cut=` replaces the one `sciline.Stage` of a stage, and so of a plain request:
 
 ```python
 def sum_over_banks(fixed, pipeline, outputs, inputs):
@@ -239,8 +239,9 @@ def sum_over_banks(fixed, pipeline, outputs, inputs):
 PipelineBinding(IOFQ, make_pipeline, keys={'banks': (), ...}, make_cut=sum_over_banks)
 ```
 
-The function that `make_cut` returns computes the outputs that the rules above define for the plain pipeline.
-It holds what does not depend on the blanks, as a stage does.
+The function that `make_cut` returns receives the values of the blanks by key, and returns a value for each key of `outputs`.
+`inputs` may hold keys that no output uses.
+The function holds what does not depend on the blanks, as a stage does, and may be called from several threads at once ([Threading](#threading)).
 That each call returns the plain request's outputs for the same values is up to its author, and `check_caching` checks it ([Testing the symmetries](#testing-the-symmetries)).
 A parameter that only `make_cut` reads, such as `banks`, sets no key, `keys={'banks': ()}`, so it cannot be a blank.
 
@@ -318,7 +319,7 @@ A workflow that needs every row at once, such as a stitch of runs, writes a driv
 ### Reusing the single-run pipeline
 
 A driver may compute each row with the pipeline of the single-run binding.
-`single.pipeline(fixed)` returns the graph that a stage of `single` cuts, and `single.keys[table]` the key at which a row goes in:
+`single.pipeline(fixed)` returns the graph that a stage of `single` cuts, or that `make_cut` receives if `single` has one, and `single.keys[table]` the key at which a row goes in:
 
 ```python
 class IofQDriver:
@@ -359,6 +360,7 @@ The workspace may create and call bindings from several threads at once:
 |---|---|
 | `compute` | yes |
 | `make_stage`, and the callable it returns | yes |
+| the function that `make_cut` returns | yes |
 | `make_accumulator`, and `make_driver` of a `DriverBinding` | yes |
 | `push` and `outputs` of one driver | no: one thread at a time |
 

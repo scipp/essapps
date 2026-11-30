@@ -7,7 +7,7 @@ extra ``[sciline]``.
 ``packages/essspec/docs/bindings.md`` is the guide for workflow authors.
 
 By default a stage cuts the pipeline with one ``sciline.Stage``
-(:func:`_one_stage`), with the keys of the blanks as inputs. It computes on its
+(``_one_stage``), with the keys of the blanks as inputs. It computes on its
 first call what does not depend on them, and holds it. An optional output is
 computed only if the pipeline has a value or a provider at its key, so that
 ``sciline.Stage`` is never asked for a key that it cannot compute.
@@ -157,7 +157,8 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
     def pipeline(self, fixed: Mapping[str, Any]) -> sciline.Pipeline:
         """
         A copy of the pipeline that ``make_pipeline`` returns for ``fixed``,
-        with each value of ``fixed`` set at its key: the graph that a stage cuts.
+        with each value of ``fixed`` set at its key: the graph that a stage cuts,
+        or that ``make_cut`` receives.
 
         Raises
         ------

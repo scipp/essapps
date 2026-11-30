@@ -371,6 +371,19 @@ def test_keys_name_keys_of_the_workflows_own(
     assert outputs == TotalOutputs(total=2 * sum(SAMPLES[0]))
 
 
+def test_a_blank_that_no_output_uses_has_no_effect(
+    samples: list[SampleRun], cans: list[CanRun]
+) -> None:
+    binding = PipelineBinding(
+        TOTAL,
+        lambda _: sciline.Pipeline([load, total]),
+        keys={'sample': (Run,), 'total': (Total,)},
+    )
+    call = binding.make_stage({'sample': samples[0]}, ('can',))
+    for can in cans:
+        assert call({'can': can}) == TotalOutputs(total=2 * sum(SAMPLES[0]))
+
+
 class FileParams(BaseModel):
     reduction: Reduction = Field(default_factory=Reduction)
     sample: RunFile
