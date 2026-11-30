@@ -10,7 +10,6 @@ from typing import Any
 import h5py
 import numpy as np
 import pytest
-import sciline
 import scipp as sc
 import scippnexus as snx
 from ess import loki
@@ -21,7 +20,6 @@ from ess.instruments.loki.specs import (
     AngleRange,
     BeamCentre,
     BeamCentreParams,
-    CalibratedDetectorParams,
     CreateMaskParams,
     DetectorImage,
     IofQOutputs,
@@ -34,52 +32,22 @@ from ess.reduce.masking import write_pixel_masks
 from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
-    BeamCenter,
-    CorrectForGravity,
     DirectBeam,
-    EmptyBeamRun,
     Filename,
     NeutronSourcePosition,
     NeXusDetectorName,
     NormalizedQ,
     Numerator,
-    PixelMaskFilenames,
     Position,
-    QBins,
-    ReturnEvents,
     SampleRun,
-    TransmissionRun,
-    UncertaintyBroadcastMode,
-    WavelengthBins,
 )
 
 from ess.spec.testing import check_caching
 
+from .conftest import esssans_workflow
+
 TWO_BANKS = ['loki_detector_0', 'loki_detector_1']
 ON_AXIS = BeamCentre(x=0.0, y=0.0, z=1.0)
-
-
-def esssans_workflow(values: dict[str, Any], mask_file: Path) -> sciline.Pipeline:
-    """LoKI's workflow of esssans for the values of I(Q), reading the mask file."""
-    workflow = loki.LokiWorkflow()
-    for run, name in (
-        (SampleRun, 'sample'),
-        (TransmissionRun[SampleRun], 'sample_transmission'),
-        (BackgroundRun, 'can'),
-        (TransmissionRun[BackgroundRun], 'can_transmission'),
-        (EmptyBeamRun, 'empty_beam'),
-    ):
-        workflow[Filename[run]] = str(values[name])
-    workflow[WavelengthBins] = sc.linspace('wavelength', 3.0, 10.0, 36, unit='angstrom')
-    workflow[QBins] = sc.linspace('Q', 0.01, 0.3, 101, unit='1/angstrom')
-    workflow[CorrectForGravity] = True
-    workflow[UncertaintyBroadcastMode] = UncertaintyBroadcastMode.upper_bound
-    workflow[ReturnEvents] = False
-    workflow[DirectBeam] = None
-    workflow[PixelMaskFilenames] = [str(mask_file)]
-    centre = values['beam_centre']
-    workflow[BeamCenter] = sc.vector([centre.x, centre.y, centre.z], unit='m')
-    return workflow
 
 
 def iofq(values: dict[str, Any], **params: Any) -> IofQOutputs:
@@ -91,10 +59,8 @@ def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
 
 
 @pytest.fixture(scope='session')
-def detector(coda_file: Path) -> DetectorImage:
-    return bindings.detector_binding.compute(
-        CalibratedDetectorParams(run=coda_file)
-    ).detector
+def detector(coda_detector: DetectorImage) -> DetectorImage:
+    return coda_detector
 
 
 @pytest.fixture(scope='session')
@@ -238,6 +204,22 @@ def test_two_files_that_give_one_mask_of_a_bank_are_refused(
         bindings.masks_binding.compute(
             MasksParams(detector=detector, mask_files=[mask_file, copy])
         )
+
+
+def test_two_files_of_differently_named_masks_give_both(
+    detector: DetectorImage, mask_file: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / 'other.nxs'
+    edge = sc.array(dims=['tube'], values=np.arange(56) >= 50)
+    write_pixel_masks(other, {'loki_detector_0': {'edge': edge}}, instrument='LOKI')
+
+    masks = bindings.masks_binding.compute(
+        MasksParams(detector=detector, mask_files=[mask_file, other])
+    ).masks.masks
+
+    assert set(masks['loki_detector_0']) == {'beamstop', 'edge'}
+    assert sc.identical(masks['loki_detector_0']['edge'], edge)
+    assert set(masks['loki_detector_1']) == {'broken'}
 
 
 def test_a_beam_centre_from_counts_without_a_beam_is_refused(
@@ -408,7 +390,7 @@ def test_an_angle_mask_over_masks_without_a_bank_of_the_detector_is_refused() ->
 def test_iofq_of_one_bank_is_that_of_plain_esssans(
     one_bank: IofQOutputs, iofq_values: dict[str, Any], mask_file: Path
 ) -> None:
-    workflow = esssans_workflow(iofq_values, mask_file)
+    workflow = esssans_workflow(iofq_values, [mask_file])
     workflow[NeXusDetectorName] = 'loki_detector_0'
     expected = workflow.compute(BackgroundSubtractedIofQ)
     assert sc.identical(one_bank.iofq.intensity, expected, equal_nan=True)
@@ -419,7 +401,7 @@ def test_iofq_of_one_bank_is_that_of_plain_esssans(
     assert one_bank.transmission.can.sizes == {'wavelength': 35}
 
 
-def test_iofq_of_several_banks_sums_them_each_with_its_masks_and_direct_beam(
+def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
     iofq_values: dict[str, Any],
     file_masks: PixelMasks,
     mask_file: Path,
@@ -429,11 +411,22 @@ def test_iofq_of_several_banks_sums_them_each_with_its_masks_and_direct_beam(
     outputs = iofq(
         iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
     )
-    per_bank = {bank: {DirectBeam: curve} for bank, curve in direct_beam_curves.items()}
-    expected = iofq_over_banks(
-        esssans_workflow(iofq_values, mask_file), TWO_BANKS, per_bank=per_bank
-    )({})[BackgroundSubtractedIofQ]
+
+    # esssans reads the masks of each bank from the file.
+    def curve(bank: NeXusDetectorName) -> DirectBeam:
+        return DirectBeam(direct_beam_curves[bank])
+
+    workflow = esssans_workflow(iofq_values, [mask_file])
+    workflow.insert(curve)
+    expected = iofq_over_banks(workflow, TWO_BANKS)({})[BackgroundSubtractedIofQ]
     assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(outputs.iofq.intensity)
+
+
+def test_iofq_by_default_sums_all_nine_banks(
+    iofq_values: dict[str, Any], file_masks: PixelMasks
+) -> None:
+    outputs = iofq(iofq_values, masks=file_masks, direct_beam=None)
     assert_has_finite_non_zero_values(outputs.iofq.intensity)
 
 
@@ -495,6 +488,25 @@ def test_a_direct_beam_file_of_one_curve_is_refused(
     path = tmp_path / 'one-curve.h5'
     direct_beam_curves['loki_detector_0'].save_hdf5(path)
     with pytest.raises(ValueError, match='not a DataArray'):
+        bindings.read_direct_beams(path)
+
+
+@pytest.mark.parametrize(
+    'curve',
+    [
+        sc.DataArray(sc.ones(sizes={'wavelength': 3}, unit='counts')),
+        sc.DataArray(sc.ones(sizes={'tof': 3})),
+        sc.ones(sizes={'wavelength': 3}),
+    ],
+)
+def test_a_direct_beam_that_is_not_a_dimensionless_curve_in_wavelength_is_refused(
+    direct_beam_curves: dict[str, sc.DataArray], curve: Any, tmp_path: Path
+) -> None:
+    path = tmp_path / 'direct-beam.h5'
+    sc.DataGroup({**direct_beam_curves, 'loki_detector_1': curve}).save_hdf5(path)
+    with pytest.raises(
+        ValueError, match=r'direct-beam\.h5: the direct beam of loki_detector_1'
+    ):
         bindings.read_direct_beams(path)
 
 

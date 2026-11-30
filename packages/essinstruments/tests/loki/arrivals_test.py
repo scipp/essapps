@@ -20,11 +20,13 @@ from ess.batch import (
 from ess.batch.web import create_app
 from ess.instruments.loki.arrivals import (
     EXPERIMENT,
+    PULSES,
     Instrument,
     arrivals,
     settings,
 )
 from ess.instruments.loki.bindings import BINDINGS
+from ess.instruments.loki.files import read_metadata
 from ess.instruments.loki.specs import IOFQ
 from ess.instruments.loki.web import build
 from fastapi.testclient import TestClient
@@ -71,7 +73,7 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
     page: tuple[TestClient, Instrument, Client],
 ) -> None:
     http, instrument, client = page
-    plan = [(role, sample, source) for sample, role, source in arrivals(4)]
+    plan = [(role, sample, pulses) for sample, role, pulses in arrivals(4)]
     pages = http.app.state.pages  # type: ignore[attr-defined]
     for arrival in plan[:3]:
         instrument.measure(*arrival)
@@ -93,21 +95,25 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
 
 
 @pytest.mark.real_data
-def test_the_iofq_of_a_sample_minus_the_can_is_not_zero(tmp_path: Path) -> None:
+def test_the_iofq_of_a_sample_minus_the_can_is_not_zero_and_has_the_samples_run(
+    tmp_path: Path,
+) -> None:
     instrument = Instrument(create_workspace(tmp_path, 'arrivals', HEADER))
-    sample, transmission = (
-        instrument.measure(role, 'water', pulses) for _, role, pulses in EXPERIMENT[-2:]
-    )
+    sample = instrument.measure('sample', 'water', PULSES)
+    run = str(instrument.next_run - 1)
     with opened(instrument.directory)[0] as client:
         iofq = client.compute(
             IOFQ,
             params=settings(client, instrument)
             | {
                 'sample': sample,
-                'sample_transmission': transmission,
+                'sample_transmission': instrument.empty_beam,
                 'banks': ONE_BANK,
             },
         )
-        values = client.output(iofq, 'iofq').intensity.values
+        result = client.output(iofq, 'iofq')
 
+    values = result.intensity.values
     assert (np.isfinite(values) & (values != 0)).any()
+    assert result.run == run
+    assert read_metadata(instrument.directory / 'raw' / f'{run}.nxs')['run'] == run

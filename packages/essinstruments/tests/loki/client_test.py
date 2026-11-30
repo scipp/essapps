@@ -23,6 +23,8 @@ from ess.instruments.loki.specs import (
 
 from ess.apps import Client, FolderFiles, Record, SubmitError, Template, file, local
 
+from .conftest import BEAM
+
 ONE_BANK = ['loki_detector_0']
 
 
@@ -96,6 +98,58 @@ def test_a_beam_centre_that_is_not_finite_fails_its_record_with_the_reason(
     )
     client.wait(centre)
     assert 'loki_detector_0 is not finite' in str(client.failure(centre))
+
+
+def test_a_beam_centre_found_is_referenced_by_a_mask_and_by_iofq(
+    client: Client, mask_file: Path, iofq_settings: dict[str, object]
+) -> None:
+    # Run 3 counts a beam on the rear bank.
+    image = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=3)}).ref(
+        'detector'
+    )
+    masks = client.submit(
+        MASKS, params={'detector': image, 'mask_files': [file(path=mask_file)]}
+    )
+    centre = client.submit(
+        BEAM_CENTRE, params={'detector': image, 'masks': masks.ref('masks')}
+    )
+    angles = {
+        'detector': image,
+        'base': masks.ref('masks'),
+        'shapes': [{'start': 0.0, 'stop': 0.2}],
+    }
+    referenced = client.submit(
+        CREATE_MASK, params={**angles, 'beam_centre': centre.ref('centre')}
+    )
+    iofq = {
+        **iofq_settings,
+        'sample': file(run=1),
+        'sample_transmission': file(run=1),
+        'masks': referenced.ref('masks'),
+    }
+    with_reference = client.compute(
+        IOFQ, params={**iofq, 'beam_centre': centre.ref('centre')}
+    )
+    found = client.output(centre, 'centre')
+    typed = client.compute(
+        CREATE_MASK, params={**angles, 'beam_centre': found.model_dump()}
+    )
+    with_typed = client.compute(
+        IOFQ, params={**iofq, 'beam_centre': found.model_dump()}
+    )
+
+    assert (found.x, found.y) == pytest.approx(BEAM, abs=3e-3)
+    mask, typed_mask = (
+        client.output(record, 'masks').masks['loki_detector_0']['angle ranges']
+        for record in (referenced, typed)
+    )
+    assert mask.values.any()
+    assert sc.identical(mask, typed_mask)
+    assert sc.identical(
+        client.output(with_reference, 'iofq').intensity,
+        client.output(with_typed, 'iofq').intensity,
+        equal_nan=True,
+    )
 
 
 def test_an_angle_mask_changes_iofq(
@@ -176,11 +230,11 @@ def test_batch_through_a_stage_with_one_can(
     client.wait(list(records.values()))
     plain = client.compute(
         template.fill(
-            params={'sample': file(run=1), 'sample_transmission': file(run=1)}
+            params={'sample': file(run=2), 'sample_transmission': file(run=1)}
         )
     )
     assert sc.identical(
-        client.output(records[1], 'iofq').intensity,
+        client.output(records[2], 'iofq').intensity,
         client.output(plain, 'iofq').intensity,
         equal_nan=True,
     )

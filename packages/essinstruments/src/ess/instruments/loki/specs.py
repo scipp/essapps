@@ -6,7 +6,7 @@ The specs of LoKI's reductions.
 A reduction is a chain of records. A person may inspect each before submitting the
 next::
 
-    detector = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=60339)})
+    detector = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=29868)})
     masks = client.submit(MASKS, params={'detector': detector.ref('detector'),
                                          'mask_files': [file(path=mask_file)]})
     centre = client.submit(BEAM_CENTRE, params={'detector': detector.ref('detector'),
@@ -69,6 +69,10 @@ BankName = Literal[
 
 BANKS: tuple[BankName, ...] = get_args(BankName)
 """The banks of LoKI's detector, in order."""
+
+BEAM_CENTRE_BANK: BankName = 'loki_detector_0'
+"""The bank that the beam centre is found from: the rear bank, the only one that
+the beam axis passes through."""
 
 
 class PixelMasks(BaseModel, arbitrary_types_allowed=True):
@@ -224,7 +228,7 @@ BEAM_CENTRE = WorkflowSpec(
     version=2,
     title='Beam centre',
     description='The beam centre, from the centre of mass of the counts of a run '
-    'on the rear bank, loki_detector_0.',
+    f'on the rear bank, {BEAM_CENTRE_BANK}.',
     params=BeamCentreParams,
     outputs=BeamCentreOutputs,
 )

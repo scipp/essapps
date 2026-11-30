@@ -19,9 +19,9 @@ from plopp.core.typing import FigureLike as Figure
 from ess.apps import SpecId
 from ess.apps.plotting import Plot
 
-from .bindings import BEAM_CENTRE_BANK
 from .specs import (
     BEAM_CENTRE,
+    BEAM_CENTRE_BANK,
     CALIBRATED_DETECTOR,
     CREATE_MASK,
     IOFQ,

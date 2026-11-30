@@ -70,6 +70,7 @@ from .specs import (
     BANK_HISTOGRAM,
     BANKS,
     BEAM_CENTRE,
+    BEAM_CENTRE_BANK,
     CALIBRATED_DETECTOR,
     CREATE_MASK,
     IOFQ,
@@ -90,10 +91,6 @@ from .specs import (
     PixelMasks,
     TransmissionCurves,
 )
-
-BEAM_CENTRE_BANK = 'loki_detector_0'
-"""The bank that the beam centre is found from: the rear bank, the only one that
-the beam axis passes through."""
 
 _ANGLE_RANGES = 'angle ranges'
 """The name of the mask of the angle ranges of a record."""
@@ -118,7 +115,10 @@ def _workflow() -> sciline.Pipeline:
 
 def _bank_masks(masks: PixelMasks, bank: str) -> dict[str, sc.Variable]:
     if (bank_masks := masks.masks.get(bank)) is None:
-        raise ValueError(f'the masks hold no entry for the bank {bank}')
+        raise ValueError(
+            f'the masks hold no entry for the bank {bank}; give masks with an '
+            'entry for every bank of the detector, {} for a bank without masks'
+        )
     return bank_masks
 
 
@@ -236,22 +236,39 @@ def read_direct_beams(path: Path) -> sc.DataGroup:
     """
     Returns the direct-beam function of each bank, by bank, from a file.
 
-    The format is assumed: no direct-beam file of LoKI's banks exists. The file
-    holds a ``sc.DataGroup``, written by ``sc.io.save_hdf5``, that maps the name of
-    each bank to a ``DataArray`` over ``wavelength``. Each array is what esssans'
+    The format is an assumption of this module: a ``sc.DataGroup``, written by
+    ``sc.io.save_hdf5``, that maps the name of each bank to a dimensionless
+    ``DataArray`` over ``wavelength``. Each array is what esssans'
     ``load_direct_beam`` returns for one bank.
 
     Raises
     ------
     ValueError
-        If the file does not hold a ``sc.DataGroup``.
+        If the file does not hold a ``sc.DataGroup``, or holds a curve that is
+        not a dimensionless ``DataArray`` over ``wavelength``.
     """
     beams = sc.io.load_hdf5(path)
     if not isinstance(beams, sc.DataGroup):
         raise ValueError(
             f'{path.name}: a direct-beam file holds a DataGroup of a curve per bank, '
-            f'not a {type(beams).__name__}'
+            f'not a {type(beams).__name__}; write one with '
+            'sc.DataGroup({bank: curve, ...}).save_hdf5(path)'
         )
+    for bank, curve in beams.items():
+        if not (
+            isinstance(curve, sc.DataArray)
+            and curve.dims == ('wavelength',)
+            and curve.unit == sc.units.dimensionless
+        ):
+            found = (
+                f'a DataArray over {curve.dims} in {curve.unit}'
+                if isinstance(curve, sc.DataArray)
+                else f'a {type(curve).__name__}'
+            )
+            raise ValueError(
+                f'{path.name}: the direct beam of {bank} is {found}; give a '
+                'dimensionless DataArray over wavelength'
+            )
     return beams
 
 

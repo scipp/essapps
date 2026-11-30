@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The application through its widgets, on the coda file, in the order a person uses
-it: detector, masks, an angle mask around a typed beam centre, and I(Q) of one run.
+The application through its widgets, in the order a person uses it: detector,
+masks, beam centre, an angle mask around it, and I(Q) of one run.
 """
 
 from collections.abc import Iterator
@@ -14,8 +14,7 @@ import numpy as np
 import panel as pn
 import pytest
 from ess.instruments.loki.bindings import BINDINGS
-from ess.instruments.loki.plots import PLOTS, centre_on_image, masks_on_image
-from ess.instruments.loki.specs import BeamCentre, BeamCentreOutputs, MasksOutputs
+from ess.instruments.loki.plots import PLOTS
 
 from ess.apps import FolderFiles, Listing, Record, file, local
 from ess.apps.panel import App
@@ -30,13 +29,14 @@ class Session:
     app: App
     detector: Record
     masks: Record
+    centre: Record
     angles: Record
     iofq: Record
 
 
 @pytest.fixture
 def session(
-    files: FolderFiles, mask_file: Path, direct_beam: Path, beam_centre: BeamCentre
+    files: FolderFiles, mask_file: Path, direct_beam: Path
 ) -> Iterator[Session]:
     """The app with every step, up to I(Q) of one run, computed."""
     with local(proposal='p1', files=files, bind=BINDINGS) as client:
@@ -51,19 +51,21 @@ def session(
             app.poll()
             return record
 
-        detector = submit('Calibrated detector', {'run': file(run=1)})
+        # Run 3 counts a beam on the rear bank.
+        detector = submit('Calibrated detector', {'run': file(run=3)})
         image = detector.ref('detector')
         masks = submit(
             'Pixel masks',
             {'detector': image, 'mask_files': [file(path=mask_file)]},
         )
+        centre = submit('Beam centre', {'detector': image, 'masks': masks.ref('masks')})
         angles = submit(
             'Create mask',
             {
                 'detector': image,
-                'beam_centre': beam_centre.model_dump(),
+                'beam_centre': centre.ref('centre'),
                 'base': masks.ref('masks'),
-                'shapes': [{'start': 3.0, 'stop': 180.0}],
+                'shapes': [{'start': 0.0, 'stop': 0.2}],
             },
         )
         iofq = submit(
@@ -76,24 +78,30 @@ def session(
                 'empty_beam': file(run=1),
                 'direct_beam': file(path=direct_beam),
                 'masks': angles.ref('masks'),
-                'beam_centre': beam_centre.model_dump(),
+                'beam_centre': centre.ref('centre'),
                 'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
                 'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
                 'banks': TWO_BANKS,
             },
         )
-        yield Session(app, detector, masks, angles, iofq)
+        yield Session(app, detector, masks, centre, angles, iofq)
 
 
-def test_masks_then_angles_then_one_run_over_two_banks_are_computed(
+def test_masks_then_centre_then_angles_then_one_run_are_computed(
     session: Session,
 ) -> None:
     client = session.app.client
 
-    assert client.failure(session.detector) is None
-    assert client.failure(session.masks) is None
-    assert client.failure(session.angles) is None
-    assert client.failure(session.iofq) is None
+    for record in (
+        session.detector,
+        session.masks,
+        session.centre,
+        session.angles,
+        session.iofq,
+    ):
+        assert client.failure(record) is None
+    assert session.angles.request.params['beam_centre'] == session.centre.ref('centre')
+    assert session.iofq.request.params['beam_centre'] == session.centre.ref('centre')
     assert session.iofq.request.params['masks'] == session.angles.ref('masks')
     assert session.iofq.request.params['banks'] == TWO_BANKS
 
@@ -114,6 +122,7 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     for record, name, view in [
         (session.detector, 'detector', 'Detector image'),
         (session.masks, 'masks', 'Masks on image'),
+        (session.centre, 'centre', 'Centre on image'),
         (session.angles, 'masks', 'Masks on image'),
         (session.iofq, 'iofq', 'I(Q)'),
         (session.iofq, 'transmission', 'Transmission'),
@@ -124,36 +133,27 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
         assert isinstance(pane, pn.pane.Matplotlib), pane.object
         drawn[record.id, view] = pane.object
 
-    def rear(record: Record, view: str) -> float:
-        return counts(by_title(drawn[record.id, view])['loki_detector_0'])
+    def of_bank(record: Record, view: str, bank: str) -> float:
+        return counts(by_title(drawn[record.id, view])[bank])
 
     image = by_title(drawn[session.detector.id, 'Detector image'])
     assert list(image) == [f'loki_detector_{i}' for i in range(9)]
-    file_masks = rear(session.masks, 'Masks on image')
-    angle_masks = rear(session.angles, 'Masks on image')
-    assert 0 < angle_masks < file_masks < rear(session.detector, 'Detector image')
+    # The mask file masks a layer of bank 1; the beam is outside its masks of bank 0.
+    bank1 = 'loki_detector_1'
+    detector_counts = of_bank(session.detector, 'Detector image', bank1)
+    assert 0 < of_bank(session.masks, 'Masks on image', bank1) < detector_counts
+    rear = 'loki_detector_0'
+    file_masks = of_bank(session.masks, 'Masks on image', rear)
+    assert 0 < of_bank(session.angles, 'Masks on image', rear) < file_masks
+    (centre,) = (
+        a for a in drawn[session.centre.id, 'Centre on image'].axes if a.images
+    )
+    assert counts(centre) == file_masks
+    (cross,) = (line for line in centre.lines if line.get_marker() == '+')
+    found = session.app.client.output(session.centre, 'centre')
+    assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (found.x, found.y)
     (iofq,) = drawn[session.iofq.id, 'I(Q)'].axes
     assert iofq.get_yscale() == 'log'
     (transmission,) = drawn[session.iofq.id, 'Transmission'].axes
     legend = transmission.get_legend()
     assert [t.get_text() for t in legend.get_texts()] == ['sample', 'can']
-
-
-def test_the_beam_centre_is_drawn_on_the_rear_bank_only(
-    session: Session, beam_centre: BeamCentre
-) -> None:
-    # A beam centre of the coda file cannot be found: its counts are noise.
-    client = session.app.client
-    detector = client.output(session.detector, 'detector')
-    masks = client.output(session.masks, 'masks')
-
-    figure = centre_on_image(BeamCentreOutputs(centre=beam_centre), detector, masks)
-
-    (axes,) = (a for a in figure.fig.axes if a.images)
-    image = masks_on_image(MasksOutputs(masks=masks), detector)
-    assert counts(axes) == counts(by_title(image.fig)['loki_detector_0'])
-    (cross,) = (line for line in axes.lines if line.get_marker() == '+')
-    assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (
-        beam_centre.x,
-        beam_centre.y,
-    )

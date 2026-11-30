@@ -9,25 +9,22 @@ downloads at the first start.
 ``python -m ess.instruments.loki.arrivals --help`` lists the options.
 
 The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
-nine banks, whose counts are noise, with the events of some of its pulses only.
-So the I(Q) of each sample minus the can is not 0. The run numbers, sample names,
-roles, masks and beam centre are made up here.
+nine banks, whose counts are noise, with the events of some of its pulses only and
+its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
+the can is not 0. The run numbers, sample names, roles, masks and beam centre are
+made up here.
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
-import os
-import shutil
 import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import h5py
-import numpy as np
 import scipp as sc
 from ess.batch import (
     Header,
@@ -45,7 +42,8 @@ from ess.apps.folder import write_files_table
 from ess.spec import FileRef
 
 from .bindings import BINDINGS
-from .specs import BANKS, CALIBRATED_DETECTOR, MASKS
+from .copies import copy_run
+from .specs import CALIBRATED_DETECTOR, MASKS
 from .web import build
 
 FIRST_RUN = 70001
@@ -82,32 +80,6 @@ BEAM_CENTRE = {'x': 0.0, 'y': 0.0, 'z': 5.0}
 """On the axis, at the rear bank: the counts are noise and show no beam."""
 
 
-def copy_run(
-    source: Path, target: Path, *, pulses: int, run: str | None = None
-) -> None:
-    """
-    Writes a copy of the raw file ``source`` to ``target``, with the events of
-    only the first ``pulses`` pulses in each detector bank. The monitors keep all.
-
-    With ``run``, the copy states ``run`` as its ``entry_identifier``, and has no
-    ``entry_identifier_uuid``, so that a file source tells it from ``source``.
-    """
-    shutil.copyfile(source, target)
-    with h5py.File(target, 'r+') as f:
-        for bank in BANKS:
-            events = f[f'entry/instrument/{bank}/data']
-            index = events['event_index'][()]
-            kept = int(index[pulses])
-            events['event_index'][...] = np.minimum(index, kept)
-            for name in ('event_id', 'event_time_offset'):
-                values, attrs = events[name][:kept], dict(events[name].attrs)
-                del events[name]
-                events.create_dataset(name, data=values).attrs.update(attrs)
-        if run is not None:
-            del f['entry/entry_identifier'], f['entry/entry_identifier_uuid']
-            f['entry/entry_identifier'] = run
-
-
 def arrivals(count: int) -> list[tuple[str, str, int]]:
     """
     Returns the first ``count`` arrivals of :data:`EXPERIMENT`, repeated with
@@ -123,18 +95,6 @@ def arrivals(count: int) -> list[tuple[str, str, int]]:
     return plan
 
 
-def _place(source: Path, target: Path) -> None:
-    """
-    Places ``source`` at ``target`` as a hard link, or a copy on another file
-    system. A symbolic link does not work, since the file source resolves it and
-    two runs would become one file.
-    """
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copyfile(source, target)
-
-
 class Instrument:
     """
     Writes runs into ``directory`` and lists each in its ``files.csv``.
@@ -148,7 +108,6 @@ class Instrument:
         self.rows: list[dict[str, Any]] = []
         self.next_run = FIRST_RUN
         self._coda = Path(data.loki_coda_file())
-        self._copies: dict[int, Path] = {}  # by the pulses kept
         (directory / 'raw').mkdir(parents=True)
         (directory / 'calibration').mkdir()
         self.mask = directory / 'calibration' / 'beamstop.nxs'
@@ -166,14 +125,7 @@ class Instrument:
         """Writes a run with the next number, of the events of ``pulses`` pulses."""
         run, self.next_run = self.next_run, self.next_run + 1
         name = f'raw/{run}.nxs'
-        target = self.directory / name
-        if pulses == PULSES:
-            _place(self._coda, target)
-        elif pulses in self._copies:
-            _place(self._copies[pulses], target)
-        else:
-            copy_run(self._coda, target, pulses=pulses)
-            self._copies[pulses] = target
+        copy_run(self._coda, self.directory / name, pulses=pulses, run=str(run))
         self.rows.append(
             {'file': name, 'run': run, 'kind': 'raw', 'role': role, 'sample': sample}
         )

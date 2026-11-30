@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+from ess.instruments.loki.copies import copy_run
+from ess.instruments.loki.files import read_metadata
+from ess.instruments.loki.specs import BANKS
+
+
+def events(path: Path, bank: str) -> dict[str, np.ndarray]:
+    with h5py.File(path) as f:
+        data = f[f'entry/instrument/{bank}/data']
+        return {name: data[name][()] for name in ('event_index', 'event_id')}
+
+
+def test_a_copy_holds_the_events_of_the_first_pulses_and_its_own_run(
+    coda_file: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / 'copy.hdf'
+
+    copy_run(coda_file, copy, pulses=2, run='7')
+
+    for bank in BANKS:
+        raw, copied = events(coda_file, bank), events(copy, bank)
+        kept = raw['event_index'][2]
+        assert np.array_equal(
+            copied['event_index'], np.minimum(raw['event_index'], kept)
+        )
+        assert np.array_equal(copied['event_id'], raw['event_id'][:kept])
+    source = read_metadata(coda_file)
+    del source['pid']  # formed from the identifier that the copy lacks
+    assert read_metadata(copy) == source | {'run': '7'}
+    assert copy.stat().st_size < 5e6  # the source is 148 MB
+
+
+def test_a_copy_of_every_pulse_without_run_is_the_source_by_its_metadata(
+    coda_file: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / 'copy.hdf'
+
+    copy_run(coda_file, copy, pulses=5)
+
+    for bank in BANKS:
+        raw, copied = events(coda_file, bank), events(copy, bank)
+        assert all(np.array_equal(copied[n], raw[n]) for n in raw)
+    assert read_metadata(copy) == read_metadata(coda_file)
+
+
+@pytest.mark.parametrize('pulses', [0, 6])
+def test_pulses_that_the_source_lacks_raise_and_write_no_file(
+    coda_file: Path, tmp_path: Path, pulses: int
+) -> None:
+    with pytest.raises(ValueError, match='holds 5 pulses; give pulses from 1 to 5'):
+        copy_run(coda_file, tmp_path / 'copy.hdf', pulses=pulses)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_event_data_with_a_field_that_copy_run_does_not_know_raises(
+    coda_file: Path, tmp_path: Path
+) -> None:
+    source = tmp_path / 'source.hdf'
+    copy_run(coda_file, source, pulses=5)
+    with h5py.File(source, 'r+') as f:
+        f['entry/instrument/loki_detector_3/data/event_weight'] = [1.0]
+
+    with pytest.raises(ValueError, match='loki_detector_3/data: copy_run copies'):
+        copy_run(source, tmp_path / 'copy.hdf', pulses=1)
+    assert not (tmp_path / 'copy.hdf').exists()
+
+
+def test_a_copy_does_not_overwrite_a_file(coda_file: Path, tmp_path: Path) -> None:
+    target = tmp_path / 'copy.hdf'
+    target.write_text('a file')
+
+    with pytest.raises(FileExistsError):
+        copy_run(coda_file, target, pulses=1)
+    assert target.read_text() == 'a file'
