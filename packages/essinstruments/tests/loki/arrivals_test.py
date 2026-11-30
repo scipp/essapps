@@ -20,15 +20,13 @@ from ess.batch import (
 from ess.batch.web import create_app
 from ess.instruments.loki.arrivals import (
     EXPERIMENT,
-    PULSES,
+    FIRST_RUN,
     Instrument,
     arrivals,
-    settings,
+    pages,
 )
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.files import read_metadata
-from ess.instruments.loki.specs import IOFQ
-from ess.instruments.loki.web import build
 from fastapi.testclient import TestClient
 
 from ess.apps import Client
@@ -58,8 +56,10 @@ def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     instrument = Instrument(folder)
     client, files, definitions = opened(folder)
     with client:
-        given = settings(client, instrument, banks=ONE_BANK)
-        app = create_app(build(client, files, definitions, settings=given, follow=True))
+        made = pages(
+            client, files, definitions, instrument, banks=ONE_BANK, follow=True
+        )
+        app = create_app(made)
         page = TestClient(app).get('/').url
         yield TestClient(app, base_url=str(page)), instrument, client
 
@@ -74,16 +74,16 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
 ) -> None:
     http, instrument, client = page
     plan = [(role, sample, pulses) for sample, role, pulses in arrivals(4)]
-    pages = http.app.state.pages  # type: ignore[attr-defined]
+    made = http.app.state.pages  # type: ignore[attr-defined]
     for arrival in plan[:3]:
         instrument.measure(*arrival)
 
     relisted = http.post('/api/relist').json()
-    pages.tick()
+    made.tick()
     client.wait(client.records())
     first = http.get('/api/state').json()
     instrument.measure(*plan[3])
-    pages.tick()
+    made.tick()
     client.wait(client.records())
 
     assert rows(relisted) == {}
@@ -95,23 +95,25 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
 
 
 @pytest.mark.real_data
-def test_the_iofq_of_a_sample_minus_the_can_is_not_zero_and_has_the_samples_run(
-    tmp_path: Path,
+def test_the_page_lists_the_can_done_and_a_sample_run_minus_the_can(
+    page: tuple[TestClient, Instrument, Client],
 ) -> None:
-    instrument = Instrument(create_workspace(tmp_path, 'arrivals', HEADER))
-    sample = instrument.measure('sample', 'water', PULSES)
-    run = str(instrument.next_run - 1)
-    with opened(instrument.directory)[0] as client:
-        given = settings(client, instrument, banks=ONE_BANK)
-        iofq = client.compute(
-            IOFQ,
-            params=given | {'run': sample, 'transmission': instrument.empty_beam},
-        )
-        result = client.output(iofq, 'iofq')
-        (can,) = client.records(label='can')
+    http, instrument, client = page
+    for sample, role, pulses in arrivals(2):
+        instrument.measure(role, sample, pulses)
+    run = str(instrument.next_run - 2)
+    made = http.app.state.pages  # type: ignore[attr-defined]
+    made.tick()
+    client.wait(client.records())
+    labels = {b.title: b.label for b in made.batches().rows}
+    cans = TestClient(http.app, base_url=f'http://testserver/batches/{labels["Cans"]}/')
+    (sample,) = client.records(label=labels['Sample runs'])
+    result = client.output(sample, 'iofq')
 
+    assert rows(cans.get('/api/state').json()) == {'empty can': 'done'}
+    assert rows(http.get('/api/state').json()) == {'AgBeh': 'done'}
     values = result.intensity.values
     assert (np.isfinite(values) & (values != 0)).any()
-    assert given['background'] == can.ref('iofq')
+    assert result.background_run == str(FIRST_RUN)
     assert result.run == run
     assert read_metadata(instrument.directory / 'raw' / f'{run}.nxs')['run'] == run

@@ -7,9 +7,11 @@ LoKI's row sources for :mod:`ess.batch`. It needs the extra ``[loki-app]``.
 source by its name, such as ``essbatch -s ... rows sample-runs``.
 """
 
+import functools
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from typing import Literal
 
 import pandas as pd
 from ess.batch import FileInfo, RowSource
@@ -18,9 +20,11 @@ from ess.batch.table import KEY, NAME, cell_of
 from .specs import IOFQ
 
 
-def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
+def pair_by_sample(
+    files: Sequence[FileInfo], role: Literal['sample', 'background'] = 'sample'
+) -> pd.DataFrame:
     """
-    Returns a row per sample run, with the last transmission run of its sample.
+    Returns a row per run of ``role``, with the last transmission run of its sample.
 
     Files with this metadata::
 
@@ -32,6 +36,8 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
 
         {'1': {'name': 'water', 'run': <file of run 1>,
                'transmission': <file of run 3>}}
+
+    A can is a run of role ``background``, and its sample is the name of the can.
     """
     # A file source lists files in no promised order, and the last transmission
     # run must not depend on it.
@@ -42,7 +48,7 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
             transmissions[f.metadata['sample']] = cell_of(f.ref)
     rows = []
     for f in files:
-        if f.metadata.get('role') != 'sample':
+        if f.metadata.get('role') != role:
             continue
         name = f.metadata.get('sample')
         rows.append(
@@ -108,6 +114,15 @@ SAMPLE_RUNS = RowSource(
     'without a sample name has no transmission run.',
 )
 """A row per sample run, paired by :func:`pair_by_sample`."""
+CAN_RUNS = RowSource(
+    functools.partial(pair_by_sample, role='background'),
+    source_columns=('run', 'transmission'),
+    description='A row per can: a run of role background in files.csv, keyed by '
+    'its run number. Its transmission is the run of role transmission whose sample '
+    'in files.csv is that of the can run; of several, the one with the highest run '
+    'number.',
+)
+"""A row per can run, paired by :func:`pair_by_sample`."""
 RAW_RUNS = RowSource(
     per_run,
     source_columns=('run',),
@@ -115,7 +130,7 @@ RAW_RUNS = RowSource(
     'and no role needed; for the bank histogram.',
 )
 """A row per raw run, made by :func:`per_run`."""
-SOURCES = {'sample-runs': SAMPLE_RUNS, 'raw-runs': RAW_RUNS}
+SOURCES = {'sample-runs': SAMPLE_RUNS, 'can-runs': CAN_RUNS, 'raw-runs': RAW_RUNS}
 """The sources of LoKI's batches, by name."""
 STAGED = frozenset({IOFQ.name})
 """

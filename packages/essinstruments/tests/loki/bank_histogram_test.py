@@ -110,7 +110,7 @@ def test_the_page_of_raw_runs_draws_a_histogram_per_run(tmp_path: Path) -> None:
         folder, header, BINDINGS, allowed=file_sources(['local'])
     )
     with client:
-        pages = build(client, files, definitions, first='raw-runs')
+        pages = build(client, files, definitions, first=('raw-runs',))
         app = create_app(pages)
         manager = pages.intake.manager
         (label,) = manager.headers()

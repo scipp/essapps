@@ -9,8 +9,9 @@ import pandas as pd
 import pytest
 from ess.batch import Batch, FileInfo, left_to_reduce, ready, rows_of
 from ess.batch.table import dtypes
-from ess.instruments.loki.batch import SAMPLE_RUNS, pair_by_sample
+from ess.instruments.loki.batch import CAN_RUNS, SAMPLE_RUNS, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
+from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
     CALIBRATED_DETECTOR,
     IOFQ,
@@ -56,6 +57,21 @@ def test_a_sample_run_pairs_with_the_last_transmission_run_of_its_sample() -> No
     assert rows.to_dict('index') == {
         '1': {'name': 'water', 'run': 'uuid:1', 'transmission': 'uuid:3'}
     }
+
+
+def test_a_can_run_pairs_with_the_last_transmission_run_of_its_can() -> None:
+    files = [
+        info(1, role='background', sample='can'),
+        info(2, role='transmission', sample='can'),
+        info(3, role='sample', sample='water'),
+        info(4, role='transmission', sample='water'),
+        info(5, role='transmission', sample='can'),
+    ]
+
+    assert CAN_RUNS.rows(files).to_dict('index') == {
+        '1': {'name': 'can', 'run': 'uuid:1', 'transmission': 'uuid:5'}
+    }
+    assert list(SAMPLE_RUNS.rows(files).index) == ['3']
 
 
 def test_the_rows_do_not_depend_on_the_order_the_files_are_listed_in() -> None:
@@ -115,15 +131,29 @@ def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
     assert batch.parameter_columns == ('run', 'transmission')
 
 
+@pytest.fixture(scope='module')
+def oil_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The coda file as run 4, with only the events of its first four pulses."""
+    path = tmp_path_factory.mktemp('oil') / 'oil.hdf'
+    copy_run(coda_file, path, pulses=4, run='4')
+    return path
+
+
 @pytest.fixture
 def client(
-    coda_file: Path, can_file: Path, mask_file: Path, direct_beam: Path
+    coda_file: Path,
+    can_file: Path,
+    beam_file: Path,
+    oil_file: Path,
+    mask_file: Path,
+    direct_beam: Path,
 ) -> Iterator[Client]:
-    # The can file is also the transmission run of the sample: the role of a raw
-    # file only narrows what pairs and what a form offers.
+    """Two sample runs, 1 and 4, and two cans, 2 and 3, with no transmission run."""
     table = [
         {'file': str(coda_file), 'run': 1, 'role': 'sample', 'sample': 'water'},
-        {'file': str(can_file), 'run': 2, 'role': 'transmission', 'sample': 'water'},
+        {'file': str(can_file), 'run': 2, 'role': 'background', 'sample': 'can A'},
+        {'file': str(beam_file), 'run': 3, 'role': 'background', 'sample': 'can B'},
+        {'file': str(oil_file), 'run': 4, 'role': 'sample', 'sample': 'oil'},
         {'file': str(mask_file), 'kind': 'mask'},
         {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
     ]
@@ -133,7 +163,7 @@ def client(
         yield client
 
 
-def test_a_batch_of_iofq_over_real_workflows(
+def test_sample_runs_subtract_the_cans_of_a_batch_that_their_cells_refer_to(
     client: Client, mask_file: Path, direct_beam: Path, beam_centre: BeamCentre
 ) -> None:
     detector = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=1)})
@@ -153,27 +183,33 @@ def test_a_batch_of_iofq_over_real_workflows(
         'beam_centre': beam_centre.model_dump(),
         'banks': ['loki_detector_0', 'loki_detector_1'],
     }
-    can = client.submit(
+    # Run 1 is the transmission run of each row: the role of a raw file only
+    # narrows what pairs and what a form offers.
+    cans = Batch(
+        client,
         IOFQ,
-        params={
-            **settings,
-            'run': file(run=2),
-            'transmission': file(run=2),
-            'background': None,
-        },
+        label='cans',
+        table=rows_of(client, CAN_RUNS).assign(transmission='run:1'),
+        settings=settings | {'background': None},
+        staged=True,
     )
+    can = cans.reduce(ready(cans.state()))
     # The background is a column: each row of a staged batch may have its own.
-    table = rows_of(client, SAMPLE_RUNS).assign(background=str(can.ref('iofq')))
-    batch = Batch(
-        client, IOFQ, label='iofq', table=table, settings=settings, staged=True
+    background = {'1': str(can['2'].ref('iofq')), '4': str(can['3'].ref('iofq'))}
+    table = rows_of(client, SAMPLE_RUNS).assign(
+        transmission='run:1', background=pd.Series(background)
     )
-    assert ready(batch.state()) == ['1']
+    samples = Batch(
+        client, IOFQ, label='samples', table=table, settings=settings, staged=True
+    )
+    assert ready(samples.state()) == ['1', '4']
 
-    records = batch.reduce(ready(batch.state()))
+    records = samples.reduce(ready(samples.state()))
 
-    assert client.wait(records) == {'1': 'completed'}
-    iofq = client.output(records['1'], 'iofq')
-    assert iofq.intensity.sizes == {'Q': 100}
-    assert iofq.background_run == client.output(can, 'iofq').run
-    assert left_to_reduce(batch.state()) == []
-    batch.close()
+    assert client.wait(records) == {'1': 'completed', '4': 'completed'}
+    iofq = {key: client.output(record, 'iofq') for key, record in records.items()}
+    assert iofq['1'].intensity.sizes == {'Q': 100}
+    assert {key: q.background_run for key, q in iofq.items()} == {'1': '2', '4': '3'}
+    assert left_to_reduce(samples.state()) == []
+    samples.close()
+    cans.close()
