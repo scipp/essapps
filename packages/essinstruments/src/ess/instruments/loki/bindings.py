@@ -1,33 +1,36 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The bindings of LoKI's specs over esssans, for the LoKI detector test at Larmor.
+The bindings of LoKI's specs over esssans.
 
-The detector, the masks, and the beam centre are function bindings. The masks and
-the beam centre read the detector, and esssans' beam-centre finder accepts a whole
-workflow. The functions that read the detector set what it holds in esssans'
-workflow, in place of the file.
+The detector, the masks, and the beam centre are function bindings. They loop over
+the banks of the detector, each a value of esssans' ``NeXusDetectorName``. The
+masks and the beam centre read the detector, and esssans' beam-centre finder
+accepts a whole workflow. The functions that read the detector set what it holds
+in esssans' workflow, in place of the file.
 
-I(Q) is a pipeline binding, so that it can run in stages. Its masks are a value set
-in the pipeline. This replaces esssans' provider that reads them from mask files and
-the sample run.
+I(Q) is a pipeline binding, so that it can run in stages. Its stages are those of
+:func:`.banks.iofq_over_banks`: one per bank, and a final one over the sums. The
+masks and the direct beam reach each bank through providers that read
+``NeXusDetectorName``, so that the masks may be a blank. This replaces esssans'
+providers that read them from files.
 
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import cache, reduce
 from operator import or_
 from pathlib import Path
-from typing import Any
+from typing import Any, NewType
 
 import numpy as np
 import sciline
 import scipp as sc
 import scippnexus as snx
 from ess import sans
-from ess.loki.larmor_workflow import LokiAtLarmorWorkflow
+from ess.loki import LokiWorkflow
 from ess.reduce.nexus import open_nexus_file
 from ess.sans.types import (
     BackgroundRun,
@@ -37,16 +40,17 @@ from ess.sans.types import (
     CorrectForGravity,
     DetectorMasks,
     DirectBeam,
-    DirectBeamFilename,
     EmptyBeamRun,
     EmptyDetector,
     Filename,
     Measurement,
     NeutronSourcePosition,
+    NeXusDetectorName,
     Numerator,
     PixelMaskFilenames,
     Position,
     QBins,
+    RawDetector,
     ReturnEvents,
     SampleRun,
     TransmissionFraction,
@@ -54,14 +58,17 @@ from ess.sans.types import (
     UncertaintyBroadcastMode,
     WavelengthBins,
 )
+from ess.sans.types import PixelMasks as FileMasks
 
 from ess.spec import function_binding
 from ess.spec.conversions import edges_to_variable
 from ess.spec.parameters import QEdges, WavelengthEdges
-from ess.spec.pipeline import PipelineBinding
+from ess.spec.pipeline import Cut, PipelineBinding
 
+from .banks import iofq_over_banks
 from .specs import (
     BANK_HISTOGRAM,
+    BANKS,
     BEAM_CENTRE,
     CALIBRATED_DETECTOR,
     CREATE_MASK,
@@ -84,11 +91,15 @@ from .specs import (
     TransmissionCurves,
 )
 
-_NO_CORRECTION = sc.vector([0.0, 0.0, 0.0], unit='m')
-"""The value of esssans' key that applies no beam-centre correction."""
+BEAM_CENTRE_BANK = 'loki_detector_0'
+"""The bank that the beam centre is found from: the rear bank, the only one that
+the beam axis passes through."""
 
 _ANGLE_RANGES = 'angle ranges'
 """The name of the mask of the angle ranges of a record."""
+
+DirectBeams = NewType('DirectBeams', sc.DataGroup)
+"""The direct-beam function of each bank, by bank."""
 
 
 @cache
@@ -97,7 +108,7 @@ def _base_workflow() -> sciline.Pipeline:
     # Building it is slow: sciline inserts each generic key, about 1000 here, as a
     # node of a networkx graph, and rebuilds the graph at each assignment. If that
     # becomes cheap, build a workflow per request instead.
-    return LokiAtLarmorWorkflow()
+    return LokiWorkflow()
 
 
 def _workflow() -> sciline.Pipeline:
@@ -105,90 +116,143 @@ def _workflow() -> sciline.Pipeline:
     return _base_workflow().copy()
 
 
-def _run_workflow(run: Path) -> sciline.Pipeline:
-    """The workflow of the detector of one run, with no beam-centre correction."""
-    workflow = _workflow()
-    workflow[Filename[SampleRun]] = str(run)
-    workflow[BeamCenter] = _NO_CORRECTION
-    return workflow
+def _bank_masks(masks: PixelMasks, bank: str) -> dict[str, sc.Variable]:
+    if (bank_masks := masks.masks.get(bank)) is None:
+        raise ValueError(f'the masks hold no entry for the bank {bank}')
+    return bank_masks
 
 
 def load_detector(params: CalibratedDetectorParams) -> CalibratedDetectorOutputs:
-    workflow = _run_workflow(params.run)
-    workflow[DetectorMasks] = {}
-    detector = CorrectedDetector[SampleRun, Numerator]
+    workflow = _workflow()
+    workflow[Filename[SampleRun]] = str(params.run)
     sample = Position[snx.NXsample, SampleRun]
     source = NeutronSourcePosition[SampleRun]
-    values = workflow.compute((detector, sample, source))
-    counts = values[detector].bins.sum()
+    positions = workflow.compute((sample, source))
+    banks = {}
+    for bank in BANKS:
+        workflow[NeXusDetectorName] = bank
+        banks[bank] = _counts(workflow.compute(RawDetector[SampleRun]))
     return CalibratedDetectorOutputs(
         detector=DetectorImage(
-            counts=counts.assign_coords(
-                sample_position=values[sample], source_position=values[source]
-            )
+            banks=banks,
+            sample_position=positions[sample],
+            source_position=positions[source],
         )
+    )
+
+
+def _counts(events: sc.DataArray) -> sc.DataArray:
+    """The counts per pixel, with each pixel's position and detector number."""
+    return sc.DataArray(
+        events.bins.sum().data,
+        coords={name: events.coords[name] for name in ('position', 'detector_number')},
     )
 
 
 def compute_masks(params: MasksParams) -> MasksOutputs:
-    masks: dict[str, sc.Variable] = {}
+    banks = params.detector.banks
+    masks: dict[str, dict[str, sc.Variable]] = {bank: {} for bank in banks}
     if params.mask_files:
-        # esssans names a mask of detector IDs by its file name. It raises for two
-        # files of the same name, since one mask would replace the other.
+        # esssans raises for a bank that LoKI does not have, for a mask that does
+        # not fit the dims of its bank, and for two files that give one mask.
         workflow = _workflow()
-        workflow[EmptyDetector[SampleRun]] = params.detector.counts
         workflow[PixelMaskFilenames] = [str(path) for path in params.mask_files]
-        masks = dict(workflow.compute(DetectorMasks))
+        workflow[FileMasks] = workflow.compute(FileMasks)  # reads the files once
+        for bank, counts in banks.items():
+            workflow[NeXusDetectorName] = bank
+            workflow[EmptyDetector[SampleRun]] = counts
+            masks[bank] = dict(workflow.compute(DetectorMasks))
     return MasksOutputs(masks=PixelMasks(masks=masks))
 
 
 def find_beam_centre(params: BeamCentreParams) -> BeamCentreOutputs:
-    counts = params.detector.counts.assign_masks(params.masks.masks)
+    detector = params.detector
+    bank = BEAM_CENTRE_BANK
+    counts = detector.banks[bank].assign_masks(_bank_masks(params.masks, bank))
     # The finder raises its cutoff until pixels are left, so without any it never ends.
     if not counts.sum().value > 0:
-        raise ValueError('no counts outside the masks to find a beam centre from')
+        raise ValueError(
+            f'no counts outside the masks of {bank} to find a beam centre from'
+        )
     workflow = _workflow()
-    workflow[Position[snx.NXsample, SampleRun]] = counts.coords['sample_position']
-    workflow[NeutronSourcePosition[SampleRun]] = counts.coords['source_position']
+    workflow[Position[snx.NXsample, SampleRun]] = detector.sample_position
+    workflow[NeutronSourcePosition[SampleRun]] = detector.source_position
     # The finder sums the dimensions that the positions lack. Otherwise it expects
     # events.
     workflow[CorrectedDetector[SampleRun, Numerator]] = sc.concat([counts], 'summed')
     centre = sans.beam_center_from_center_of_mass(workflow).to(unit='m')
-    return BeamCentreOutputs(
-        centre=BeamCentre(
-            x=centre.fields.x.value, y=centre.fields.y.value, z=centre.fields.z.value
+    x, y, z = (centre.fields.x.value, centre.fields.y.value, centre.fields.z.value)
+    if not np.isfinite([x, y, z]).all():
+        raise ValueError(
+            f'the centre of mass of the counts on {bank} is not finite, ({x}, {y}, '
+            f'{z}): the counts outside the masks show no beam; type in a beam centre'
         )
-    )
+    return BeamCentreOutputs(centre=BeamCentre(x=x, y=y, z=z))
 
 
-def _angle_to_beam(counts: sc.DataArray, centre: BeamCentre) -> sc.Variable:
+def _angle_to_beam(
+    position: sc.Variable, sample_position: sc.Variable, centre: BeamCentre
+) -> sc.Variable:
     """The angle of each pixel to the beam, seen from the sample, in degrees."""
-    to_pixel = counts.coords['position'] - counts.coords['sample_position']
+    to_pixel = position - sample_position
     beam = sc.vector([centre.x, centre.y, centre.z], unit='m')
     angle = sc.atan2(y=sc.norm(sc.cross(beam, to_pixel)), x=sc.dot(beam, to_pixel))
     return angle.to(unit='deg')
 
 
 def create_mask(params: CreateMaskParams) -> MasksOutputs:
-    angle = _angle_to_beam(params.detector.counts, params.beam_centre)
-    mask = reduce(
-        or_,
-        (
-            (angle >= sc.scalar(s.start, unit='deg'))
-            & (angle < sc.scalar(s.stop, unit='deg'))
-            for s in params.shapes
-        ),
-    )
-    base = {} if params.base is None else params.base.masks
-    masks = {name: value.copy() for name, value in base.items()}
-    if _ANGLE_RANGES in masks:
-        mask = mask | masks[_ANGLE_RANGES]
-    masks[_ANGLE_RANGES] = mask
+    detector = params.detector
+    masks = {}
+    for bank, counts in detector.banks.items():
+        angle = _angle_to_beam(
+            counts.coords['position'], detector.sample_position, params.beam_centre
+        )
+        mask = reduce(
+            or_,
+            (
+                (angle >= sc.scalar(s.start, unit='deg'))
+                & (angle < sc.scalar(s.stop, unit='deg'))
+                for s in params.shapes
+            ),
+        )
+        base = {} if params.base is None else _bank_masks(params.base, bank)
+        bank_masks = {name: value.copy() for name, value in base.items()}
+        if _ANGLE_RANGES in bank_masks:
+            mask = mask | bank_masks[_ANGLE_RANGES]
+        bank_masks[_ANGLE_RANGES] = mask
+        masks[bank] = bank_masks
     return MasksOutputs(masks=PixelMasks(masks=masks))
 
 
-def _detector_masks(masks: PixelMasks) -> DetectorMasks:
-    return DetectorMasks(masks.masks)
+def _detector_masks(masks: PixelMasks, bank: NeXusDetectorName) -> DetectorMasks:
+    return DetectorMasks(_bank_masks(masks, bank))
+
+
+def _direct_beam(beams: DirectBeams, bank: NeXusDetectorName) -> DirectBeam:
+    return DirectBeam(beams[bank])
+
+
+def read_direct_beams(path: Path) -> sc.DataGroup:
+    """
+    Returns the direct-beam function of each bank, by bank, from a file.
+
+    The format is assumed: no direct-beam file of LoKI's banks exists. The file
+    holds a ``sc.DataGroup``, written by ``sc.io.save_hdf5``, that maps the name of
+    each bank to a ``DataArray`` over ``wavelength``. Each array is what esssans'
+    ``load_direct_beam`` returns for one bank.
+
+    Raises
+    ------
+    ValueError
+        If the file does not hold a ``sc.DataGroup``.
+    """
+    beams = sc.io.load_hdf5(path)
+    if not isinstance(beams, sc.DataGroup):
+        raise ValueError(
+            f'{path.name}: a direct-beam file holds a DataGroup of a curve per bank, '
+            f'not a {type(beams).__name__}'
+        )
+    return beams
 
 
 def _beam_center(centre: BeamCentre) -> BeamCenter:
@@ -227,6 +291,9 @@ def _transmission(
 
 
 def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
+    banks = fixed['banks']
+    if unknown := [bank for bank in banks if bank not in BANKS]:
+        raise ValueError(f'banks: LoKI has no banks {unknown}; it has {list(BANKS)}')
     pipeline = _workflow()
     for provider in (
         _detector_masks,
@@ -240,11 +307,26 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
     ):
         pipeline.insert(provider)
     pipeline[ReturnEvents] = False
-    if (direct_beam := fixed['direct_beam']) is None:
+    if (path := fixed['direct_beam']) is None:
         pipeline[DirectBeam] = None
     else:
-        pipeline[DirectBeamFilename] = str(direct_beam)
+        beams = read_direct_beams(path)
+        if missing := [bank for bank in banks if bank not in beams]:
+            raise ValueError(f'{path.name} holds no direct beam of the banks {missing}')
+        pipeline.insert(_direct_beam)
+        pipeline[DirectBeams] = DirectBeams(beams)
     return pipeline
+
+
+def _iofq_over_banks(
+    fixed: Mapping[str, Any],
+    pipeline: sciline.Pipeline,
+    outputs: Sequence[Any],
+    inputs: Sequence[Any],
+) -> Cut:
+    return iofq_over_banks(
+        pipeline, fixed['banks'], inputs=tuple(inputs), outputs=tuple(outputs)
+    )
 
 
 def histogram_bank(params: BankHistogramParams) -> BankHistogramOutputs:
@@ -294,7 +376,9 @@ iofq_binding = PipelineBinding(
         'can_transmission': (Filename[TransmissionRun[BackgroundRun]],),
         'empty_beam': (Filename[EmptyBeamRun],),
         'direct_beam': (),
+        'banks': (),
     },
+    make_cut=_iofq_over_banks,
 )
 
 BINDINGS = [

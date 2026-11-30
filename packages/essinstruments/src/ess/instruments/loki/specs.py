@@ -26,10 +26,14 @@ invasive change of sample needs its own.
 I(Q) accepts the masks as computed, not their files. So the can's branch of its
 graph does not depend on the sample, and a stage with the sample blank reduces the
 can once.
+
+The detector, the masks, and I(Q) hold all banks of the detector, so a request has
+the same shape for one bank or nine. I(Q) is one curve over the banks that its
+request lists. The I(Q) of each bank alone is a record per bank.
 """
 
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, get_args
 
 import scipp as sc
 from pydantic import BaseModel, Field, model_validator
@@ -48,26 +52,49 @@ from ess.spec import (
 from ess.spec.parameters import QEdges, WavelengthEdges
 
 DirectBeamFile = Annotated[Path, File(kind='calibration', role='direct_beam')]
-"""The type of a file field for a direct-beam function."""
+"""The type of a file field for the direct-beam functions of the banks."""
+
+BankName = Literal[
+    'loki_detector_0',
+    'loki_detector_1',
+    'loki_detector_2',
+    'loki_detector_3',
+    'loki_detector_4',
+    'loki_detector_5',
+    'loki_detector_6',
+    'loki_detector_7',
+    'loki_detector_8',
+]
+"""The name of a detector bank, as in LoKI's NeXus files."""
+
+BANKS: tuple[BankName, ...] = get_args(BankName)
+"""The banks of LoKI's detector, in order."""
 
 
 class PixelMasks(BaseModel, arbitrary_types_allowed=True):
-    """Which pixels to leave out: a bool per pixel, by the name of each mask."""
+    """
+    Which pixels to leave out: by bank, then by the name of each mask, a bool over
+    some or all of the bank's dims, such as ``tube``.
 
-    masks: dict[str, sc.Variable]
+    Every bank of the detector has an entry, ``{}`` for a bank without masks.
+    """
+
+    masks: dict[str, dict[str, sc.Variable]]
 
 
 class DetectorImage(BaseModel, arbitrary_types_allowed=True):
     """
-    The counts per pixel of one run, with each pixel's ``position`` and
-    ``detector_number``, and the ``sample_position`` and ``source_position`` of the run.
+    The counts per pixel of one run, by bank, and the positions of its sample and
+    source.
 
-    The positions are those in the file, without beam-centre correction. With the
-    sample at the origin, as in the Larmor files, a beam centre found from this run
-    can be marked on the image directly.
+    Each bank has dims of its own, such as ``layer``, ``tube``, ``straw`` and
+    ``pixel``, and each pixel's ``position`` and ``detector_number``. The positions
+    are those in the file, without beam-centre correction.
     """
 
-    counts: sc.DataArray
+    banks: dict[str, sc.DataArray]
+    sample_position: sc.Variable
+    source_position: sc.Variable
 
 
 class BeamCentre(BaseModel):
@@ -125,9 +152,10 @@ class CalibratedDetectorOutputs(BaseModel):
 
 CALIBRATED_DETECTOR = WorkflowSpec(
     name='loki-calibrated-detector',
-    version=1,
+    version=2,
     title='Calibrated detector',
-    description='The counts per pixel of a run, with the position of each pixel.',
+    description='The counts per pixel of a run, by bank, with the position of each '
+    'pixel.',
     params=CalibratedDetectorParams,
     outputs=CalibratedDetectorOutputs,
 )
@@ -172,7 +200,7 @@ class MasksOutputs(BaseModel):
 
 MASKS = WorkflowSpec(
     name='loki-masks',
-    version=1,
+    version=2,
     title='Pixel masks',
     description='Pixel masks from mask files.',
     params=MasksParams,
@@ -193,9 +221,10 @@ class BeamCentreOutputs(BaseModel):
 
 BEAM_CENTRE = WorkflowSpec(
     name='loki-beam-centre',
-    version=1,
+    version=2,
     title='Beam centre',
-    description='The beam centre, from the centre of mass of the counts of a run.',
+    description='The beam centre, from the centre of mass of the counts of a run '
+    'on the rear bank, loki_detector_0.',
     params=BeamCentreParams,
     outputs=BeamCentreOutputs,
 )
@@ -231,9 +260,10 @@ class CreateMaskParams(BaseModel):
 
 CREATE_MASK = WorkflowSpec(
     name='loki-create-mask',
-    version=1,
+    version=2,
     title='Create mask',
-    description='A pixel mask of the angle ranges given, added to other masks.',
+    description='A pixel mask of the angle ranges given, on every bank, added to '
+    'other masks.',
     params=CreateMaskParams,
     outputs=MasksOutputs,
 )
@@ -250,8 +280,8 @@ class IofQParams(BaseModel):
     )
     empty_beam: EmptyBeamRunFile = Field(description='The empty-beam run.')
     direct_beam: DirectBeamFile | None = Field(
-        description='The direct-beam function. None assumes a detector efficiency '
-        'that does not depend on wavelength.'
+        description='The direct-beam function of each bank, in one file. None '
+        'assumes a detector efficiency that does not depend on wavelength.'
     )
     masks: Referenced[PixelMasks] = Field(description='The pixels to leave out.')
     beam_centre: BeamCentre | Referenced[BeamCentre] = Field(
@@ -260,6 +290,11 @@ class IofQParams(BaseModel):
     wavelength: WavelengthEdges = Field(description='Bin edges in wavelength.')
     q: QEdges = Field(description='Bin edges in Q.')
     corrections: Corrections = Field(default_factory=Corrections)
+    banks: list[BankName] = Field(
+        default=list(BANKS),
+        min_length=1,
+        description='The banks whose counts are summed into the one I(Q).',
+    )
 
 
 class IofQOutputs(BaseModel):
@@ -269,9 +304,10 @@ class IofQOutputs(BaseModel):
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
-    version=1,
+    version=2,
     title='I(Q)',
-    description='I(Q) of one sample run, minus that of one can run.',
+    description='I(Q) of one sample run, minus that of one can run, over the '
+    'banks given.',
     params=IofQParams,
     outputs=IofQOutputs,
 )

@@ -1,8 +1,8 @@
 {
   "loki-bank-histogram/v1": "4eadfd563fd0e24b",
-  "loki-beam-centre/v1": "8ecc60fbdaca2a91",
-  "loki-calibrated-detector/v1": "31b35013cb34f95c",
-  "loki-create-mask/v1": "f5fc5f6545f3b74d",
-  "loki-iofq/v1": "49a8fc1845f68d66",
-  "loki-masks/v1": "81f547b6fb3bcaea"
+  "loki-beam-centre/v2": "0c67fd45c6e8364f",
+  "loki-calibrated-detector/v2": "2fde0ea1dd32bab3",
+  "loki-create-mask/v2": "89189d24a17fe8db",
+  "loki-iofq/v2": "2adff6c3f6c041b1",
+  "loki-masks/v2": "f3619918744259a0"
 }

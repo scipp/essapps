@@ -9,7 +9,6 @@ import scipp as sc
 import scipp.testing
 from ess import loki
 from ess.instruments.loki.banks import iofq_over_banks
-from ess.loki import data
 from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
@@ -78,11 +77,6 @@ def assert_close(
 
 def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
     assert (np.isfinite(da.values) & (da.values != 0)).any()
-
-
-@pytest.fixture(scope='session')
-def coda_file() -> Path:
-    return Path(data.loki_coda_file())
 
 
 @pytest.fixture(scope='session')
