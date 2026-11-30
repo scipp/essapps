@@ -10,6 +10,8 @@ import scipp as sc
 import scipp.testing
 from ess import loki
 from ess.instruments.loki.banks import iofq_over_banks
+from ess.reduce.nexus.types import NeXusTransformation, Position
+from ess.reduce.nexus.workflow import compute_position
 from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
@@ -26,6 +28,7 @@ from ess.sans.types import (
     WavelengthBins,
     WavelengthMask,
 )
+from scippnexus import NXsample
 
 from .conftest import esssans_workflow
 
@@ -142,6 +145,29 @@ def test_a_value_given_per_call_gives_what_the_workflow_value_gives(
         result = run({Filename[SampleRun]: str(coda_file)})
         for key in OUTPUTS:
             assert sc.identical(result[key], one_bank[key], equal_nan=True)
+
+
+def test_a_value_of_the_run_that_the_banks_read_is_computed_once_per_call(
+    sample_only: sciline.Pipeline, coda_file: Path
+) -> None:
+    calls = []
+
+    def sample_position(
+        transformation: NeXusTransformation[NXsample, SampleRun],
+    ) -> Position[NXsample, SampleRun]:
+        calls.append(transformation)
+        return compute_position(transformation)
+
+    counted = sample_only.copy()
+    counted.insert(sample_position)
+    banks = ('loki_detector_0', 'loki_detector_1', 'loki_detector_2')
+    run = iofq_over_banks(
+        counted, banks, inputs=(Filename[SampleRun],), outputs=(IntensityQ[SampleRun],)
+    )
+
+    run({Filename[SampleRun]: str(coda_file)})
+
+    assert len(calls) == 1
 
 
 def test_calls_do_not_change_the_contributions_held_of_one_bank(

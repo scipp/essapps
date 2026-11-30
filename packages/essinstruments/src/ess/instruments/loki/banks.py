@@ -12,12 +12,18 @@ The sums are taken before the monitor term because that term is the same for all
 banks: the final stage multiplies it in once, so its variance enters once and not
 once per bank.
 
-Each bank and the final stage is a ``sciline.Stage``. Between calls, a stage holds
-what does not depend on the inputs of a call: the values that the rest reads, and
-the outputs. So a bank holds each contribution that no input lies before:
-histograms in Q and wavelength, or events if ``ReturnEvents`` is true. With an
-input before ``BinnedQ``, such as ``QBins``, a bank holds the events of each of its
-pixels instead. The final stage holds values such as the monitor terms.
+A run stage computes, once per call, the values that the banks read but that do
+not depend on the bank, such as ``Position[NXsample, SampleRun]`` when
+``Filename[SampleRun]`` is an input. Each bank receives them as inputs instead of
+computing them itself.
+
+Each bank, the run stage and the final stage is a ``sciline.Stage``. Between
+calls, a stage holds what does not depend on the inputs of a call: the values that
+the rest reads, and the outputs. So a bank holds each contribution that no input
+lies before: histograms in Q and wavelength, or events if ``ReturnEvents`` is
+true. With an input before ``BinnedQ``, such as ``QBins``, a bank holds mostly
+``QDetector[run, Denominator]`` instead, a dense array over its pixels and
+wavelength. The final stage holds values such as the monitor terms.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -156,19 +162,28 @@ def iofq_over_banks(
     merge_keys = [key for key in final_stage.inputs if key in _MERGE_KEYS]
     # Output of a bank stage -> input of the final stage that receives the sum.
     bank_outputs = {_contribution_key(key): key for key in merge_keys}
+    bank_workflow = workflow.copy()
+    bank_workflow.insert(_numerator_contribution)
+    run_keys = _run_keys(bank_workflow, inputs, tuple(bank_outputs))
+    run_stage = sciline.Stage(bank_workflow, inputs=inputs, outputs=run_keys)
     stages = []
     for bank in banks:
-        bank_workflow = workflow.copy()
-        bank_workflow.insert(_numerator_contribution)
-        bank_workflow[NeXusDetectorName] = bank
+        one_bank = bank_workflow.copy()
+        one_bank[NeXusDetectorName] = bank
         stages.append(
-            sciline.Stage(bank_workflow, inputs=inputs, outputs=tuple(bank_outputs))
+            sciline.Stage(
+                one_bank, inputs=(*inputs, *run_keys), outputs=tuple(bank_outputs)
+            )
         )
 
     def run(values: Mapping[Key, Any]) -> dict[Key, Any]:
+        call = {
+            **_select(values, inputs),
+            **run_stage.run(_select(values, run_stage.inputs)),
+        }
         sums: dict[Key, sc.DataArray] = {}
         for stage in stages:
-            for key, value in stage.run(_select(values, stage.inputs)).items():
+            for key, value in stage.run(_select(call, stage.inputs)).items():
                 merge_key = bank_outputs[key]
                 # The first contribution is copied: a bank's stage may hold it, and
                 # esssans divides the numerator in place where it is a view of it.
@@ -180,6 +195,19 @@ def iofq_over_banks(
         return final_stage.run({**_select(values, final_stage.inputs), **sums})
 
     return run
+
+
+def _run_keys(
+    workflow: sciline.Pipeline, inputs: tuple[Key, ...], outputs: tuple[Key, ...]
+) -> tuple[Key, ...]:
+    """
+    Keys that do not depend on ``NeXusDetectorName`` but do depend on ``inputs``,
+    and that a provider depending on ``NeXusDetectorName`` reads on the way to
+    ``outputs``.
+    """
+    per_bank = sciline.Stage(workflow, inputs=(NeXusDetectorName,), outputs=outputs)
+    per_call = sciline.Stage(workflow, inputs=inputs, outputs=per_bank.cached).per_call
+    return tuple(k for k in per_bank.cached if k in per_call and k not in inputs)
 
 
 def _contribution_key(merge_key: Key) -> Key:
