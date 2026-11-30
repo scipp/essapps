@@ -682,18 +682,31 @@ def shift(offset: Offset) -> Shifted:
     return Shifted(offset.amount + 1.0)
 
 
-@pytest.mark.parametrize('keys', [None, {'offset': (Offset,)}])
-def test_an_optional_parameter_with_a_key_is_refused(
-    keys: dict[str, Any] | None,
-) -> None:
+def test_an_optional_parameter_that_keys_does_not_name_is_refused() -> None:
     with pytest.raises(
         ValueError, match=r"shifted: \['offset'\]: a parameter typed X \| None"
     ):
-        PipelineBinding(
-            SHIFTED,
-            lambda _: sciline.Pipeline([shift]),
-            keys={**SHIFTED_KEYS, **(keys or {})},
-        )
+        PipelineBinding(SHIFTED, lambda _: sciline.Pipeline([shift]), keys=SHIFTED_KEYS)
+
+
+MaybeOffset = NewType('MaybeOffset', Offset | None)  # type: ignore[valid-newtype]
+
+
+def shift_if_given(offset: MaybeOffset) -> Shifted:
+    return Shifted(-1.0 if offset is None else offset.amount + 1.0)
+
+
+def test_an_optional_parameter_with_a_key_is_set_there_and_can_be_a_blank() -> None:
+    binding = PipelineBinding(
+        SHIFTED,
+        lambda _: sciline.Pipeline([shift_if_given]),
+        keys={**SHIFTED_KEYS, 'offset': (MaybeOffset,)},
+    )
+    assert binding.compute(OffsetParams()).shifted == -1.0
+    assert binding.compute(OffsetParams(offset=Offset(amount=2.0))).shifted == 3.0
+    stage = binding.make_stage({}, ['offset'])
+    assert stage({'offset': None}).shifted == -1.0
+    assert stage({'offset': Offset(amount=2.0)}).shifted == 3.0
 
 
 def test_an_optional_parameter_without_a_key_reaches_make_pipeline() -> None:
@@ -1195,10 +1208,16 @@ def test_an_optional_union_with_a_key_is_refused() -> None:
 
     spec = _spec('centred', params=OptionalCentreParams, outputs=CentredOnly)
     with pytest.raises(
-        ValueError, match=r"\['beam_centre'\]: a parameter typed X \| None sets no"
+        ValueError, match=r"\['beam_centre'\]: a parameter typed X \| None needs"
     ):
         PipelineBinding(
             spec, lambda _: sciline.Pipeline([centred]), keys=CENTRED_ONLY_KEYS
+        )
+    with pytest.raises(ValueError, match=r"\['beam_centre'\]: .*unless it is a union"):
+        PipelineBinding(
+            spec,
+            lambda _: sciline.Pipeline([centred]),
+            keys={**CENTRED_ONLY_KEYS, 'beam_centre': (CentreSetting, CentreSetting)},
         )
     keyless = PipelineBinding(
         spec,

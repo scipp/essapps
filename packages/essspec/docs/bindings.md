@@ -177,10 +177,11 @@ That always works, since a union is never a blank.
 
 ### `None`
 
-A parameter typed `X | None` sets no key, and `make_pipeline` defines what `None` means.
+A parameter typed `X | None` has no key by default, so `keys=` must name it.
 Setting `X` to `None` would replace a provider of `X`.
 Setting nothing would leave the meaning of `None` to whatever the pipeline holds or computes at `X`.
-So `keys=` maps such a parameter to no key, `()`:
+
+If `None` changes the graph, `keys=` maps the parameter to no key, `()`, and `make_pipeline` defines what `None` means:
 
 ```python
 def make_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
@@ -194,7 +195,18 @@ def make_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
 PipelineBinding(SPEC, make_pipeline, keys={'direct_beam': ()})
 ```
 
-The same holds for a union typed `U | None`.
+If a provider reads the value and accepts `None`, `keys=` names the key that the provider reads.
+The parameter can then be a blank:
+
+```python
+Background = NewType('Background', IofQ | None)
+
+def subtracted(intensity: Intensity, background: Background) -> IofQ: ...
+
+PipelineBinding(SPEC, make_pipeline, keys={'background': (Background,)})
+```
+
+A union typed `U | None` takes `()`.
 
 An optional output, `X | None`, is computed if the pipeline has a value or a provider at its key, and is `None` otherwise.
 

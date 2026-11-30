@@ -325,6 +325,12 @@ def _iofq(
     measurement: Measurement[SampleRun],
 ) -> IofQ:
     if background is not None:
+        if background.background_run is not None:
+            raise ValueError(
+                f'background: the I(Q) of run {background.run} has the background of '
+                f'run {background.background_run} subtracted; refer to an I(Q) of the '
+                'can reduced with background None'
+            )
         intensity = _subtract(intensity, background)
     return IofQ(
         intensity=intensity,
@@ -332,16 +338,6 @@ def _iofq(
         run=measurement.run_number,
         background_run=None if background is None else background.run,
     )
-
-
-def _background(background: IofQ | None) -> Background:
-    if background is not None and background.background_run is not None:
-        raise ValueError(
-            f'background: the I(Q) of run {background.run} has the background of '
-            f'run {background.background_run} subtracted; refer to an I(Q) of the '
-            'can reduced with background None'
-        )
-    return Background(background)
 
 
 def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
@@ -360,7 +356,6 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
     ):
         pipeline.insert(provider)
     pipeline[ReturnEvents] = False
-    pipeline[Background] = _background(fixed['background'])
     if (path := fixed['direct_beam']) is None:
         pipeline[DirectBeam] = None
     else:
@@ -429,7 +424,7 @@ iofq_binding = PipelineBinding(
         'empty_beam': (Filename[EmptyBeamRun],),
         'direct_beam': (),
         'banks': (),
-        'background': (),
+        'background': (Background,),
         'transmission_fraction': (TransmissionFraction[SampleRun],),
     },
     make_cut=_iofq_over_banks,

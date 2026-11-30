@@ -162,20 +162,18 @@ def test_a_batch_of_iofq_over_real_workflows(
             'background': None,
         },
     )
-    settings['background'] = can.ref('iofq')
+    # The background is a column: each row of a staged batch may have its own.
+    table = rows_of(client, SAMPLE_RUNS).assign(background=str(can.ref('iofq')))
     batch = Batch(
-        client,
-        IOFQ,
-        label='iofq',
-        table=rows_of(client, SAMPLE_RUNS),
-        settings=settings,
-        staged=True,
+        client, IOFQ, label='iofq', table=table, settings=settings, staged=True
     )
     assert ready(batch.state()) == ['1']
 
     records = batch.reduce(ready(batch.state()))
 
     assert client.wait(records) == {'1': 'completed'}
-    assert client.output(records['1'], 'iofq').intensity.sizes == {'Q': 100}
+    iofq = client.output(records['1'], 'iofq')
+    assert iofq.intensity.sizes == {'Q': 100}
+    assert iofq.background_run == client.output(can, 'iofq').run
     assert left_to_reduce(batch.state()) == []
     batch.close()

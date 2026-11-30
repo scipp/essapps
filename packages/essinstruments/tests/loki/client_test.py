@@ -239,6 +239,36 @@ def test_each_sample_of_a_stage_subtracts_the_one_record_of_the_can(
         )
 
 
+def test_each_row_of_a_stage_may_have_a_background_of_its_own(
+    client: Client, masks: Record, iofq_settings: dict[str, object]
+) -> None:
+    settings = {**iofq_settings, 'masks': masks.ref('masks')}
+    files = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 2)}
+    cans = {
+        run: client.submit(IOFQ, params={**settings, **files[run]}) for run in files
+    }
+    stage = client.stage(
+        Template(IOFQ, params=settings, blanks=('run', 'transmission', 'background'))
+    )
+    sample = {'run': file(run=3), 'transmission': file(run=1)}
+    backgrounds = {1: cans[1].ref('iofq'), 2: cans[2].ref('iofq'), None: None}
+    records = {
+        run: client.submit(stage, params={**sample, 'background': background})
+        for run, background in backgrounds.items()
+    }
+    client.wait(list(records.values()))
+
+    alone = client.output(client.compute(IOFQ, params={**settings, **sample}), 'iofq')
+    for run, record in records.items():
+        result = client.output(record, 'iofq')
+        expected = alone.intensity
+        if run is not None:
+            can = client.output(cans[run], 'iofq')
+            expected = expected - can.intensity
+        assert result.background_run == (None if run is None else can.run)
+        assert sc.identical(result.intensity, expected, equal_nan=True)
+
+
 def test_a_file_of_another_kind_is_refused(
     client: Client, masks: Record, mask_file: Path, iofq_settings: dict[str, object]
 ) -> None:
