@@ -6,13 +6,11 @@ extra ``[sciline]``.
 
 ``packages/essspec/docs/bindings.md`` is the guide for workflow authors.
 
-A stage cuts the pipeline with two ``sciline.Stage`` objects (:class:`_Cut`).
-The first, with no inputs, finds the keys that the outputs depend on, so that
-a blank whose keys no output uses is not fed. The second, with the used keys
-of the blanks as inputs, computes on its first call what does not depend on
-them, and holds it. An optional output is computed only if the pipeline has a
-value or a provider at its key, so that ``sciline.Stage`` is never asked for a
-key that it cannot compute.
+By default a stage cuts the pipeline with one ``sciline.Stage``
+(:func:`_one_stage`), with the keys of the blanks as inputs. It computes on its
+first call what does not depend on them, and holds it. An optional output is
+computed only if the pipeline has a value or a provider at its key, so that
+``sciline.Stage`` is never asked for a key that it cannot compute.
 """
 
 from __future__ import annotations
@@ -29,6 +27,10 @@ from ._workflow_spec import WorkflowSpec
 from .binding import StageCall, fixed_values
 
 Key = Any
+Cut = Callable[[Mapping[Key, Any]], dict[Key, Any]]
+MakeCut = Callable[
+    [Mapping[str, Any], sciline.Pipeline, Sequence[Key], Sequence[Key]], Cut
+]
 
 
 class PipelineBinding[P: BaseModel, O: BaseModel]:
@@ -46,6 +48,13 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
         A tuple of sciline keys for a parameter or an output, by name:
         ``(K,)``, a key for each member of a union, or ``()`` for a parameter
         that sets none. Fields not named have the keys of their types.
+    make_cut:
+        ``make_cut(fixed, pipeline, outputs, inputs)`` returns the function
+        that a stage calls with the values of the blanks by key, and that
+        returns the outputs by key. ``fixed`` is what ``make_pipeline``
+        receives, ``pipeline`` is :meth:`pipeline` of it, ``outputs`` are the
+        keys to compute and ``inputs`` the keys of the blanks. By default, one
+        ``sciline.Stage``. See ``bindings.md``, "Several stages".
 
     Raises
     ------
@@ -64,6 +73,7 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
         make_pipeline: Callable[[Mapping[str, Any]], sciline.Pipeline],
         *,
         keys: Mapping[str, tuple[Key, ...]] | None = None,
+        make_cut: MakeCut | None = None,
     ) -> None:
         keys = dict(keys or {})
         declared = spec.params.model_fields
@@ -137,6 +147,7 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
             if all_keys[n]
         }
         self._make_pipeline = make_pipeline
+        self._make_cut = make_cut or _one_stage
 
     @property
     def keys(self) -> Mapping[str, tuple[Key, ...]]:
@@ -198,7 +209,8 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
             for name, key in output_keys.items()
             if output_fields[name].is_required() or _computable(pipeline, key)
         ]
-        cut = _Cut(pipeline, outputs, [k for n in left_open for k in self._keys[n]])
+        inputs = [k for n in left_open for k in self._keys[n]]
+        cut = self._make_cut(values, pipeline, outputs, inputs)
         output_model = self.spec.outputs
 
         def call(blank_values: Mapping[str, Any]) -> O:
@@ -275,17 +287,12 @@ def _holds_value(pipeline: sciline.Pipeline, key: Key) -> bool:
     return 'value' in pipeline.underlying_graph.nodes.get(key, {})
 
 
-class _Cut:
+def _one_stage(
+    fixed: Mapping[str, Any],
+    pipeline: sciline.Pipeline,
+    outputs: Sequence[Key],
+    inputs: Sequence[Key],
+) -> Cut:
     """A ``sciline.Stage`` of ``outputs``, fed those of ``inputs`` that they use."""
-
-    def __init__(
-        self, pipeline: sciline.Pipeline, outputs: Sequence[Key], inputs: Sequence[Key]
-    ) -> None:
-        if inputs:
-            used = sciline.Stage(pipeline, outputs=outputs, inputs=()).keys
-            inputs = [k for k in inputs if k in used]
-        self._inputs = inputs
-        self._stage = sciline.Stage(pipeline, outputs=outputs, inputs=inputs)
-
-    def __call__(self, values: Mapping[Key, Any]) -> dict[Key, Any]:
-        return self._stage.run({k: values[k] for k in self._inputs})
+    stage = sciline.Stage(pipeline, outputs=outputs, inputs=inputs)
+    return lambda values: stage.run({k: values[k] for k in stage.inputs})

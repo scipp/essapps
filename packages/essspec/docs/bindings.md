@@ -224,6 +224,26 @@ A plain request is a stage with no blanks, called once.
 A parameter that sets no key cannot be a blank, nor can a union of groups, since its key may depend on its value.
 `make_stage` raises `ValueError` for either.
 
+### Several stages
+
+Some pipelines compute their outputs by a loop over stages outside the graph, such as a sum over detector banks.
+`make_cut=` replaces the one `sciline.Stage` of a stage, and so of a plain request, which is a stage without blanks:
+
+```python
+def sum_over_banks(fixed, pipeline, outputs, inputs):
+    # fixed: what make_pipeline receives; pipeline: binding.pipeline(fixed)
+    # outputs: the keys to compute; inputs: the keys of the blanks
+    stages = [bank_stage(pipeline, bank, outputs, inputs) for bank in fixed['banks']]
+    return lambda values: add([s.run(...) for s in stages])   # values and result by key
+
+PipelineBinding(IOFQ, make_pipeline, keys={'banks': (), ...}, make_cut=sum_over_banks)
+```
+
+The function that `make_cut` returns computes the outputs that the rules above define for the plain pipeline.
+It holds what does not depend on the blanks, as a stage does.
+That each call returns the plain request's outputs for the same values is up to its author, and `check_caching` checks it ([Testing the symmetries](#testing-the-symmetries)).
+A parameter that only `make_cut` reads, such as `banks`, sets no key, `keys={'banks': ()}`, so it cannot be a blank.
+
 ## A driver
 
 A *driver* is the object behind an accumulator.
