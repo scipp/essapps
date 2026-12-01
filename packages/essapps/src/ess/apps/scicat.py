@@ -9,6 +9,7 @@ It needs the extra ``scicat`` (scitacean).
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import math
 import time
@@ -21,7 +22,7 @@ from typing import Any
 
 try:
     import httpx
-    from scitacean import PID, Dataset, RemotePath
+    from scitacean import PID, Dataset, RemotePath, model
     from scitacean import Client as ScicatClient
     from scitacean.model import DownloadDataset
 except ModuleNotFoundError as error:
@@ -163,6 +164,11 @@ def _is_pid(identity: str) -> bool:
 
 
 _NEXUS_SUFFIXES = frozenset({'.hdf', '.h5', '.nxs'})
+_PAGE = 1000
+"""
+The datasets per query. SciCat answers 10 without a limit. Whether it caps a
+larger limit is not known: staging answered all 81 datasets of a proposal.
+"""
 
 
 @dataclass(frozen=True)
@@ -210,16 +216,17 @@ class ScicatFiles:
     :class:`~ess.batch.CorrectedFiles` lets a person add one.
 
     :meth:`list` queries the catalogue on each call, so that it finds a run
-    ingested since. :meth:`resolve` and :meth:`metadata` use the last listing,
-    and query again for a file not in it. :meth:`path` queries the file list of
-    a dataset once, and returns the path that the ingestor recorded, such as
-    ``/ess/raw/loki/<proposal>/raw/<file>.hdf``. Nothing is downloaded. A
-    workflow can read the file only on a machine where that path is mounted.
+    ingested since. The query returns the datasets with their file lists.
+    :meth:`resolve`, :meth:`metadata` and :meth:`path` use the last listing,
+    and query again for a file not in it. :meth:`path` returns the path that
+    the ingestor recorded, such as ``/ess/raw/loki/<proposal>/raw/<file>.hdf``.
+    Nothing is downloaded. A workflow can read the file only on a machine where
+    that path is mounted.
 
     A page asks for the files of all its rows every second. So a query that
     failed is not repeated for ``max_age`` seconds: for a name that the listing
-    lacks, for the file list of a dataset without one NeXus file, and for any
-    query after one that was not answered, such as after a timeout.
+    lacks, and for any query after one that was not answered, such as after a
+    timeout.
 
     Raises ``OSError`` if the catalogue cannot be reached, rejects a query, or
     the login expired. :meth:`path` also raises it if the dataset does not list
@@ -238,32 +245,16 @@ class ScicatFiles:
         self._proposal = proposal
         self._max_age = max_age
         self._listing = _Listing(datasets={}, names={}, time=-math.inf)
-        self._paths: dict[FileRef, Path] = {}
-        self._failed: dict[FileRef, _Failure] = {}
         self._unanswered: _Failure | None = None
 
     def resolve(self, name: FileRef) -> FileRef:
         return self._lookup(name, lambda listing: listing.names)
 
     def path(self, ref: FileRef) -> Path:
-        self._lookup(ref, lambda listing: listing.datasets)
-        if (path := self._paths.get(ref)) is not None:
-            return path
-        if (failed := self._failed.get(ref)) is not None and self._recent(failed.time):
-            raise OSError(failed.reason)
-        pid = PID.parse(ref.file.removeprefix(_PID_PREFIX))
         try:
-            path = _nexus_file(
-                self._ask(
-                    lambda client: client.scicat.get_dataset_model(pid, datablocks=True)
-                )
-            )
-        except (OSError, ValueError) as error:
-            self._failed[ref] = _Failure(str(error), time.monotonic())
+            return _nexus_file(self._lookup(ref, lambda listing: listing.datasets))
+        except ValueError as error:
             raise OSError(str(error)) from None
-        self._failed.pop(ref, None)
-        self._paths[ref] = path
-        return path
 
     def metadata(self, ref: FileRef) -> dict[str, Any]:
         return self._metadata(self._lookup(ref, lambda listing: listing.datasets))
@@ -290,8 +281,7 @@ class ScicatFiles:
 
     def _read(self) -> _Listing:
         """Queries the catalogue for the raw datasets, and holds them as the listing."""
-        fields = {'type': 'raw', 'proposalIds': [self._proposal]}
-        found = self._ask(lambda client: client.scicat.query_datasets(fields))
+        found = self._query()
         found.sort(key=_measured)
         datasets = {FileRef(file=f'{_PID_PREFIX}{d.pid}'): d for d in found}
         runs: dict[FileRef, list[FileRef]] = {}
@@ -313,6 +303,36 @@ class ScicatFiles:
                 )
         self._listing = _Listing(datasets=datasets, names=names, time=time.monotonic())
         return self._listing
+
+    def _query(self) -> list[DownloadDataset]:
+        """
+        The raw datasets of the proposal with their file lists, in pages of
+        :data:`_PAGE`. scitacean's ``query_datasets`` cannot include the file
+        lists, and asking for them per dataset costs one request each.
+        """
+        found: list[DownloadDataset] = []
+        while True:
+            query = {
+                'where': {'type': 'raw', 'proposalIds': self._proposal},
+                'include': [{'relation': 'origdatablocks'}],
+                'limits': {'limit': _PAGE, 'skip': len(found)},
+            }
+            params = {'filter': json.dumps(query)}
+            page = self._ask(
+                lambda client, params=params: client.scicat.call_endpoint(
+                    cmd='get',
+                    url='datasets',
+                    version='v4',
+                    params=params,
+                    operation='query_datasets',
+                )
+            )
+            found += [
+                model.construct(DownloadDataset, _strict_validation=False, **d)
+                for d in page
+            ]
+            if len(page) < _PAGE:
+                return found
 
     def _metadata(self, dataset: DownloadDataset) -> dict[str, Any]:
         sample = (dataset.scientificMetadata or {}).get('sample_name')

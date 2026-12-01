@@ -156,7 +156,7 @@ def test_a_login_that_fails_raises_oserror() -> None:
 def test_a_catalogue_that_does_not_answer_raises_oserror(
     catalogue: Catalogue,
 ) -> None:
-    catalogue.disabled['query_datasets'] = ScicatCommError('timed out')
+    catalogue.disabled['call_endpoint'] = ScicatCommError('timed out')
 
     with pytest.raises(OSError, match='timed out'):
         ScicatFiles(catalogue, PROPOSAL).list(Selector())
@@ -175,21 +175,20 @@ def test_within_max_age_names_not_listed_are_not_asked_for(
     assert catalogue.asked == ['datasets']
 
 
-def test_within_max_age_a_dataset_without_one_nexus_file_is_asked_for_once(
+def test_paths_need_no_query_beyond_the_listing(
     catalogue: Catalogue, patient: ScicatFiles
 ) -> None:
-    ref = catalogue.add(1, minutes=0, files=('run.log',))
-    for _ in range(3):
-        with pytest.raises(OSError, match='0 NeXus files'):
-            patient.path(ref)
+    refs = [catalogue.add(n, minutes=n) for n in range(3)]
+    patient.list(Selector())
 
-    assert catalogue.asked == ['datasets', f'files of {ref.file[4:]}']
+    assert [patient.path(r).name for r in refs] == [f'loki_{n}.hdf' for n in range(3)]
+    assert catalogue.asked == ['datasets']
 
 
 def test_within_max_age_a_catalogue_that_did_not_answer_is_not_asked(
     catalogue: Catalogue, patient: ScicatFiles
 ) -> None:
-    catalogue.disabled['query_datasets'] = ScicatCommError('timed out')
+    catalogue.disabled['call_endpoint'] = ScicatCommError('timed out')
     for _ in range(3):
         with pytest.raises(OSError, match='timed out'):
             patient.list(Selector())
@@ -201,22 +200,31 @@ def test_an_expired_login_raises_oserror(
     catalogue: Catalogue, files: ScicatFiles
 ) -> None:
     # scitacean raises RuntimeError once the token expired
-    catalogue.disabled['query_datasets'] = RuntimeError('SciCat login has expired.')
+    catalogue.disabled['call_endpoint'] = RuntimeError('SciCat login has expired.')
 
     with pytest.raises(OSError, match='login has expired'):
         files.list(Selector())
 
 
-def test_a_file_list_that_the_catalogue_did_not_give_is_asked_for_again(
+def test_a_file_list_ingested_after_the_listing_is_found_at_the_next(
     catalogue: Catalogue, files: ScicatFiles
 ) -> None:
-    ref = catalogue.add(1, minutes=0, files=('/ess/raw/run.hdf',))
-    catalogue.disabled['get_dataset_model'] = ScicatCommError('timed out')
-    with pytest.raises(OSError, match='timed out'):
+    ref = catalogue.add(1, minutes=0, files=())
+    with pytest.raises(OSError, match='0 NeXus files'):
         files.path(ref)
-    del catalogue.disabled['get_dataset_model']
+    catalogue.set_files(ref, '/ess/raw/run.hdf')
+    files.list(Selector())
 
     assert files.path(ref) == Path('/ess/raw/run.hdf')
+
+
+def test_lists_more_datasets_than_a_page_holds(
+    catalogue: Catalogue, files: ScicatFiles
+) -> None:
+    refs = [catalogue.add(n, minutes=n) for n in range(1001)]  # a page holds 1000
+
+    assert files.list(Selector()) == refs
+    assert catalogue.asked == ['datasets', 'datasets']
 
 
 def test_scan_catalogue_gives_a_row_of_files_csv_per_raw_file(
