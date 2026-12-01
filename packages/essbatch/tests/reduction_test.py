@@ -1295,11 +1295,14 @@ def test_a_row_whose_record_read_has_a_newer_result_names_it_and_stays_done(
 
 
 def test_a_newer_record_that_runs_or_whose_outputs_are_cleared_is_no_newer_result(
-    read_done: tuple[Batch, Batch], client: Client, gate: Gate
+    chain: tuple[Batch, Batch], measured: Batch, client: Client, gate: Gate
 ) -> None:
-    find, reduce = read_done
+    _, reduce = chain
+    done = measured.reduce(['1'])
+    client.wait(done)
+    edit(reduce, '1', offset=cell_of(done['1'].ref('total')))
     gate.close()
-    running = find.reduce(['1'])
+    running = measured.reduce(['1'])
     while_running = reduce.state()['1'].newer
     gate.open()
     client.wait(running)
