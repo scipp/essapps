@@ -40,18 +40,19 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pandas as pd
+import yaml
 
 from ess.apps.client import Client
 from ess.apps.errors import Stopped, SubmitError, error_text
 from ess.apps.files import replace_at_once
 from ess.apps.folder import described, folder_files, scan_folder
 from ess.apps.log import Log, Opened, Submitted
-from ess.apps.records import Record, Status
+from ess.apps.records import Record, SpecId, Status, Template
 from ess.apps.writers import Writer
-from ess.spec import Binding
+from ess.spec import Binding, WorkflowSpec
 
 from . import frames
-from .definition import DefinitionWriteError, FolderDefinitions, Header
+from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
 from .export import by_writer, export_table
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
@@ -110,6 +111,8 @@ A first session, in this order. Each command has its own --help:
     $B batches                    # the batches, with how many rows are reduced
     $B show -l water              # the batch table of water, with each row's status
     $B reduce -l water --remaining       # reduce the rows that are not done
+    $B reduce -l water --set NAME=VALUE --remaining --settings-changed
+                                  # change a setting, and reduce the rows again
     $B template -l water -o now.yaml     # the settings of water, as a template
     $B output-options -l water -o options.yaml
                                   # how the results of water are written: the
@@ -137,13 +140,35 @@ whose cell is empty:
 
     spec: {name: loki-masks, version: 2}
     params:
-      detector: {'@latest': detector, output: detector}
       mask_files: [path:calibration/masks.xml]
 
-Here detector is the output detector of the newest record under the label
-detector, and mask_files a list of one file, by its path in files.csv: reduce
-the detector first, under a label of its own. The template that "template SPEC"
-writes explains how to write each kind of value.
+Here mask_files is a list of one file, by its path in files.csv. The template
+that "template SPEC" writes explains how to write each kind of value.
+
+A setting may be a result of another batch, such as the detector that the
+masks read. Reduce that batch first, and pass its result with --set as
+RECORD.OUTPUT, the output OUTPUT of the record RECORD. --print-record writes
+the record of the one row of the batch to stdout if the row is done; else it
+writes nothing and exits with 3. With --remaining on each step, a second run
+of the script changes nothing:
+
+    set -e
+    DETECTOR=$($B reduce detector.yaml -l detector --remaining --print-record)
+    $B reduce masks.yaml -l masks --set detector=$DETECTOR.detector --remaining
+
+After a new result of the detector, NEW, pass it to the masks:
+
+    $B reduce -l masks --set detector=$NEW.detector --remaining --settings-changed
+
+A row may read a result of another batch, such as the I(Q) of the can that
+each sample run subtracts. Reduce that batch first. The column record of its
+results identifies the record of each of its rows, and the cell RECORD.OUTPUT
+refers to the output of that record:
+
+    $B reduce can.yaml --source can-runs -l cans -o cans.csv
+    $B reduce iofq.yaml runs.csv -l water
+                                  # runs.csv has a column background, with a
+                                  # cell RECORD.iofq in each row
 
 files.csv lists each file with its run, kind, role and sample. No raw file
 and no SciCat dataset contains the role of its run, so a person adds it, in
@@ -213,7 +238,8 @@ Exit status:
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
          file, or a row that cannot be reduced or published
-    3    reduce or follow left a row not done, such as one that failed
+    3    reduce or follow left a row not done, such as one that failed; or
+         --print-record found no row that is done
     130  follow ended at once by a second SIGINT (143: SIGTERM, 129: SIGHUP)
 
 One process works on a folder at a time: a command fails on a folder that
@@ -610,12 +636,18 @@ def _reduce(given: _Context) -> pd.DataFrame:
     else:
         rows = None  # Intake takes them from the source
     settings = None
+    if args.set:
+        if template is None:  # then the batch exists
+            template = Template(spec, params=batch.settings)
+        template = _with_set(template, spec, dict(args.set))
     if template is not None:
         # Checked before anything is written.
         try:
-            settings = checked_settings(client, spec, template)
+            settings = checked_settings(spec, template)
         except ValueError as error:
-            raise ValueError(f'{args.template}: {error}') from None
+            given = [str(args.template)] if args.template else []
+            given += ['--set'] if args.set else []
+            raise ValueError(f'{" and ".join(given)}: {error}') from None
     made = batch is None
     if batch is not None:
         batch.set_table(rows)
@@ -646,6 +678,28 @@ def _reduce(given: _Context) -> pd.DataFrame:
             with suppress(DefinitionWriteError):  # the rejection is the error to report
                 manager.remove(label)
         raise
+
+
+def _with_set(
+    template: Template, spec: WorkflowSpec[Any, Any], values: Mapping[str, Any]
+) -> Template:
+    """
+    ``template`` with the values of ``--set``, read as the values of a
+    template file; ``ValueError`` for a name that is no parameter of ``spec``.
+    """
+    if unknown := [n for n in values if n not in spec.params.model_fields]:
+        raise ValueError(
+            f'--set {", ".join(unknown)}: {spec.name} has no such parameter; '
+            f'template {spec.name} lists them'
+        )
+    data = {'spec': SpecId.of(spec).model_dump(), 'params': values}
+    try:
+        given = template_of(data).params
+    except ValueError as error:
+        raise ValueError(f'--set: {error}') from None
+    return Template(
+        template.spec, params={**template.params, **given}, blanks=template.blanks
+    )
 
 
 def _count(number: int, noun: str) -> str:
@@ -1065,6 +1119,20 @@ def _show_arguments(command: argparse.ArgumentParser) -> None:
     _label(command, required=True, help='the label of the batch')
 
 
+def _print_record_argument(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        '--print-record',
+        action='store_true',
+        help='write only the record of the one row of the batch to stdout, if '
+        'it is done, else nothing and exit with 3; the table goes to -o if given',
+    )
+
+
+def _shown_arguments(command: argparse.ArgumentParser) -> None:
+    _show_arguments(command)
+    _print_record_argument(command)
+
+
 def _remove_arguments(command: argparse.ArgumentParser) -> None:
     _label(command, required=True, help='the label of the batch')
     command.add_argument(
@@ -1151,6 +1219,27 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         action='store_true',
         help='with --remaining, reduce the rows with status settings changed too',
     )
+    command.add_argument(
+        '--set',
+        type=_setting,
+        action='append',
+        default=[],
+        metavar='NAME=VALUE',
+        help='set the parameter NAME to VALUE, written as in a template, on top '
+        'of TEMPLATE, else of the settings of the batch; repeatable',
+    )
+    _print_record_argument(command)
+
+
+def _setting(text: str) -> tuple[str, Any]:
+    """A NAME=VALUE of --set, VALUE read as YAML; argparse rejects another."""
+    name, equals, value = text.partition('=')
+    if not (name and equals):
+        raise argparse.ArgumentTypeError(f'{text}: give NAME=VALUE')
+    try:
+        return name, yaml.safe_load(value)
+    except yaml.YAMLError as error:
+        raise argparse.ArgumentTypeError(f'{text}: {error}') from None
 
 
 def _export_arguments(command: argparse.ArgumentParser) -> None:
@@ -1345,7 +1434,7 @@ _COMMANDS = {
         description='Write the batch table of LABEL, with the columns '
         'status, record, failure and published, as reduce writes it. It reduces '
         'nothing.',
-        arguments=_show_arguments,
+        arguments=_shown_arguments,
     ),
     'reduce': _Command(
         _reduce,
@@ -1639,8 +1728,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if isinstance(result, int):
         return result
+    if getattr(args, 'print_record', False):
+        if args.output is not None:
+            _write(result, args)
+        return _print_record(result)
     _write(result, args)
     return command.status(result)
+
+
+def _print_record(table: pd.DataFrame) -> int:
+    """
+    Write the record of the one row of ``table`` to stdout if it is done: 0.
+    Else write why not to stderr: 3.
+    """
+    if len(table) != 1:
+        why = f'the batch has {_count(len(table), "row")}, not one'
+    elif (status := table['status'].iloc[0]) != 'done':
+        why = f'its row {table.index[0]} has status {status}'
+    else:
+        sys.stdout.write(f'{table["record"].iloc[0]}\n')
+        return 0
+    sys.stderr.write(f'no record printed: {why}\n')
+    return 3
 
 
 if __name__ == '__main__':

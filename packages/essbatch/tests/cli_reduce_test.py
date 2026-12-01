@@ -768,46 +768,133 @@ def find_template(folder: Path) -> Path:
     return path
 
 
-@pytest.fixture
-def offset_template(folder: Path) -> Path:
-    path = folder / 'offset.yaml'
-    path.write_text(
-        'spec: {name: cli-toy, version: 1}\n'
-        'blanks: [sample]\n'
-        'params: {offset: {"@latest": offset, output: offset}}\n'
-    )
-    return path
-
-
-def test_main_reduces_with_the_newest_record_of_a_label_in_the_template(
-    command: list[str], find_template: Path, offset_template: Path, folder: Path
-) -> None:
-    runs = write_rows(folder, ['1'])
-    assert (
-        main([*command, 'reduce', str(find_template), str(runs), '-l', 'offset']) == 0
-    )
-
-    code = main([*command, 'reduce', str(offset_template), str(runs), '-l', 'x'])
-
-    assert code == 0
-    with open_folder(folder, []) as client:
-        (found,) = client.records(label='offset')
-        (record,) = client.records(label='x')
-        assert record.request.params['offset'].record == found.id
-
-
-def test_main_returns_2_and_says_why_if_the_template_names_a_label_without_records(
+def test_reduce_prints_only_the_record_that_the_next_reduce_reads_with_set(
     command: list[str],
-    offset_template: Path,
+    cli_template: Path,
+    find_template: Path,
     folder: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     runs = write_rows(folder, ['1'])
+    find = ['reduce', str(find_template), str(runs), '-l', 'offset']
+    assert main([*command, *find, '--print-record']) == 0
+    record = capsys.readouterr().out.strip()
 
-    code = main([*command, 'reduce', str(offset_template), str(runs), '-l', 'x'])
+    reduce = ['reduce', str(cli_template), str(runs), '-l', 'x']
+    code = main([*command, *reduce, '--set', f'offset={record}.offset'])
+
+    assert code == 0
+    with open_folder(folder, []) as client:
+        (found,) = client.records(label='offset')
+        (used,) = client.records(label='x')
+    assert record == found.id
+    assert used.request.params['offset'].record == found.id
+
+
+def test_running_a_step_of_a_script_again_prints_the_same_record_and_makes_none(
+    command: list[str],
+    find_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = write_rows(folder, ['1'])
+    step = [*command, 'reduce', str(find_template), str(runs), '-l', 'offset']
+    step += ['--remaining', '--print-record']
+    assert main(step) == 0
+    first = capsys.readouterr().out
+
+    assert main(step) == 0
+
+    assert capsys.readouterr().out == first
+    with open_folder(folder, []) as client:
+        assert len(client.records(label='offset')) == 1
+
+
+def test_set_without_a_template_changes_a_setting_of_the_batch_and_reduces_again(
+    command: list[str], cli_template: Path, find_template: Path, folder: Path
+) -> None:
+    runs = write_rows(folder, ['1', '2'])
+    found = folder / 'found.csv'
+    find = [str(find_template), str(runs), '-l', 'offsets', '-o', str(found)]
+    assert main([*command, 'reduce', *find]) == 0
+    old, new = read_text(found).set_index(KEY)['record']
+    runs = write_rows(folder, ['3'])
+    reduce = [*command, 'reduce', str(cli_template), str(runs), '-l', 'x']
+    assert main([*reduce, '--set', f'offset={old}.offset']) == 0
+
+    again = ['-l', 'x', '--set', f'offset={new}.offset', '--remaining']
+    code = main([*command, 'reduce', *again, '--settings-changed'])
+
+    assert code == 0
+    with open_folder(folder, []) as client:
+        records = client.records(label='x')
+    assert [r.request.params['offset'].record for r in records] == [old, new]
+
+
+@pytest.mark.parametrize(
+    ('setting', 'said'),
+    [
+        ('nothing=1', '--set nothing: cli-toy has no such parameter'),
+        ('offset=nope', "--set: offset: 'nope' names no output"),
+    ],
+    ids=['unknown-name', 'invalid-value'],
+)
+def test_set_of_an_unknown_parameter_or_an_invalid_value_is_refused_changing_nothing(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    setting: str,
+    said: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = write_rows(folder, ['1'])
+    assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
+
+    code = main([*command, 'reduce', '-l', 'x', '--set', setting])
 
     assert code == 2
-    assert "no record under 'offset'" in capsys.readouterr().err
+    assert said in capsys.readouterr().err
+    with app(folder) as batch:
+        assert batch.settings == {}
+        assert len(batch.client.records(label='x')) == 1
+
+
+@pytest.mark.parametrize('bindings', ['BINDINGS', 'STAGING'])
+def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
+    command: list[str],
+    cli_template: Path,
+    find_template: Path,
+    folder: Path,
+    bindings: str,
+) -> None:
+    # The steps of LoKI's cans and samples: reduce the cans, then give each
+    # sample run its can as RECORD.OUTPUT, the record from the cans' results.
+    command = [*command[:-1], f'cli_toys_batch_files:{bindings}']
+    found = folder / 'found.csv'
+    runs = write_rows(folder, ['1', '2'])
+    find = [str(find_template), str(runs), '-l', 'offsets', '-o', str(found)]
+    assert main([*command, 'reduce', *find]) == 0
+    records = read_text(found).set_index(KEY)['record']
+    table = pd.DataFrame(
+        {
+            'sample': ['run:1', 'run:2'],
+            'offset': [f'{records["row-1"]}.offset', f'{records["row-0"]}.offset'],
+        },
+        index=pd.Index(['a', 'b'], name=KEY),
+    )
+    table.to_csv(folder / 'samples.csv')
+    staged = ['--staged'] if bindings == 'STAGING' else []
+
+    samples = [str(cli_template), str(folder / 'samples.csv'), '-l', 'samples']
+    code = main([*command, 'reduce', *samples, *staged])
+
+    assert code == 0
+    with open_folder(folder, []) as client:
+        offsets = {
+            r.member: r.request.params['offset'].record
+            for r in client.records(label='samples')
+        }
+    assert offsets == {'a': records['row-1'], 'b': records['row-0']}
 
 
 @pytest.mark.parametrize(
@@ -872,7 +959,7 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
         (
             'spec: {name: cli-toy, version: 1}\nparams: {sample: 1, offset: nope}\n',
             "offset: 'nope' names no output: a template names one as "
-            "{'@latest': LABEL, output: NAME} or RECORD.OUTPUT",
+            'RECORD.OUTPUT, such as r17.centre',
         ),
         (
             'key,sample,offset\nrow-0,run:1,nope\n',

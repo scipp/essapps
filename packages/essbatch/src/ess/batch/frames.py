@@ -78,7 +78,7 @@ def reduce_table(
         client,
         spec,
         label=label,
-        settings=checked_settings(client, spec, template),
+        settings=checked_settings(spec, template),
         table=table,
         staged=staged,
         persist=persist,

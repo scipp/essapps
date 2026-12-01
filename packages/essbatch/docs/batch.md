@@ -390,7 +390,7 @@ mask: its outputs are cleared; reduce the batch masks again, then set mask to th
 mask: its outputs are cleared; the batch masks has a newer result, set mask to it
 ```
 
-Loading the template with `{'@latest': masks}` again sets a setting to the newest result.
+On the command line, `essbatch reduce -l LABEL --set mask=RECORD.OUTPUT --remaining --settings-changed` sets the setting `mask` to the new result and reduces the rows that use it.
 The problem is one of a row that would be reduced: without a result, or with one that failed, was cancelled, is cleared, or is `outdated`.
 A `done` row stays `done`: its outputs were computed and are still there.
 So clearing the masks leaves every `done` I(Q) row `done`, and a row that is reduced again has the problem.

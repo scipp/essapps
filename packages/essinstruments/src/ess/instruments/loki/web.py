@@ -55,7 +55,6 @@ of the folder, write two templates, and one with the settings of the cans::
     # masks.yaml
     spec: {name: loki-masks, version: 2}
     params:
-      detector: {'@latest': detector, output: detector}
       mask_files: [path:calibration/beamstop.nxs]
 
     # cans.yaml
@@ -63,19 +62,25 @@ of the folder, write two templates, and one with the settings of the cans::
     params:
       empty_beam: 70003
       direct_beam: null
-      masks: {'@latest': masks, output: masks}
       beam_centre: {x: 0.0, y: 0.0, z: 5.0}
       wavelength: {start: 3.0, stop: 10.0, num_bins: 35}
       q: {start: 0.01, stop: 1.0, num_bins: 100}
       background: null
 
-and run three commands::
+The masks read the detector, and the cans the masks, by the record that
+``--print-record`` writes and ``--set`` passes on (``essbatch --help``)::
 
+    set -e
     B="essbatch -w ROOT/NAME -b ess.instruments.loki.bindings:BINDINGS
        -s ess.instruments.loki.batch:SOURCES"
-    $B reduce detector.yaml -l detector
-    $B reduce masks.yaml -l masks
-    $B reduce cans.yaml -l cans --source can-runs
+    DETECTOR=$($B reduce detector.yaml -l detector --remaining --print-record)
+    MASKS=$($B reduce masks.yaml -l masks --set detector=$DETECTOR.detector \\
+        --remaining --print-record)
+    $B reduce cans.yaml -l cans --source can-runs --set masks=$MASKS.masks
+
+The first two steps change nothing when run again. The last makes the batch cans,
+so run it once; later, ``reduce -l cans --set masks=$MASKS.masks --remaining
+--settings-changed`` gives the cans new masks.
 
 ``essbatch reduce`` persists the outputs, so the page then offers the masks under
 "Masks", "From a result", and the I(Q) of each can under "Background". ``path:``

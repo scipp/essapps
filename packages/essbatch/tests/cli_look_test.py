@@ -165,6 +165,49 @@ def test_show_writes_the_table_of_a_batch_with_results_and_reduces_nothing(
         assert len(batch.client.records(label='x')) == 2
 
 
+def test_print_record_prints_the_record_of_the_one_row_and_the_table_goes_to_o(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = write_rows(folder, ['1'])
+    assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
+    capsys.readouterr()
+    out = folder / 'shown.csv'
+
+    code = main([*command, 'show', '-l', 'x', '--print-record', '-o', str(out)])
+
+    assert code == 0
+    (record,) = read_text(out)['record']
+    assert capsys.readouterr().out == f'{record}\n'
+
+
+@pytest.mark.parametrize(
+    ('samples', 'said'),
+    [(['1', '2'], 'the batch has 2 rows'), ([str(BAD)], 'has status failed')],
+    ids=['two-rows', 'failed'],
+)
+def test_print_record_prints_nothing_and_returns_3_without_one_done_row(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    samples: list[str],
+    said: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = write_rows(folder, samples)
+    main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x'])
+    capsys.readouterr()
+
+    code = main([*command, 'show', '-l', 'x', '--print-record'])
+
+    shown = capsys.readouterr()
+    assert code == 3
+    assert shown.out == ''
+    assert said in shown.err
+
+
 @pytest.mark.parametrize('subcommand', ['show', 'template'])
 def test_a_label_without_a_batch_is_refused_with_a_message(
     command: list[str], subcommand: str, capsys: pytest.CaptureFixture[str]
