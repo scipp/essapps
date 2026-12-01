@@ -4,14 +4,12 @@
 LoKI's row sources for :mod:`ess.batch`. It needs the extra ``[loki-app]``.
 
 ``essbatch`` accepts them as ``-s ess.instruments.loki.batch:SOURCES``, and one
-source by its name, such as ``essbatch -s ... rows sample-runs``.
+source by its name, such as ``essbatch -s ... rows measured-runs``.
 """
 
-import functools
 import sys
 from collections import Counter
-from collections.abc import Collection, Sequence
-from typing import Literal
+from collections.abc import Sequence
 
 import pandas as pd
 from ess.batch import FileInfo, RowSource
@@ -21,16 +19,11 @@ from ess.spec import OutputRef
 
 from .specs import IOFQ
 
-Role = Literal['sample', 'background']
-"""The role of a run that :func:`pair_by_sample` makes rows of."""
 
-
-def pair_by_sample(
-    files: Sequence[FileInfo], roles: Collection[Role] = ('sample',)
-) -> pd.DataFrame:
+def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     """
-    Returns a row per run of one of ``roles``, with the last transmission run of
-    its sample, and with several roles a note column ``role``.
+    Returns a row per run of role sample or background, with its role and the
+    last transmission run of its sample.
 
     Files with this metadata::
 
@@ -40,7 +33,7 @@ def pair_by_sample(
 
     make one row, keyed by the run::
 
-        {'1': {'name': 'water', 'run': <file of run 1>,
+        {'1': {'name': 'water', 'role': 'sample', 'run': <file of run 1>,
                'transmission': <file of run 3>}}
 
     A can is a run of role ``background``, and its sample is the name of the can.
@@ -54,7 +47,7 @@ def pair_by_sample(
             transmissions[f.metadata['sample']] = cell_of(f.ref)
     rows = []
     for f in files:
-        if (role := f.metadata.get('role')) not in roles:
+        if (role := f.metadata.get('role')) not in ('sample', 'background'):
             continue
         name = f.metadata.get('sample')
         rows.append(
@@ -66,10 +59,9 @@ def pair_by_sample(
                 'transmission': transmissions.get(name),
             }
         )
-    roles_column = ['role'] if len(roles) > 1 else []
-    columns = [KEY, 'name', *roles_column, 'run', 'transmission']
+    columns = [KEY, 'name', 'role', 'run', 'transmission']
     frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({'name': 'string'} | dict.fromkeys(roles_column, 'string'))
+    return frame.astype({'name': 'string', 'role': 'string'})
 
 
 def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
@@ -164,25 +156,6 @@ def _measured(f: FileInfo) -> tuple[int, str]:
     return (sys.maxsize, f.ref.file) if run is None else (run, '')
 
 
-SAMPLE_RUNS = RowSource(
-    pair_by_sample,
-    source_columns=('run', 'transmission'),
-    description='A row per run of role sample in files.csv, keyed by its run '
-    'number. Its transmission is the run of role transmission whose sample in '
-    'files.csv is that of the sample run; of several, the one with the highest '
-    'run number, whether measured before or after the sample run. A sample run '
-    'without a sample name has no transmission run.',
-)
-"""A row per sample run, paired by :func:`pair_by_sample`."""
-CAN_RUNS = RowSource(
-    functools.partial(pair_by_sample, roles=('background',)),
-    source_columns=('run', 'transmission'),
-    description='A row per can: a run of role background in files.csv, keyed by '
-    'its run number. Its transmission is the run of role transmission whose sample '
-    'in files.csv is that of the can run; of several, the one with the highest run '
-    'number.',
-)
-"""A row per can run, paired by :func:`pair_by_sample`."""
 RAW_RUNS = RowSource(
     per_run,
     source_columns=('run',),
@@ -191,12 +164,14 @@ RAW_RUNS = RowSource(
 )
 """A row per raw run, made by :func:`per_run`."""
 MEASURED_RUNS = RowSource(
-    functools.partial(pair_by_sample, roles=('sample', 'background')),
+    pair_by_sample,
     source_columns=('run', 'transmission'),
     description='A row per run of role sample or background in files.csv, keyed '
-    'by its run number, with its role. Its transmission is paired as for '
-    'sample-runs. For a batch of I(Q) without background, of which a batch of '
-    'loki-subtract reads the I(Q) of a sample and of a can.',
+    'by its run number, with its role. Its transmission is the run of role '
+    'transmission whose sample in files.csv is that of the run; of several, the '
+    'one with the highest run number, whether measured before or after the run. '
+    'A run without a sample name has no transmission run. For a batch of I(Q), '
+    'of which a batch of loki-subtract reads the I(Q) of a sample and of a can.',
 )
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 SUBTRACTED = RowSource(
@@ -212,8 +187,6 @@ SUBTRACTED = RowSource(
 )
 """A row per sample run done in a batch of I(Q), made by :func:`subtracted`."""
 SOURCES = {
-    'sample-runs': SAMPLE_RUNS,
-    'can-runs': CAN_RUNS,
     'measured-runs': MEASURED_RUNS,
     'raw-runs': RAW_RUNS,
     'subtracted': SUBTRACTED,

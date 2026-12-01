@@ -394,7 +394,7 @@ def test_an_angle_mask_over_masks_without_a_bank_of_the_detector_is_refused() ->
         )
 
 
-def test_iofq_without_a_background_is_that_of_the_sample_run_of_plain_esssans(
+def test_iofq_is_that_of_the_sample_run_of_plain_esssans(
     one_bank: IofQOutputs, iofq_values: dict[str, Any], mask_file: Path
 ) -> None:
     workflow = esssans_workflow(iofq_values, [mask_file])
@@ -408,19 +408,16 @@ def test_iofq_without_a_background_is_that_of_the_sample_run_of_plain_esssans(
     assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
 
 
-def test_iofq_minus_the_iofq_of_a_can_is_that_of_one_workflow_of_plain_esssans(
+def test_subtract_of_iofq_and_a_can_is_that_of_one_workflow_of_plain_esssans(
     iofq_values: dict[str, Any],
     file_masks: PixelMasks,
     mask_file: Path,
     can_file: Path,
     can: IofQ,
 ) -> None:
-    outputs = iofq(
-        iofq_values,
-        masks=file_masks,
-        direct_beam=None,
-        banks=TWO_BANKS,
-        background=can,
+    sample = iofq(iofq_values, masks=file_masks, direct_beam=None, banks=TWO_BANKS)
+    outputs = bindings.subtract_binding.compute(
+        SubtractParams(sample=sample.iofq, background=can)
     )
 
     workflow = esssans_workflow(iofq_values, [mask_file], can=can_file)
@@ -431,68 +428,12 @@ def test_iofq_minus_the_iofq_of_a_can_is_that_of_one_workflow_of_plain_esssans(
     assert outputs.iofq.background_run == can.run == '2'
 
 
-@pytest.mark.parametrize(
-    ('coord', 'match'),
-    [
-        (
-            'Q',
-            r'the Q bins of the background, 100 bins from 0\.02 to 0\.6 1/Å, differ '
-            r'from those of the run, 100 bins from 0\.01 to 0\.3 1/Å; reduce the '
-            'background, run 2, with the same q',
-        ),
-        (
-            'wavelength',
-            r'the wavelength bins of the background, from 6 to 20 Å, differ from '
-            r'those of the run, from 3 to 10 Å; reduce the background, run 2, with '
-            'the same wavelength',
-        ),
-    ],
-)
-def test_a_background_of_other_q_bins_or_wavelength_range_is_refused(
-    iofq_values: dict[str, Any],
-    file_masks: PixelMasks,
-    can: IofQ,
-    coord: str,
-    match: str,
-) -> None:
-    da = can.intensity
-    other = can.model_copy(
-        update={'intensity': da.assign_coords({coord: da.coords[coord] * 2})}
-    )
-    with pytest.raises(ValueError, match=match):
-        iofq(
-            iofq_values,
-            masks=file_masks,
-            direct_beam=None,
-            banks=['loki_detector_0'],
-            background=other,
-        )
-
-
-def test_a_background_with_a_background_subtracted_is_refused(
-    iofq_values: dict[str, Any], file_masks: PixelMasks, can: IofQ
-) -> None:
-    subtracted = can.model_copy(update={'background_run': '7'})
-    with pytest.raises(
-        ValueError,
-        match=r'the I\(Q\) of run 2 has the background of run 7 subtracted; refer '
-        r'to an I\(Q\) of the can reduced with background None',
-    ):
-        iofq(
-            iofq_values,
-            masks=file_masks,
-            direct_beam=None,
-            banks=['loki_detector_0'],
-            background=subtracted,
-        )
-
-
-def toy_iofq(values: list[float], run: str, q_stop: float = 0.3) -> IofQ:
+def toy_iofq(values: list[float], run: str) -> IofQ:
     """An I(Q) of 3 Q bins, with variances equal to the values."""
     intensity = sc.DataArray(
         sc.array(dims=['Q'], values=values, variances=values),
         coords={
-            'Q': sc.linspace('Q', 0.0, q_stop, 4, unit='1/angstrom'),
+            'Q': sc.linspace('Q', 0.0, 0.3, 4, unit='1/angstrom'),
             'wavelength': sc.array(dims=['wavelength'], values=[3.0, 10.0], unit='Å'),
         },
     )
@@ -515,25 +456,61 @@ def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> N
     assert outputs.iofq.background_run == '2'
 
 
-def test_subtract_refuses_a_sample_with_a_background_subtracted() -> None:
-    sample = toy_iofq([5.0, 6.0, 7.0], '1').model_copy(update={'background_run': '7'})
-    with pytest.raises(
-        ValueError,
-        match=r'sample: the I\(Q\) of run 1 has the background of run 7 subtracted; '
-        r'refer to an I\(Q\) of the sample reduced with background None',
-    ):
-        bindings.subtract_binding.compute(
-            SubtractParams(sample=sample, background=toy_iofq([1.0, 2.0, 3.0], '2'))
-        )
+@pytest.mark.parametrize(
+    ('param', 'match'),
+    [
+        (
+            'sample',
+            r'sample: the I\(Q\) of run 1 has the background of run 7 subtracted; '
+            r'refer to the I\(Q\) of the sample of loki-iofq',
+        ),
+        (
+            'background',
+            r'background: the I\(Q\) of run 2 has the background of run 7 '
+            r'subtracted; refer to the I\(Q\) of the can of loki-iofq',
+        ),
+    ],
+)
+def test_subtract_refuses_an_iofq_with_a_background_subtracted(
+    param: str, match: str
+) -> None:
+    given = {
+        'sample': toy_iofq([5.0, 6.0, 7.0], '1'),
+        'background': toy_iofq([1.0, 2.0, 3.0], '2'),
+    }
+    given[param] = given[param].model_copy(update={'background_run': '7'})
+    with pytest.raises(ValueError, match=match):
+        bindings.subtract_binding.compute(SubtractParams(**given))
 
 
-def test_subtract_refuses_a_can_of_other_q_bins() -> None:
-    with pytest.raises(ValueError, match='the Q bins of the background'):
+@pytest.mark.parametrize(
+    ('coord', 'match'),
+    [
+        (
+            'Q',
+            r'the Q bins of the background, 3 bins from 0 to 0\.6 1/Å, differ '
+            r'from those of the run, 3 bins from 0 to 0\.3 1/Å; reduce the '
+            'background, run 2, with the same q',
+        ),
+        (
+            'wavelength',
+            r'the wavelength bins of the background, from 6 to 20 Å, differ from '
+            r'those of the run, from 3 to 10 Å; reduce the background, run 2, with '
+            'the same wavelength',
+        ),
+    ],
+)
+def test_subtract_refuses_a_can_of_other_q_bins_or_wavelength_range(
+    coord: str, match: str
+) -> None:
+    can = toy_iofq([1.0, 2.0, 3.0], '2')
+    da = can.intensity
+    other = can.model_copy(
+        update={'intensity': da.assign_coords({coord: da.coords[coord] * 2})}
+    )
+    with pytest.raises(ValueError, match=match):
         bindings.subtract_binding.compute(
-            SubtractParams(
-                sample=toy_iofq([5.0, 6.0, 7.0], '1'),
-                background=toy_iofq([1.0, 2.0, 3.0], '2', q_stop=0.6),
-            )
+            SubtractParams(sample=toy_iofq([5.0, 6.0, 7.0], '1'), background=other)
         )
 
 
@@ -653,14 +630,9 @@ def test_a_stage_with_the_run_blank_gives_the_plain_results(
     direct_beam: Path,
     coda_file: Path,
     can_file: Path,
-    can: IofQ,
 ) -> None:
     fixed = iofq_stage_values(
-        iofq_values,
-        masks=file_masks,
-        direct_beam=direct_beam,
-        banks=TWO_BANKS,
-        background=can,
+        iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
     )
     check_caching(
         bindings.iofq_binding,
