@@ -10,7 +10,7 @@ import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import numpy as np
 import pandas as pd
@@ -109,6 +109,16 @@ def home(app: FastAPI) -> TestClient:
     return TestClient(app, base_url=str(page.url))
 
 
+def demo_pages(
+    client: Client,
+    files: CorrectedFiles,
+    definitions: FolderDefinitions,
+    header: WorkspaceHeader,
+) -> Pages:
+    """The pages of the demo on a workspace that :func:`demo.open_demo` opened."""
+    return pages_of(demo.DEMO_APP, client, files, definitions, header)
+
+
 def demo_app(
     client: Client,
     files: CorrectedFiles,
@@ -116,7 +126,20 @@ def demo_app(
     header: WorkspaceHeader,
 ) -> FastAPI:
     """The app of the demo on a workspace that :func:`demo.open_demo` opened."""
-    return create_app(pages_of(demo.DEMO_APP, client, files, definitions, header))
+    return create_app(demo_pages(client, files, definitions, header))
+
+
+def labelled(app: FastAPI, title: str) -> str:
+    """The label of the batch of ``title`` in ``app``."""
+    listed = TestClient(app).get('/api/batches').json()['rows']
+    (label,) = [b['label'] for b in listed if b['title'] == title]
+    return label
+
+
+def batch_page(app: FastAPI, title: str) -> TestClient:
+    """A client of the page of the batch of ``title`` in ``app``."""
+    label = quote(labelled(app, title), safe='')
+    return TestClient(app, base_url=f'http://testserver/batches/{label}/')
 
 
 def restarted(client: Client, definitions: DefinitionStore) -> Pages:
@@ -972,9 +995,8 @@ def test_a_table_the_batch_refuses_is_not_loaded_and_the_rows_stay(
     assert list(rows(http)) == ['1', '2', '3']
 
 
-def kept_settings(store: DefinitionStore, params: dict[str, Any]) -> None:
-    """Keep ``params`` as the settings of the one batch in ``store``."""
-    (label,) = store.labels()
+def kept_settings(store: DefinitionStore, label: str, params: dict[str, Any]) -> None:
+    """Keep ``params`` as the settings of the batch ``label`` in ``store``."""
     kept = store.load(SETTINGS.key(label), dict)
     store.save(SETTINGS.key(label), {**kept, 'params': params})
 
@@ -985,9 +1007,9 @@ def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
     client, files, store, header = demo.open_demo(tmp_path)
 
     with client:
-        demo_app(client, files, store, header)
-        kept_settings(store, {'gone': 1})
-        shown = state(home(demo_app(client, files, store, header)))
+        label = labelled(demo_app(client, files, store, header), 'I(Q)')
+        kept_settings(store, label, {'gone': 1})
+        shown = state(opened(demo_pages(client, files, store, header), label))
 
     assert shown['settings_problem'] == (
         'Settings that this form cannot show: gone = 1: not a setting here; '
@@ -1002,11 +1024,10 @@ def test_settings_kept_that_the_form_cannot_show_are_named_and_kept_until_apply(
     params = {'wavelength': 5.0, 'corrections': {'banks': 3, 'solid_angle': False}}
 
     with client:
-        demo_app(client, files, definitions, header)
-        kept_settings(definitions, params)
-        page = home(demo_app(client, files, definitions, header))
+        label = labelled(demo_app(client, files, definitions, header), 'I(Q)')
+        kept_settings(definitions, label, params)
+        page = opened(demo_pages(client, files, definitions, header), label)
         shown = state(page)
-        (label,) = definitions.labels()
         still = definitions.load(SETTINGS.key(label), lambda d: d['params'])
         after = page.post('/api/settings/apply').json()
 
@@ -1124,13 +1145,13 @@ def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
 ) -> None:
     def served() -> tuple[Client, TestClient]:
         opened = demo.open_demo(tmp_path)
-        return opened[0], home(demo_app(*opened))
+        return opened[0], batch_page(demo_app(*opened), 'I(Q)')
 
     client, page = served()
     with client:
         run = page.get('/api/runs').json()['rows'][1]['key']
         page.post(
-            '/api/cells', json={'keys': ['60302'], 'column': 'thickness', 'value': 2.5}
+            '/api/cells', json={'keys': ['60303'], 'column': 'thickness', 'value': 2.5}
         )
         page.post(
             '/api/settings',
@@ -1153,7 +1174,7 @@ def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
     assert runs['rows'][1]['cells']['sample']['edited']
     assert after['rows'] == before['rows']
     assert after['settings'] == before['settings']
-    shown = {r['key']: r for r in after['rows']}['60302']['cells']['thickness']
+    shown = {r['key']: r for r in after['rows']}['60303']['cells']['thickness']
     assert shown['text'] == '2.5'
 
 
@@ -1860,42 +1881,49 @@ def test_the_demo_measures_its_samples_again_under_numbered_names() -> None:
     groups = demo.measurements(len(demo.SAMPLES) + 2)
 
     runs = [run for group in groups for run in group]
-    samples = [sample for _, _, role, sample in runs if role == 'sample']
-    assert samples[-2:] == ['H2O buffer #2', 'D2O buffer #2']
-    assert len({run for run, *_ in runs}) == len(runs)
+    samples = [run.sample for run in runs if run.role == 'sample']
+    assert samples[-2:] == ['SDS 10 mM in D2O #2', 'SDS 50 mM in D2O #2']
+    assert len({run.number for run in runs}) == len(runs)
 
 
-def test_the_demo_makes_a_batch_of_its_samples_and_follow_adds_those_that_arrive(
+def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     tmp_path: Path,
 ) -> None:
     groups = demo.measurements()
-    demo.measure(tmp_path, groups[0] + groups[1])
+    # The can D2O buffer, a sample in it, and Silica 20 nm, whose can is late.
+    demo.measure(tmp_path, groups[0] + groups[1] + groups[4])
     client, files, definitions, header = demo.open_demo(tmp_path)
+
+    def step() -> dict[str, dict[str, Any]]:
+        app.state.pages.tick()
+        client.wait(client.records())
+        app.state.pages.tick()
+        client.wait(client.records())
+        return {r['key']: r for r in state(subtracted)['rows']}
 
     with client:
         app = demo_app(client, files, definitions, header)
-        page = home(app)
-        first = state(page)
-        columns = ['sample', 'transmission', 'thickness']
-        made = page.post(
-            '/api/batches',
-            json={
-                'title': 'Arriving',
-                'source': 'sample-runs',
-                'spec': demo.DEMO.name,
-                'parameter_columns': columns,
-                'follow': True,
-            },
-        ).json()
-        demo.measure(tmp_path, groups[0] + groups[1] + groups[2])
-        app.state.pages.tick()
-        client.wait(client.records())
-        after = state(opened(app.state.pages, made['label']))
+        iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
+        for page in (iofq, subtracted):
+            page.post('/api/follow')
+        before = step()
+        # The can H2O buffer arrives with the seventh sample.
+        demo.measure(tmp_path, groups[0] + groups[1] + groups[4] + groups[7])
+        after = step()
+        silica = client.records(ids=[after['60308']['record']])
+        curve = client.output(silica[0], 'iofq').intensity
 
-    assert [row['name'] for row in first['rows']] == ['H2O buffer']
-    assert first['follow']['on'] is False
-    assert [row['name'] for row in after['rows']] == ['H2O buffer', 'D2O buffer']
-    assert [c['name'] for c in after['columns']] == columns
+    assert {k: r['name'] for k, r in before.items()} == {'60303': 'SDS 10 mM in D2O'}
+    assert {k: r['status'] for k, r in after.items()} == dict.fromkeys(
+        ['60303', '60308', '60316'], 'done'
+    )
+    sample, can = groups[4][0], groups[7][0]
+    edges = curve.coords['Q'].values
+    q = (edges[:-1] + edges[1:]) / 2
+    particles = demo.scattering(q, sample.content) - demo.scattering(q, can.content)
+    # Before the first minimum of the form factor of the particles.
+    low = q < 0.03
+    assert np.allclose(curve.values[low], particles[low], rtol=0.1)
 
 
 def test_the_page_and_the_files_it_names_are_served_under_a_path_prefix(
