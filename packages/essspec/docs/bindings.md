@@ -177,10 +177,11 @@ That always works, since a union is never a blank.
 
 ### `None`
 
-A parameter typed `X | None` sets no key, and `make_pipeline` defines what `None` means.
+A parameter typed `X | None` has no key by default, so `keys=` must name it.
 Setting `X` to `None` would replace a provider of `X`.
 Setting nothing would leave the meaning of `None` to whatever the pipeline holds or computes at `X`.
-So `keys=` maps such a parameter to no key, `()`:
+
+If `None` changes the graph, `keys=` maps the parameter to no key, `()`, and `make_pipeline` defines what `None` means:
 
 ```python
 def make_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
@@ -194,7 +195,18 @@ def make_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
 PipelineBinding(SPEC, make_pipeline, keys={'direct_beam': ()})
 ```
 
-The same holds for a union typed `U | None`.
+If a provider reads the value and accepts `None`, `keys=` names the key that the provider reads.
+The parameter can then be a blank:
+
+```python
+Background = NewType('Background', IofQ | None)
+
+def subtracted(intensity: Intensity, background: Background) -> IofQ: ...
+
+PipelineBinding(SPEC, make_pipeline, keys={'background': (Background,)})
+```
+
+A union typed `U | None` takes `()`.
 
 An optional output, `X | None`, is computed if the pipeline has a value or a provider at its key, and is `None` otherwise.
 
@@ -223,6 +235,27 @@ A plain request is a stage with no blanks, called once.
 `make_pipeline` receives no blank, so a field that changes the graph cannot be a blank.
 A parameter that sets no key cannot be a blank, nor can a union of groups, since its key may depend on its value.
 `make_stage` raises `ValueError` for either.
+
+### Several stages
+
+Some pipelines compute their outputs by a loop over stages outside the graph, such as a sum over detector banks.
+`make_cut=` replaces the one `sciline.Stage` of a stage, and so of a plain request:
+
+```python
+def sum_over_banks(fixed, pipeline, outputs, inputs):
+    # fixed: what make_pipeline receives; pipeline: binding.pipeline(fixed)
+    # outputs: the keys to compute; inputs: the keys of the blanks
+    stages = [bank_stage(pipeline, bank, outputs, inputs) for bank in fixed['banks']]
+    return lambda values: add([s.run(...) for s in stages])   # values and result by key
+
+PipelineBinding(IOFQ, make_pipeline, keys={'banks': (), ...}, make_cut=sum_over_banks)
+```
+
+The function that `make_cut` returns receives the values of the blanks by key, and returns a value for each key of `outputs`.
+`inputs` may hold keys that no output uses.
+The function holds what does not depend on the blanks, as a stage does, and may be called from several threads at once ([Threading](#threading)).
+That each call returns the plain request's outputs for the same values is up to its author, and `check_caching` checks it ([Testing the symmetries](#testing-the-symmetries)).
+A parameter that only `make_cut` reads, such as `banks`, sets no key, `keys={'banks': ()}`, so it cannot be a blank.
 
 ## A driver
 
@@ -298,7 +331,7 @@ A workflow that needs every row at once, such as a stitch of runs, writes a driv
 ### Reusing the single-run pipeline
 
 A driver may compute each row with the pipeline of the single-run binding.
-`single.pipeline(fixed)` returns the graph that a stage of `single` cuts, and `single.keys[table]` the key at which a row goes in:
+`single.pipeline(fixed)` returns the graph that a stage of `single` cuts, or that `make_cut` receives if `single` has one, and `single.keys[table]` the key at which a row goes in:
 
 ```python
 class IofQDriver:
@@ -339,6 +372,7 @@ The workspace may create and call bindings from several threads at once:
 |---|---|
 | `compute` | yes |
 | `make_stage`, and the callable it returns | yes |
+| the function that `make_cut` returns | yes |
 | `make_accumulator`, and `make_driver` of a `DriverBinding` | yes |
 | `push` and `outputs` of one driver | no: one thread at a time |
 

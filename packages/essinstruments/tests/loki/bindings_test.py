@@ -1,123 +1,281 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The bindings on the runs of the LoKI detector test, against plain esssans.
+The bindings on a raw file of LoKI with nine banks, against plain esssans.
 """
 
-import shutil
 from pathlib import Path
+from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 import scipp as sc
+import scippnexus as snx
+from ess import loki
 from ess.instruments.loki import bindings
+from ess.instruments.loki.banks import iofq_over_banks
 from ess.instruments.loki.specs import (
+    BANKS,
     AngleRange,
     BeamCentre,
     BeamCentreParams,
-    CalibratedDetectorParams,
     CreateMaskParams,
     DetectorImage,
+    IofQ,
+    IofQOutputs,
     IofQParams,
-    MasksOutputs,
     MasksParams,
     PixelMasks,
 )
-from ess.sans.types import BackgroundRun, NormalizedQ, Numerator
+from ess.loki.workflow import DETECTOR_BANK_SIZES
+from ess.reduce.masking import write_pixel_masks
+from ess.sans.types import (
+    BackgroundSubtractedIofQ,
+    DirectBeam,
+    Filename,
+    IntensityQ,
+    NeutronSourcePosition,
+    NeXusDetectorName,
+    Position,
+    SampleRun,
+)
 
 from ess.spec.testing import check_caching
 
+from .conftest import esssans_workflow
 
-@pytest.fixture(scope='module')
-def detector(sample: Path) -> DetectorImage:
-    return bindings.detector_binding.compute(
-        CalibratedDetectorParams(run=sample)
-    ).detector
+TWO_BANKS = ['loki_detector_0', 'loki_detector_1']
+ON_AXIS = BeamCentre(x=0.0, y=0.0, z=1.0)
 
 
-@pytest.fixture(scope='module')
-def computed_masks(detector: DetectorImage, mask_file: Path) -> MasksOutputs:
+def iofq(values: dict[str, Any], **params: Any) -> IofQOutputs:
+    return bindings.iofq_binding.compute(IofQParams(**(values | params)))
+
+
+def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
+    assert (np.isfinite(da.values) & (da.values != 0)).any()
+
+
+@pytest.fixture(scope='session')
+def detector(coda_detector: DetectorImage) -> DetectorImage:
+    return coda_detector
+
+
+@pytest.fixture(scope='session')
+def file_masks(detector: DetectorImage, mask_file: Path) -> PixelMasks:
     return bindings.masks_binding.compute(
         MasksParams(detector=detector, mask_files=[mask_file])
+    ).masks
+
+
+@pytest.fixture(scope='session')
+def one_bank(iofq_values: dict[str, Any], file_masks: PixelMasks) -> IofQOutputs:
+    return iofq(
+        iofq_values, masks=file_masks, direct_beam=None, banks=['loki_detector_0']
     )
 
 
-def test_the_detector_holds_counts_and_what_the_specs_that_read_it_need(
-    detector: DetectorImage,
+@pytest.fixture(scope='session')
+def can(iofq_values: dict[str, Any], can_file: Path, file_masks: PixelMasks) -> IofQ:
+    """The I(Q) of the can file over two banks, with its own transmission run."""
+    values = iofq_values | {'run': can_file, 'transmission': can_file}
+    return iofq(values, masks=file_masks, direct_beam=None, banks=TWO_BANKS).iofq
+
+
+def no_masks(detector: DetectorImage) -> PixelMasks:
+    return PixelMasks(masks={bank: {} for bank in detector.banks})
+
+
+def test_the_bank_names_are_those_of_esssans() -> None:
+    assert list(DETECTOR_BANK_SIZES) == list(BANKS)
+
+
+def test_the_detector_holds_the_counts_of_each_banks_events(
+    detector: DetectorImage, coda_file: Path
 ) -> None:
-    counts = detector.counts
-    assert counts.sum().value > 0
-    assert not counts.masks
-    assert {
-        'position',
-        'detector_number',
-        'sample_position',
-        'source_position',
-    } <= set(counts.coords)
+    assert list(detector.banks) == list(BANKS)
+    with h5py.File(coda_file) as f:
+        for bank, counts in detector.banks.items():
+            sizes = DETECTOR_BANK_SIZES[bank]
+            assert counts.dims == tuple(sizes)
+            assert {d: s for d, s in sizes.items() if s > 0}.items() <= (
+                counts.sizes.items()
+            )
+            assert set(counts.coords) == {'position', 'detector_number'}
+            events = f[f'entry/instrument/{bank}/data/event_id'][()]
+            numbers = counts.coords['detector_number'].values
+            expected = np.bincount(events, minlength=numbers.max() + 1)[numbers]
+            assert counts.sum().value == events.size > 0
+            assert np.array_equal(counts.values, expected)
+            assert np.array_equal(counts.variances, expected)
 
 
-def test_masks_are_named_by_file_and_fit_the_detector(
-    computed_masks: MasksOutputs, detector: DetectorImage, mask_file: Path
+def test_the_detector_holds_the_positions_of_sample_and_source(
+    detector: DetectorImage, coda_file: Path
 ) -> None:
-    masks = computed_masks.masks.masks
-    assert list(masks) == [mask_file.name]
-    assert masks[mask_file.name].sum().value == 249022
-    assert detector.counts.sizes == masks[mask_file.name].sizes
+    workflow = loki.LokiWorkflow()
+    workflow[Filename[SampleRun]] = str(coda_file)
+    sample = workflow.compute(Position[snx.NXsample, SampleRun])
+    source = workflow.compute(NeutronSourcePosition[SampleRun])
+    assert sc.identical(detector.sample_position, sample)
+    assert sc.identical(detector.source_position, source)
 
 
-def test_each_mask_file_gives_a_mask(
-    detector: DetectorImage, mask_file: Path, tmp_path: Path
+def test_masks_from_a_file_are_by_bank_in_the_dims_the_file_gives(
+    file_masks: PixelMasks,
 ) -> None:
-    copy = tmp_path / 'copy.xml'
-    shutil.copy(mask_file, copy)
-    outputs = bindings.masks_binding.compute(
-        MasksParams(detector=detector, mask_files=[mask_file, copy])
+    masks = file_masks.masks
+    assert list(masks) == list(BANKS)
+    assert sc.identical(
+        masks['loki_detector_0']['beamstop'],
+        sc.array(dims=['tube'], values=np.arange(56) < 10),
     )
-    assert set(outputs.masks.masks) == {mask_file.name, 'copy.xml'}
-
-
-def test_mask_files_with_the_same_name_are_refused(
-    detector: DetectorImage, mask_file: Path, tmp_path: Path
-) -> None:
-    (tmp_path / 'a').mkdir()
-    (tmp_path / 'b').mkdir()
-    files = [tmp_path / 'a' / 'm.xml', tmp_path / 'b' / 'm.xml']
-    for path in files:
-        shutil.copy(mask_file, path)
-    with pytest.raises(ValueError, match='Several mask files'):
-        bindings.masks_binding.compute(MasksParams(detector=detector, mask_files=files))
+    assert sc.identical(
+        masks['loki_detector_1']['broken'],
+        sc.array(dims=['layer'], values=[False, False, False, True]),
+    )
+    assert all(masks[bank] == {} for bank in BANKS[2:])
 
 
 def test_without_mask_files_no_pixel_is_masked(detector: DetectorImage) -> None:
     outputs = bindings.masks_binding.compute(
         MasksParams(detector=detector, mask_files=[])
     )
-    assert outputs.masks.masks == {}
+    assert outputs.masks.masks == {bank: {} for bank in BANKS}
 
 
-def test_beam_centre_is_that_of_the_tutorial(
-    detector: DetectorImage,
-    computed_masks: MasksOutputs,
-    tutorial_centre: BeamCentre,
+def test_a_file_of_detector_ids_masks_those_pixels_in_any_bank(
+    detector: DetectorImage, tmp_path: Path
 ) -> None:
-    outputs = bindings.beam_centre_binding.compute(
-        BeamCentreParams(detector=detector, masks=computed_masks.masks)
+    ids = {
+        bank: detector.banks[bank].coords['detector_number'].values.ravel()[:n]
+        for bank, n in (('loki_detector_0', 2), ('loki_detector_2', 1))
+    }
+    path = tmp_path / 'ids.xml'
+    detids = ','.join(str(i) for values in ids.values() for i in values)
+    path.write_text(
+        f'<?xml version="1.0"?><detector-masking><group><detids>{detids}'
+        '</detids></group></detector-masking>'
     )
-    assert outputs.centre.x == pytest.approx(tutorial_centre.x)
-    assert outputs.centre.y == pytest.approx(tutorial_centre.y)
-    # esssans gives the tutorial's distance to five decimals.
-    assert outputs.centre.z == pytest.approx(tutorial_centre.z, abs=1e-5)
+    masks = bindings.masks_binding.compute(
+        MasksParams(detector=detector, mask_files=[path])
+    ).masks.masks
+    assert {bank: int(m['ids.xml'].sum().value) for bank, m in masks.items()} == {
+        bank: len(ids.get(bank, ())) for bank in BANKS
+    }
 
 
-def test_a_beam_centre_without_counts_outside_the_masks_is_refused(
+@pytest.mark.parametrize(
+    ('masks', 'error', 'match'),
+    [
+        (
+            {'loki_detector_9': {'m': sc.array(dims=['tube'], values=[True])}},
+            ValueError,
+            'unknown banks',
+        ),
+        (
+            {'loki_detector_0': {'m': sc.array(dims=['tube'], values=[True] * 60)}},
+            sc.DimensionError,
+            'not part of the sizes',
+        ),
+        (
+            {'loki_detector_0': {'m': sc.array(dims=['wire'], values=[True])}},
+            sc.DimensionError,
+            'not part of the sizes',
+        ),
+    ],
+)
+def test_a_mask_file_that_does_not_fit_the_detector_is_refused(
     detector: DetectorImage,
+    tmp_path: Path,
+    masks: dict[str, dict[str, sc.Variable]],
+    error: type[Exception],
+    match: str,
 ) -> None:
-    everything = sc.ones(sizes=detector.counts.sizes, dtype=bool)
+    path = tmp_path / 'masks.nxs'
+    write_pixel_masks(path, masks, instrument='LOKI')
+    with pytest.raises(error, match=match):
+        bindings.masks_binding.compute(
+            MasksParams(detector=detector, mask_files=[path])
+        )
+
+
+def test_two_files_that_give_one_mask_of_a_bank_are_refused(
+    detector: DetectorImage, mask_file: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / 'copy.nxs'
+    copy.write_bytes(mask_file.read_bytes())
+    with pytest.raises(ValueError, match='Several mask files'):
+        bindings.masks_binding.compute(
+            MasksParams(detector=detector, mask_files=[mask_file, copy])
+        )
+
+
+def test_two_files_of_differently_named_masks_give_both(
+    detector: DetectorImage, mask_file: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / 'other.nxs'
+    edge = sc.array(dims=['tube'], values=np.arange(56) >= 50)
+    write_pixel_masks(other, {'loki_detector_0': {'edge': edge}}, instrument='LOKI')
+
+    masks = bindings.masks_binding.compute(
+        MasksParams(detector=detector, mask_files=[mask_file, other])
+    ).masks.masks
+
+    assert set(masks['loki_detector_0']) == {'beamstop', 'edge'}
+    assert sc.identical(masks['loki_detector_0']['edge'], edge)
+    assert set(masks['loki_detector_1']) == {'broken'}
+
+
+def test_a_beam_centre_from_counts_without_a_beam_is_refused(
+    detector: DetectorImage, file_masks: PixelMasks
+) -> None:
+    # The counts of the coda file are noise, so the finder's cutoff leaves no pixel.
+    with pytest.raises(ValueError, match='loki_detector_0 is not finite'):
+        bindings.beam_centre_binding.compute(
+            BeamCentreParams(detector=detector, masks=file_masks)
+        )
+
+
+def detector_image(position: sc.Variable, counts: sc.Variable) -> DetectorImage:
+    """A detector of only the rear bank, with the sample at the origin."""
+    return DetectorImage(
+        banks={'loki_detector_0': sc.DataArray(counts, coords={'position': position})},
+        sample_position=sc.vector([0.0, 0.0, 0.0], unit='m'),
+        source_position=sc.vector([0.0, 0.0, -23.5], unit='m'),
+    )
+
+
+def gaussian_on_rear_bank(x0: float, y0: float) -> DetectorImage:
+    """A rear bank at z = 5 m whose counts are a Gaussian around ``x0, y0``."""
+    x, y = np.meshgrid(np.linspace(-0.5, 0.5, 101), np.linspace(-0.5, 0.5, 101))
+    position = sc.vectors(
+        dims=['tube', 'pixel'],
+        values=np.stack([x, y, np.full_like(x, 5.0)], axis=-1),
+        unit='m',
+    )
+    counts = 1000 * np.exp(-((x - x0) ** 2 + (y - y0) ** 2) / 0.02)
+    return detector_image(position, sc.array(dims=position.dims, values=counts))
+
+
+def test_the_beam_centre_is_the_centre_of_mass_of_the_rear_bank() -> None:
+    detector = gaussian_on_rear_bank(0.05, -0.03)
+    outputs = bindings.beam_centre_binding.compute(
+        BeamCentreParams(detector=detector, masks=no_masks(detector))
+    )
+    assert outputs.centre.x == pytest.approx(0.05)
+    assert outputs.centre.y == pytest.approx(-0.03)
+    assert outputs.centre.z == pytest.approx(5.0)
+
+
+def test_a_beam_centre_without_counts_outside_the_masks_is_refused() -> None:
+    detector = gaussian_on_rear_bank(0.0, 0.0)
+    everything = sc.ones(sizes=detector.banks['loki_detector_0'].sizes, dtype=bool)
+    masks = PixelMasks(masks={'loki_detector_0': {'all': everything}})
     with pytest.raises(ValueError, match='no counts outside the masks'):
         bindings.beam_centre_binding.compute(
-            BeamCentreParams(
-                detector=detector, masks=PixelMasks(masks={'all': everything})
-            )
+            BeamCentreParams(detector=detector, masks=masks)
         )
 
 
@@ -134,178 +292,339 @@ def angle_mask(
     ).masks
 
 
-def test_an_angle_range_masks_the_pixels_at_those_angles(
+def test_an_angle_range_masks_the_pixels_at_those_angles_in_every_bank(
     detector: DetectorImage,
 ) -> None:
-    ranges = [
-        AngleRange(start=1.0, stop=2.0),
-        AngleRange(start=3.0, stop=4.0),
-    ]
-    masks = angle_mask(detector, BeamCentre(x=0.0, y=0.0, z=1.0), ranges)
-    (mask,) = masks.masks.values()
-    coords = detector.counts.coords
-    to_pixel = coords['position'] - coords['sample_position']
-    angle = np.degrees(
-        np.arctan2(
-            np.hypot(to_pixel.fields.x.values, to_pixel.fields.y.values),
-            to_pixel.fields.z.values,
+    ranges = [AngleRange(start=1.0, stop=2.0), AngleRange(start=3.0, stop=4.0)]
+    masks = angle_mask(detector, ON_AXIS, ranges).masks
+    assert list(masks) == list(BANKS)
+    for bank, counts in detector.banks.items():
+        (mask,) = masks[bank].values()
+        # The sample of the coda file is at the origin.
+        position = counts.coords['position']
+        angle = np.degrees(
+            np.arctan2(
+                np.hypot(position.fields.x.values, position.fields.y.values),
+                position.fields.z.values,
+            )
         )
-    )
-    assert 0 < mask.values.sum() < mask.values.size
-    assert mask.sizes == detector.counts.sizes
-    assert np.array_equal(
-        mask.values, ((1 <= angle) & (angle < 2)) | ((3 <= angle) & (angle < 4))
-    )
+        assert mask.sizes == counts.sizes
+        assert np.array_equal(
+            mask.values, ((1 <= angle) & (angle < 2)) | ((3 <= angle) & (angle < 4))
+        )
+    assert masks['loki_detector_0']['angle ranges'].values.any()
 
 
 def two_pixels(sample_z: float, *positions: list[float]) -> DetectorImage:
-    pixels = sc.vectors(dims=['pixel'], values=positions, unit='m')
-    return DetectorImage(
-        counts=sc.DataArray(
-            sc.ones(sizes=pixels.sizes),
-            coords={
-                'position': pixels,
-                'sample_position': sc.vector([0.0, 0.0, sample_z], unit='m'),
-            },
-        )
+    detector = detector_image(
+        sc.vectors(dims=['pixel'], values=positions, unit='m'),
+        sc.ones(sizes={'pixel': len(positions)}),
+    )
+    return detector.model_copy(
+        update={'sample_position': sc.vector([0.0, 0.0, sample_z], unit='m')}
     )
 
 
 def test_an_angle_is_measured_from_the_sample() -> None:
     # 0 and 90 degrees from the sample at z = 1, but 0 and 45 from the origin.
     detector = two_pixels(1.0, [0.0, 0.0, 2.0], [1.0, 0.0, 1.0])
-    masks = angle_mask(
-        detector,
-        BeamCentre(x=0.0, y=0.0, z=1.0),
-        [AngleRange(start=0.0, stop=60.0)],
-    )
-    (mask,) = masks.masks.values()
+    masks = angle_mask(detector, ON_AXIS, [AngleRange(start=0.0, stop=60.0)])
+    (mask,) = masks.masks['loki_detector_0'].values()
     assert mask.values.tolist() == [True, False]
 
 
 def test_an_angle_range_holds_its_start_but_not_its_stop() -> None:
     detector = two_pixels(0.0, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-    masks = angle_mask(
-        detector,
-        BeamCentre(x=0.0, y=0.0, z=1.0),
-        [AngleRange(start=0.0, stop=90.0)],
-    )
-    (mask,) = masks.masks.values()
+    masks = angle_mask(detector, ON_AXIS, [AngleRange(start=0.0, stop=90.0)])
+    (mask,) = masks.masks['loki_detector_0'].values()
     assert mask.values.tolist() == [True, False]
 
 
 def test_an_angle_is_measured_from_the_beam_centre(
-    detector: DetectorImage, tutorial_centre: BeamCentre
+    detector: DetectorImage, beam_centre: BeamCentre
 ) -> None:
-    masks = angle_mask(detector, tutorial_centre, [AngleRange(start=0.0, stop=1.0)])
-    (mask,) = masks.masks.values()
-    position = detector.counts.coords['position']
+    masks = angle_mask(detector, beam_centre, [AngleRange(start=0.0, stop=1.0)])
+    (mask,) = masks.masks['loki_detector_0'].values()
+    position = detector.banks['loki_detector_0'].coords['position']
+    # The beam centre is given at about the distance of the rear bank.
     assert position.fields.x.values[mask.values].mean() == pytest.approx(
-        tutorial_centre.x, abs=2e-3
+        beam_centre.x, abs=2e-3
     )
     assert position.fields.y.values[mask.values].mean() == pytest.approx(
-        tutorial_centre.y, abs=2e-3
+        beam_centre.y, abs=2e-3
     )
 
 
 def test_an_angle_mask_adds_to_the_masks_given_and_shares_no_memory_with_them(
-    detector: DetectorImage,
-    computed_masks: MasksOutputs,
-    tutorial_centre: BeamCentre,
-    mask_file: Path,
+    detector: DetectorImage, file_masks: PixelMasks, beam_centre: BeamCentre
 ) -> None:
-    given = computed_masks.masks
     masks = angle_mask(
-        detector, tutorial_centre, [AngleRange(start=0.0, stop=1.0)], base=given
-    )
-    assert len(masks.masks) == 2
-    assert sc.identical(masks.masks[mask_file.name], given.masks[mask_file.name])
-    assert not np.shares_memory(
-        masks.masks[mask_file.name].values, given.masks[mask_file.name].values
-    )
+        detector, beam_centre, [AngleRange(start=0.0, stop=1.0)], base=file_masks
+    ).masks
+    for bank, name in (('loki_detector_0', 'beamstop'), ('loki_detector_1', 'broken')):
+        given = file_masks.masks[bank][name]
+        assert set(masks[bank]) == {name, 'angle ranges'}
+        assert sc.identical(masks[bank][name], given)
+        assert not np.shares_memory(masks[bank][name].values, given.values)
 
 
 def test_a_second_angle_mask_keeps_the_ranges_of_the_first(
-    detector: DetectorImage, tutorial_centre: BeamCentre
+    detector: DetectorImage, beam_centre: BeamCentre
 ) -> None:
     first = AngleRange(start=0.0, stop=1.0)
     second = AngleRange(start=2.0, stop=3.0)
-    both = angle_mask(detector, tutorial_centre, [first, second])
+    both = angle_mask(detector, beam_centre, [first, second]).masks
     chained = angle_mask(
         detector,
-        tutorial_centre,
+        beam_centre,
         [second],
-        base=angle_mask(detector, tutorial_centre, [first]),
+        base=angle_mask(detector, beam_centre, [first]),
+    ).masks
+    for bank in BANKS:
+        assert chained[bank].keys() == both[bank].keys() == {'angle ranges'}
+        assert sc.identical(chained[bank]['angle ranges'], both[bank]['angle ranges'])
+
+
+def test_an_angle_mask_over_masks_without_a_bank_of_the_detector_is_refused() -> None:
+    detector = two_pixels(0.0, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match='no entry for the bank loki_detector_0'):
+        angle_mask(
+            detector, ON_AXIS, [AngleRange(start=0.0, stop=1.0)], PixelMasks(masks={})
+        )
+
+
+def test_iofq_without_a_background_is_that_of_the_sample_run_of_plain_esssans(
+    one_bank: IofQOutputs, iofq_values: dict[str, Any], mask_file: Path
+) -> None:
+    workflow = esssans_workflow(iofq_values, [mask_file])
+    workflow[NeXusDetectorName] = 'loki_detector_0'
+    expected = workflow.compute(IntensityQ[SampleRun])
+    assert sc.identical(one_bank.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(one_bank.iofq.intensity)
+    assert one_bank.iofq.title == 'loki'
+    assert one_bank.iofq.run == '29868'
+    assert one_bank.iofq.background_run is None
+    assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
+
+
+def test_iofq_minus_the_iofq_of_a_can_is_that_of_one_workflow_of_plain_esssans(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    mask_file: Path,
+    can_file: Path,
+    can: IofQ,
+) -> None:
+    outputs = iofq(
+        iofq_values,
+        masks=file_masks,
+        direct_beam=None,
+        banks=TWO_BANKS,
+        background=can,
     )
-    assert chained.masks.keys() == both.masks.keys()
-    (name,) = both.masks
-    assert sc.identical(chained.masks[name], both.masks[name])
+
+    workflow = esssans_workflow(iofq_values, [mask_file], can=can_file)
+    expected = iofq_over_banks(workflow, TWO_BANKS)({})[BackgroundSubtractedIofQ]
+    assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(outputs.iofq.intensity)
+    assert outputs.iofq.run == '29868'
+    assert outputs.iofq.background_run == can.run == '2'
 
 
-def test_iofq_is_that_of_plain_esssans(
-    iofq_values: dict[str, object],
-    computed_masks: MasksOutputs,
+@pytest.mark.parametrize(
+    ('coord', 'match'),
+    [
+        (
+            'Q',
+            r'the Q bins of the background, 100 bins from 0\.02 to 0\.6 1/Å, differ '
+            r'from those of the run, 100 bins from 0\.01 to 0\.3 1/Å; reduce the '
+            'background, run 2, with the same q',
+        ),
+        (
+            'wavelength',
+            r'the wavelength bins of the background, from 6 to 20 Å, differ from '
+            r'those of the run, from 3 to 10 Å; reduce the background, run 2, with '
+            'the same wavelength',
+        ),
+    ],
+)
+def test_a_background_of_other_q_bins_or_wavelength_range_is_refused(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    can: IofQ,
+    coord: str,
+    match: str,
+) -> None:
+    da = can.intensity
+    other = can.model_copy(
+        update={'intensity': da.assign_coords({coord: da.coords[coord] * 2})}
+    )
+    with pytest.raises(ValueError, match=match):
+        iofq(
+            iofq_values,
+            masks=file_masks,
+            direct_beam=None,
+            banks=['loki_detector_0'],
+            background=other,
+        )
+
+
+def test_a_background_with_a_background_subtracted_is_refused(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, can: IofQ
+) -> None:
+    subtracted = can.model_copy(update={'background_run': '7'})
+    with pytest.raises(
+        ValueError,
+        match=r'the I\(Q\) of run 2 has the background of run 7 subtracted; refer '
+        r'to an I\(Q\) of the can reduced with background None',
+    ):
+        iofq(
+            iofq_values,
+            masks=file_masks,
+            direct_beam=None,
+            banks=['loki_detector_0'],
+            background=subtracted,
+        )
+
+
+def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    mask_file: Path,
     direct_beam: Path,
-    plain_esssans_iofq: sc.DataArray,
+    direct_beam_curves: dict[str, sc.DataArray],
 ) -> None:
-    outputs = bindings.iofq_binding.compute(
-        IofQParams(**iofq_values, masks=computed_masks.masks, direct_beam=direct_beam)
+    outputs = iofq(
+        iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
     )
-    assert sc.identical(outputs.iofq.intensity, plain_esssans_iofq)
-    assert outputs.iofq.title == 'My experiment'
-    assert outputs.iofq.run is None  # the files of this test name no run
-    assert outputs.transmission.sample.sizes == {'wavelength': 200}
-    assert outputs.transmission.can.sizes == {'wavelength': 200}
+
+    # esssans reads the masks of each bank from the file.
+    def curve(bank: NeXusDetectorName) -> DirectBeam:
+        return DirectBeam(direct_beam_curves[bank])
+
+    workflow = esssans_workflow(iofq_values, [mask_file])
+    workflow.insert(curve)
+    key = IntensityQ[SampleRun]
+    expected = iofq_over_banks(workflow, TWO_BANKS, outputs=(key,))({})[key]
+    assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(outputs.iofq.intensity)
 
 
-def test_iofq_without_direct_beam_differs_from_that_with_one(
-    iofq_values: dict[str, object],
-    computed_masks: MasksOutputs,
-    plain_esssans_iofq: sc.DataArray,
+def test_iofq_by_default_sums_all_nine_banks(
+    iofq_values: dict[str, Any], file_masks: PixelMasks
 ) -> None:
-    outputs = bindings.iofq_binding.compute(
-        IofQParams(**iofq_values, masks=computed_masks.masks, direct_beam=None)
-    )
-    assert outputs.iofq.intensity.sizes == plain_esssans_iofq.sizes
-    assert not sc.identical(outputs.iofq.intensity, plain_esssans_iofq)
+    outputs = iofq(iofq_values, masks=file_masks, direct_beam=None)
+    assert_has_finite_non_zero_values(outputs.iofq.intensity)
 
 
-def test_cans_branch_of_iofq_does_not_depend_on_the_sample(
-    iofq_values: dict[str, object], computed_masks: MasksOutputs, direct_beam: Path
+def test_the_masks_of_a_bank_leave_out_pixels_of_that_bank_only(
+    iofq_values: dict[str, Any],
+    detector: DetectorImage,
+    file_masks: PixelMasks,
+    one_bank: IofQOutputs,
 ) -> None:
-    fixed = {
-        k: v
-        for k, v in iofq_values.items()
-        if k not in ('sample', 'sample_transmission')
-    }
-    pipeline = bindings.iofq_binding.pipeline(
-        {**fixed, 'masks': computed_masks.masks, 'direct_beam': direct_beam}
+    other = 'loki_detector_1'
+    everything = sc.ones(sizes=detector.banks[other].sizes, dtype=bool)
+    masks = PixelMasks(masks={**file_masks.masks, other: {'all': everything}})
+    outputs = iofq(iofq_values, masks=masks, direct_beam=None, banks=TWO_BANKS)
+    assert sc.identical(outputs.iofq.intensity, one_bank.iofq.intensity, equal_nan=True)
+
+
+def iofq_stage_values(values: dict[str, Any], **params: Any) -> dict[str, Any]:
+    """The values of I(Q) for a stage with the run blank."""
+    return {k: v for k, v in values.items() if k != 'run'} | params
+
+
+@pytest.mark.parametrize(
+    ('banks', 'match'),
+    [
+        ([], 'banks is empty'),
+        (['loki_detector_0', 'loki_detector_0'], r"duplicates: \['loki_detector_0'"),
+        (['loki_detector_0', 'loki_detector_9'], r"no banks \['loki_detector_9'\]"),
+    ],
+)
+def test_iofq_refuses_banks_that_are_unknown_empty_or_repeated(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
+    banks: list[str],
+    match: str,
+) -> None:
+    fixed = iofq_stage_values(
+        iofq_values, masks=file_masks, direct_beam=None, banks=banks
     )
-    # With no sample run set, this would raise if the can's branch needed one.
-    assert pipeline.compute(NormalizedQ[BackgroundRun, Numerator]).sum().value > 0
+    with pytest.raises(ValueError, match=match):
+        bindings.iofq_binding.make_stage(fixed, ('run',))
 
 
-def test_stage_with_the_sample_blank_gives_the_plain_results(
-    iofq_values: dict[str, object],
-    computed_masks: MasksOutputs,
+def test_iofq_refuses_a_direct_beam_file_without_a_bank_of_the_request(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, direct_beam: Path
+) -> None:
+    fixed = iofq_stage_values(
+        iofq_values,
+        masks=file_masks,
+        direct_beam=direct_beam,
+        banks=['loki_detector_0', 'loki_detector_2'],
+    )
+    with pytest.raises(ValueError, match=r"banks \['loki_detector_2'\]"):
+        bindings.iofq_binding.make_stage(fixed, ('run',))
+
+
+def test_a_direct_beam_file_of_one_curve_is_refused(
+    direct_beam_curves: dict[str, sc.DataArray], tmp_path: Path
+) -> None:
+    path = tmp_path / 'one-curve.h5'
+    direct_beam_curves['loki_detector_0'].save_hdf5(path)
+    with pytest.raises(ValueError, match='not a DataArray'):
+        bindings.read_direct_beams(path)
+
+
+@pytest.mark.parametrize(
+    'curve',
+    [
+        sc.DataArray(sc.ones(sizes={'wavelength': 3}, unit='counts')),
+        sc.DataArray(sc.ones(sizes={'tof': 3})),
+        sc.ones(sizes={'wavelength': 3}),
+    ],
+)
+def test_a_direct_beam_that_is_not_a_dimensionless_curve_in_wavelength_is_refused(
+    direct_beam_curves: dict[str, sc.DataArray], curve: Any, tmp_path: Path
+) -> None:
+    path = tmp_path / 'direct-beam.h5'
+    sc.DataGroup({**direct_beam_curves, 'loki_detector_1': curve}).save_hdf5(path)
+    with pytest.raises(
+        ValueError, match=r'direct-beam\.h5: the direct beam of loki_detector_1'
+    ):
+        bindings.read_direct_beams(path)
+
+
+def test_a_stage_with_the_run_blank_gives_the_plain_results(
+    iofq_values: dict[str, Any],
+    file_masks: PixelMasks,
     direct_beam: Path,
-    sample: Path,
-    other_sample: Path,
+    coda_file: Path,
+    can_file: Path,
+    can: IofQ,
 ) -> None:
-    fixed = {k: v for k, v in iofq_values.items() if k != 'sample'}
+    fixed = iofq_stage_values(
+        iofq_values,
+        masks=file_masks,
+        direct_beam=direct_beam,
+        banks=TWO_BANKS,
+        background=can,
+    )
     check_caching(
         bindings.iofq_binding,
-        {**fixed, 'masks': computed_masks.masks, 'direct_beam': direct_beam},
-        [{'sample': s} for s in (sample, other_sample, sample)],
+        fixed,
+        [{'run': s} for s in (coda_file, can_file, coda_file)],
         rtol=1e-5,
     )
 
 
 def test_masks_of_another_shape_are_refused(
-    iofq_values: dict[str, object], direct_beam: Path
+    iofq_values: dict[str, Any], detector: DetectorImage
 ) -> None:
-    masks = PixelMasks(masks={'wrong': sc.array(dims=['pixel'], values=[True, False])})
+    masks = no_masks(detector)
+    masks.masks['loki_detector_0'] = {
+        'wrong': sc.array(dims=['pixel'], values=[True, False])
+    }
     with pytest.raises(sc.DimensionError):
-        bindings.iofq_binding.compute(
-            IofQParams(**iofq_values, masks=masks, direct_beam=direct_beam)
-        )
+        iofq(iofq_values, masks=masks, direct_beam=None, banks=['loki_detector_0'])

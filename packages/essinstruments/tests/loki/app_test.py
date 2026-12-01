@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The application through its widgets, on the files of esssans' tutorial, in the
-order a person uses it: detector, masks, beam centre, and I(Q) of one run.
+The application through its widgets, in the order a person uses it: detector,
+masks, beam centre, an angle mask around it, and I(Q) of one run.
 """
 
 from collections.abc import Iterator
@@ -21,6 +21,8 @@ from ess.apps.panel import App
 
 pn.extension('tabulator')
 
+TWO_BANKS = ['loki_detector_0', 'loki_detector_1']
+
 
 @dataclass
 class Session:
@@ -29,33 +31,16 @@ class Session:
     masks: Record
     centre: Record
     angles: Record
+    can: Record
     iofq: Record
 
 
 @pytest.fixture
-def tutorial(tutorial_dir: Path, mask_file: Path, direct_beam: Path) -> FolderFiles:
-    def run(number: int, role: str | None = None) -> dict[str, object]:
-        row = {'file': f'{number}-2022-02-28_2215.nxs', 'run': number}
-        return row if role is None else row | {'role': role}
-
-    table = [
-        run(60339, 'sample'),
-        run(60387, 'sample'),
-        run(60386, 'transmission'),
-        run(60393, 'background'),
-        run(60392),  # the can's transmission run and the empty beam
-        {'file': mask_file.name, 'kind': 'mask'},
-        {'file': direct_beam.name, 'kind': 'calibration', 'role': 'direct_beam'},
-    ]
-    return FolderFiles(tutorial_dir, table)
-
-
-@pytest.fixture
 def session(
-    tutorial: FolderFiles, mask_file: Path, direct_beam: Path
+    files: FolderFiles, mask_file: Path, direct_beam: Path
 ) -> Iterator[Session]:
-    """The app with every step, up to I(Q) of one run, computed."""
-    with local(proposal='p1', files=tutorial, bind=BINDINGS) as client:
+    """The app with every step, up to I(Q) of a sample minus a can, computed."""
+    with local(proposal='p1', files=files, bind=BINDINGS) as client:
         app = App(client, plots=PLOTS)
 
         def submit(title: str, params: dict[str, Any]) -> Record:
@@ -67,7 +52,8 @@ def session(
             app.poll()
             return record
 
-        detector = submit('Calibrated detector', {'run': file(run=60339)})
+        # Run 3 counts a beam on the rear bank.
+        detector = submit('Calibrated detector', {'run': file(run=3)})
         image = detector.ref('detector')
         masks = submit(
             'Pixel masks',
@@ -80,36 +66,68 @@ def session(
                 'detector': image,
                 'beam_centre': centre.ref('centre'),
                 'base': masks.ref('masks'),
-                'shapes': [{'start': 3.0, 'stop': 180.0}],
+                'shapes': [{'start': 0.0, 'stop': 0.2}],
+            },
+        )
+        settings = {
+            'empty_beam': file(run=1),
+            'direct_beam': file(path=direct_beam),
+            'masks': angles.ref('masks'),
+            'beam_centre': centre.ref('centre'),
+            'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
+            'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
+            'banks': TWO_BANKS,
+        }
+        can = submit(
+            'I(Q)',
+            {
+                **settings,
+                'run': file(run=2),
+                'transmission': file(run=2),
+                'background': None,
             },
         )
         iofq = submit(
             'I(Q)',
             {
-                'sample': file(run=60387),
-                'sample_transmission': file(run=60386),
-                'can': file(run=60393),
-                'can_transmission': file(run=60392),
-                'empty_beam': file(run=60392),
-                'direct_beam': file(path=direct_beam),
-                'masks': masks.ref('masks'),
-                'beam_centre': centre.ref('centre'),
-                'wavelength': {'start': 1.0, 'stop': 13.0, 'num_bins': 200},
-                'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
+                **settings,
+                'run': file(run=1),
+                'transmission': file(run=1),
+                'background': can.ref('iofq'),
             },
         )
-        yield Session(app, detector, masks, centre, angles, iofq)
+        yield Session(app, detector, masks, centre, angles, can, iofq)
 
 
-def test_masks_then_centre_then_one_run_are_computed(session: Session) -> None:
+def test_masks_then_centre_then_angles_then_a_can_and_a_sample_are_computed(
+    session: Session,
+) -> None:
     client = session.app.client
 
-    assert client.failure(session.detector) is None
-    assert client.failure(session.masks) is None
-    assert client.failure(session.centre) is None
-    assert client.failure(session.angles) is None
-    assert client.failure(session.iofq) is None
+    for record in (
+        session.detector,
+        session.masks,
+        session.centre,
+        session.angles,
+        session.can,
+        session.iofq,
+    ):
+        assert client.failure(record) is None
+    assert session.angles.request.params['beam_centre'] == session.centre.ref('centre')
     assert session.iofq.request.params['beam_centre'] == session.centre.ref('centre')
+    assert session.iofq.request.params['masks'] == session.angles.ref('masks')
+    assert session.iofq.request.params['banks'] == TWO_BANKS
+    assert session.iofq.request.params['background'] == session.can.ref('iofq')
+
+
+def by_title(figure: Any) -> dict[str, Any]:
+    """The axes of a figure that have a title, by title."""
+    return {axes.get_title(): axes for axes in figure.axes if axes.get_title()}
+
+
+def counts(axes: Any) -> float:
+    """The sum of the counts that an image shows, without the masked pixels."""
+    return float(np.nansum(axes.images[0].get_array()))
 
 
 def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) -> None:
@@ -118,32 +136,38 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     for record, name, view in [
         (session.detector, 'detector', 'Detector image'),
         (session.masks, 'masks', 'Masks on image'),
-        (session.angles, 'masks', 'Masks on image'),
         (session.centre, 'centre', 'Centre on image'),
+        (session.angles, 'masks', 'Masks on image'),
         (session.iofq, 'iofq', 'I(Q)'),
-        (session.iofq, 'transmission', 'Transmission'),
+        (session.iofq, 'transmission_fraction', 'Transmission'),
     ]:
         outputs.select(record, name)
         outputs.views.value = view
         (pane,) = outputs.view.objects
         assert isinstance(pane, pn.pane.Matplotlib), pane.object
-        drawn[record.id, view] = pane.object.axes[0]
+        drawn[record.id, view] = pane.object
 
-    def of(record: Record, view: str) -> Any:
-        return drawn[record.id, view]
+    def of_bank(record: Record, view: str, bank: str) -> float:
+        return counts(by_title(drawn[record.id, view])[bank])
 
-    file_masks, angle_masks = (
-        np.nansum(of(record, 'Masks on image').images[0].get_array())
-        for record in (session.masks, session.angles)
+    image = by_title(drawn[session.detector.id, 'Detector image'])
+    assert list(image) == [f'loki_detector_{i}' for i in range(9)]
+    # The mask file masks a layer of bank 1; the beam is outside its masks of bank 0.
+    bank1 = 'loki_detector_1'
+    detector_counts = of_bank(session.detector, 'Detector image', bank1)
+    assert 0 < of_bank(session.masks, 'Masks on image', bank1) < detector_counts
+    rear = 'loki_detector_0'
+    file_masks = of_bank(session.masks, 'Masks on image', rear)
+    assert 0 < of_bank(session.angles, 'Masks on image', rear) < file_masks
+    (centre,) = (
+        a for a in drawn[session.centre.id, 'Centre on image'].axes if a.images
     )
-    assert 0 < angle_masks < file_masks
-    all_pixels = of(session.detector, 'Detector image').images[0].get_array()
-    assert file_masks < np.nansum(all_pixels)
-    centre = of(session.centre, 'Centre on image')
-    assert np.nansum(centre.images[0].get_array()) == file_masks
+    assert counts(centre) == file_masks
     (cross,) = (line for line in centre.lines if line.get_marker() == '+')
     found = session.app.client.output(session.centre, 'centre')
     assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (found.x, found.y)
-    assert of(session.iofq, 'I(Q)').get_yscale() == 'log'
-    legend = of(session.iofq, 'Transmission').get_legend()
-    assert [t.get_text() for t in legend.get_texts()] == ['sample', 'can']
+    (iofq,) = drawn[session.iofq.id, 'I(Q)'].axes
+    assert iofq.get_yscale() == 'log'
+    (transmission,) = drawn[session.iofq.id, 'Transmission'].axes
+    assert transmission.get_title() == 'Transmission'
+    assert transmission.get_legend() is None  # the one curve of the run

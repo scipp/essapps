@@ -371,6 +371,19 @@ def test_keys_name_keys_of_the_workflows_own(
     assert outputs == TotalOutputs(total=2 * sum(SAMPLES[0]))
 
 
+def test_a_blank_that_no_output_uses_has_no_effect(
+    samples: list[SampleRun], cans: list[CanRun]
+) -> None:
+    binding = PipelineBinding(
+        TOTAL,
+        lambda _: sciline.Pipeline([load, total]),
+        keys={'sample': (Run,), 'total': (Total,)},
+    )
+    call = binding.make_stage({'sample': samples[0]}, ('can',))
+    for can in cans:
+        assert call({'can': can}) == TotalOutputs(total=2 * sum(SAMPLES[0]))
+
+
 class FileParams(BaseModel):
     reduction: Reduction = Field(default_factory=Reduction)
     sample: RunFile
@@ -478,6 +491,102 @@ def test_a_field_without_a_key_is_for_make_pipeline_alone(
         binding.make_stage({}, ('sample',))
 
 
+# A pipeline computed by several stages: the cut runs one stage per scale and
+# sums ``Total`` over them, as a sum over detector banks would.
+
+Scale = NewType('Scale', float)
+
+
+def scaled_total(counts: Counts, reduction: Reduction, scale: Scale) -> Total:
+    return Total(scale * reduction.bins * counts.sum())
+
+
+class ScalesParams(BaseModel):
+    reduction: Reduction = Field(default_factory=Reduction)
+    sample: SampleRun
+    scales: list[float] = Field(min_length=1)
+
+
+SCALED = _spec('scaled', params=ScalesParams, outputs=TotalOutputs)
+SCALED_KEYS = {'sample': (Run,), 'scales': (), 'total': (Total,)}
+
+
+def sum_over_scales(
+    fixed: Mapping[str, Any],
+    pipeline: sciline.Pipeline,
+    outputs: Sequence[Any],
+    inputs: Sequence[Any],
+) -> Callable[[Mapping[Any, Any]], dict[Any, Any]]:
+    stages = []
+    for scale in fixed['scales']:
+        scaled = pipeline.copy()
+        scaled[Scale] = scale
+        stages.append(sciline.Stage(scaled, outputs=outputs, inputs=inputs))
+
+    def cut(values: Mapping[Any, Any]) -> dict[Any, Any]:
+        results = [s.run({k: values[k] for k in s.inputs}) for s in stages]
+        return {k: sum(r[k] for r in results) for k in outputs}
+
+    return cut
+
+
+@pytest.fixture
+def scaled() -> PipelineBinding:
+    return PipelineBinding(
+        SCALED,
+        lambda _: sciline.Pipeline([load, scaled_total]),
+        keys=SCALED_KEYS,
+        make_cut=sum_over_scales,
+    )
+
+
+def test_a_plain_request_computes_through_make_cut(
+    scaled: PipelineBinding, samples: list[SampleRun]
+) -> None:
+    outputs = scaled.compute(ScalesParams(sample=samples[0], scales=[1.0, 3.0]))
+    assert outputs == TotalOutputs(total=4 * 2 * sum(SAMPLES[0]))
+
+
+def test_a_stage_calls_the_function_of_make_cut_with_the_blanks(
+    scaled: PipelineBinding, samples: list[SampleRun]
+) -> None:
+    call = scaled.make_stage({'scales': [1.0, 3.0]}, ('sample',))
+    assert call({'sample': samples[1]}) == TotalOutputs(total=4 * 2 * sum(SAMPLES[1]))
+    check_caching(
+        scaled,
+        {'scales': [1.0, 3.0]},
+        [{'sample': samples[0]}, {'sample': samples[1]}, {'sample': samples[0]}],
+    )
+
+
+def test_make_cut_receives_the_fixed_values_the_pipeline_and_the_keys(
+    samples: list[SampleRun],
+) -> None:
+    received = []
+
+    def recording(
+        fixed: Mapping[str, Any],
+        pipeline: sciline.Pipeline,
+        outputs: Sequence[Any],
+        inputs: Sequence[Any],
+    ) -> Callable[[Mapping[Any, Any]], dict[Any, Any]]:
+        received.append((fixed, pipeline, outputs, inputs))
+        return sum_over_scales(fixed, pipeline, outputs, inputs)
+
+    binding = PipelineBinding(
+        SCALED,
+        lambda _: sciline.Pipeline([load, scaled_total]),
+        keys=SCALED_KEYS,
+        make_cut=recording,
+    )
+    binding.make_stage({'scales': [2.0]}, ('sample',))
+    ((fixed, pipeline, outputs, inputs),) = received
+    assert fixed == {'scales': [2.0], 'reduction': Reduction()}
+    assert pipeline.compute(Reduction) == Reduction()
+    assert list(outputs) == [Total]
+    assert list(inputs) == [Run]
+
+
 @pytest.mark.parametrize(
     ('keys', 'reason'),
     [
@@ -573,18 +682,31 @@ def shift(offset: Offset) -> Shifted:
     return Shifted(offset.amount + 1.0)
 
 
-@pytest.mark.parametrize('keys', [None, {'offset': (Offset,)}])
-def test_an_optional_parameter_with_a_key_is_refused(
-    keys: dict[str, Any] | None,
-) -> None:
+def test_an_optional_parameter_that_keys_does_not_name_is_refused() -> None:
     with pytest.raises(
         ValueError, match=r"shifted: \['offset'\]: a parameter typed X \| None"
     ):
-        PipelineBinding(
-            SHIFTED,
-            lambda _: sciline.Pipeline([shift]),
-            keys={**SHIFTED_KEYS, **(keys or {})},
-        )
+        PipelineBinding(SHIFTED, lambda _: sciline.Pipeline([shift]), keys=SHIFTED_KEYS)
+
+
+MaybeOffset = NewType('MaybeOffset', Offset | None)  # type: ignore[valid-newtype]
+
+
+def shift_if_given(offset: MaybeOffset) -> Shifted:
+    return Shifted(-1.0 if offset is None else offset.amount + 1.0)
+
+
+def test_an_optional_parameter_with_a_key_is_set_there_and_can_be_a_blank() -> None:
+    binding = PipelineBinding(
+        SHIFTED,
+        lambda _: sciline.Pipeline([shift_if_given]),
+        keys={**SHIFTED_KEYS, 'offset': (MaybeOffset,)},
+    )
+    assert binding.compute(OffsetParams()).shifted == -1.0
+    assert binding.compute(OffsetParams(offset=Offset(amount=2.0))).shifted == 3.0
+    stage = binding.make_stage({}, ['offset'])
+    assert stage({'offset': None}).shifted == -1.0
+    assert stage({'offset': Offset(amount=2.0)}).shifted == 3.0
 
 
 def test_an_optional_parameter_without_a_key_reaches_make_pipeline() -> None:
@@ -1086,10 +1208,16 @@ def test_an_optional_union_with_a_key_is_refused() -> None:
 
     spec = _spec('centred', params=OptionalCentreParams, outputs=CentredOnly)
     with pytest.raises(
-        ValueError, match=r"\['beam_centre'\]: a parameter typed X \| None sets no"
+        ValueError, match=r"\['beam_centre'\]: a parameter typed X \| None needs"
     ):
         PipelineBinding(
             spec, lambda _: sciline.Pipeline([centred]), keys=CENTRED_ONLY_KEYS
+        )
+    with pytest.raises(ValueError, match=r"\['beam_centre'\]: .*unless it is a union"):
+        PipelineBinding(
+            spec,
+            lambda _: sciline.Pipeline([centred]),
+            keys={**CENTRED_ONLY_KEYS, 'beam_centre': (CentreSetting, CentreSetting)},
         )
     keyless = PipelineBinding(
         spec,

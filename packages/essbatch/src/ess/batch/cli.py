@@ -135,7 +135,7 @@ share. A parameter that each row gives in its own column of the batch table (a
 parameter column) may be left out; a value given for it is used by the rows
 whose cell is empty:
 
-    spec: {name: loki-masks, version: 1}
+    spec: {name: loki-masks, version: 2}
     params:
       detector: {'@latest': detector, output: detector}
       mask_files: [path:calibration/masks.xml]

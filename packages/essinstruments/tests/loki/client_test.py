@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The three specs through a client of an in-process workspace, over a folder of
-files and a table a person fills.
+The specs through a client of an in-process workspace, over a folder of files and
+a table a person fills.
 """
 
 from collections.abc import Iterator
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import scipp as sc
-from ess.instruments.loki.bindings import BINDINGS
+from ess.instruments.loki.bindings import BINDINGS, iofq_binding
 from ess.instruments.loki.specs import (
     BEAM_CENTRE,
     CALIBRATED_DETECTOR,
@@ -18,31 +18,25 @@ from ess.instruments.loki.specs import (
     IOFQ,
     MASKS,
     BeamCentre,
+    IofQParams,
 )
 
 from ess.apps import Client, FolderFiles, Record, SubmitError, Template, file, local
 
+from .conftest import BEAM
+
+ONE_BANK = ['loki_detector_0']
+
 
 @pytest.fixture
-def client(tutorial_dir: Path, mask_file: Path, direct_beam: Path) -> Iterator[Client]:
-    table = [
-        {'file': '60339-2022-02-28_2215.nxs', 'run': 60339, 'role': 'sample'},
-        {'file': '60250-2022-02-28_2215.nxs', 'run': 60250, 'role': 'sample'},
-        {'file': '60393-2022-02-28_2215.nxs', 'run': 60393, 'role': 'background'},
-        {'file': '60394-2022-02-28_2215.nxs', 'run': 60394, 'role': 'transmission'},
-        # The can's transmission run and the empty beam, so a picker offers it for both.
-        {'file': '60392-2022-02-28_2215.nxs', 'run': 60392},
-        {'file': mask_file.name, 'kind': 'mask'},
-        {'file': direct_beam.name, 'kind': 'calibration', 'role': 'direct_beam'},
-    ]
-    files = FolderFiles(tutorial_dir, table)
+def client(files: FolderFiles) -> Iterator[Client]:
     with local(proposal='p1', files=files, bind=BINDINGS) as client:
         yield client
 
 
 @pytest.fixture
 def detector(client: Client) -> Record:
-    return client.submit(CALIBRATED_DETECTOR, params={'run': file(run=60339)})
+    return client.submit(CALIBRATED_DETECTOR, params={'run': file(run=1)})
 
 
 @pytest.fixture
@@ -57,81 +51,133 @@ def masks(client: Client, detector: Record, mask_file: Path) -> Record:
 
 
 @pytest.fixture
-def iofq_settings(direct_beam: Path) -> dict[str, object]:
+def iofq_settings(direct_beam: Path, beam_centre: BeamCentre) -> dict[str, object]:
     return {
-        'can': file(run=60393),
-        'can_transmission': file(run=60392),
-        'empty_beam': file(run=60392),
+        'empty_beam': file(run=1),
         'direct_beam': file(path=direct_beam),
-        'wavelength': {'start': 1.0, 'stop': 13.0, 'num_bins': 200},
+        'beam_centre': beam_centre.model_dump(),
+        'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
         'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
+        'banks': ONE_BANK,
+        'background': None,
     }
 
 
-def test_masks_then_centre_then_iofq(
+def test_masks_then_iofq_is_iofq_of_the_values_referenced(
     client: Client,
-    detector: Record,
     masks: Record,
     iofq_settings: dict[str, object],
-    plain_esssans_iofq: sc.DataArray,
-    tutorial_centre: BeamCentre,
+    iofq_values: dict[str, object],
+    direct_beam: Path,
 ) -> None:
+    runs = {'run': file(run=1), 'transmission': file(run=1)}
+    params = {**iofq_settings, **runs, 'masks': masks.ref('masks')}
+    iofq = client.compute(IOFQ, params=params)
+
+    plain = iofq_binding.compute(
+        IofQParams(
+            **iofq_values,
+            masks=client.output(masks, 'masks'),
+            direct_beam=direct_beam,
+            banks=ONE_BANK,
+        )
+    )
+    assert sc.identical(
+        client.output(iofq, 'iofq').intensity, plain.iofq.intensity, equal_nan=True
+    )
+
+
+def test_a_beam_centre_that_is_not_finite_fails_its_record_with_the_reason(
+    client: Client, detector: Record, masks: Record
+) -> None:
+    # The counts of the coda file are noise, and show no beam.
     centre = client.submit(
         BEAM_CENTRE,
         params={'detector': detector.ref('detector'), 'masks': masks.ref('masks')},
     )
-    iofq = client.submit(
-        IOFQ,
-        params={
-            **iofq_settings,
-            'sample': file(run=60339),
-            'sample_transmission': file(run=60394),
-            'masks': masks.ref('masks'),
-            'beam_centre': centre.ref('centre'),
-        },
+    client.wait(centre)
+    assert 'loki_detector_0 is not finite' in str(client.failure(centre))
+
+
+def test_a_beam_centre_found_is_referenced_by_a_mask_and_by_iofq(
+    client: Client, mask_file: Path, iofq_settings: dict[str, object]
+) -> None:
+    # Run 3 counts a beam on the rear bank.
+    image = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=3)}).ref(
+        'detector'
     )
-    client.wait(iofq)
+    masks = client.submit(
+        MASKS, params={'detector': image, 'mask_files': [file(path=mask_file)]}
+    )
+    centre = client.submit(
+        BEAM_CENTRE, params={'detector': image, 'masks': masks.ref('masks')}
+    )
+    angles = {
+        'detector': image,
+        'base': masks.ref('masks'),
+        'shapes': [{'start': 0.0, 'stop': 0.2}],
+    }
+    referenced = client.submit(
+        CREATE_MASK, params={**angles, 'beam_centre': centre.ref('centre')}
+    )
+    iofq = {
+        **iofq_settings,
+        'run': file(run=1),
+        'transmission': file(run=1),
+        'masks': referenced.ref('masks'),
+    }
+    with_reference = client.compute(
+        IOFQ, params={**iofq, 'beam_centre': centre.ref('centre')}
+    )
     found = client.output(centre, 'centre')
-    assert found.x == pytest.approx(tutorial_centre.x)
-    assert found.y == pytest.approx(tutorial_centre.y)
-    # esssans gives the tutorial's distance to five decimals.
-    assert found.z == pytest.approx(tutorial_centre.z, abs=1e-5)
-    # The centre is found, not typed. That moves I(Q) far less than its noise, but
-    # by more than a relative tolerance can tell: a subtracted intensity can be small.
-    computed = client.output(iofq, 'iofq').intensity.data
-    difference = sc.abs(sc.values(computed) - sc.values(plain_esssans_iofq.data))
-    assert sc.all(difference < 0.1 * sc.stddevs(plain_esssans_iofq.data)).value
+    typed = client.compute(
+        CREATE_MASK, params={**angles, 'beam_centre': found.model_dump()}
+    )
+    with_typed = client.compute(
+        IOFQ, params={**iofq, 'beam_centre': found.model_dump()}
+    )
+
+    assert (found.x, found.y) == pytest.approx(BEAM, abs=3e-3)
+    mask, typed_mask = (
+        client.output(record, 'masks').masks['loki_detector_0']['angle ranges']
+        for record in (referenced, typed)
+    )
+    assert mask.values.any()
+    assert sc.identical(mask, typed_mask)
+    assert sc.identical(
+        client.output(with_reference, 'iofq').intensity,
+        client.output(with_typed, 'iofq').intensity,
+        equal_nan=True,
+    )
 
 
-def test_an_angle_mask_of_the_centre_found_changes_iofq(
+def test_an_angle_mask_changes_iofq(
     client: Client,
     detector: Record,
     masks: Record,
     iofq_settings: dict[str, object],
 ) -> None:
-    centre = client.submit(
-        BEAM_CENTRE,
-        params={'detector': detector.ref('detector'), 'masks': masks.ref('masks')},
-    )
     angles = client.submit(
         CREATE_MASK,
         params={
             'detector': detector.ref('detector'),
-            'beam_centre': centre.ref('centre'),
+            'beam_centre': iofq_settings['beam_centre'],
             'base': masks.ref('masks'),
             'shapes': [{'start': 3.0, 'stop': 180.0}],
         },
     )
-    runs = {'sample': file(run=60339), 'sample_transmission': file(run=60394)}
-    settings = {**iofq_settings, **runs, 'beam_centre': centre.ref('centre')}
+    runs = {'run': file(run=1), 'transmission': file(run=1)}
+    settings = {**iofq_settings, **runs}
     without = client.compute(IOFQ, params={**settings, 'masks': masks.ref('masks')})
     with_angles = client.compute(
         IOFQ, params={**settings, 'masks': angles.ref('masks')}
     )
     first = client.output(without, 'iofq').intensity
     second = client.output(with_angles, 'iofq').intensity
-    assert sc.identical(first['Q', 0], second['Q', 0])  # well inside the range kept
-    assert not sc.identical(first, second)
+    assert sc.identical(  # well inside the range kept
+        first['Q', 0], second['Q', 0], equal_nan=True
+    )
+    assert not sc.identical(first, second, equal_nan=True)
 
 
 def test_a_mask_around_a_typed_centre_needs_no_other_masks(
@@ -164,45 +210,63 @@ def test_a_mask_without_ranges_is_refused_at_submit(
         )
 
 
-def test_batch_through_a_stage_with_one_can(
-    client: Client,
-    masks: Record,
-    iofq_settings: dict[str, object],
-    tutorial_centre: BeamCentre,
+def test_each_sample_of_a_stage_subtracts_the_one_record_of_the_can(
+    client: Client, masks: Record, iofq_settings: dict[str, object]
 ) -> None:
-    template = Template(
-        IOFQ,
-        params={
-            **iofq_settings,
-            'masks': masks.ref('masks'),
-            'beam_centre': tutorial_centre.model_dump(),
-        },
-        blanks=('sample', 'sample_transmission'),
+    settings = {**iofq_settings, 'masks': masks.ref('masks')}
+    can = client.submit(
+        IOFQ, params={**settings, 'run': file(run=2), 'transmission': file(run=2)}
     )
-    stage = client.stage(template)
-    records = {
-        run: client.submit(
-            stage,
-            params={
-                'sample': file(run=run),
-                'sample_transmission': file(run=60394),
-            },
+    stage = client.stage(
+        Template(
+            IOFQ,
+            params={**settings, 'background': can.ref('iofq')},
+            blanks=('run', 'transmission'),
         )
-        for run in (60339, 60250)
+    )
+    runs = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 3)}
+    records = {run: client.submit(stage, params=params) for run, params in runs.items()}
+    client.wait(list(records.values()))
+
+    can_iofq = client.output(can, 'iofq').intensity
+    for run, record in records.items():
+        assert record.request.params['background'] == can.ref('iofq')
+        alone = client.compute(IOFQ, params={**settings, **runs[run]})
+        assert sc.identical(
+            client.output(record, 'iofq').intensity,
+            client.output(alone, 'iofq').intensity - can_iofq,
+            equal_nan=True,
+        )
+
+
+def test_each_row_of_a_stage_may_have_a_background_of_its_own(
+    client: Client, masks: Record, iofq_settings: dict[str, object]
+) -> None:
+    settings = {**iofq_settings, 'masks': masks.ref('masks')}
+    files = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 2)}
+    cans = {
+        run: client.submit(IOFQ, params={**settings, **files[run]}) for run in files
+    }
+    stage = client.stage(
+        Template(IOFQ, params=settings, blanks=('run', 'transmission', 'background'))
+    )
+    sample = {'run': file(run=3), 'transmission': file(run=1)}
+    backgrounds = {1: cans[1].ref('iofq'), 2: cans[2].ref('iofq'), None: None}
+    records = {
+        run: client.submit(stage, params={**sample, 'background': background})
+        for run, background in backgrounds.items()
     }
     client.wait(list(records.values()))
-    plain = client.compute(
-        template.fill(
-            params={
-                'sample': file(run=60250),
-                'sample_transmission': file(run=60394),
-            }
-        )
-    )
-    assert sc.identical(
-        client.output(records[60250], 'iofq').intensity,
-        client.output(plain, 'iofq').intensity,
-    )
+
+    alone = client.output(client.compute(IOFQ, params={**settings, **sample}), 'iofq')
+    for run, record in records.items():
+        result = client.output(record, 'iofq')
+        expected = alone.intensity
+        if run is not None:
+            can = client.output(cans[run], 'iofq')
+            expected = expected - can.intensity
+        assert result.background_run == (None if run is None else can.run)
+        assert sc.identical(result.intensity, expected, equal_nan=True)
 
 
 def test_a_file_of_another_kind_is_refused(
@@ -213,10 +277,9 @@ def test_a_file_of_another_kind_is_refused(
             IOFQ,
             params={
                 **iofq_settings,
-                'sample': file(path=mask_file),
-                'sample_transmission': file(run=60394),
+                'run': file(path=mask_file),
+                'transmission': file(run=1),
                 'masks': masks.ref('masks'),
-                'beam_centre': {'x': 0.0, 'y': 0.0, 'z': 1.0},
             },
         )
 
@@ -229,8 +292,8 @@ def test_a_typed_beam_centre_without_a_distance_is_refused_at_submit(
             IOFQ,
             params={
                 **iofq_settings,
-                'sample': file(run=60339),
-                'sample_transmission': file(run=60394),
+                'run': file(run=1),
+                'transmission': file(run=1),
                 'masks': masks.ref('masks'),
                 'beam_centre': {'x': 0.01, 'y': 0.01, 'z': 0.0},
             },

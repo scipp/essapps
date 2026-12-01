@@ -655,6 +655,122 @@ def test_a_slider_over_a_released_value_shows_why_it_cannot_draw(
     assert 'not readable' in outputs.view.objects[0].objects[-1].object
 
 
+class Banks(BaseModel, arbitrary_types_allowed=True):
+    """Counts by bank, each with sizes of its own."""
+
+    counts: dict[str, sc.DataArray]
+
+
+class BanksOutputs(BaseModel):
+    banks: Banks
+
+
+@pytest.fixture
+def banks(run: tuple[FakeFiles, FileRef]) -> Iterator[tuple[Client, Record]]:
+    """A record whose output holds a 3-D array of 2 layers and one of 3, and a 1-D."""
+    spec = WorkflowSpec(
+        name='banks',
+        version=1,
+        title='Banks',
+        description='Counts by bank.',
+        params=CubeParams,
+        outputs=BanksOutputs,
+    )
+
+    def counts(layers: int) -> sc.DataArray:
+        values = np.arange(layers * 6.0).reshape(layers, 2, 3)
+        return sc.DataArray(sc.array(dims=['layer', 'y', 'x'], values=values))
+
+    outputs = BanksOutputs(
+        banks=Banks(
+            counts={
+                'front': counts(2),
+                'rear': counts(3),
+                'monitor': sc.DataArray(sc.arange('t', 4.0)),
+            }
+        )
+    )
+    bind = [function_binding(spec, lambda params: outputs)]
+    with local(proposal='p1', files=run[0], bind=bind) as client:
+        yield client, client.compute(spec)
+
+
+def test_a_mapping_of_arrays_is_summarised_and_drawn_by_key(
+    banks: tuple[Client, Record],
+) -> None:
+    client, record = banks
+    outputs = Outputs(client, Listing(client))
+
+    outputs.select(record, 'banks')
+
+    assert '- counts:\n  - front: array (layer: 2, y: 2, x: 3)' in outputs.detail.object
+    assert '\n  - monitor: array (t: 4)' in outputs.detail.object
+    plain = outputs.view.objects[0]
+    assert isinstance(plain, pn.pane.Matplotlib)  # the monitor
+    assert [s.end for s in sliders(outputs)] == [1, 2]
+    assert [cut(outputs, n)[0] for n in range(2)] == [
+        f'Banks ({at(record)}) counts front (layer=0)',
+        f'Banks ({at(record)}) counts rear (layer=0)',
+    ]
+
+
+def test_the_slider_of_an_array_in_a_mapping_cuts_that_array_only(
+    banks: tuple[Client, Record],
+) -> None:
+    client, record = banks
+    recording = RecordingClient(client)
+    outputs = Outputs(recording, Listing(client))  # type: ignore[arg-type]
+    outputs.select(record, 'banks')
+
+    move(sliders(outputs)[1], 2)  # a layer that the front bank lacks
+
+    title, (low, high) = cut(outputs, 1)
+    assert title.endswith('counts rear (layer=2)')
+    assert (low, high) == (12.0, 17.0)
+    # The selection of a read slices every array with the dimension, so the
+    # arrays of a mapping are read whole, once.
+    assert recording.outputs == [(record.id, 'banks', None)]
+
+
+class Masks(BaseModel, arbitrary_types_allowed=True):
+    """Masks by bank, then by name."""
+
+    masks: dict[str, dict[str, sc.Variable]]
+
+
+class MasksOutputs(BaseModel):
+    masks: Masks
+
+
+def test_the_arrays_of_a_mapping_of_mappings_are_drawn_by_their_keys(
+    run: tuple[FakeFiles, FileRef],
+) -> None:
+    spec = WorkflowSpec(
+        name='masks',
+        version=1,
+        title='Masks',
+        description='Masks by bank.',
+        params=CubeParams,
+        outputs=MasksOutputs,
+    )
+    mask = sc.array(dims=['tube'], values=[True, False, True])
+    outputs = MasksOutputs(
+        masks=Masks(masks={'front': {'beamstop': mask, 'broken': ~mask}, 'rear': {}})
+    )
+    bind = [function_binding(spec, lambda params: outputs)]
+    with local(proposal='p1', files=run[0], bind=bind) as client:
+        record = client.compute(spec)
+        view = Outputs(client, Listing(client))
+
+        view.select(record, 'masks')
+
+    titles = [pane.object.axes[0].get_title() for pane in view.view.objects]
+    assert titles == [
+        f'Masks ({at(record)}) masks front beamstop',
+        f'Masks ({at(record)}) masks front broken',
+    ]
+
+
 class Seen:
     """The outputs a configured plot was called with, and what it draws."""
 

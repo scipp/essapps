@@ -21,9 +21,9 @@ def _nxcansas(
     outputs: Mapping[str, Any], metadata: DatasetMetadata, directory: Path
 ) -> None:
     iofq = outputs['iofq']
-    # NXcanSAS requires a run. A file without one, such as those of the LoKI
-    # tutorial, gets an empty one. scippneutron's run_number_maybe_int raises
-    # TypeError on None (scipp/scippneutron#747).
+    # NXcanSAS requires a run. A file without one gets an empty one.
+    # scippneutron's run_number_maybe_int raises TypeError on None
+    # (scipp/scippneutron#747).
     run = '' if iofq.run is None else iofq.run
     save_background_subtracted_iofq(
         iofq=iofq.intensity,
@@ -36,7 +36,8 @@ NXCANSAS = Writer(
     name='nxcansas',
     title='NXcanSAS',
     description='I(Q) as iofq.h5, an NXcanSAS file with the title and run of the '
-    'sample.',
+    'run whose I(Q) it is. The file does not state the run of a background '
+    'subtracted from it.',
     outputs=('iofq',),
     write=_nxcansas,
 )

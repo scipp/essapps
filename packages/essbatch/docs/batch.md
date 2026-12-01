@@ -79,17 +79,17 @@ Every other method that refers to a batch accepts its label.
 The batch table of the example below, as `batch.table()` returns it:
 
 ```python
-#        run    name      sample     sample_transmission  thickness
+#        name      run        transmission  thickness
 # key
-# 60339  60339  water     run:60339  run:60305            <NA>
-# 60340  60340  sample A  run:60340  run:60307            2.0
+# 60339  water     run:60339  run:60305     <NA>
+# 60340  sample A  run:60340  run:60307     2.0
 ```
 
 | Part | What it is |
 |---|---|
 | the index, `key` | text, unique in the table; the member of the records of the row |
 | a parameter column | named as a parameter of the spec, with its dtype; `batch.parameter_columns` |
-| a note column | any other column (`run`, `name`); never part of a request |
+| a note column | any other column, such as `name`; never part of a request |
 | a cell | plain data, such as `'run:60339'`, `2.0`, `['run:1', 'run:2']`, or empty |
 
 A batch table holds no results.
@@ -104,19 +104,19 @@ The batch layer raises `ValueError` for a request it rejects, `KeyError` for a l
 ## One example followed through
 
 An afternoon at LoKI.
-The spec `loki-iofq` has, among others, the parameters `sample` and `sample_transmission` (files) and `thickness: float = 1.0`.
-The row source `sample-runs` (`SAMPLE_RUNS` in [Writing a row source](#writing-a-row-source)) makes one row per sample run and fills `sample` and `sample_transmission`.
+The spec `loki-iofq` has, among others, the parameters `run` and `transmission` (files) and `thickness: float = 1.0`.
+The row source `sample-runs` (`SAMPLE_RUNS` in [Writing a row source](#writing-a-row-source)) makes one row per sample run and fills `run` and `transmission`.
 
 **1. A batch is made from the source.** Runs 60337 to 60340 are listed, each with its transmission run.
 
 ```python
 intake = Intake(manager, sources={'sample-runs': SAMPLE_RUNS})
 intake.rows_of('sample-runs')         # what the source makes now
-#        run    name      sample     sample_transmission
+#        name      run        transmission
 # key
-# 60337  60337  water     run:60337  run:60305
+# 60337  water     run:60337  run:60305
 # ...
-# 60340  60340  sample A  run:60340  run:60306
+# 60340  sample A  run:60340  run:60306
 batch = intake.create('loki-iofq', title='Afternoon', source='sample-runs',
                       choose=Range(first='60339'), label='afternoon',
                       follow=True)
@@ -131,7 +131,7 @@ A row that is incomplete when the batch is made, such as a sample run whose tran
 
 ```python
 table = batch.table()                 # a copy of the batch table; later: manager.batch('afternoon')
-table.loc['60340', 'sample_transmission'] = 'run:60307'
+table.loc['60340', 'transmission'] = 'run:60307'
 batch.set_table(table)
 batch.reduce(['60339', '60340'])      # {key: Record}
 ```
@@ -209,15 +209,15 @@ from ess.batch import FileInfo, RowSource
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     samples = [f for f in files if f.metadata.get('role') == 'sample']
     records = [
-        {'key': str(f.metadata['run']), 'run': f.metadata['run'],
-         'name': f.metadata.get('name'), 'sample': str(f.ref),
-         'sample_transmission': partner(f, files)}   # None if none is listed
+        {'key': str(f.metadata['run']), 'name': f.metadata.get('name'),
+         'run': str(f.ref),
+         'transmission': partner(f, files)}   # None if none is listed
         for f in samples
     ]
-    columns = ['key', 'run', 'name', 'sample', 'sample_transmission']
+    columns = ['key', 'name', 'run', 'transmission']
     return pd.DataFrame.from_records(records, columns=columns).set_index('key')
 
-SAMPLE_RUNS = RowSource(pair_by_sample, source_columns=('sample', 'sample_transmission'))
+SAMPLE_RUNS = RowSource(pair_by_sample, source_columns=('run', 'transmission'))
 ```
 
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
@@ -294,7 +294,7 @@ The request of a row is the spec with `value(batch, key, p)` for each parameter 
 In [the batch table](#the-batch-table) with `batch.settings == {'thickness': 1.5, ...}`, row 60339 is reduced with thickness 1.5 and row 60340 with 2.0.
 A parameter column without a value (`MISSING`) is the problem `empty` of the row: the row is incomplete, and is not reduced.
 A required parameter without a column, a setting or a default makes the workspace reject the settings: `batch.state` raises `SubmitError`, and no row can run.
-A row added by hand before its transmission run is listed has an empty cell at `sample_transmission`. Without the second branch, it would be reduced with the transmission run of another sample, from the settings.
+A row added by hand before its transmission run is listed has an empty cell at `transmission`. Without the second branch, it would be reduced with the transmission run of another sample, from the settings.
 A table has no word for `None`: an empty cell has the value `None` only by the last branch.
 
 ```python
@@ -312,10 +312,10 @@ So `manager.batch(label)` reads them without the row source, and the command wit
 The batch table has a column for each, and a setting there is never read:
 
 ```python
-batch.set_table(table.drop(columns='sample_transmission'))  # ValueError: the table must have the column
-batch.make_setting('sample_transmission')                   # ValueError, as set_table
-batch.settings = {'sample_transmission': 'run:60305'}       # ValueError: the source of the batch fills it
-batch.settable(settings)                                    # settings without the values at batch.source_columns
+batch.set_table(table.drop(columns='transmission'))  # ValueError: the table must have the column
+batch.make_setting('transmission')                   # ValueError, as set_table
+batch.settings = {'transmission': 'run:60305'}       # ValueError: the source of the batch fills it
+batch.settable(settings)                             # settings without the values at batch.source_columns
 ```
 
 ## The state of a row and the rules over it
@@ -532,7 +532,7 @@ The batch layer has no timer: the page's server (`every` of `ess.batch.web.api`)
 A table file (`.csv`, `.tsv`, `.xlsx`) is a batch table as text, with the key as column `key`:
 
 ```
-key,sample,thickness,binning,name
+key,run,thickness,binning,name
 60339,run:60339,1.5,"{""bins"":4}",water
 60340,run:60340,,,NA
 ```
@@ -541,7 +541,7 @@ key,sample,thickness,binning,name
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
 - `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `published`, which `frames.with_results` adds.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
-- A header that is not exactly a parameter name, such as `Sample`, is read as a note column, and `sample` has no column: every row uses its setting, or the settings are rejected if there is none.
+- A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
 ## Chains
 
@@ -610,7 +610,7 @@ The launch page of [`web/README.md`](../src/ess/batch/web/README.md) lists the w
 |---|---|---|
 | `definitions/labels/<label>/header.json` | `{"title": ..., "description": ...}` | manager |
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
-| `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "sample": "run:60339", ...}]}` | `Batch.set_table` |
+| `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
 | `definitions/labels/<label>/source.json` | `{"row_source": "sample-runs", "seen_keys": ["60337", ...], "follows": true}` | `Intake` |
 | `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
