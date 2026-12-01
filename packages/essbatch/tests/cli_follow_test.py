@@ -27,7 +27,7 @@ from ess.apps.testing import FakeStore, StagedFunction
 from ess.spec import function_binding
 
 from . import toys
-from .conftest import SOURCES, arrive
+from .conftest import arrive
 
 
 @pytest.fixture
@@ -241,6 +241,6 @@ def test_follow_refuses_steps_and_intervals_that_cannot_be(
     command: list[str], option: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit):
-        main([*command, *SOURCES, 'follow', '-l', 'x', *option])
+        main([*command, 'follow', '-l', 'x', *option])
 
     assert f'{option[1]}: give a number of' in capsys.readouterr().err

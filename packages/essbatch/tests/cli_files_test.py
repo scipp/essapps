@@ -24,7 +24,6 @@ from ess.apps.scicat_testing import FakeCatalogue
 from ess.spec import FileRef
 
 from .conftest import (
-    SOURCES,
     write_rows,
 )
 
@@ -134,7 +133,7 @@ def test_a_table_of_files_in_error_is_refused_before_a_command_runs(
     with (folder / 'files.csv').open('a') as f:
         f.write(f'\n{line}')
 
-    assert main([*command, *SOURCES, 'rows', 'pairs']) == 2
+    assert main([*command, 'rows', 'pairs']) == 2
 
     assert said in capsys.readouterr().err
 
@@ -229,6 +228,7 @@ SCICAT = FakeCatalogue()
 
 def catalogue(proposal):
     return Catalogue(client=SCICAT, instrument='toy')
+
 '''
 
 
@@ -297,6 +297,6 @@ def test_a_command_opens_a_workspace_without_a_table_of_files(
     tmp_path: Path, command: list[str]
 ) -> None:
     new = create_workspace(tmp_path, 'new', WorkspaceHeader(Header('New')))
-    *_, bind = command
+    *_, app = command
 
-    assert main(['-w', str(new), '-b', bind, 'specs']) == 0
+    assert main(['-w', str(new), '-a', app, 'specs']) == 0

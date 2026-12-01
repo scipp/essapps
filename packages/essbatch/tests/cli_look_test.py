@@ -20,11 +20,11 @@ from ess.apps.folder import folder_files
 
 from .conftest import (
     BAD,
-    SOURCES,
     app,
     edit,
     intake_on,
     later,
+    with_app,
     write_rows,
 )
 
@@ -35,16 +35,16 @@ def test_definitions_that_cannot_be_read_are_said_without_a_traceback(
     (folder / 'definitions').mkdir()
     (folder / 'definitions' / 'corrections.json').write_text('{"x": ')
 
-    code = main([*command, *SOURCES, 'rows', 'pairs'])
+    code = main([*command, 'rows', 'pairs'])
 
     assert code == 2
     assert 'definitions/corrections.json: ' in capsys.readouterr().err
 
 
 def test_main_says_metadata_that_a_row_source_refuses_at_its_fields(
-    command: list[str], capsys: pytest.CaptureFixture[str]
+    command: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = main([*command, '-s', 'cli_toys_batch_files:REFUSING', 'rows', 'refusing'])
+    code = main([*with_app(folder, 'REFUSING_APP'), 'rows', 'refusing'])
 
     assert code == 2
     assert capsys.readouterr().err == (
@@ -77,7 +77,7 @@ def test_the_rows_that_main_makes_read_the_corrections_kept_in_the_folder(
     files.correct(files.resolve(file(run=BAD)), role='sample')
     runs = folder / 'runs.csv'
 
-    assert main([*command, *SOURCES, 'rows', 'pairs', '-o', str(runs)]) == 0
+    assert main([*command, 'rows', 'pairs', '-o', str(runs)]) == 0
 
     assert list(read_text(runs)['key']) == ['1', '2', '3', str(BAD)]
 
@@ -99,7 +99,7 @@ def test_specs_lists_each_spec_that_the_bindings_bind(
 def test_sources_lists_each_row_source_with_the_parameters_that_it_fills(
     folder: Path, command: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(['-w', str(folder), *SOURCES, 'sources']) == 0
+    assert main([*command, 'sources']) == 0
 
     assert capsys.readouterr().out.splitlines() == [
         'name,source_columns,reads,description',
@@ -117,7 +117,7 @@ def test_batches_lists_each_batch_with_its_rows_reduced_and_source(
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 3
     out = folder / 'batches.csv'
 
-    assert main([*command, *SOURCES, 'batches', '-o', str(out)]) == 0
+    assert main([*command, 'batches', '-o', str(out)]) == 0
 
     listed = read_text(out)
     assert list(listed.columns) == [
@@ -238,7 +238,8 @@ def test_the_template_of_a_spec_says_what_each_parameter_takes(
 
     assert lines[lines.index('params:') :] == [
         'params:',
-        '  # sample (required): a run.',
+        '  # sample (required): a run. The row source pairs and broken gives it '
+        'per row.',
         '  #sample:',
         '  # offset (default null): a group of the fields below, or an output of '
         'type Offset,',
@@ -279,7 +280,7 @@ def test_the_rows_that_main_makes_from_the_files_are_a_table_to_reduce(
     runs = folder / 'runs.csv'
     out = folder / 'results.csv'
 
-    assert main([*command, *SOURCES, 'rows', 'pairs', '-o', str(runs)]) == 0
+    assert main([*command, 'rows', 'pairs', '-o', str(runs)]) == 0
     code = main(
         [*command, 'reduce', str(cli_template), str(runs), '-l', 'x', '-o', str(out)]
     )

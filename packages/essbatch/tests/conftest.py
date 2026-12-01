@@ -290,8 +290,10 @@ import os
 import signal
 from typing import Annotated
 
+from dataclasses import replace
+
 import pandas as pd
-from ess.batch import RowSource
+from ess.batch import App, RowSource
 from ess.apps.testing import StagedFunction, read_file
 from ess.spec import RunFile, WorkflowSpec, function_binding
 from pydantic import AfterValidator, BaseModel
@@ -392,7 +394,7 @@ UPGRADED = [
     function_binding(SPEC.model_copy(update={'version': 2}), _reduce),
     function_binding(FIND, _find),
 ]
-STAGING = [StagedFunction(SPEC, _reduce), function_binding(FIND, _find)]
+STAGED_BINDINGS = [StagedFunction(SPEC, _reduce), function_binding(FIND, _find)]
 
 
 WRITERS = {'cli-toy': [TEXT]}
@@ -441,16 +443,30 @@ REFUSING = {
         source_columns=('sample',),
     )
 }
+
+APP = App(title='Toy', bindings=BINDINGS, sources=SOURCES)
+WRITING = replace(APP, writers=WRITERS)
+CHAINED_APP = replace(APP, sources=CHAINED)
+REFUSING_APP = replace(APP, sources=REFUSING)
+NO_SOURCES = replace(APP, sources={})
+UPGRADED_APP = replace(APP, bindings=UPGRADED)
+STAGED_APP = replace(APP, bindings=STAGED_BINDINGS, staged={SPEC.name})
 '''
 )
 
 
 @pytest.fixture
 def command(folder: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The arguments that select the folder and the bindings of an importable module."""
+    """The arguments that select the folder and the application of a module."""
     (folder / 'cli_toys_batch_files.py').write_text(MODULE)
     monkeypatch.syspath_prepend(folder)
-    return ['-w', str(folder), '-b', 'cli_toys_batch_files:BINDINGS']
+    return with_app(folder, 'APP')
+
+
+def with_app(folder: Path, name: str) -> list[str]:
+    """The arguments that select ``folder`` and the application ``name`` of the
+    module that the fixture ``command`` writes."""
+    return ['-w', str(folder), '-a', f'cli_toys_batch_files:{name}']
 
 
 @pytest.fixture
@@ -496,9 +512,6 @@ def reduced_once(command: list[str], folder: Path) -> Path:
     return folder
 
 
-SOURCES = ['-s', 'cli_toys_batch_files:SOURCES']
-
-
 @contextmanager
 def intake_on(folder: Path) -> Iterator[Intake]:
     """The intake of an application on the folder, with the sources by name."""
@@ -539,9 +552,8 @@ def arrive(folder: Path, run: int, content: int | None = None) -> None:
 @pytest.fixture
 def from_3(command: list[str], cli_template: Path, folder: Path) -> list[str]:
     """
-    The folder with the batch ``x`` of sample run 3 on, reduced; the command
-    with the sources.
+    The folder with the batch ``x`` of sample run 3 on, reduced; the command.
     """
     reduce = [str(cli_template), '--source', 'pairs', '--first', '3', '-l', 'x']
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 0
-    return [*command, *SOURCES]
+    assert main([*command, 'reduce', *reduce]) == 0
+    return command

@@ -16,6 +16,8 @@ from ess.batch.cli import main
 from ess.batch.table import read_text
 from scitacean.testing.client import FakeClient
 
+from .conftest import with_app
+
 CATALOGUE = '''
 from scitacean import model
 from scitacean.testing.client import FakeClient
@@ -39,6 +41,7 @@ def catalogue(proposal):
 
 def unreachable(proposal):
     raise ConnectionError('no catalogue')
+
 '''
 
 
@@ -117,13 +120,13 @@ def test_an_options_file_without_output_options_is_refused(
     assert f'{path}:' in capsys.readouterr().err
 
 
-def test_export_of_a_label_writes_by_the_first_writer_of_w(
+def test_export_of_a_label_writes_by_the_first_writer_of_the_app(
     command: list[str], reduced_once: Path
 ) -> None:
     out = reduced_once / 'out'
-    writers = ['-W', 'cli_toys_batch_files:WRITERS']
+    writing = with_app(reduced_once, 'WRITING')
 
-    assert main([*command, *writers, 'export', '-l', 'x', str(out)]) == 0
+    assert main([*writing, 'export', '-l', 'x', str(out)]) == 0
 
     assert sorted(p.name for p in (out / 'row-0').iterdir()) == [
         '_record.json',
@@ -136,14 +139,14 @@ def test_export_of_a_label_again_after_a_format_change_leaves_only_the_new_files
     command: list[str], reduced_once: Path
 ) -> None:
     out = reduced_once / 'out'
-    writers = ['-W', 'cli_toys_batch_files:WRITERS']
+    writing = with_app(reduced_once, 'WRITING')
     path = reduced_once / 'options.yaml'
-    assert main([*command, *writers, 'export', '-l', 'x', str(out)]) == 0
-    assert main([*command, *writers, 'output-options', '-l', 'x', '-o', str(path)]) == 0
+    assert main([*writing, 'export', '-l', 'x', str(out)]) == 0
+    assert main([*writing, 'output-options', '-l', 'x', '-o', str(path)]) == 0
     path.write_text(path.read_text().replace('format: text', 'format: scipp-hdf5'))
-    assert main([*command, *writers, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*writing, 'output-options', '-l', 'x', str(path)]) == 0
 
-    assert main([*command, *writers, 'export', '-l', 'x', str(out)]) == 0
+    assert main([*writing, 'export', '-l', 'x', str(out)]) == 0
 
     assert sorted(p.name for p in (out / 'row-0').iterdir()) == [
         '_record.json',
@@ -162,36 +165,18 @@ def test_export_of_a_label_does_not_contact_the_catalogue(
     assert (out / 'row-0' / 'total.h5').is_file()
 
 
-def test_kept_output_options_of_a_format_that_w_lacks_are_refused_naming_it(
+def test_kept_output_options_of_a_format_that_the_app_lacks_are_refused_naming_it(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    writers = ['-W', 'cli_toys_batch_files:WRITERS']
+    writing = with_app(reduced_once, 'WRITING')
     path = reduced_once / 'options.yaml'
-    assert main([*command, *writers, 'output-options', '-l', 'x', '-o', str(path)]) == 0
-    assert main([*command, *writers, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*writing, 'output-options', '-l', 'x', '-o', str(path)]) == 0
+    assert main([*writing, 'output-options', '-l', 'x', str(path)]) == 0
 
     assert main([*command, 'export', '-l', 'x', str(reduced_once / 'out')]) == 2
 
     assert 'no writer of the format text' in capsys.readouterr().err
     assert not (reduced_once / 'out').exists()
-
-
-def test_w_that_names_no_writers_is_refused(
-    command: list[str], capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit):
-        main(
-            [
-                *command,
-                '-W',
-                'cli_toys_batch_files:SOURCES',
-                'output-options',
-                '-l',
-                'x',
-            ]
-        )
-
-    assert 'not a mapping of spec names' in capsys.readouterr().err
 
 
 def test_publish_writes_each_row_with_its_dataset(

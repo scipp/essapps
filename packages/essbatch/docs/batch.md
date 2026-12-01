@@ -331,7 +331,7 @@ batch.make_setting('thickness', '60340')          # the column goes; the setting
 ```
 
 A batch made from a row source stores its source columns as the `blanks` of `settings.json`.
-So `manager.batch(label)` reads them without the row source, and the command without `-s` reads them too.
+So `manager.batch(label)` reads them without the row source.
 The batch table has a column for each, and a setting there is never read:
 
 ```python
@@ -670,7 +670,7 @@ The launch page of [`web/README.md`](../src/ess/batch/web/README.md) lists the w
 ## An application
 
 An application of the batch layer, such as LoKI's I(Q), is one `ess.batch.App`: the bindings, the row sources, the batches a new workspace gets, and what the page shows.
-The page reads it:
+The page and `essbatch` read it:
 
 ```python
 LOKI = App(
@@ -693,12 +693,14 @@ LOKI = App(
 
 ```sh
 python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --scicat staging.ess
+essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 ```
 
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
 The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
-What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to.
+What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
+`essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
 
 ## What is stored on disk
 
