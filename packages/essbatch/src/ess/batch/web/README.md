@@ -16,6 +16,7 @@ sh packages/essbatch/src/ess/batch/web/static/vendor.sh   # once: the page's lib
 
 python -m ess.batch.web.demo [FOLDER] --port 8000              # fake runs, fake I(Q); needs essbatch[web]
 python -m ess.instruments.loki.web ROOT --port 8000             # LoKI's I(Q) on the workspaces of ROOT; needs essinstruments[loki-app]
+python -m ess.instruments.loki.web ROOT --scicat staging.ess    # also the raw datasets of SciCat staging; needs essbatch[scicat] too
 python -m ess.instruments.loki.arrivals [FOLDER] --arrive 15    # LoKI's I(Q), runs arriving in a new folder
 ```
 
