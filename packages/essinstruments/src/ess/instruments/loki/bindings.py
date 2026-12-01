@@ -15,7 +15,8 @@ masks and the direct beam reach each bank through providers that read
 ``NeXusDetectorName``, so that the masks may be a blank. This replaces esssans'
 providers that read them from files. The run of a request, a sample or a can, is
 esssans' ``SampleRun``. The final stage subtracts the background, an I(Q) that
-another record computed.
+another record computed. The subtraction is also a function binding of its own,
+of two records of I(Q).
 
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
@@ -76,6 +77,7 @@ from .specs import (
     CREATE_MASK,
     IOFQ,
     MASKS,
+    SUBTRACT,
     BankHistogramOutputs,
     BankHistogramParams,
     BeamCentre,
@@ -90,6 +92,8 @@ from .specs import (
     MasksOutputs,
     MasksParams,
     PixelMasks,
+    SubtractOutputs,
+    SubtractParams,
 )
 
 _ANGLE_RANGES = 'angle ranges'
@@ -319,18 +323,23 @@ def _subtract(intensity: sc.DataArray, background: IofQ) -> sc.DataArray:
     return intensity - background.intensity
 
 
+def _refuse_subtracted(iofq: IofQ, param: str, run: str) -> None:
+    """Raises if ``iofq``, the parameter ``param``, has a background subtracted."""
+    if iofq.background_run is not None:
+        raise ValueError(
+            f'{param}: the I(Q) of run {iofq.run} has the background of run '
+            f'{iofq.background_run} subtracted; refer to an I(Q) of the {run} '
+            'reduced with background None'
+        )
+
+
 def _iofq(
     intensity: IntensityQ[SampleRun],
     background: Background,
     measurement: Measurement[SampleRun],
 ) -> IofQ:
     if background is not None:
-        if background.background_run is not None:
-            raise ValueError(
-                f'background: the I(Q) of run {background.run} has the background of '
-                f'run {background.background_run} subtracted; refer to an I(Q) of the '
-                'can reduced with background None'
-            )
+        _refuse_subtracted(background, 'background', 'can')
         intensity = _subtract(intensity, background)
     return IofQ(
         intensity=intensity,
@@ -378,6 +387,20 @@ def _iofq_over_banks(
     )
 
 
+def subtract_background(params: SubtractParams) -> SubtractOutputs:
+    sample, background = params.sample, params.background
+    _refuse_subtracted(sample, 'sample', 'sample')
+    _refuse_subtracted(background, 'background', 'can')
+    return SubtractOutputs(
+        iofq=sample.model_copy(
+            update={
+                'intensity': _subtract(sample.intensity, background),
+                'background_run': background.run,
+            }
+        )
+    )
+
+
 def histogram_bank(params: BankHistogramParams) -> BankHistogramOutputs:
     """
     Returns the events of ``loki_detector_<bank>`` histogrammed by
@@ -415,6 +438,7 @@ masks_binding = function_binding(MASKS, compute_masks)
 beam_centre_binding = function_binding(BEAM_CENTRE, find_beam_centre)
 create_mask_binding = function_binding(CREATE_MASK, create_mask)
 bank_histogram_binding = function_binding(BANK_HISTOGRAM, histogram_bank)
+subtract_binding = function_binding(SUBTRACT, subtract_background)
 iofq_binding = PipelineBinding(
     IOFQ,
     _iofq_pipeline,
@@ -436,5 +460,6 @@ BINDINGS = [
     beam_centre_binding,
     create_mask_binding,
     iofq_binding,
+    subtract_binding,
     bank_histogram_binding,
 ]

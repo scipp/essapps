@@ -9,7 +9,12 @@ import pandas as pd
 import pytest
 from ess.batch import Batch, FileInfo, left_to_reduce, ready, rows_of
 from ess.batch.table import dtypes
-from ess.instruments.loki.batch import CAN_RUNS, SAMPLE_RUNS, pair_by_sample
+from ess.instruments.loki.batch import (
+    CAN_RUNS,
+    MEASURED_RUNS,
+    SAMPLE_RUNS,
+    pair_by_sample,
+)
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
@@ -72,6 +77,31 @@ def test_a_can_run_pairs_with_the_last_transmission_run_of_its_can() -> None:
         '1': {'name': 'can', 'run': 'uuid:1', 'transmission': 'uuid:5'}
     }
     assert list(SAMPLE_RUNS.rows(files).index) == ['3']
+
+
+def test_measured_runs_are_samples_and_cans_with_their_role() -> None:
+    files = [
+        info(1, role='background', sample='can'),
+        info(2, role='transmission', sample='can'),
+        info(3, role='sample', sample='water'),
+        info(4, role='transmission', sample='water'),
+        info(5, role='transmission'),
+    ]
+
+    assert MEASURED_RUNS.rows(files).to_dict('index') == {
+        '1': {
+            'name': 'can',
+            'role': 'background',
+            'run': 'uuid:1',
+            'transmission': 'uuid:2',
+        },
+        '3': {
+            'name': 'water',
+            'role': 'sample',
+            'run': 'uuid:3',
+            'transmission': 'uuid:4',
+        },
+    }
 
 
 def test_the_rows_do_not_depend_on_the_order_the_files_are_listed_in() -> None:

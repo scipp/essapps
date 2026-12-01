@@ -4,5 +4,6 @@
   "loki-calibrated-detector/v2": "2fde0ea1dd32bab3",
   "loki-create-mask/v2": "89189d24a17fe8db",
   "loki-iofq/v2": "0df7b807397a7158",
-  "loki-masks/v2": "f3619918744259a0"
+  "loki-masks/v2": "f3619918744259a0",
+  "loki-subtract/v1": "69a830dc3a397eb1"
 }

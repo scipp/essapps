@@ -10,7 +10,7 @@ source by its name, such as ``essbatch -s ... rows sample-runs``.
 import functools
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Literal
 
 import pandas as pd
@@ -19,12 +19,16 @@ from ess.batch.table import KEY, NAME, cell_of
 
 from .specs import IOFQ
 
+Role = Literal['sample', 'background']
+"""The role of a run that :func:`pair_by_sample` makes rows of."""
+
 
 def pair_by_sample(
-    files: Sequence[FileInfo], role: Literal['sample', 'background'] = 'sample'
+    files: Sequence[FileInfo], roles: Collection[Role] = ('sample',)
 ) -> pd.DataFrame:
     """
-    Returns a row per run of ``role``, with the last transmission run of its sample.
+    Returns a row per run of one of ``roles``, with the last transmission run of
+    its sample, and with several roles a note column ``role``.
 
     Files with this metadata::
 
@@ -48,20 +52,22 @@ def pair_by_sample(
             transmissions[f.metadata['sample']] = cell_of(f.ref)
     rows = []
     for f in files:
-        if f.metadata.get('role') != role:
+        if (role := f.metadata.get('role')) not in roles:
             continue
         name = f.metadata.get('sample')
         rows.append(
             {
                 KEY: str(f.metadata.get('run', f.ref.file)),
                 'name': None if name is None else str(name),
+                'role': role,
                 'run': cell_of(f.ref),
                 'transmission': transmissions.get(name),
             }
         )
-    columns = [KEY, 'name', 'run', 'transmission']
+    roles_column = ['role'] if len(roles) > 1 else []
+    columns = [KEY, 'name', *roles_column, 'run', 'transmission']
     frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({'name': 'string'})
+    return frame.astype({'name': 'string'} | dict.fromkeys(roles_column, 'string'))
 
 
 def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
@@ -115,7 +121,7 @@ SAMPLE_RUNS = RowSource(
 )
 """A row per sample run, paired by :func:`pair_by_sample`."""
 CAN_RUNS = RowSource(
-    functools.partial(pair_by_sample, role='background'),
+    functools.partial(pair_by_sample, roles=('background',)),
     source_columns=('run', 'transmission'),
     description='A row per can: a run of role background in files.csv, keyed by '
     'its run number. Its transmission is the run of role transmission whose sample '
@@ -130,7 +136,21 @@ RAW_RUNS = RowSource(
     'and no role needed; for the bank histogram.',
 )
 """A row per raw run, made by :func:`per_run`."""
-SOURCES = {'sample-runs': SAMPLE_RUNS, 'can-runs': CAN_RUNS, 'raw-runs': RAW_RUNS}
+MEASURED_RUNS = RowSource(
+    functools.partial(pair_by_sample, roles=('sample', 'background')),
+    source_columns=('run', 'transmission'),
+    description='A row per run of role sample or background in files.csv, keyed '
+    'by its run number, with its role. Its transmission is paired as for '
+    'sample-runs. For a batch of I(Q) without background, of which a batch of '
+    'loki-subtract reads the I(Q) of a sample and of a can.',
+)
+"""A row per sample run and can run, paired by :func:`pair_by_sample`."""
+SOURCES = {
+    'sample-runs': SAMPLE_RUNS,
+    'can-runs': CAN_RUNS,
+    'measured-runs': MEASURED_RUNS,
+    'raw-runs': RAW_RUNS,
+}
 """The sources of LoKI's batches, by name."""
 STAGED = frozenset({IOFQ.name})
 """
