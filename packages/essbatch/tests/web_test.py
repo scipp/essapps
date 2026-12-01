@@ -41,14 +41,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-from ess.apps import Client, local
+from ess.apps import Client, Record, local
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import FileRef, SampleRunFile, WorkflowSpec, function_binding
 
 from . import toys
 from .toys import (
-    OFFSET_BY,
+    CHAINED,
+    FIND,
     PLAIN,
     SOURCES,
     STAGED,
@@ -2234,6 +2235,8 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
             {'name': 'staged', 'title': 'Staged', 'params': STAGED_PARAMS},
             {'name': 'plain', 'title': 'Plain', 'params': STAGED_PARAMS},
         ],
+        'reads': None,
+        'upstream': [],
     }
     assert (none['name'], none['source_columns']) == (None, [])
     assert [s['name'] for s in none['specs']] == [
@@ -2257,17 +2260,6 @@ def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
     manager = BatchManager(client, definitions=definitions)
 
     pages = Pages(Intake(manager, sources={'odd': odd}))
-    offered = TestClient(create_app(pages)).get('/api/sources').json()
-
-    assert [s['name'] for s in offered] == [None]
-
-
-def test_a_source_that_reads_a_batch_is_not_offered(
-    client: Client, definitions: DefinitionStore
-) -> None:
-    manager = BatchManager(client, definitions=definitions)
-
-    pages = Pages(Intake(manager, sources={'offset-by': OFFSET_BY}))
     offered = TestClient(create_app(pages)).get('/api/sources').json()
 
     assert [s['name'] for s in offered] == [None]
@@ -3153,3 +3145,161 @@ def test_a_refused_publication_says_why_and_publishes_nothing(
     assert refused.status_code == 422
     assert message in refused.json()['message']
     assert scicat.datasets == {}
+
+
+# A batch that reads another batch
+
+
+def reduce_rows(batch: Batch, keys: Sequence[str]) -> Record:
+    """Reduce the rows ``keys`` of ``batch`` and wait; the record of the first."""
+    records = batch.reduce(keys)
+    batch.client.wait(list(records.values()))
+    return records[keys[0]]
+
+
+@pytest.fixture
+def chained(
+    manager: BatchManager, files: CorrectedFiles, sample: Measure, fake: FakeFiles
+) -> Pages:
+    """
+    The pages of an intake of ``CHAINED`` with the batch ``find`` (Find) of
+    runs 1 and 2, done. Run 2 takes its offset by run 1.
+    """
+    sample(1, 'water')
+    fake.correct(sample(2, 'sds'), by='1')
+    intake = Intake(manager, sources=CHAINED)
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    reduce_rows(manager.batch('find'), ['1', '2'])
+    return Pages(intake, files=files, marks=Marks)
+
+
+CHAIN = {'title': 'Chain', 'source': 'offset-by', 'spec': PLAIN.name}
+"""What the form "New batch" sends for a batch of ``offset-by``, but ``upstream``."""
+
+
+@pytest.fixture
+def chain(chained: Pages) -> TestClient:
+    """The page of the batch Chain, made from ``offset-by`` reading ``find``."""
+    made = TestClient(create_app(chained)).post(
+        '/api/batches', json=CHAIN | {'upstream': 'find'}
+    )
+    assert made.status_code == 200, made.json()
+    return opened(chained, made.json()['label'])
+
+
+def test_a_source_that_reads_a_batch_is_offered_with_the_batches_it_can_read(
+    manager: BatchManager,
+) -> None:
+    pages = Pages(Intake(manager, sources=CHAINED))
+
+    def offered() -> dict[str, Any]:
+        (found,) = (
+            s
+            for s in TestClient(create_app(pages)).get('/api/sources').json()
+            if s['name'] == 'offset-by'
+        )
+        return found
+
+    before = offered()
+    pages.intake.create(FIND.name, title='Find', source='samples', label='find')
+
+    assert (before['reads'], before['upstream']) == ('Find', [])
+    assert offered()['upstream'] == [{'label': 'find', 'title': 'Find'}]
+
+
+def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
+    chained: Pages,
+) -> None:
+    workspace = TestClient(create_app(chained))
+    asked = {'name': 'offset-by', 'upstream': 'find'}
+
+    listed = workspace.get('/api/sources/rows', params=asked).json()
+    unread = workspace.post('/api/batches', json=CHAIN)
+    made = workspace.post('/api/batches', json=CHAIN | {'upstream': 'find'}).json()
+
+    assert [(r['key'], r['mark']) for r in listed['rows']] == [
+        ('1', 'incomplete'),
+        ('2', 'taken'),
+    ]
+    assert unread.status_code == 422
+    assert unread.json()['message'].startswith('The batch was not made: the source')
+    assert [r['key'] for r in state(opened(chained, made['label']))['rows']] == ['2']
+
+
+def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(
+    chained: Pages, chain: TestClient
+) -> None:
+    record = chained.intake.manager.batch('find').state()['1'].record
+    assert record is not None
+    before = rows(chain)['2']['cells']['offset']
+
+    opened(chained, 'find').post('/api/batch', json={'title': 'Offsets'})
+
+    assert before['text'].startswith('row 1 of Find: Offset (')
+    assert before['outputs'] == [f'{record.id}.offset']
+    assert rows(chain)['2']['cells']['offset']['text'].startswith('row 1 of Offsets')
+
+
+def test_a_choice_from_a_result_names_its_row_and_batch_and_sets_the_setting(
+    chained: Pages, label: str
+) -> None:
+    page = opened(chained, label)
+    record = chained.intake.manager.batch('find').state()['2'].record
+    assert record is not None
+    page.post(
+        '/api/settings',
+        json={'path': ['offset'], 'op': 'choose', 'value': 'From a record'},
+    )
+    (offset,) = (n for n in state(page)['settings'] if n['path'] == ['offset'])
+    (choice,) = (o for o in offset['child']['options'] if o.startswith('row 2 of'))
+
+    page.post('/api/settings', json={'path': ['offset'], 'op': 'set', 'value': choice})
+    applied = page.post('/api/settings/apply')
+
+    assert applied.status_code == 200, applied.json()
+    assert choice.startswith('row 2 of Find: Offset (')
+    assert chained.intake.manager.batch(label).settings['offset'] == record.ref(
+        'offset'
+    )
+
+
+def test_a_row_whose_record_read_has_a_newer_result_says_so_and_keeps_its_status(
+    chained: Pages, chain: TestClient
+) -> None:
+    newer = reduce_rows(chained.intake.manager.batch('find'), ['1'])
+
+    row = rows(chain)['2']
+
+    assert row['newer'] == f'offset: row 1 of Find has a newer result {newer.id}'
+    assert row['status'] == 'ready'
+
+
+def test_a_row_that_the_source_makes_otherwise_is_listed_and_replaced_outdated(
+    chained: Pages, chain: TestClient, client: Client
+) -> None:
+    reduced(chain, client)
+    newer = reduce_rows(chained.intake.manager.batch('find'), ['1'])
+
+    changed = chain.get('/api/rows/changed').json()
+    replaced = chain.post('/api/rows/replace', json={'keys': ['2']}).json()
+
+    assert [(r['key'], r['cells']['changed']) for r in changed['rows']] == [
+        ('2', 'Offset')
+    ]
+    assert replaced['notice'] == 'Replaced 1 row from the source.'
+    (row,) = replaced['rows']
+    assert (row['status'], row['newer']) == ('outdated', '')
+    assert row['cells']['offset']['outputs'] == [f'{newer.id}.offset']
+    assert chain.get('/api/rows/changed').json()['rows'] == []
+
+
+def test_a_replace_of_a_row_the_batch_lacks_says_why_and_replaces_nothing(
+    chain: TestClient,
+) -> None:
+    before = rows(chain)
+
+    refused = chain.post('/api/rows/replace', json={'keys': ['1']})
+
+    assert refused.status_code == 422
+    assert refused.json()['message'] == "The batch has no rows ['1'] to replace."
+    assert rows(chain) == before

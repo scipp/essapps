@@ -204,6 +204,16 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         """Add rows of the row source, as the source makes them now."""
         return page.add_rows(body.keys)
 
+    @batch.get('/api/rows/changed')
+    def changed_rows(page: PageOfLabel) -> SourceRows:
+        """The rows of the batch table that the row source now makes otherwise."""
+        return page.changed_rows()
+
+    @batch.post('/api/rows/replace')
+    def replace_rows(page: PageOfLabel, body: Keys) -> State:
+        """Set the cells that the row source makes, as it makes them now."""
+        return page.replace_rows(body.keys)
+
     @batch.post('/api/settings/column')
     def make_column(page: PageOfLabel, body: MakeColumn) -> State:
         """Make a setting a column with empty cells."""
@@ -377,12 +387,14 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         first: str | None = None,
         last: str | None = None,
         later: bool = False,
+        upstream: str | None = None,
     ) -> SourceRows:
         """
-        The rows of the row source ``name`` now, each marked for a new batch
-        of the rows from ``first`` to ``last``, or of no row if ``later``.
+        The rows of the row source ``name`` now, from the results of the
+        batch ``upstream`` if it reads one, each marked for a new batch of the
+        rows from ``first`` to ``last``, or of no row if ``later``.
         """
-        return pages.rows_of(name, first, last, later)
+        return pages.rows_of(name, first, last, later, upstream)
 
     @workspace.get('/api/runs')
     def runs() -> Runs:

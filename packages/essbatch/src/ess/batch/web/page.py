@@ -289,6 +289,7 @@ class Page:
             self.pages.intake.manager.definitions, self.label
         )
         may = set(publishable(states))
+        batches = self.pages.titles()
         rows = [
             self._row(
                 key,
@@ -301,6 +302,7 @@ class Page:
                 failures,
                 published,
                 key in may,
+                lambda label: batches.get(label, label),
             )
             for key, cells in table.to_dict('index').items()
         ]
@@ -390,6 +392,7 @@ class Page:
         failures: Mapping[str, str],
         published: Mapping[str, str],
         may_publish: bool,
+        title: Callable[[str], str],
     ) -> Row:
         titles = self._titles
         problems = view.problems(key, (*state.problems, *self._submit_errors), titles)
@@ -411,11 +414,13 @@ class Page:
             result=view.result(state),
             published=pid,
             publishable=may_publish and not pid,
+            newer=frames.newer_text(state, title),
             cells={
                 c: Cell(
                     value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
                     text=view.text(self.pages.runs.listing, given.get(c, UNSET)),
                     problem=problems.get(c),
+                    outputs=view.outputs(given.get(c, UNSET)),
                 )
                 for c in self.batch.parameter_columns
             },
@@ -507,6 +512,38 @@ class Page:
         # The rows may refer to files that the listing lacks.
         self._list_again()
         return f'Added {_rows(len(keys))}.'
+
+    @_locked
+    def changed_rows(self) -> SourceRows:
+        """
+        The rows of the batch table that the row source now makes with other
+        cells (:meth:`~ess.batch.Intake.changed_rows`), with the titles of
+        the columns changed in the column ``changed``.
+
+        Raises :class:`~.errors.Rejected` if the source raises.
+        """
+        with reject_on_error('The rows of the source cannot be listed'):
+            given = self.pages.intake.changed_rows(self.label)
+        titles = self._titles
+        changed = given['changed'].map(
+            lambda names: ', '.join(titles.get(n, n) for n in names.split(', '))
+        )
+        return view.listed(given.assign(changed=changed), self.batch.source_columns)
+
+    @_action
+    def replace_rows(self, keys: Sequence[str]) -> str:
+        """
+        Set the cells of the rows ``keys`` at the columns that the row source
+        makes, as it makes them now (:meth:`~ess.batch.Intake.add_rows` with
+        ``replace``).
+
+        Raises :class:`~.errors.Rejected` if the ``Intake`` or the source
+        raises.
+        """
+        with reject_on_error():
+            self.pages.intake.add_rows(self.label, keys, replace=True)
+        self._list_again()
+        return f'Replaced {_rows(len(keys))} from the source.'
 
     # Columns and settings
 

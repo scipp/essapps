@@ -63,6 +63,7 @@
           <span class="spacer"></span>
           <span class="status-line bad" id="files-problem" hidden></span>
           <span class="status-line" id="follow-status"></span>
+          <button type="button" class="quiet" id="follow" hidden>Follow</button>
           <button type="button" class="quiet" id="stop-follow" hidden>Stop following</button>
           <button type="button" class="quiet" id="relist" title="List the runs again. No row changes.">↻ List runs again</button>
         </div>
@@ -71,6 +72,7 @@
         <div class="table-foot">
           <button type="button" class="quiet" id="add-row">+ Add row</button>
           <button type="button" class="quiet" id="add-rows-open" hidden>+ Add rows from the runs</button>
+          <button type="button" class="quiet" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now" hidden>↻ Replace rows</button>
           <form class="add-form" id="add-form" hidden>
             <input type="text" name="key" placeholder="Key" aria-label="Key of the new row" required>
             <button type="submit">Add</button>
@@ -92,6 +94,7 @@
         <!-- The fields Title and Description of both forms: headerFields of list.js -->
         <form class="new-batch header-form" id="new-batch" hidden>
           <div class="field"><label for="new-source">Rows</label><select id="new-source" name="source"></select><small id="new-rows"></small></div>
+          <div class="field" id="new-reads"><label for="new-upstream">Reads</label><select id="new-upstream" name="upstream"></select><small id="new-reads-hint"></small></div>
           <div class="field" id="new-range">
             <span>Range</span>
             <div class="range">
@@ -225,6 +228,17 @@
       <div class="source-rows" id="add-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="add" disabled>Add</button>
+        <button type="submit" class="quiet" value="">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="dialog" id="replace-rows">
+    <form method="dialog">
+      <h3>Replace rows from the runs</h3>
+      <p class="hint">The rows of the batch that the source now makes with other cells, such as after a run is corrected, or after a result that a row reads is reduced again. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
+      <div class="source-rows" id="replace-rows-list"></div>
+      <div class="buttons">
+        <button type="submit" class="primary" value="replace" disabled>Replace</button>
         <button type="submit" class="quiet" value="">Cancel</button>
       </div>
     </form>

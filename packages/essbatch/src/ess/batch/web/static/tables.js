@@ -194,12 +194,16 @@ function cellFormatter(column, revert) {
   };
 }
 
+// The text of a cell that refers to outputs, with the outputs as `RECORD.OUTPUT`,
+// the form in which a cell can be set to them elsewhere.
+const withOutputs = (c) => (c.outputs?.length ? `${c.text}\n${c.outputs.join(', ')}` : c.text);
+
 function cellTooltip(column) {
   return (event, cell) => {
     const c = cell.getData().cells[column.name] ?? {};
     if (c.problem) return c.problem;
     if (c.edited) return `${c.text || empty(column)}, set by hand; it was ${c.original || empty(column)}`;
-    return c.text;
+    return withOutputs(c);
   };
 }
 
@@ -420,6 +424,8 @@ export class Grid {
   }
 }
 
+export const capitalized = (text) => text && `${text[0].toUpperCase()}${text.slice(1)}`;
+
 // A status may contain a space, as in "settings changed".
 export const statusClass = (status) => `st-${status.replaceAll(' ', '-')}`;
 
@@ -438,8 +444,12 @@ export const statusColumn = {
       'span',
       {class: 'status'},
       h('span', {class: `pill ${statusClass(row.status)}`}, row.status),
+      row.newer && h('span', {class: 'newer', text: 'newer'}),
       row.changed && h('span', {class: 'changed', text: row.changed}),
     );
   },
-  tooltip: (event, cell) => cell.getData().reason,
+  tooltip: (event, cell) => {
+    const {reason, newer} = cell.getData();
+    return [reason, capitalized(newer)].filter(Boolean).join('\n');
+  },
 };

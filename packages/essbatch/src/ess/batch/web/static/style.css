@@ -485,6 +485,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 .source-rows td { padding: 3px 8px; border-bottom: 1px solid #eef0f3; }
 .source-rows tr.out td { color: var(--muted); }
+.tabulator-tooltip { white-space: pre-line; }
+#selection { white-space: nowrap; }
 .source-rows .empty { padding: 8px; color: var(--muted); }
 
 /* The dialogs */
@@ -569,6 +571,7 @@ main.wide .right { display: none; }
 .badge.settings-changed { padding: 0 4px; background: var(--settings-changed); }
 .status { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .status .pill { flex-shrink: 0; }
+.status .newer { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--accent); border-radius: 10px; color: var(--accent); font-size: 11px; line-height: 16px; }
 .status .changed { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .status-line { margin-right: 12px; color: var(--muted); font-size: 12px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-line.bad { color: var(--bad); }
@@ -704,6 +707,7 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
 .reason.bad { border-left-color: var(--failed); background: var(--failed-bg); }
 .reason.warn { border-left-color: var(--incomplete); background: var(--incomplete-bg); }
 .reason.info { border-left-color: var(--outdated); background: var(--outdated-bg); }
+.reason.newer { border-left-color: var(--accent); background: var(--accent-soft); overflow-wrap: anywhere; }
 .reason.settings-changed { border-left-color: var(--settings-changed); background: var(--settings-changed-bg); }
 .reduced-with { display: flex; flex-direction: column; gap: 8px; }
 .reduced-with h3 { font-size: 13px; }
@@ -718,4 +722,5 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
 }
 .summary dt { color: var(--muted); }
 .summary dd { margin: 0; }
+.summary .outputs { display: block; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .summary .differs { color: var(--outdated); font-weight: 600; }

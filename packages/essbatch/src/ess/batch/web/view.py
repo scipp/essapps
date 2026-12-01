@@ -22,7 +22,8 @@ from ess.apps.errors import FieldError
 from ess.apps.fields import UNSET, Fields
 from ess.apps.listing import Listing
 from ess.apps.records import Status
-from ess.spec import WorkflowSpec, field_types
+from ess.spec import OutputRef, WorkflowSpec, field_types
+from ess.spec.refs import iter_refs
 
 from ..definition import OutputOptions
 from ..state import RowState, left_to_reduce, ready
@@ -121,6 +122,13 @@ def read(fields: Fields, edit: CellEdit) -> Any:
 def text(listing: Listing, value: Any) -> str:
     """The text of a cell that holds ``value``, empty if unset."""
     return '' if value is UNSET else listing.text(value)
+
+
+def outputs(value: Any) -> list[str]:
+    """The outputs that a cell that holds ``value`` refers to, as ``RECORD.OUTPUT``."""
+    if value is UNSET:
+        return []
+    return [str(ref) for _, ref in iter_refs({'': value}) if isinstance(ref, OutputRef)]
 
 
 def cell_text(listing: Listing, params: type[BaseModel], name: str, cell: Any) -> str:

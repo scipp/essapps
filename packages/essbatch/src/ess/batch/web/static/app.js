@@ -7,7 +7,7 @@
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
 import {h, get, post, query, save, toast} from './dom.js';
-import {Grid, cellColumns, statusClass, statusColumn} from './tables.js';
+import {Grid, capitalized, cellColumns, statusClass, statusColumn} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {fillList, headerFields, headerOf, listRow, onChoose} from './list.js';
 
@@ -580,6 +580,9 @@ const way = () => {
 };
 const chosenSource = () => choices[way() === FILE ? none : $('new-batch').elements.source.value];
 const chosenSpec = () => chosenSource().specs[$('new-batch').elements.spec.value];
+// The label of the batch whose results the source chosen reads; null if it
+// reads none, or there is no batch to read.
+const chosenUpstream = () => (way() === 'source' && chosenSource().reads !== null && $('new-batch').elements.upstream.value) || null;
 
 // Lists the workflows of the source chosen, and shows the fields of the way
 // chosen.
@@ -599,9 +602,23 @@ function chooseSource() {
   $('new-follow').hidden = kind !== 'source';
   $('new-file').hidden = kind !== FILE;
   $('new-columns-field').hidden = kind === FILE;
+  chooseUpstream(kind === 'source' ? source : null);
   chooseSpec();
   if (kind === 'source') loadSourceRows(source.name);
 }
+
+// The batches that `source` can read, if it reads one: the batch shown if it
+// is one of them, else the first.
+function chooseUpstream(source) {
+  const reads = source?.reads ?? null;
+  const {upstream} = $('new-batch').elements;
+  $('new-reads').hidden = reads === null;
+  upstream.replaceChildren(...(source?.upstream ?? []).map((b) => h('option', {value: b.label, text: b.title})));
+  if (source?.upstream.some((b) => b.label === view.state?.label)) upstream.value = view.state.label;
+  $('new-reads-hint').textContent = reads === null ? '' : source.upstream.length ? `The rows come from the results of this batch of ${reads}.` : noUpstream(reads);
+}
+
+const noUpstream = (reads) => `This source reads the results of a batch of ${reads}, and there is none. Make one first.`;
 
 // The text beside the Follow box.
 function drawFollowChoice() {
@@ -657,11 +674,15 @@ function chooseSpec() {
 }
 
 // Loads the rows of the source for the range. Only a complete row can be the
-// first or the last.
+// first or the last. A source that reads a batch has no rows without one.
 async function loadSourceRows(name) {
   const {elements} = $('new-batch');
   sourceRows = null;
   for (const end of [elements.first, elements.last]) end.replaceChildren();
+  if (chosenSource().reads !== null && !chosenUpstream()) {
+    $('new-source-rows').replaceChildren();
+    return;
+  }
   drawRange();
   const loaded = await markRange(name);
   if (!loaded) return;
@@ -681,13 +702,14 @@ async function loadSourceRows(name) {
 // without marks.
 async function markRange(name = chosenSource().name) {
   const {first, last, later} = rangeChosen();
-  const ends = {name, ...(first && {first}), ...(last && {last}), ...(later && {later})};
+  const upstream = chosenUpstream();
+  const ends = {name, ...(first && {first}), ...(last && {last}), ...(later && {later}), ...(upstream && {upstream})};
   const said = (text) => {
     $('new-rows').textContent = text;
     if (sourceRows) drawRange(false);
   };
   const loaded = await request(`sources/rows?${query(ends)}`, {kind: 'source-rows', say: said});
-  if (!loaded || way() !== 'source' || chosenSource().name !== name) return null;
+  if (!loaded || way() !== 'source' || chosenSource().name !== name || chosenUpstream() !== upstream) return null;
   sourceRows = loaded;
   drawRange();
   return loaded;
@@ -751,6 +773,8 @@ async function makeBatch(event) {
   };
   const [file] = elements.table.files;
   if (way() === FILE && !file) return say('Choose a table file.');
+  const {reads} = chosenSource();
+  if (way() === 'source' && reads !== null && !chosenUpstream()) return say(noUpstream(reads));
   button.disabled = true;
   const [url, body] = way() === FILE
     ? [`batches/table?${query({...header, name: file.name})}`, file]
@@ -759,6 +783,7 @@ async function makeBatch(event) {
         {
           ...header,
           source: chosenSource().name,
+          upstream: chosenUpstream(),
           ...rangeChosen(),
           parameter_columns: [...form.querySelectorAll('[name=column]:checked')].map((box) => box.value),
           follow: way() === 'source' && elements.follow.checked,
@@ -770,29 +795,38 @@ async function makeBatch(event) {
   else button.disabled = false;
 }
 
-// The dialog "Add rows from the runs": the rows of the source that the batch
-// lacks.
-async function openAddRows() {
-  const listed = await request('rows/available', {kind: 'available-rows'});
-  if (!listed) return;
-  const dialog = $('add-rows');
-  const add = dialog.querySelector('[value=add]');
+// A dialog of rows of the source, as the API at `listed` lists them, whose
+// button `verb` posts the keys checked to the action `url`. `none` is what
+// the dialog shows if the list is empty.
+async function openSourceRows(id, listed, url, verb, none) {
+  const shown = await request(listed, {kind: listed});
+  if (!shown) return;
+  const dialog = $(id);
+  const button = dialog.querySelector('.primary');
   let keys = [];
   const picked = (chosen) => {
     keys = chosen;
-    add.disabled = keys.length === 0;
-    add.textContent = keys.length ? `Add ${count(keys.length)}` : 'Add';
+    button.disabled = keys.length === 0;
+    button.textContent = keys.length ? `${verb} ${count(keys.length)}` : verb;
   };
   picked([]);
-  $('add-rows-list').replaceChildren(
-    listed.rows.length
-      ? sourceTable(listed, (row) => row.mark, picked)
-      : h('div', {class: 'empty', text: 'Every row of the source is in the batch.'}),
+  dialog.querySelector('.source-rows').replaceChildren(
+    shown.rows.length ? sourceTable(shown, (row) => row.mark, picked) : h('div', {class: 'empty', text: none}),
   );
   dialog.returnValue = '';
-  dialog.onclose = () => dialog.returnValue === 'add' && act('rows/add', {keys});
+  dialog.onclose = () => dialog.returnValue === button.value && act(url, {keys});
   dialog.showModal();
 }
+
+// The dialog "Add rows from the runs": the rows of the source that the batch
+// lacks.
+const openAddRows = () =>
+  openSourceRows('add-rows', 'rows/available', 'rows/add', 'Add', 'Every row of the source is in the batch.');
+
+// The dialog "Replace rows from the runs": the rows of the batch that the
+// source now makes otherwise, with the columns changed.
+const openReplaceRows = () =>
+  openSourceRows('replace-rows', 'rows/changed', 'rows/replace', 'Replace', 'The source makes each row of the batch as it is.');
 
 // "Make this a setting" in the header menu of a column. If the rows differ,
 // the person chooses a value, which is sent as the key of a row that holds it.
@@ -902,7 +936,8 @@ function renderSubmitErrors(errors) {
 }
 
 function renderFollow(follow) {
-  $('add-rows-open').hidden = follow.row_source === null;
+  $('add-rows-open').hidden = $('replace-rows-open').hidden = follow.row_source === null;
+  $('follow').hidden = follow.row_source === null || follow.on;
   $('follow-status').hidden = $('stop-follow').hidden = !follow.on;
   const status = $('follow-status');
   status.classList.toggle('bad', Boolean(follow.failure));
@@ -912,8 +947,14 @@ function renderFollow(follow) {
   rows.empty.textContent = follow.on ? 'No rows yet. Follow adds the rows of the runs that arrive.' : NO_ROWS;
 }
 
+function startFollowing() {
+  const {title, follow} = view.state;
+  const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and its rows not reduced yet are reduced.`;
+  if (confirm(question)) act('follow');
+}
+
 function stopFollowing() {
-  const question = `Stop following? This page cannot make "${view.state.title}" follow again. Rows that arrive later are added with "Add rows from the runs", or go to a new batch.`;
+  const question = `Stop following? Rows that arrive later are then added to "${view.state.title}" only when it follows again, or with "Add rows from the runs".`;
   if (confirm(question)) act('follow/stop');
 }
 
@@ -1331,9 +1372,13 @@ function renderRow(detail) {
     h(
       'dl',
       {class: 'summary'},
-      view.state.columns.map((c) => [h('dt', {text: c.title}), h('dd', {text: row.cells[c.name].text || c.default || '—'})]),
+      view.state.columns.map((c) => {
+        const {text, outputs} = row.cells[c.name];
+        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—'}, outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
+      }),
     ),
     row.reason && h('div', {class: `reason ${reasonClass ?? ''}`, text: row.reason}),
+    row.newer && h('div', {class: 'reason newer', text: `${capitalized(row.newer)}.`}),
     detail.reduced_with
       ? h(
           'section',
@@ -1422,6 +1467,7 @@ function wire() {
     };
   });
   $('cancel').onclick = () => act('cancel');
+  $('follow').onclick = startFollowing;
   $('stop-follow').onclick = stopFollowing;
   $('settings-apply').onclick = () => act('settings/apply');
   $('settings-discard').onclick = () => act('settings/discard');
@@ -1434,6 +1480,7 @@ function wire() {
   newBatch.onsubmit = makeBatch;
   newBatch.elements.source.onchange = chooseSource;
   newBatch.elements.spec.onchange = chooseSpec;
+  newBatch.elements.upstream.onchange = () => loadSourceRows(chosenSource().name);
   newBatch.elements.first.onchange = () => {
     chooseFollow();
     markRange();
@@ -1441,6 +1488,7 @@ function wire() {
   newBatch.elements.last.onchange = () => markRange();
   newBatch.elements.follow.onchange = () => chooseFollow() && markRange();
   $('add-rows-open').onclick = openAddRows;
+  $('replace-rows-open').onclick = openReplaceRows;
   newBatch.querySelector('[data-cancel]').onclick = closeNewBatch;
   newBatch.addEventListener('keydown', (event) => event.key === 'Escape' && closeNewBatch());
   $('batch-form').onsubmit = saveBatch;

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from ess.apps import Client, Listing, Workspace, local
+from ess.apps import Client, Listing, Record, Workspace, local
 from ess.apps.testing import CountingClient, FakeFiles, read_file
 from ess.spec import File, FileRef, RunFile, WorkflowSpec, function_binding
 
@@ -277,3 +277,22 @@ def test_the_text_of_a_value(value: Any, text: str, client: Client) -> None:
 
 def test_the_text_of_files_is_their_labels(client: Client, run: FileRef) -> None:
     assert Listing(client).text([run, run]) == 'run 101, run 101'
+
+
+def test_a_label_starts_with_the_origin_of_its_record_if_named(
+    client: Client, find_spec: Spec, run: FileRef
+) -> None:
+    named = client.compute(find_spec, params={'run': run}, label='cans', member='2')
+    unnamed = client.compute(find_spec, params={'run': run})
+
+    def origin(record: Record) -> str | None:
+        return None if record.label is None else f'row {record.member} of Cans'
+
+    listing = Listing(client, origin=origin)
+
+    time = f'{named.created.astimezone():%H:%M}'
+    assert listing.output_label(named.ref('centre')) == (
+        f'row 2 of Cans: BeamCentre ({time})'
+    )
+    assert listing.labels[named.id] == f'row 2 of Cans: Find centre ({time})'
+    assert not listing.labels[unnamed.id].startswith('row')
