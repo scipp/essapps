@@ -64,7 +64,7 @@ Each piece of state has one owner, and only the owner writes it:
 
 | Owner | State | Lost when the server stops |
 |---|---|---|
-| the batch layer | batch tables, settings, headers, the batch that follows, output options, what was published | no: in the definitions |
+| the batch layer | batch tables, settings, headers, the batches that follow, output options, what was published | no: in the definitions |
 | `Runs` | the listing of the files; corrections of runs (through `CorrectedFiles`) | the listing only |
 | `LastStep` | the outcome of the last step of Follow | yes |
 | `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
@@ -115,14 +115,14 @@ Code of the application, such as a row source, the file source or a drawing, may
 ## Threads and the lock
 
 FastAPI runs each route in a thread of its pool.
-The app's lifespan runs one more thread, which calls `Pages.tick`, one step of Follow, every `Pages.interval` seconds.
+The app's lifespan runs one more thread, which calls `Pages.tick`, one step of Follow on each batch that follows, every `Pages.interval` seconds.
 One reentrant lock, `Pages.lock`, serializes every request, every step of Follow and every count of rows.
 Each public method of `Pages`, `Page` and `Runs` takes it.
 `LastStep` is used only under it.
 Once `Pages.close` has run, taking the lock raises `Rejected`, so that a request that waited for it submits nothing and writes nothing.
 
 A step of Follow runs whether a page is open or not.
-`Pages.tick` catches every exception, so that the timer never ends; the page of the batch that follows shows the error, and the next step tries again.
+`Pages.tick` catches every exception, so that the timer never ends; the page of a batch whose step raised shows the error, and the next step tries again.
 
 ## How the browser learns of changes
 
@@ -160,7 +160,7 @@ sequenceDiagram
  listing.cursor,              # the position in the workspace's records
  listing.revision,            # the files listed, and why they cannot be listed
  manager.revision,            # the headers of the batches
- intake.following,            # the batch that follows
+ intake.following,            # the batches that follow
  last_step.token(label))      # what the page shows of the last step of Follow
 ```
 
@@ -256,7 +256,7 @@ Close runs these steps, and stops at the first that fails:
 
 Close is for whoever runs the server: it releases the folder, so that `essbatch` can work on it.
 A person of the page has no use for it, so the page does not show it: `curl -X POST SERVER/api/workspaces/NAME/close`.
-A closed workspace does not follow until it is opened again; then the batch that followed follows again, as after a stop and start of the server.
+A closed workspace does not follow until it is opened again; then the batches that followed follow again, as after a stop and start of the server.
 A batch page still open in a browser then gets an answer that the workspace is closed; a click in the list opens it again.
 
 Remove of a workspace closes it as Close does if it is open, then deletes the folder with all its outputs (`ess.batch.remove_workspace`).

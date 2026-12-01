@@ -765,13 +765,13 @@ def test_stop_following_asks_once_and_then_the_page_has_no_follow_control(
 
     following.on('dialog', answer)
     following.click('#stop-follow')
-    assert intake.following == 'scan'
+    assert intake.following == ('scan',)
 
     following.click('#stop-follow')
 
     following.wait_for_selector('#stop-follow', state='hidden')
     assert following.is_hidden('#follow-status')
-    assert intake.following is None
+    assert intake.following == ()
     assert 'follow again' in asked[0]
     assert 'Add rows from the runs' in asked[0]
 
@@ -1537,7 +1537,7 @@ def test_a_person_makes_a_batch_and_lands_on_its_page(
         'transmission',
         'thickness',
     )
-    assert intake.following is None  # Follow is off unless ticked
+    assert intake.following == ()  # Follow is off unless ticked
     assert page.is_hidden('#stop-follow')
 
 
@@ -1572,7 +1572,7 @@ def test_a_batch_made_after_apply_starts_with_the_settings_applied(
     assert manager.batch(label).settings['binning'] == {'bins': 5}
 
 
-def test_a_batch_made_with_follow_follows_in_place_of_the_one_named_at_the_box(
+def test_a_batch_made_with_follow_follows_next_to_the_one_named_at_the_box(
     page: Any, manager: BatchManager, intake: Intake
 ) -> None:
     toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
@@ -1584,7 +1584,7 @@ def test_a_batch_made_with_follow_follows_in_place_of_the_one_named_at_the_box(
     page.check('#new-follow input')
     page.wait_for_selector(
         '#new-follow-other:text-is('
-        '"3 rows taken are reduced at once. Other stops following.")'
+        '"3 rows taken are reduced at once. Other follows too.")'
     )
     page.select_option('#new-source', label='none: no rows')
     assert page.is_hidden('#new-follow')
@@ -1595,7 +1595,8 @@ def test_a_batch_made_with_follow_follows_in_place_of_the_one_named_at_the_box(
     page.wait_for_selector('#title:has-text("Evening")')
     page.wait_for_selector('#stop-follow:not([hidden])')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Evening')
-    assert intake.following == label
+    assert len(intake.following) == 2
+    assert label in intake.following
 
 
 def test_follow_opens_the_end_of_the_range(page: Any, manager: BatchManager) -> None:
@@ -1638,7 +1639,7 @@ def test_a_batch_of_the_rows_that_arrive_later_is_made_without_rows_and_follows(
     page.wait_for_selector('#title:has-text("Later")')
     page.wait_for_selector('#stop-follow:not([hidden])')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Later')
-    assert intake.following == label
+    assert intake.following == (label,)
     assert manager.batch(label).table().empty
     said = 'No rows yet. Follow adds the rows of the runs that arrive.'
     page.wait_for_selector(f'#rows .empty:text-is("{said}")')

@@ -654,15 +654,14 @@ def _made_again(
 ) -> None:
     """
     As after a restart: remove what is kept of ``a``, if anything, then make
-    it again, following if ``follow``; with ``follow``, it is the batch that
-    follows, and else none follows.
+    it again, following if ``follow``.
     """
     again = _intake(client, definitions)
     if 'a' in definitions.labels():
         again.manager.remove('a')
     _create(again, follow=follow)
     assert 'a' in again.manager.headers()
-    assert _intake(client, definitions).following == ('a' if follow else None)
+    assert ('a' in _intake(client, definitions).following) == follow
 
 
 def test_a_create_cut_off_at_any_write_leaves_what_remove_removes(
@@ -678,15 +677,14 @@ def test_a_create_cut_off_at_any_write_leaves_what_remove_removes(
         try:
             _create(_intake(client, stopping), follow=True)
         except DefinitionWriteError:
-            # No batch a, or one made without a source; z follows still, or
-            # none does if the cut came after Follow on z ended.
+            # No batch a, or one made without a source; z follows still.
             again = _intake(client, definitions)
             assert set(again.manager.headers()) - {'z'} <= {'a'}
-            assert again.following in ('z', None)
+            assert again.following == ('z',)
             _made_again(client, definitions, follow=True)
         else:
             break
-    assert at > 5  # rows, settings, header, source of z, source of a
+    assert at > 4  # rows, settings, header, source
 
 
 def test_a_remove_cut_off_at_any_write_leaves_what_remove_removes(

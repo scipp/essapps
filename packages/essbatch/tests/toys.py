@@ -20,6 +20,7 @@ from ess.batch import (
     RowSource,
     rows_of,
 )
+from ess.batch.auto import Step
 from ess.batch.definition import Key
 from ess.batch.table import KEY
 from pydantic import BaseModel, Field, ValidationError
@@ -309,6 +310,16 @@ def from_pairs(intake: Intake, spec: str, **options: Any) -> str:
         spec, source='pairs', parameter_columns=['thickness'], **options
     )
     return made.label
+
+
+def step_on(intake: Intake, label: str) -> Step:
+    """
+    The step of ``intake.step()`` on the batch ``label``, which follows; raises
+    what that step raised.
+    """
+    if isinstance(done := intake.step()[label], Exception):
+        raise done
+    return done
 
 
 class _Metadata(BaseModel):

@@ -3,6 +3,7 @@
 """Rows of a row source brought into batches by an intake, and Follow."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -15,6 +16,7 @@ from ess.batch import (
     Range,
     RowSource,
 )
+from ess.batch.auto import Step
 from ess.batch.definition import (
     HEADER,
     SETTINGS,
@@ -25,7 +27,18 @@ from ess.batch.definition import (
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
 
-from .toys import PLAIN, SAMPLES, SOURCES, Measure, Refusing, edit, from_pairs
+from .toys import (
+    PAIRS,
+    PLAIN,
+    SAMPLES,
+    SOURCES,
+    Measure,
+    Refusing,
+    edit,
+    from_pairs,
+    pair,
+    step_on,
+)
 
 
 def _again(client: Client, definitions: FolderDefinitions) -> Intake:
@@ -183,7 +196,7 @@ def test_a_batch_of_the_rows_that_arrive_later_that_follows_gets_only_those(
     sample(5, 'dmso')
     fake.measure(1003, 1.0, role='transmission', sample='oil')  # 3 waited
 
-    four.step()
+    step_on(four, batch.label)
 
     assert list(batch.table().index) == ['3', '5']
 
@@ -196,7 +209,7 @@ def test_a_row_that_waits_when_a_batch_is_made_is_added_by_follow_once_complete(
     batch = intake.create('plain', title='A', source='pairs', follow=True)
     fake.measure(1002, 1.0, role='transmission', sample='oil')
 
-    intake.step()
+    step_on(intake, batch.label)
 
     assert list(batch.table().index) == ['1', '2']
 
@@ -294,7 +307,7 @@ def test_rows_added_are_put_as_the_source_makes_them_and_seen(
     taken = batch.table().loc['2']
     batch.set_table(batch.table().drop('2'))
     fake.measure(1002, 1.0, role='transmission', sample='oil')
-    intake.step()
+    step_on(intake, 'a')
 
     assert taken['sample'] == 'uuid:run-2'
     assert pd.isna(taken['transmission'])
@@ -325,7 +338,7 @@ def test_a_row_added_after_make_column_takes_the_setting(
     sample(2, 'oil')
 
     if added_by == 'step':
-        client.wait(list(intake.step().records.values()))
+        client.wait(list(step_on(intake, 'a').records.values()))
     else:
         intake.add_rows('a', ['2'])
         client.wait(batch.reduce(['2']))
@@ -350,11 +363,10 @@ def test_an_incomplete_row_added_or_stepped_stays_incomplete_whatever_the_settin
     again = _again(client, definitions)  # as after a restart
 
     again.add_rows('a', ['2'])
-    done = again.step()
+    done = step_on(again, 'a')
     state = again.manager.batch('a').state()['2']
 
     assert again.manager.batch('a').state()['1'].status != 'incomplete'
-    assert done is not None
     assert '2' not in done.records
     assert [(e.loc, e.msg) for e in state.problems] == [(('transmission',), 'empty')]
 
@@ -370,7 +382,7 @@ def test_a_source_that_no_longer_gives_a_column_of_the_fills_kept_is_named(
     with pytest.raises(ValueError, match=said):
         again.available_rows('a')
     with pytest.raises(ValueError, match=said):
-        again.step()
+        step_on(again, 'a')
 
 
 def test_a_step_whose_source_is_not_registered_is_refused_and_keeps_nothing(
@@ -385,7 +397,7 @@ def test_a_step_whose_source_is_not_registered_is_refused_and_keeps_nothing(
     del sources['pairs']
 
     with pytest.raises(ValueError, match=_not_registered('pairs', 'none')):
-        intake.step()
+        step_on(intake, 'a')
 
     # A key typed by hand is seen only by a step that reads the source.
     assert SOURCE.load(definitions, 'a').seen_keys == {'1'}
@@ -420,7 +432,7 @@ def test_a_batch_made_without_a_source_offers_and_takes_no_rows_and_cannot_follo
         intake.add_rows('a', ['1'])
     with pytest.raises(ValueError, match='a was not made from a row source'):
         intake.follow('a')
-    assert intake.following is None
+    assert intake.following == ()
 
 
 class _SourceRefused(Refusing):
@@ -444,7 +456,7 @@ def test_a_batch_whose_source_is_refused_is_removed_again(
 
     assert intake.manager.headers() == {}
     assert definitions.labels() == []
-    assert intake.following is None
+    assert intake.following == ()
 
 
 def _broken(files: Any) -> pd.DataFrame:
@@ -517,33 +529,25 @@ def test_a_source_json_that_cannot_be_read_hides_neither_follow_nor_other_batche
     definitions.save(SOURCE.key('a'), {'row_source': 'pairs'})
     again = _again(client, definitions)
 
-    assert again.following == 'c'
+    assert again.following == ('c',)
     assert again.row_source('b') == 'pairs'
     with pytest.raises(ValueError, match=r'source\.json: seen_keys: '):
         again.row_source('a')
 
 
-def test_a_batch_made_to_follow_ends_follow_on_the_one_before_then_writes_its_own(
-    two: Intake, refusing: Refusing, definitions: FolderDefinitions
+def test_a_batch_made_to_follow_follows_next_to_those_that_follow(
+    two: Intake, refusing: Refusing, client: Client, definitions: FolderDefinitions
 ) -> None:
-    two.create('plain', title='C', source='pairs', label='c', follow=True)
-
-    assert refusing.saved[-3:] == [HEADER.key('c'), SOURCE.key('a'), SOURCE.key('c')]
-    assert _follows(definitions) == ['c']
-
-
-def test_a_batch_made_to_follow_follows_in_place_of_the_one_before(
-    two: Intake, client: Client, definitions: FolderDefinitions
-) -> None:
-    assert two.following == 'a'  # b was made without Follow
+    assert two.following == ('a',)  # b was made without Follow
 
     two.create('plain', title='C', source='pairs', label='c', follow=True)
 
-    assert two.following == 'c'
-    assert _again(client, definitions).following == 'c'
+    assert refusing.saved[-2:] == [HEADER.key('c'), SOURCE.key('c')]
+    assert two.following == ('a', 'c')
+    assert _again(client, definitions).following == ('a', 'c')
 
 
-def test_a_refused_batch_made_to_follow_is_removed_and_the_one_before_follows(
+def test_a_refused_batch_made_to_follow_is_removed_and_the_others_follow_on(
     two: Intake, refusing: Refusing, client: Client, definitions: FolderDefinitions
 ) -> None:
     refusing.part = SOURCE.key('c')
@@ -551,9 +555,8 @@ def test_a_refused_batch_made_to_follow_is_removed_and_the_one_before_follows(
     with pytest.raises(DefinitionWriteError):
         two.create('plain', title='C', source='pairs', label='c', follow=True)
 
-    assert (list(two.manager.headers()), two.following) == (['a', 'b'], 'a')
+    assert (list(two.manager.headers()), two.following) == (['a', 'b'], ('a',))
     assert _follows(definitions) == ['a']
-    assert _again(client, definitions).following == 'a'
 
 
 def test_a_batch_that_follows_with_a_last_row_is_refused_and_nothing_changes(
@@ -571,20 +574,58 @@ def test_a_batch_that_follows_with_a_last_row_is_refused_and_nothing_changes(
             follow=True,
         )
 
-    assert (list(two.manager.headers()), two.following) == (['a', 'b'], 'a')
+    assert (list(two.manager.headers()), two.following) == (['a', 'b'], ('a',))
     assert 'c' not in definitions.labels()
 
 
-def test_after_a_stop_no_batch_follows_and_an_intake_made_again_has_none(
+def test_two_batches_that_follow_each_step(two: Intake, sample: Measure) -> None:
+    two.follow('b')
+    sample(1, 'water')
+
+    done = two.step()
+
+    added = [(k, step.added) for k, step in done.items() if isinstance(step, Step)]
+    assert added == [('a', ('1',)), ('b', ('1',))]
+
+
+def test_a_step_that_raises_on_one_batch_leaves_the_others_their_step(
+    intake: Intake, sample: Measure
+) -> None:
+    broken = False
+
+    def listed(files: Any) -> pd.DataFrame:
+        if broken:
+            raise ValueError('the files cannot be listed')
+        return pair(files)
+
+    flaky = Intake(
+        intake.manager,
+        sources={**SOURCES, 'flaky': RowSource(listed, PAIRS.source_columns)},
+    )
+    flaky.create('plain', title='A', source='flaky', label='a', follow=True)
+    flaky.create('plain', title='B', source='pairs', label='b', follow=True)
+    sample(1, 'water')
+    broken = True
+
+    done = flaky.step()
+
+    assert str(done['a']) == 'the source flaky: the files cannot be listed'
+    assert isinstance(done['b'], Step)
+    assert done['b'].added == ('1',)
+
+
+def test_after_a_stop_the_batch_follows_no_more_also_after_a_restart(
     two: Intake, client: Client, definitions: FolderDefinitions, refusing: Refusing
 ) -> None:
-    two.stop()
+    two.follow('b')
 
-    assert two.following is None
-    assert two.step() is None
-    assert _again(client, definitions).following is None
+    two.stop('a')
+
+    assert two.following == ('b',)
+    assert list(two.step()) == ['b']
+    assert _again(client, definitions).following == ('b',)
     saved = list(refusing.saved)
-    two.stop()  # none follows: nothing is done
+    two.stop('a')  # it does not follow: nothing is done
     assert refusing.saved == saved
 
 
@@ -593,11 +634,10 @@ def test_a_stopped_batch_gets_no_rows_at_a_step(
 ) -> None:
     sample(1, 'water')
     batch = intake.create('plain', title='A', source='pairs', label='a', follow=True)
-    intake.stop()
+    intake.stop('a')
     sample(2, 'oil')
 
-    intake.step()
-
+    assert intake.step() == {}
     assert list(batch.table().index) == ['1']
     assert intake.available_rows('a')['incomplete'].to_dict() == {'2': False}
 
@@ -610,13 +650,12 @@ def test_a_stopped_batch_follows_again_and_its_step_adds_the_rows_complete_since
     batch = intake.create(
         'plain', title='A', source='pairs', choose=Range(first='2'), label='a'
     )
-    intake.stop()
     sample(3, 'oil')
 
     intake.follow('a')
-    intake.step()
+    step_on(intake, 'a')
 
-    assert intake.following == 'a'
+    assert intake.following == ('a',)
     assert list(batch.table().index) == ['2', '3']  # 1 was left out at making
 
 
@@ -624,6 +663,7 @@ def test_a_batch_that_follows_again_adds_the_rows_that_another_took_meanwhile(
     two: Intake, sample: Measure
 ) -> None:
     sample(1, 'water')
+    two.stop('a')
     two.follow('b')
     two.step()
 
@@ -634,24 +674,14 @@ def test_a_batch_that_follows_again_adds_the_rows_that_another_took_meanwhile(
     assert list(two.manager.batch('b').table().index) == ['1']
 
 
-def test_a_batch_told_to_follow_ends_follow_on_the_one_before_then_writes_its_own(
-    two: Intake, refusing: Refusing, definitions: FolderDefinitions
+def test_a_batch_told_to_follow_follows_next_to_those_that_follow(
+    two: Intake, refusing: Refusing, client: Client, definitions: FolderDefinitions
 ) -> None:
     two.follow('b')
 
-    assert refusing.saved[-2:] == [SOURCE.key('a'), SOURCE.key('b')]
-    assert _follows(definitions) == ['b']
-    assert two.following == 'b'
-
-
-def test_a_batch_told_to_follow_follows_after_a_restart(
-    two: Intake, client: Client, definitions: FolderDefinitions
-) -> None:
-    two.stop()
-
-    two.follow('b')
-
-    assert _again(client, definitions).following == 'b'
+    assert refusing.saved[-1:] == [SOURCE.key('b')]
+    assert two.following == ('a', 'b')
+    assert _again(client, definitions).following == ('a', 'b')
 
 
 def test_a_batch_that_follows_already_is_left_as_it_is(
@@ -661,7 +691,7 @@ def test_a_batch_that_follows_already_is_left_as_it_is(
 
     two.follow('a')
 
-    assert (two.following, refusing.saved) == ('a', saved)
+    assert (two.following, refusing.saved) == (('a',), saved)
 
 
 def test_a_batch_whose_source_is_not_registered_cannot_follow(
@@ -671,10 +701,10 @@ def test_a_batch_whose_source_is_not_registered_cannot_follow(
 
     with pytest.raises(ValueError, match=_not_registered('pairs', 'none')):
         again.follow('b')
-    assert again.following == 'a'
+    assert again.following == ('a',)
 
 
-def test_a_batch_refused_to_follow_leaves_the_one_before_following(
+def test_a_batch_refused_to_follow_does_not_follow(
     two: Intake, refusing: Refusing, client: Client, definitions: FolderDefinitions
 ) -> None:
     refusing.part = SOURCE.key('b')
@@ -682,9 +712,20 @@ def test_a_batch_refused_to_follow_leaves_the_one_before_following(
     with pytest.raises(DefinitionWriteError):
         two.follow('b')
 
-    assert two.following == 'a'
-    assert _follows(definitions) == ['a']
-    assert _again(client, definitions).following == 'a'
+    assert two.following == ('a',)
+    assert _again(client, definitions).following == ('a',)
+
+
+def test_batches_whose_stored_sources_read_each_other_in_a_cycle_are_named(
+    two: Intake, client: Client, definitions: FolderDefinitions
+) -> None:
+    for label, upstream in [('a', 'b'), ('b', 'a')]:
+        made = SOURCE.load(definitions, label)
+        assert made is not None
+        SOURCE.save(definitions, label, replace(made, follows=True, upstream=upstream))
+
+    with pytest.raises(ValueError, match='read each other in a cycle: a -> b -> a'):
+        _again(client, definitions).following
 
 
 def test_a_batch_removed_through_the_manager_follows_no_longer(
@@ -692,9 +733,9 @@ def test_a_batch_removed_through_the_manager_follows_no_longer(
 ) -> None:
     two.manager.remove('a')
 
-    assert two.following is None
-    assert two.step() is None
-    assert _again(client, definitions).following is None
+    assert two.following == ()
+    assert two.step() == {}
+    assert _again(client, definitions).following == ()
 
 
 @pytest.mark.parametrize(
@@ -714,8 +755,8 @@ def test_a_label_removed_and_made_again_without_follow_does_not_follow(
     two.manager.remove('a')
     remake(two)
 
-    assert two.following is None
-    assert _again(client, definitions).following is None
+    assert two.following == ()
+    assert _again(client, definitions).following == ()
 
 
 class _Counting(Refusing):
@@ -735,13 +776,13 @@ def test_which_batch_follows_is_read_again_only_after_a_change_of_the_headers(
 ) -> None:
     counting = _Counting(definitions)
     intake = Intake(BatchManager(client, definitions=counting), sources=SOURCES)
-    assert intake.following == 'a'
+    assert intake.following == ('a',)
     loads = counting.loads
 
-    assert intake.following == 'a'
+    assert intake.following == ('a',)
     assert counting.loads == loads
     intake.manager.change('b', title='B again')
-    assert intake.following == 'a'
+    assert intake.following == ('a',)
     assert counting.loads > loads
 
 
@@ -750,17 +791,15 @@ def test_a_kept_label_without_a_header_follows_not(
 ) -> None:
     definitions.delete(('labels', 'a', 'header'))
 
-    assert _again(client, definitions).following is None
+    assert _again(client, definitions).following == ()
 
 
-def test_which_batch_follows_stays_if_the_definitions_refuse_a_change(
+def test_a_batch_follows_on_if_the_definitions_refuse_its_stop(
     two: Intake, refusing: Refusing
 ) -> None:
     refusing.part = SOURCE.key('a')
 
     with pytest.raises(DefinitionWriteError):
-        two.create('plain', title='C', source='pairs', label='c', follow=True)
-    with pytest.raises(DefinitionWriteError):
-        two.stop()
-    assert (list(two.manager.headers()), two.following) == (['a', 'b'], 'a')
-    assert 'c' not in refusing.labels()
+        two.stop('a')
+
+    assert two.following == ('a',)

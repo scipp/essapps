@@ -3,7 +3,7 @@
 For a developer of the automatic reduction.
 After reading you know how the records decide what a step reduces, what survives a failure, and what `submit` rejects that the state of a row does not show.
 
-Automatic reduction is Follow: a step every few seconds on one batch adds the new rows of its row source, and reduces the ready rows that have no result.
+Automatic reduction is Follow: a step every few seconds on each batch that follows adds the new rows of its row source, and reduces the ready rows that have no result.
 How a step works is in [the batch guide, "Follow"](../../packages/essbatch/docs/batch.md#follow), and the decision is [ADR 0013](adr/0013-follow-adds-the-rows-not-considered.md).
 Its stories are E1 to E4 in [user-stories.md](user-stories.md), and [deployments.md](deployments.md#automatic-reduction) shows the process that runs it.
 

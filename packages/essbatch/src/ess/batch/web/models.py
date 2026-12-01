@@ -302,7 +302,7 @@ class Runs(BaseModel):
 
 
 class BatchRow(BaseModel):
-    """A batch of the workspace. ``follows`` is true for the batch that follows."""
+    """A batch of the workspace, and whether it follows its row source."""
 
     label: str
     title: str
@@ -435,7 +435,7 @@ class NewBatch(BaseModel):
     ``parameter_columns`` lists them.
     The batch starts with the settings of the batch ``settings_from``, else
     with the application's settings for ``spec``. With ``follow``, the new
-    batch follows its source in place of the batch that followed before.
+    batch follows its source.
     """
 
     title: str

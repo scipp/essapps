@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Follow on the page of a batch: a step of the batch that follows adds the rows
+Follow on the page of a batch: a step of a batch that follows adds the rows
 of its source that are new and complete, and reduces the rows not reduced yet.
 The tests call :meth:`Pages.tick` in place of the timer, except one, which
 runs the app's timer.
@@ -13,7 +13,13 @@ import time
 from typing import Any
 
 import pytest
-from ess.batch import BatchManager, CorrectedFiles, FolderDefinitions, Intake
+from ess.batch import (
+    BatchManager,
+    CorrectedFiles,
+    FolderDefinitions,
+    Intake,
+    RowSource,
+)
 from ess.batch.web import Page, Pages, create_app
 from ess.batch.web.api import every
 from ess.batch.web.errors import Rejected
@@ -49,7 +55,7 @@ def label(intake: Intake) -> str:
 
 @pytest.fixture
 def page(pages: Pages, label: str) -> Page:
-    """The page of ``label``, the batch that follows."""
+    """The page of ``label``, which follows."""
     return pages.page(label)
 
 
@@ -431,7 +437,7 @@ def test_a_page_that_does_not_follow_stops_nothing(
 
     stopped = other.stop_following()
 
-    assert (stopped.notice, intake.following) == ('', page.label)
+    assert (stopped.notice, intake.following) == ('', (page.label,))
     assert (stopped.follow.on, stopped.follow.row_source) == (False, None)
     assert page.state().follow.row_source == 'pairs'
 
@@ -533,7 +539,7 @@ def test_a_tick_whose_step_raises_what_cannot_be_said_lets_the_next_tick_run(
 def test_a_tick_does_nothing_while_not_following(
     page: Page, pages: Pages, sample: Measure
 ) -> None:
-    pages.intake.stop()
+    pages.intake.stop(page.label)
     sample(1, 'water')
 
     pages.tick()
@@ -613,23 +619,19 @@ def test_a_parent_that_runs_the_lifespan_of_the_app_it_mounts_steps_follow(
     assert [(r.label, r.member) for r in client.records()] == [(label, '1')]
 
 
-# One Follow for all batches
+# Many batches follow
 
 
-def test_a_batch_made_to_follow_ends_follow_on_the_page_of_the_one_before(
+def test_a_batch_made_to_follow_follows_next_to_the_one_before(
     page: Page, pages: Pages
 ) -> None:
-    seen = page.revision
-
     made = pages.create(
         NewBatch(title='Other', spec=STAGED.name, source='pairs', follow=True)
     )
 
-    shown = page.poll(seen, page.start)
-    assert shown is not None
-    assert shown.follow.on is False
+    assert page.state().follow.on
     assert pages.page(made.label).state().follow.on
-    assert pages.intake.following == made.label
+    assert set(pages.intake.following) == {page.label, made.label}
 
 
 def test_follow_resumes_after_a_restart(
@@ -662,16 +664,75 @@ def test_a_tick_steps_the_batch_that_follows_without_a_page_open(
     assert [(r.label, r.member) for r in client.records()] == [('scan', '1')]
 
 
-def test_a_tick_after_follow_moved_steps_the_batch_that_follows_now(
+def test_a_tick_steps_every_batch_that_follows_and_each_page_shows_its_rows(
     page: Page, pages: Pages, intake: Intake, client: Client, sample: Measure
 ) -> None:
-    other = toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
+    other = pages.page(toys.from_pairs(intake, STAGED.name, title='Other', follow=True))
     sample(1, 'water')
 
     pages.tick()
 
-    client.wait(client.records())
-    assert [(r.label, r.member) for r in client.records()] == [(other, '1')]
+    assert statuses(done(page, client)) == {'water': 'done'}
+    assert statuses(done(other, client)) == {'water': 'done'}
+    assert {r.label for r in client.records()} == {page.label, other.label}
+
+
+def test_the_failure_of_the_step_of_one_batch_is_said_on_its_page_only(
+    intake: Intake, label: str, client: Client, sample: Measure
+) -> None:
+    broken = False
+
+    def listed(files: Any) -> Any:
+        if broken:
+            raise ValueError('the files cannot be listed')
+        return toys.pair(files)
+
+    flaky = RowSource(listed, toys.PAIRS.source_columns)
+    pages = Pages(Intake(intake.manager, sources={**SOURCES, 'flaky': flaky}))
+    made = pages.intake.create(
+        STAGED.name, title='Other', source='flaky', label='other', follow=True
+    )
+    broken = True
+    sample(1, 'water')
+
+    pages.tick()
+
+    other, page = pages.page(made.label), pages.page(label)
+    assert other.state().follow.failure == (
+        'Follow could not step: the source flaky: the files cannot be listed'
+    )
+    assert page.state().follow.failure is None
+    assert statuses(done(page, client)) == {'water': 'done'}
+
+
+def test_a_batch_follows_again_by_the_route_of_its_page(
+    pages: Pages, label: str, sample: Measure, client: Client
+) -> None:
+    page = opened(pages, label)
+    assert page.post('api/follow/stop').json()['follow']['on'] is False
+
+    resumed = page.post('api/follow')
+    pages.tick()
+
+    assert (resumed.json()['follow']['on'], resumed.json()['notice']) == (
+        True,
+        'Following.',
+    )
+    sample(1, 'water')
+    pages.tick()
+    assert statuses(done(pages.page(label), client)) == {'water': 'done'}
+
+
+def test_a_batch_made_without_a_source_cannot_follow_by_the_route_of_its_page(
+    pages: Pages, intake: Intake
+) -> None:
+    made = intake.manager.create(STAGED.name, title='By hand')
+
+    refused = opened(pages, made.label).post('api/follow')
+
+    assert refused.status_code == 422
+    assert f'{made.label} was not made from a row source' in refused.text
+    assert pages.intake.following == ()
 
 
 def test_metadata_that_the_source_refuses_at_a_step_is_said_at_its_fields(
@@ -749,21 +810,6 @@ def test_files_that_a_step_cannot_list_are_said_on_another_page_until_listed(
     assert failed.files_problem == 'The files cannot be listed: half written'
     assert listed_again is not None
     assert listed_again.files_problem is None
-
-
-def test_the_failure_of_the_batch_that_followed_is_not_said_on_the_next_that_follows(
-    page: Page, pages: Pages, fake: FakeFiles
-) -> None:
-    listed = fake.list
-    fake.list = lambda selector: (_ for _ in ()).throw(OSError('half written'))
-    pages.tick()
-    fake.list = listed
-
-    new = NewBatch(title='Next', spec=STAGED.name, source='pairs', follow=True)
-    made = pages.page(pages.create(new).label)
-
-    assert page.state().follow.on is False
-    assert made.state().follow.failure is None
 
 
 @pytest.mark.parametrize('made', ['on the page', 'in code'])

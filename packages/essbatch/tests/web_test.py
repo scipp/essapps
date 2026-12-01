@@ -1939,7 +1939,7 @@ def test_each_batch_has_its_page_at_its_label(
     assert rows(page)['1']['cells']['thickness']['text'] == '3.0'
 
 
-def test_the_root_redirects_to_the_batch_that_follows(
+def test_the_root_redirects_to_the_only_batch_that_follows(
     pages: Pages, intake: Intake
 ) -> None:
     http = TestClient(create_app(pages), follow_redirects=False)
@@ -1962,12 +1962,15 @@ def test_the_root_redirects_to_the_only_batch(pages: Pages, intake: Intake) -> N
     assert (page.status_code, page.headers['location']) == (307, 'batches/a/')
 
 
-def test_the_root_lists_several_batches_if_none_follows(
-    pages: Pages, intake: Intake
+@pytest.mark.parametrize('follow', [False, True])
+def test_the_root_lists_several_batches_if_none_or_several_follow(
+    pages: Pages, intake: Intake, follow: bool
 ) -> None:
     http = TestClient(create_app(pages), follow_redirects=False)
     for label in ('a', 'b'):
-        intake.create(STAGED.name, title=label, source='pairs', label=label)
+        intake.create(
+            STAGED.name, title=label, source='pairs', label=label, follow=follow
+        )
 
     page = http.get('/')
 
@@ -2298,7 +2301,7 @@ def test_a_batch_made_to_follow_follows_and_one_without_a_source_cannot(
     made = http.post('/api/batches', json=new_batch(follow=True)).json()
     refused = http.post('/api/batches', json=new_batch(source=None, follow=True))
 
-    assert intake.following == made['label']
+    assert intake.following == (made['label'],)
     assert refused.status_code == 422
     [error] = refused.json()['detail']
     assert error['msg'].endswith('a batch follows its source, and none is given')
@@ -2312,7 +2315,7 @@ def test_stop_following_answers_the_page_of_a_batch_that_follows_no_more(
     stopped = opened(pages, label).post('/api/follow/stop').json()
 
     assert (stopped['notice'], stopped['follow']['on']) == ('Stopped following.', False)
-    assert intake.following is None
+    assert intake.following == ()
 
 
 def test_a_batch_made_from_the_page_starts_with_the_settings_of_its_spec(
@@ -2398,7 +2401,7 @@ def test_a_batch_that_follows_with_a_last_row_is_not_made(
         'The batch was not made: a batch that follows takes every row that '
         'arrives later, so it has no last row.',
     )
-    assert (list(manager.headers()), intake.following) == (['scan'], None)
+    assert (list(manager.headers()), intake.following) == (['scan'], ())
 
 
 def test_a_batch_of_the_rows_that_arrive_later_takes_none_now_and_follow_adds_them(
@@ -2481,16 +2484,16 @@ def test_a_batch_made_on_the_page_is_made_as_asked_or_not_at_all(
             manager = pages.intake.manager
             assert (list(manager.headers()), pages.intake.following) == (
                 ['old'],
-                'old',
+                ('old',),
             )
         else:
             break
 
     batch = pages.intake.manager.batch(made.label)
-    assert at > 4  # settings, rows, header, source, following
+    assert at > 4  # settings, rows, header, source
     assert batch.table()['thickness'].isna().tolist() == [True]
     assert batch.settings['thickness'] == 2.0
-    assert pages.intake.following == made.label
+    assert set(pages.intake.following) == {'old', made.label}
 
 
 def test_a_batch_that_starts_with_the_settings_of_no_batch_is_not_made(
@@ -2822,7 +2825,7 @@ def test_a_batch_to_follow_whose_follow_the_definitions_refuse_is_not_made(
         r"The change was not stored: \('labels', '[\d-]+', 'source'\): refused",
         answer.json()['message'],
     )
-    assert (list(manager.headers()), intake.following) == (['scan'], None)
+    assert (list(manager.headers()), intake.following) == (['scan'], ())
 
 
 def test_a_title_and_description_saved_on_the_page_are_kept(
@@ -2886,7 +2889,7 @@ def test_removing_the_batch_that_follows_turns_follow_off(
 
     opened(pages, label).post('/api/batch/remove')
 
-    assert pages.intake.following is None
+    assert pages.intake.following == ()
 
 
 def test_a_removal_the_definitions_refuse_answers_422_and_the_batch_stays(
@@ -2903,7 +2906,7 @@ def test_a_removal_the_definitions_refuse_answers_422_and_the_batch_stays(
     )
     # Nothing was removed: the header is kept, and the batch still follows.
     assert list(manager.headers()) == ['f']
-    assert intake.following == 'f'
+    assert intake.following == ('f',)
 
 
 def test_another_page_of_a_removed_batch_answers_404_at_its_next_poll(

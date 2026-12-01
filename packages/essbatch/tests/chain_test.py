@@ -3,10 +3,12 @@
 """A batch whose rows come from the results of another batch: a chain."""
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 from ess.batch import BatchManager, FolderDefinitions, Intake, Range, rows_of
+from ess.batch.auto import Step
 from ess.batch.cli import main
 from ess.batch.definition import SOURCE
 from ess.batch.frames import with_results
@@ -18,7 +20,7 @@ from ess.apps.testing import FakeFiles
 from ess.spec import FileRef
 
 from .conftest import arrive, intake_on
-from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure, edit
+from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure, edit, step_on
 
 
 def _reduce(intake: Intake, label: str) -> None:
@@ -80,9 +82,8 @@ def test_a_row_waits_for_a_cell_that_the_files_fill_later(
     chain.follow('chain')
     fake.correct(runs[1], by='2')
 
-    done = chain.step()
+    done = step_on(chain, 'chain')
 
-    assert done is not None
     assert done.added == ('1',)
     chain.manager.client.wait(list(done.records.values()))
     assert chain.manager.batch('chain').state()['1'].status == 'done'
@@ -101,21 +102,40 @@ def test_a_row_arrives_only_once_its_row_of_the_batch_read_is_done(
     assert '3' in chain.rows_of('offset-by', upstream='find').index
 
 
-def test_follow_on_each_batch_in_turn_brings_a_new_run_through_both(
-    chain: Intake, sample: Measure, fake: FakeFiles, definitions: FolderDefinitions
+class _Finishing:
+    """A client whose submissions return once their reductions ended."""
+
+    def __init__(self, client: Client) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def submit(self, *args: Any, **kwargs: Any) -> Any:
+        submitted = self._client.submit(*args, **kwargs)
+        self._client.wait(list(submitted.values()))  # by key, as a batch submits
+        return submitted
+
+
+def test_a_step_steps_the_batch_read_first_so_a_new_run_goes_through_both(
+    chain: Intake,
+    client: Client,
+    definitions: FolderDefinitions,
+    sample: Measure,
+    fake: FakeFiles,
 ) -> None:
+    finishing = Intake(
+        BatchManager(_Finishing(client), definitions=definitions), sources=CHAINED
+    )
+    finishing.follow('chain')
+    finishing.follow('find')
     fake.correct(sample(3, 'oil'), by='1')
-    client = chain.manager.client
 
-    chain.follow('find')
-    found = chain.step()
-    assert found is not None
-    client.wait(list(found.records.values()))
-    chain.follow('chain')
-    done = chain.step()
+    done = finishing.step()
 
-    assert (found.added, done.added if done else None) == (('3',), ('3',))
-    assert SOURCE.load(definitions, 'find').seen_keys == {'1', '2', '3'}
+    assert finishing.following == ('find', 'chain')  # not by label
+    added = [(k, step.added) for k, step in done.items() if isinstance(step, Step)]
+    assert added == [('find', ('3',)), ('chain', ('3',))]
     assert SOURCE.load(definitions, 'chain').seen_keys == {'2', '3'}
 
 
@@ -162,7 +182,7 @@ def test_a_removed_batch_read_is_named_by_each_listing(chain: Intake) -> None:
     chain.manager.remove('find')
 
     with pytest.raises(ValueError, match='no batch has the label find to read'):
-        chain.step()
+        step_on(chain, 'chain')
     with pytest.raises(ValueError, match='no batch has the label find to read'):
         chain.available_rows('chain')
 
@@ -273,9 +293,8 @@ def test_follow_does_not_reduce_a_replaced_row(done: Intake) -> None:
     done.add_rows('chain', ['2'], replace=True)
     done.follow('chain')
 
-    step = done.step()
+    step = step_on(done, 'chain')
 
-    assert step is not None
     assert step.records == {}
     assert done.manager.batch('chain').state()['2'].status == 'outdated'
 
@@ -405,8 +424,11 @@ def test_essbatch_replaces_the_rows_that_read_a_result_reduced_again(
     assert [k for k, said in newer.items() if said] == ['2']
 
 
-def test_essbatch_follow_on_each_batch_in_turn_reduces_a_run_that_arrives(
-    found: list[str], cli_template: Path, folder: Path
+def test_essbatch_follow_steps_both_batches_of_a_chain(
+    found: list[str],
+    cli_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     chain = [
         str(cli_template),
@@ -421,8 +443,11 @@ def test_essbatch_follow_on_each_batch_in_turn_reduces_a_run_that_arrives(
     arrive(folder, 5)
 
     assert main([*found, 'follow', '-l', 'find', '--steps', '1']) == 0
+    capsys.readouterr()
+
     assert main([*found, 'follow', '-l', 'chain', '--steps', '1']) == 0
 
+    assert 'following find, chain: a step every 5 s' in capsys.readouterr().err
     with intake_on(folder) as intake:
         records = intake.manager.client.records(label='chain')
         assert sorted(r.member for r in records) == ['1', '2', '3', '5']

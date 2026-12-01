@@ -232,9 +232,14 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         """Clear the outputs of the rows ``keys``, or of the batch if none."""
         return page.clear(body.keys)
 
+    @batch.post('/api/follow')
+    def follow(page: PageOfLabel) -> State:
+        """Let this batch follow its row source."""
+        return page.follow()
+
     @batch.post('/api/follow/stop')
     def stop_following(page: PageOfLabel) -> State:
-        """Stop Follow if this batch follows. The page has no action to resume it."""
+        """Stop Follow if this batch follows."""
         return page.stop_following()
 
     @batch.post('/api/settings')
