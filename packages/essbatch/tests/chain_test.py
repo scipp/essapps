@@ -8,6 +8,7 @@ import pytest
 from ess.batch import BatchManager, FolderDefinitions, Intake, Range, rows_of
 from ess.batch.cli import main
 from ess.batch.definition import SOURCE
+from ess.batch.frames import with_results
 from ess.batch.state import left_to_reduce
 from ess.batch.table import KEY, read_text
 
@@ -190,6 +191,22 @@ def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
     assert SOURCE.load(chain.manager.definitions, batch.label).seen_keys == {'2'}
 
 
+def test_a_row_names_a_newer_result_of_the_row_it_reads_and_stays_done(
+    chain: Intake,
+) -> None:
+    _reduce(chain, 'chain')
+    again = chain.manager.batch('find').reduce(['1'])
+    chain.manager.client.wait(list(again.values()))
+
+    batch = chain.manager.batch('chain')
+    shown = with_results(batch, batch.state())
+
+    assert shown.loc['2', ['status', 'newer']].tolist() == [
+        'done',
+        f'offset: row 1 of Find has a newer result {again["1"].id}',
+    ]
+
+
 # Through essbatch, on a folder: ``found`` reads a batch of cli-find.
 
 CHAINED_SOURCES = ['-s', 'cli_toys_batch_files:CHAINED']
@@ -233,6 +250,27 @@ def test_essbatch_makes_a_batch_of_the_rows_that_read_another(
     offsets = read_text(rows).set_index(KEY)['offset'].to_dict()
     assert offsets == {k: f'{records[k]}.offset' for k in ['1', '2', '3']}
     assert set(read_text(done)['status']) == {'done'}
+
+
+def test_essbatch_show_names_a_newer_result_of_the_row_read(
+    found: list[str], cli_template: Path, folder: Path
+) -> None:
+    chain = [str(cli_template), '--source', 'found', '--upstream', 'find']
+    assert main([*found, 'reduce', *chain, '-l', 'chain']) == 0
+    assert main([*found, 'reduce', '-l', 'find']) == 0
+    out = folder / 'chain.csv'
+
+    assert main([*found, 'show', '-l', 'chain', '-o', str(out)]) == 0
+
+    with intake_on(folder) as intake:
+        records = intake.manager.batch('find').state()
+    shown = read_text(out).set_index(KEY)
+    assert set(shown['status']) == {'done'}
+    assert shown['newer'].to_dict() == {
+        k: f'offset: row {k} of find has a newer result {s.record.id}'
+        for k, s in records.items()
+        if s.record is not None
+    }
 
 
 def test_essbatch_follow_on_each_batch_in_turn_reduces_a_run_that_arrives(

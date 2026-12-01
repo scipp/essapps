@@ -214,6 +214,11 @@ The status of a row:
     cleared           reduced, but its results were cleared; --remaining reduces it
                       again
 
+The column newer names the newer result when the row that a cell or setting
+reads was reduced again, such as an I(Q) with other q, and that result is
+done. The status stays. To use it, set the cell in a table file that show
+wrote and pass it to reduce as TABLE, or the setting with --set.
+
 follow -l water: water follows its row source, with a step every --interval
 seconds (5). A step adds the rows of the source that are complete and that
 water has not seen before: a row that a person removed, or left out when
@@ -1465,8 +1470,8 @@ _COMMANDS = {
     'show': _Command(
         _show,
         description='Write the batch table of LABEL, with the columns '
-        'status, record, failure and published, as reduce writes it. It reduces '
-        'nothing.',
+        'status, record, failure, published and newer, as reduce writes it. It '
+        'reduces nothing.',
         arguments=_shown_arguments,
     ),
     'reduce': _Command(
@@ -1476,10 +1481,11 @@ _COMMANDS = {
         'For a batch that exists, TEMPLATE replaces its settings and TABLE its '
         'batch table. Then reduce every row that can be reduced, or with '
         '--remaining the rows not done, and write the batch table with the '
-        'columns status, record, failure and published. An invalid TEMPLATE or '
-        'TABLE changes nothing. If a row then cannot be submitted, nothing is '
-        'reduced: a new batch is removed again, and a batch that exists keeps '
-        'the TEMPLATE and TABLE given. Earlier records stay in the folder.',
+        'columns status, record, failure, published and newer. An invalid '
+        'TEMPLATE or TABLE changes nothing. If a row then cannot be submitted, '
+        'nothing is reduced: a new batch is removed again, and a batch that '
+        'exists keeps the TEMPLATE and TABLE given. Earlier records stay in the '
+        'folder.',
         arguments=_reduce_arguments,
         check=_reduce_check,
         status=_reduced,

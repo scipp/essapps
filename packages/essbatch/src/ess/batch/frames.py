@@ -22,9 +22,10 @@ import pandas as pd
 
 from ess.apps.client import Client
 from ess.apps.records import Template
+from ess.spec.refs import loc_text
 
 from . import definition
-from .reduction import Batch
+from .reduction import Batch, record_name
 from .state import RowState, Which, to_reduce
 from .table import RESULT
 from .templates import checked_settings
@@ -149,8 +150,13 @@ def with_results(
     :data:`RESULT` set from ``states``.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
-    row's result, ``failure`` why that result failed, and ``published`` its
-    catalogue identifier. Each is empty text where there is no value.
+    row's result, ``failure`` why that result failed, ``published`` its
+    catalogue identifier, and ``newer`` the records read whose rows have a
+    newer result (:attr:`~.state.RowState.newer`), such as::
+
+        background: row 70001 of iofq has a newer result 9f3a...
+
+    Each is empty text where there is no value.
     """
     client = batch.client
     kept = batch.definitions
@@ -162,9 +168,19 @@ def with_results(
     records = [states[key].record for key in keys]
     found = [r for r in records if r is not None]
     failure = dict(zip((r.id for r in found), client.failure(found), strict=True))
+    newer = {n.result.id: n.result for k in keys for n in states[k].newer}
+    named = {i: record_name(r, kept) for i, r in newer.items()}
     return frame.drop(columns=list(RESULT), errors='ignore').assign(
         status=[states[key].status for key in keys],
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
         published=['' if r is None else published.get(r.id, '') for r in records],
+        newer=[
+            '; '.join(
+                f'{loc_text(n.loc)}: {named[n.result.id]} has a newer result '
+                f'{n.result.id}'
+                for n in states[key].newer
+            )
+            for key in keys
+        ],
     )

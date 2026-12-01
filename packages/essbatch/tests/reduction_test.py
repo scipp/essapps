@@ -17,10 +17,12 @@ from ess.batch import (
     RowState,
     definition,
     left_to_reduce,
+    publishable,
     ready,
     rows_of,
     with_changed_settings,
 )
+from ess.batch.state import Newer
 from ess.batch.table import as_request, cell_of, data_of
 from pydantic import BaseModel, Field, StrictInt
 
@@ -1261,6 +1263,106 @@ def test_a_setting_reading_a_cleared_record_is_one_problem_of_the_settings(
     with pytest.raises(SubmitError) as refused:
         measured.reduce(['2'])
     assert [(e.request_key, str(e)) for e in refused.value.errors] == [(None, problem)]
+
+
+# A newer result of a record read
+
+
+@pytest.fixture
+def read_done(chain: tuple[Batch, Batch], client: Client) -> tuple[Batch, Batch]:
+    """``chain``, with row 1 of reduce done, reading the result of row 1 of find."""
+    find, reduce = chain
+    found = find.reduce(['1'])
+    client.wait(found)
+    edit(reduce, '1', offset=cell_of(found['1'].ref('offset')))
+    client.wait(reduce.reduce(['1']))
+    return find, reduce
+
+
+def test_a_row_whose_record_read_has_a_newer_result_names_it_and_stays_done(
+    read_done: tuple[Batch, Batch], client: Client
+) -> None:
+    find, reduce = read_done
+    again = find.reduce(['1'])
+    client.wait(again)
+
+    states = reduce.state()
+
+    assert states['1'].newer == (Newer(('offset',), again['1']),)
+    assert states['1'].status == 'done'
+    assert '1' not in left_to_reduce(states)
+    assert publishable(states) == ['1']
+
+
+def test_a_newer_record_that_runs_or_whose_outputs_are_cleared_is_no_newer_result(
+    read_done: tuple[Batch, Batch], client: Client, gate: Gate
+) -> None:
+    find, reduce = read_done
+    gate.close()
+    running = find.reduce(['1'])
+    while_running = reduce.state()['1'].newer
+    gate.open()
+    client.wait(running)
+
+    client.clear([running['1']])
+
+    assert (while_running, reduce.state()['1'].newer) == ((), ())
+
+
+def test_a_newer_record_that_failed_is_no_newer_result(
+    chain: tuple[Batch, Batch], measured: Batch, client: Client
+) -> None:
+    _, reduce = chain
+    done = measured.reduce(['1'])
+    client.wait(done)
+    edit(reduce, '1', offset=cell_of(done['1'].ref('total')))
+
+    measured.settings = {'binning': {'bins': 1}}
+    assert client.wait(measured.reduce(['1'])) == {'1': 'failed'}
+
+    assert reduce.state()['1'].newer == ()
+
+
+def test_a_setting_that_reads_a_record_with_a_newer_result_is_named_at_every_row(
+    chain: tuple[Batch, Batch], measured: Batch, client: Client
+) -> None:
+    find, _ = chain
+    found = find.reduce(['1'])
+    client.wait(found)
+    measured.settings = {**SETTINGS, 'offset': found['1'].ref('offset')}
+    client.wait(measured.reduce(['1']))
+
+    again = find.reduce(['1'])
+    client.wait(again)
+    states, problems = measured.shown()
+
+    assert {k: s.newer for k, s in states.items()} == {
+        '1': (Newer(('offset',), again['1']),),
+        '2': (Newer(('offset',), again['1']),),
+    }
+    assert {k: s.status for k, s in states.items()} == {'1': 'done', '2': 'ready'}
+    assert problems == ()
+
+
+@pytest.mark.parametrize(
+    ('label', 'member'), [(None, None), ('find', None)], ids=['no batch', 'no row']
+)
+def test_a_record_read_outside_a_row_has_no_newer_result(
+    chain: tuple[Batch, Batch],
+    client: Client,
+    sample: Measure,
+    label: str | None,
+    member: str | None,
+) -> None:
+    _, reduce = chain
+    run = sample(5, 'oil')
+    alone = client.submit(FIND, params={'sample': run}, label=label, member=member)
+    client.wait(alone)
+    edit(reduce, '1', offset=cell_of(alone.ref('offset')))
+
+    client.wait(client.submit(FIND, params={'sample': run}, label=label, member=member))
+
+    assert reduce.state()['1'].newer == ()
 
 
 def test_a_batch_with_a_running_row_clears_nothing_and_names_the_row(

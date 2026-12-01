@@ -589,6 +589,7 @@ def test_reduce_on_a_batch_without_rows_writes_a_table_of_its_columns(
         'record',
         'failure',
         'published',
+        'newer',
     ]
     assert read_text(out).empty
 

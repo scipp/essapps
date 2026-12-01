@@ -43,6 +43,28 @@ type RowStatus = Literal[
 
 
 @dataclass(frozen=True)
+class Newer:
+    """
+    A reference of a row to a record whose row has a newer result.
+
+    The newer result is the newest record with the label and member of the
+    record read, if it is another record, completed, and its outputs are not
+    cleared.
+
+    Attributes
+    ----------
+    loc:
+        Where the reference is, in the cells of the row or in a setting
+        outside the columns.
+    result:
+        The newer result.
+    """
+
+    loc: tuple[str | int, ...]
+    result: Record
+
+
+@dataclass(frozen=True)
 class RowState:
     """
     The state of one row.
@@ -69,6 +91,9 @@ class RowState:
         and ``changed`` holds only settings: parameters outside ``overrides``.
     overrides:
         The parameter columns at which the cell of the row holds a value.
+    newer:
+        The references of the row, in its cells and the settings, to a record
+        whose row has a newer result. Neither a problem nor part of the status.
     """
 
     key: str
@@ -81,6 +106,7 @@ class RowState:
     outdated: bool | None = False
     settings_changed: bool = False
     overrides: frozenset[str] = frozenset()
+    newer: tuple[Newer, ...] = ()
 
     @property
     def status(self) -> RowStatus:
@@ -213,6 +239,8 @@ def row_states(
     cleared: Mapping[str, Cleared] = MappingProxyType({}),
     *,
     overrides: Mapping[str, AbstractSet[str]],
+    newer: Mapping[str, Record] = MappingProxyType({}),
+    settings: Mapping[str, Any] = MappingProxyType({}),
 ) -> dict[str, RowState]:
     """
     The state of each row of ``cells``, by key.
@@ -241,6 +269,11 @@ def row_states(
         cells reference.
     overrides:
         :attr:`RowState.overrides` of each row, by key.
+    newer:
+        The newer result of the row of each record that the cells or
+        ``settings`` reference, by the ID of the record read.
+    settings:
+        The settings outside the columns, which every row uses.
     """
     refused = refused or {}
     states = {}
@@ -279,6 +312,11 @@ def row_states(
             and names.isdisjoint(overrides[key])
             and key not in spec_changed,
             overrides=frozenset(overrides[key]),
+            newer=tuple(
+                Newer(loc, newer[ref.record])
+                for loc, ref in iter_refs({**settings, **row})
+                if isinstance(ref, OutputRef) and ref.record in newer
+            ),
         )
     return states
 

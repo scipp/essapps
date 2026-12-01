@@ -9,7 +9,9 @@ this object submitted. So every ``Batch`` of the label, and this one after a
 restart, computes the same state, except for a file that gained a catalogue
 identifier after a ``Batch`` cached it (below). :class:`LabelRecords` holds
 the records read and follows ``client.changes``, so that the state of some
-rows does not read every record under the label.
+rows does not read every record under the label. A ``Batch`` holds one more
+for each other label of the records that its cells and settings reference, to
+tell whether their rows have a newer result.
 
 :meth:`Batch.state` compares a row with its result as a record holds both. It
 resolves the settings once per call, and for a row with a result only the
@@ -136,41 +138,6 @@ class LabelRecords:
         statuses = self.client.status(records)
         return {r.id: s for r, s in zip(records, statuses, strict=True)}
 
-    def cleared(self, records: list[Record]) -> dict[str, state.Cleared]:
-        """
-        Each of ``records`` whose outputs are cleared, by ID. Reads the records
-        of the label of each, of any label, to tell whether it holds a newer
-        result of the member.
-        """
-        flags = self.client.cleared(records)
-        gone = [r for r, c in zip(records, flags, strict=True) if c]
-        newest: dict[tuple[str | None, str | None], Record] = {}
-        for label in {r.label for r in gone if r.label is not None}:
-            found = state.results(self.client.records(label=label))
-            newest |= {(label, member): r for member, r in found.items()}
-        newer = {
-            r.id: n
-            for r in gone
-            if (n := newest.get((r.label, r.member))) is not None and n.id != r.id
-        }
-        readable = self._readable(list(newer.values()))
-        return {
-            r.id: state.Cleared(r.label, r.id in newer and newer[r.id].id in readable)
-            for r in gone
-        }
-
-    def _readable(self, records: list[Record]) -> set[str]:
-        """The IDs of the completed ``records`` whose outputs are not cleared."""
-        if not records:
-            return set()
-        status = self.client.status(records)
-        cleared = self.client.cleared(records)
-        return {
-            r.id
-            for r, s, c in zip(records, status, cleared, strict=True)
-            if s is Status.COMPLETED and not c
-        }
-
 
 class Batch:
     """
@@ -256,6 +223,9 @@ class Batch:
         self._persist = persist
         self._stage: tuple[Template, Stage] | None = None
         self._records = LabelRecords(client, label)
+        # The records under each other label that the cells or settings
+        # reference, to tell whether their rows have a newer result.
+        self._upstream: dict[str, LabelRecords] = {}
         # A cell's value as a record holds it, by _cache_key; also a setting's,
         # for files(). Without it, each state resolves every cell of every row
         # without a result.
@@ -618,7 +588,8 @@ class Batch:
         referenced = state.references([settings, *cells.values()])
         upstream = self._records.known(sorted(referenced))
         status = self._records.status([*found.values(), *upstream])
-        cleared = self._records.cleared([*found.values(), *upstream])
+        newer = self._newer(upstream)
+        cleared = self._cleared([*found.values(), *upstream], newer)
         given = self._table.loc[list(cells), list(self.parameter_columns)].notna()
         overrides = {
             key: frozenset(c for c, filled in row.items() if filled)
@@ -634,8 +605,56 @@ class Batch:
             self._spec_changed(found),
             cleared,
             overrides=overrides,
+            newer=newer,
+            settings=settings,
         )
         return states, state.problems(None, settings, (), status, cleared)
+
+    def _newer(self, records: list[Record]) -> dict[str, Record]:
+        """
+        The newer result of the row of each of ``records`` that has one, by
+        the ID of the record (:class:`.state.Newer`).
+        """
+        rows = [r for r in records if r.label is not None and r.member is not None]
+        held = {self.label: self._records}
+        for label in sorted({r.label for r in rows} - held.keys()):
+            if label not in self._upstream:
+                self._upstream[label] = LabelRecords(self.client, label)
+            self._upstream[label].poll()
+            held[label] = self._upstream[label]
+        newest = {
+            r.id: n
+            for r in rows
+            if (n := held[r.label].found.get(r.member)) is not None and n.id != r.id
+        }
+        readable = self._readable(list(newest.values()))
+        return {i: n for i, n in newest.items() if n.id in readable}
+
+    def _readable(self, records: list[Record]) -> set[str]:
+        """The IDs of the completed ``records`` whose outputs are not cleared."""
+        if not records:
+            return set()
+        status = self.client.status(records)
+        cleared = self.client.cleared(records)
+        return {
+            r.id
+            for r, s, c in zip(records, status, cleared, strict=True)
+            if s is Status.COMPLETED and not c
+        }
+
+    def _cleared(
+        self, records: list[Record], newer: Mapping[str, Record]
+    ) -> dict[str, state.Cleared]:
+        """
+        Each of ``records`` whose outputs are cleared, by ID, and whether its
+        row has a newer result, per ``newer`` (:meth:`_newer`).
+        """
+        flags = self.client.cleared(records)
+        return {
+            r.id: state.Cleared(r.label, r.id in newer)
+            for r, c in zip(records, flags, strict=True)
+            if c
+        }
 
     def _spec_changed(self, found: Mapping[str, Record]) -> set[str]:
         """The keys whose result is of an unbound spec."""
@@ -868,34 +887,44 @@ def clear_refusal(
         row 1 of Find offset is read by an accumulator
 
     ``stages`` holds the label of the batch of each open stage, by ID. A stage
-    of another batch is ``an open stage``. A record without a member is ``a
-    record of Reduce``, and one without a label ``a record of no batch``.
+    of another batch is ``an open stage``. A record is named by
+    :func:`record_name`.
     """
     ids = [error.record] if error.held_by != 'record' else [error.record, error.reader]
     named = {r.id: r for r in client.records(ids=ids)}
-
-    def title(label: str) -> str:
-        header = (
-            None if definitions is None else definition.HEADER.load(definitions, label)
-        )
-        return label if header is None else header.title
-
-    def name(record: Record) -> str:
-        if record.label is None:
-            return 'a record of no batch'
-        if record.member is None:
-            return f'a record of {title(record.label)}'
-        return f'row {record.member} of {title(record.label)}'
-
-    held = name(named[error.record])
+    held = record_name(named[error.record], definitions)
     if error.held_by in ('pending', 'running'):
         return f'{held} is still running'
     if error.held_by == 'record':
-        return f'{held} is read by {name(named[error.reader])}, which is still running'
+        reader = record_name(named[error.reader], definitions)
+        return f'{held} is read by {reader}, which is still running'
     if error.held_by == 'stage':
         label = stages.get(error.reader)
         stage = (
-            'an open stage' if label is None else f'the open stage of {title(label)}'
+            'an open stage'
+            if label is None
+            else f'the open stage of {_title(label, definitions)}'
         )
         return f'{held} is read by {stage}'
     return f'{held} is read by an accumulator'
+
+
+def record_name(record: Record, definitions: DefinitionStore | None) -> str:
+    """
+    A record named by its row and the title of its batch, from
+    ``definitions``, or its label without them::
+
+        row 1 of Find offset
+        a record of Find offset  # without a member
+        a record of no batch  # without a label
+    """
+    if record.label is None:
+        return 'a record of no batch'
+    if record.member is None:
+        return f'a record of {_title(record.label, definitions)}'
+    return f'row {record.member} of {_title(record.label, definitions)}'
+
+
+def _title(label: str, definitions: DefinitionStore | None) -> str:
+    header = None if definitions is None else definition.HEADER.load(definitions, label)
+    return label if header is None else header.title
