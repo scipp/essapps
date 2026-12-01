@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+import threading
 from pathlib import Path
 
 import h5py
@@ -34,6 +35,26 @@ def test_a_copy_holds_the_events_of_the_first_pulses_and_its_own_run(
     del source['pid']  # formed from the identifier that the copy lacks
     assert read_metadata(copy) == source | {'run': '7'}
     assert copy.stat().st_size < 5e6  # the source is 148 MB
+
+
+def test_a_reduction_reads_a_copy_while_another_copy_is_made(
+    coda_file: Path, tmp_path: Path
+) -> None:
+    copy_run(coda_file, tmp_path / 'read.hdf', pulses=1)
+    copying = threading.Thread(
+        target=lambda: [
+            copy_run(coda_file, tmp_path / f'{i}.hdf', pulses=1) for i in range(3)
+        ]
+    )
+    unread: set[str] = set()
+    copying.start()
+    while copying.is_alive():
+        # As ess.reduce reads: with SWMR, and through the copy's links into the
+        # source, which copy_run holds open.
+        with h5py.File(tmp_path / 'read.hdf', 'r', swmr=True) as read:
+            unread |= {name for name, child in read['entry'].items() if child is None}
+    copying.join()
+    assert not unread
 
 
 def test_a_copy_of_every_pulse_without_run_is_the_source_by_its_metadata(
