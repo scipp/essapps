@@ -54,7 +54,11 @@ def copy_run(
         ``target`` is not written then.
     """
     source = Path(source).absolute()
-    with h5py.File(source, 'r') as raw:
+    # The copies link into source, and ess.reduce opens files with SWMR, which
+    # HDF5 passes on through the links. HDF5 refuses to open one file with two
+    # SWMR flags in one process, so a copy made while a reduction reads another
+    # copy must open source as the reduction does.
+    with h5py.File(source, 'r', swmr=True) as raw:
         written: dict[str, np.ndarray | str | None] = {}  # by path in the file
         for bank in BANKS:
             written |= _kept_events(raw[f'entry/instrument/{bank}/data'], pulses)
