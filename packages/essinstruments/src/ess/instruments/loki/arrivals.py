@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Serves the LoKI batch page (:mod:`.web`) on a new folder into which runs arrive
+Serves the LoKI batch page (:data:`.app.LOKI`) on a new folder into which runs arrive
 over time, as if the instrument wrote them.
 
 It needs the extra ``[loki-app]`` and esssans' test data, which ``ess.loki.data``
@@ -12,14 +12,16 @@ The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
 the can is not 0. The run numbers, sample names, roles, cans, masks and beam centre
-are made up here. The page lists the batches of :func:`.web.build`: "I(Q)", of each
-sample run and the can, and "Subtracted", of each sample run minus the can. The
-detector and the masks are records that no batch lists.
+are made up here. The page lists the first batches of a local workspace of
+:data:`.app.LOKI`: "I(Q)", of each sample run and the can, and "Subtracted", of
+each sample run minus the can. The detector and the masks are records that no
+batch lists.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import functools
 import sys
 import tempfile
@@ -38,7 +40,7 @@ from ess.batch import (
     open_workspace,
     write_workspace_header,
 )
-from ess.batch.web import Pages
+from ess.batch.web import Pages, pages_of
 from ess.batch.web.api import STATIC, create_app, every
 from ess.loki import data
 from ess.reduce.masking import write_pixel_masks
@@ -47,10 +49,9 @@ from ess.apps import Client, Status, file
 from ess.apps.folder import write_files_table
 from ess.spec import FileRef
 
-from .bindings import BINDINGS
+from .app import LOKI
 from .copies import copy_run
-from .specs import BANKS, CALIBRATED_DETECTOR, MASKS
-from .web import LOCAL_BATCHES, build
+from .specs import BANKS, CALIBRATED_DETECTOR, IOFQ, MASKS
 
 FIRST_RUN = 70001
 
@@ -152,6 +153,7 @@ def pages(
     client: Client,
     files: CorrectedFiles,
     definitions: FolderDefinitions,
+    header: WorkspaceHeader,
     instrument: Instrument,
     *,
     banks: Sequence[str] = BANKS,
@@ -159,7 +161,7 @@ def pages(
     follow: bool = False,
 ) -> Pages:
     """
-    Returns the batch pages of I(Q) over ``banks`` (:func:`.web.build`).
+    Returns the batch pages of :data:`.app.LOKI`, with I(Q) over ``banks``.
 
     Reduces and persists the detector and its masks first, for the settings of
     I(Q) to refer to.
@@ -171,14 +173,15 @@ def pages(
     follow:
         Whether the batches "I(Q)" and "Subtracted" follow.
     """
-    return build(
+    first = [dataclasses.replace(b, follow=follow) for b in LOKI.first['local']]
+    return pages_of(
+        dataclasses.replace(LOKI, first={'local': first}),
         client,
         files,
         definitions,
-        folder=instrument.directory.name,
-        settings=_settings(client, instrument, banks),
+        header,
         interval=interval,
-        follow=LOCAL_BATCHES if follow else (),
+        settings={IOFQ.name: _settings(client, instrument, banks)},
     )
 
 
@@ -255,7 +258,7 @@ def main() -> None:
     header = WorkspaceHeader(Header(directory.name))
     write_workspace_header(directory, header)
     client, files, definitions = open_workspace(
-        directory, header, BINDINGS, allowed=file_sources(['local'])
+        directory, header, LOKI.bindings, allowed=file_sources(['local'])
     )
     _say(f'folder {directory}; reducing the detector and the masks')
     with client:
@@ -272,6 +275,7 @@ def main() -> None:
             client,
             files,
             definitions,
+            header,
             instrument,
             interval=args.follow or 5.0,
             follow=args.follow is not None,

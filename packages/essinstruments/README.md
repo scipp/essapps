@@ -27,6 +27,6 @@ pn.serve(lambda: App(client, plots=PLOTS).panel(), port=5006)
 
 ## The LoKI batch page
 
-`python -m ess.instruments.loki.web ROOT` serves the batch pages of I(Q) (`ess.batch.web`) on the workspace folders in `ROOT`, with a launch page that lists them.
+`python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT` serves the batch pages of I(Q) (`ess.batch.web`) on the workspace folders in `ROOT`, with a launch page that lists them.
 `python -m ess.instruments.loki.arrivals` serves it on a new folder into which made-up runs arrive over time: copies of a raw file of LoKI with all nine banks.
-The [README of the page](../essbatch/src/ess/batch/web/README.md) shows how to start both. The docstring of `ess.instruments.loki.web` lists the steps before the first start.
+The [README of the page](../essbatch/src/ess/batch/web/README.md) shows how to start both. The docstring of `ess.instruments.loki.app` lists the steps before the first start.

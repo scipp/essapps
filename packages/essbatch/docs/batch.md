@@ -667,6 +667,39 @@ A test passes its own `FileSources`, such as a fake of SciCat, and needs no netw
 The name of a workspace follows the rule of a label of a batch (`definition.check_label`).
 The launch page of [`web/README.md`](../src/ess/batch/web/README.md) lists the workspaces of a root folder, makes, closes and removes them, and opens each at its own URL.
 
+## An application
+
+An application of the batch layer, such as LoKI's I(Q), is one `ess.batch.App`: the bindings, the row sources, the batches a new workspace gets, and what the page shows.
+The page reads it:
+
+```python
+LOKI = App(
+    title='LoKI I(Q)',
+    bindings=BINDINGS,
+    sources=SOURCES,  # row sources by name
+    staged=STAGED,
+    first={
+        'local': [
+            FirstBatch(source='measured-runs', spec=IOFQ, title='I(Q)'),
+            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted'),
+        ],
+        'scicat': [FirstBatch(source='raw-runs', spec=BANK_HISTOGRAM, title='Raw runs')],
+    },
+    marks=Marks,  # what a person may correct about a run in the Runs view
+    draw={IOFQ.name: plots.draw('iofq', 'I(Q)', lambda q: q.intensity), ...},
+    writers=WRITERS,
+)
+```
+
+```sh
+python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --scicat staging.ess
+```
+
+`first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
+The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it.
+A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
+What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to.
+
 ## What is stored on disk
 
 | File | Content | Writer |

@@ -11,21 +11,26 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from ess.apps.client import Client
 from ess.apps.fields import Fields
 from ess.apps.listing import Listing
 from ess.apps.records import Status
 from ess.spec import WorkflowSpec
 
+from ..app import App, create_first
 from ..corrections import CorrectedFiles
+from ..definition import FolderDefinitions
 from ..intake import Intake, fits
+from ..manager import BatchManager
 from ..source import Range, RowSource
 from ..table import read_table
+from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
 from .errors import (
@@ -56,8 +61,8 @@ if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
     from ess.apps.writers import Writer
 
+    from ..plots import Draw
     from ..publish import Publisher
-    from .page import Draw
 
 
 class _Lock:
@@ -97,7 +102,8 @@ class Pages:
     title:
         The title of the application.
     draw:
-        The function that draws results (:data:`~.page.Draw`), by spec name.
+        The function that draws results (:data:`~ess.batch.plots.Draw`), by
+        spec name.
     files:
         The file source of the client, in which a person corrects runs.
     marks:
@@ -477,6 +483,54 @@ class Pages:
                 rows[label] = dict(Counter(s.status for s in states.values()))
                 files[label] = sorted(ref.file for ref in named)
             return BatchCounts(rows=rows, files=files, failed=failed)
+
+
+def pages_of(
+    app: App,
+    client: Client,
+    files: CorrectedFiles,
+    definitions: FolderDefinitions,
+    header: WorkspaceHeader,
+    *,
+    interval: float = 5.0,
+    settings: Mapping[str, Mapping[str, Any]] | None = None,
+    catalogue: Callable[[str], Catalogue] | None = None,
+) -> Pages:
+    """
+    The pages of the batches of a workspace that was opened, of ``app``.
+
+    If the workspace has no batch, such as after a person removed the last one,
+    it gets the first batches of ``app`` for its file source
+    (:attr:`~ess.batch.App.first`).
+
+    Parameters
+    ----------
+    interval:
+        The seconds between two steps of Follow.
+    settings:
+        The settings that a new batch starts with, by spec name.
+    catalogue:
+        Returns the catalogue of the proposal of the workspace, to publish
+        results to (:class:`Pages`). ``None``: no publishing.
+    """
+    manager = BatchManager(
+        client, definitions=definitions, settings=settings, staged=app.staged
+    )
+    intake = Intake(manager, sources=app.sources)
+    if not manager.headers():
+        kind = header.files.partition(':')[0]
+        create_first(intake, app.first.get(kind, ()))
+    return Pages(
+        intake,
+        interval=interval,
+        title=app.title,
+        draw=app.draw,
+        files=files,
+        marks=app.marks,
+        folder=header.header.title,
+        writers=app.writers,
+        catalogue=None if catalogue is None else catalogue(client.proposal),
+    )
 
 
 def _spec_choice(

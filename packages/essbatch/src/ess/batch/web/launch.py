@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The workspaces of a root folder as a web page: :func:`create_launch_app`.
+The workspaces of a root folder as a web page: :func:`create_launch_app`, and
+:func:`main`, which serves an application (:class:`~ess.batch.App`) this way.
 
 The app holds the workspaces it opened, each with the batch app of its pages
 (:func:`.api.create_app`) mounted at ``/workspaces/<name>/``. It runs the
@@ -15,8 +16,9 @@ How the launch page and the batch pages relate, and what opening, closing and
 removing a workspace do: ``README.md`` in this folder, "The launch page".
 """
 
+import argparse
 import asyncio
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,35 +29,24 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount, Route, Router
 
-from ess.apps import Client
-from ess.spec import Binding
-
-from ..corrections import CorrectedFiles
-from ..definition import FolderDefinitions, Header, check_label
+from ..app import App, imported_app
+from ..definition import Header, check_label
 from ..workspaces import (
     WORKSPACE_FILE,
     FileSources,
     WorkspaceHeader,
     create_workspace,
+    file_sources,
     not_allowed,
     open_workspace,
     read_workspace_header,
     remove_workspace,
     workspaces,
 )
-from .api import STATIC, answer_errors, create_app
+from .api import STATIC, answer_errors, create_app, serve
 from .errors import NotFound, Rejected, reject_on_error
 from .models import NewWorkspace, Notice, WorkspaceList, WorkspaceRow
-from .pages import Pages
-
-type Build = Callable[
-    [Client, CorrectedFiles, FolderDefinitions, WorkspaceHeader], Pages
-]
-"""
-Makes the pages of the batches of a workspace that was opened: of its client,
-its corrected file source, its definitions and its header. The application
-decides the first batches and what the pages show.
-"""
+from .pages import Pages, pages_of
 
 _METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 _HOME = '../../'
@@ -72,37 +63,27 @@ class _Opened:
 
 class Launcher:
     """
-    The workspaces of ``root``, and the ones open in this server.
+    The workspaces of ``root``, and the ones open in this server, each with the
+    pages of ``app`` (:func:`~.pages.pages_of`).
 
     Parameters
     ----------
     root:
         The folder of the workspaces, made with the first workspace.
-    build:
-        Makes the pages of a workspace once it is open (:data:`Build`).
-    bind:
-        The bindings of every workspace.
     allowed:
         The file sources that a workspace may have, in the order the form
         lists them (:func:`~ess.batch.file_sources`).
-    title:
-        The title of the application.
+    interval:
+        The seconds between two steps of Follow.
     """
 
     def __init__(
-        self,
-        root: Path,
-        build: Build,
-        *,
-        bind: Sequence[Binding],
-        allowed: FileSources,
-        title: str = '',
+        self, root: Path, app: App, *, allowed: FileSources, interval: float = 5.0
     ) -> None:
         self.root = root
-        self.title = title
-        self._build = build
-        self._bind = bind
+        self.app = app
         self._allowed = allowed
+        self._interval = interval
         self._lock = asyncio.Lock()
         self._opened: dict[str, _Opened] = {}
         # Closed on the launch page; a request of its batch app opens it no more.
@@ -121,7 +102,7 @@ class Launcher:
         with reject_on_error('The workspaces cannot be listed'):
             names = workspaces(self.root)
         return WorkspaceList(
-            application=self.title,
+            application=self.app.title,
             allowed=list(self._allowed),
             rows=[self._row(name) for name in names],
         )
@@ -216,10 +197,12 @@ class Launcher:
     def _enter(self, folder: Path, header: WorkspaceHeader, held: ExitStack) -> Pages:
         """Open the workspace in ``folder``, held until ``held`` closes."""
         client, files, definitions = open_workspace(
-            folder, header, self._bind, allowed=self._allowed
+            folder, header, self.app.bindings, allowed=self._allowed
         )
         held.enter_context(client)
-        return self._build(client, files, definitions, header)
+        return pages_of(
+            self.app, client, files, definitions, header, interval=self._interval
+        )
 
     async def _arrive(self, request: Request) -> Response:
         """
@@ -356,7 +339,7 @@ def create_launch_app(launcher: Launcher) -> FastAPI:
         finally:
             await launcher.shutdown()
 
-    app = FastAPI(title=launcher.title or 'Workspaces', lifespan=lifespan)
+    app = FastAPI(title=launcher.app.title or 'Workspaces', lifespan=lifespan)
     answer_errors(app)
 
     @app.get('/', include_in_schema=False)
@@ -392,3 +375,61 @@ def create_launch_app(launcher: Launcher) -> FastAPI:
     app.mount('/workspaces', launcher.mounts)
     app.mount('/static', StaticFiles(directory=STATIC), name='static')
     return app
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Serve the launch app of an application; ``--help`` lists the arguments."""
+    parser = argparse.ArgumentParser(
+        prog='python -m ess.batch.web',
+        description='Serve the batch pages of an application on the workspaces '
+        'of a root folder.',
+    )
+    parser.add_argument(
+        'app',
+        metavar='MODULE:APP',
+        help='the application, such as ess.instruments.loki.app:LOKI',
+    )
+    parser.add_argument('root', type=Path, help='the folder of the workspaces')
+    parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument(
+        '--interval',
+        type=float,
+        default=5.0,
+        metavar='SECONDS',
+        help='a step of Follow every SECONDS (5)',
+    )
+    parser.add_argument(
+        '--scicat',
+        metavar='PROFILE',
+        action='append',
+        default=[],
+        help="allow the file source scicat:PROFILE, the raw datasets of the "
+        "proposal in the SciCat of PROFILE, such as 'staging.ess' (needs the extra "
+        "scicat); may be given several times",
+    )
+    parser.add_argument(
+        '--no-local',
+        action='store_true',
+        help='do not allow the file source local, the files.csv of the folder',
+    )
+    args = parser.parse_args(argv)
+    names = [] if args.no_local else ['local']
+    names += [f'scicat:{profile}' for profile in args.scicat]
+    if not names:
+        parser.error('--no-local needs --scicat')
+    try:
+        app = imported_app(args.app)
+    except ValueError as error:
+        parser.error(str(error))
+    allowed = file_sources(names)
+    if args.scicat:  # now, not at the first request of a workspace
+        from ess.apps.scicat import login  # needs the extra scicat
+
+        profile = ''
+        try:
+            for profile in args.scicat:
+                login(profile)
+        except Exception as error:  # scitacean raises many kinds
+            parser.exit(1, f'Cannot log in to SciCat {profile}: {error}\n')
+    launcher = Launcher(args.root, app, allowed=allowed, interval=args.interval)
+    serve(create_launch_app(launcher), port=args.port)

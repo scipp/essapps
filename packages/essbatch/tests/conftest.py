@@ -10,10 +10,12 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from ess.batch import (
+    App,
     Batch,
     BatchManager,
     CorrectedFiles,
     FileSources,
+    FirstBatch,
     FolderDefinitions,
     Header,
     Intake,
@@ -23,7 +25,7 @@ from ess.batch import (
 )
 from ess.batch.cli import main
 from ess.batch.table import KEY
-from ess.batch.web import Launcher, Pages
+from ess.batch.web import Launcher
 
 from ess.apps import Client, Template, Workspace
 from ess.apps.folder import folder_files, open_folder
@@ -118,25 +120,18 @@ def launcher(tmp_path: Path, gate: toys.Gate, fake: FakeFiles) -> Launcher:
         gate.wait()
         return toys.Outputs(total=read_file(params.sample))
 
-    bind = [function_binding(toys.PLAIN, reduce)]
+    pairs = [FirstBatch(source='pairs', spec=toys.PLAIN, title='Pairs', follow=True)]
+    app = App(
+        title='Toy',
+        bindings=[function_binding(toys.PLAIN, reduce)],
+        sources=toys.SOURCES,
+        first={'local': pairs, 'scicat': pairs},
+    )
     allowed: FileSources = {
         **file_sources(['local']),
         'scicat:fake': lambda folder, proposal: fake,
     }
-
-    def build(
-        client: Client,
-        files: CorrectedFiles,
-        definitions: FolderDefinitions,
-        header: WorkspaceHeader,
-    ) -> Pages:
-        manager = BatchManager(client, definitions=definitions)
-        intake = Intake(manager, sources=toys.SOURCES)
-        if not manager.headers():
-            intake.create(toys.PLAIN.name, title='Pairs', source='pairs', follow=True)
-        return Pages(intake, interval=0.01, files=files)
-
-    return Launcher(tmp_path / 'root', build, bind=bind, allowed=allowed, title='Toy')
+    return Launcher(tmp_path / 'root', app, allowed=allowed, interval=0.01)
 
 
 @pytest.fixture

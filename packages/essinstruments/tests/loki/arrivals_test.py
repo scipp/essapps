@@ -57,7 +57,7 @@ def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     client, files, definitions = opened(folder)
     with client:
         made = pages(
-            client, files, definitions, instrument, banks=ONE_BANK, follow=True
+            client, files, definitions, HEADER, instrument, banks=ONE_BANK, follow=True
         )
         yield TestClient(create_app(made)), instrument, client
 

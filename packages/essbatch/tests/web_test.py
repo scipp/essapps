@@ -26,6 +26,8 @@ from ess.batch import (
     Header,
     Intake,
     RowSource,
+    WorkspaceHeader,
+    plots,
 )
 from ess.batch.definition import (
     SETTINGS,
@@ -33,7 +35,8 @@ from ess.batch.definition import (
     DefinitionWriteError,
     Key,
 )
-from ess.batch.web import Pages, Shown, create_app, demo, plots
+from ess.batch.plots import Shown
+from ess.batch.web import Pages, create_app, demo, pages_of
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
 from ess.batch.writing import Writing
@@ -70,7 +73,7 @@ class Marks(BaseModel):
     role: str | None = None
 
 
-def draw(shown: Sequence[Shown]) -> dict[str, Any]:
+def draw(_: Client, shown: Sequence[Shown]) -> dict[str, Any]:
     return {
         'drawn': [s.key for s in shown],
         'colors': [s.color for s in shown],
@@ -104,6 +107,16 @@ def home(app: FastAPI) -> TestClient:
     page = TestClient(app).get('/')
     assert page.status_code == 200
     return TestClient(app, base_url=str(page.url))
+
+
+def demo_app(
+    client: Client,
+    files: CorrectedFiles,
+    definitions: FolderDefinitions,
+    header: WorkspaceHeader,
+) -> FastAPI:
+    """The app of the demo on a workspace that :func:`demo.open_demo` opened."""
+    return create_app(pages_of(demo.DEMO_APP, client, files, definitions, header))
 
 
 def restarted(client: Client, definitions: DefinitionStore) -> Pages:
@@ -969,12 +982,12 @@ def kept_settings(store: DefinitionStore, params: dict[str, Any]) -> None:
 def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
     tmp_path: Path,
 ) -> None:
-    client, files, store = demo.open_demo(tmp_path)
+    client, files, store, header = demo.open_demo(tmp_path)
 
     with client:
-        demo.build(client, files, store)
+        demo_app(client, files, store, header)
         kept_settings(store, {'gone': 1})
-        shown = state(home(demo.build(client, files, store)))
+        shown = state(home(demo_app(client, files, store, header)))
 
     assert shown['settings_problem'] == (
         'Settings that this form cannot show: gone = 1: not a setting here; '
@@ -985,13 +998,13 @@ def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
 def test_settings_kept_that_the_form_cannot_show_are_named_and_kept_until_apply(
     tmp_path: Path,
 ) -> None:
-    client, files, definitions = demo.open_demo(tmp_path)
+    client, files, definitions, header = demo.open_demo(tmp_path)
     params = {'wavelength': 5.0, 'corrections': {'banks': 3, 'solid_angle': False}}
 
     with client:
-        demo.build(client, files, definitions)
+        demo_app(client, files, definitions, header)
         kept_settings(definitions, params)
-        page = home(demo.build(client, files, definitions))
+        page = home(demo_app(client, files, definitions, header))
         shown = state(page)
         (label,) = definitions.labels()
         still = definitions.load(SETTINGS.key(label), lambda d: d['params'])
@@ -1110,8 +1123,8 @@ def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
     tmp_path: Path,
 ) -> None:
     def served() -> tuple[Client, TestClient]:
-        client, files, store = demo.open_demo(tmp_path)
-        return client, home(demo.build(client, files, store))
+        opened = demo.open_demo(tmp_path)
+        return opened[0], home(demo_app(*opened))
 
     client, page = served()
     with client:
@@ -1294,7 +1307,7 @@ def test_a_drawing_that_raises_says_so_in_place_of_the_figure(
     client: Client,
     sample: Measure,
 ) -> None:
-    def broken(_: Sequence[Shown]) -> Any:
+    def broken(_: Client, __: Sequence[Shown]) -> Any:
         raise RuntimeError('released')
 
     sample(1, 'water')
@@ -1857,10 +1870,10 @@ def test_the_demo_makes_a_batch_of_its_samples_and_follow_adds_those_that_arrive
 ) -> None:
     groups = demo.measurements()
     demo.measure(tmp_path, groups[0] + groups[1])
-    client, files, definitions = demo.open_demo(tmp_path)
+    client, files, definitions, header = demo.open_demo(tmp_path)
 
     with client:
-        app = demo.build(client, files, definitions)
+        app = demo_app(client, files, definitions, header)
         page = home(app)
         first = state(page)
         columns = ['sample', 'transmission', 'thickness']

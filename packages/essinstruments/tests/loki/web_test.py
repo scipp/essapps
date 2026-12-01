@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """The LoKI batch page on a workspace folder."""
 
+import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -17,9 +18,8 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
-from ess.batch.web import Pages, create_app
-from ess.instruments.loki.bindings import BINDINGS
-from ess.instruments.loki.web import build, launch, main
+from ess.batch.web import Launcher, Pages, create_app, create_launch_app, pages_of
+from ess.instruments.loki.app import LOKI
 from fastapi.testclient import TestClient
 
 from ess.apps import Client
@@ -33,7 +33,20 @@ def opened(
     folder: Path,
 ) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
     """The local workspace in ``folder``, opened with LoKI's bindings."""
-    return open_workspace(folder, LOCAL, BINDINGS, allowed=file_sources(['local']))
+    return open_workspace(folder, LOCAL, LOKI.bindings, allowed=file_sources(['local']))
+
+
+def build(
+    client: Client,
+    files: CorrectedFiles,
+    definitions: FolderDefinitions,
+    *,
+    follow: bool = False,
+) -> Pages:
+    """The pages of :data:`LOKI` on a local workspace, the first batches following."""
+    first = [dataclasses.replace(b, follow=follow) for b in LOKI.first['local']]
+    app = dataclasses.replace(LOKI, first={'local': first})
+    return pages_of(app, client, files, definitions, LOCAL)
 
 
 def register(
@@ -99,8 +112,7 @@ def test_the_batches_follow_only_if_asked(tmp_path: Path) -> None:
         assert intake.following == ()
         for label in intake.manager.headers():
             intake.manager.remove(label)
-        follow = ('measured-runs', 'subtracted')
-        intake = build(client, files, definitions, follow=follow).intake
+        intake = build(client, files, definitions, follow=True).intake
         assert [intake.row_source(label) for label in intake.following] == [
             'measured-runs',
             'subtracted',
@@ -118,9 +130,8 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
     register(folder, *first)
     client, files, definitions = opened(folder)
     with client:
-        pages = build(client, files, definitions, follow=('measured-runs',))
-        app = create_app(pages)
-        http = TestClient(app, base_url=str(TestClient(app).get('/').url))
+        pages = build(client, files, definitions, follow=True)
+        http = page_of(pages, 'I(Q)')
         before = names(http.get('/api/state').json())
         register(folder, *first, (3, 'sample', 'b'), (4, 'transmission', 'b'))
         relisted = names(http.post('/api/relist').json())
@@ -158,7 +169,8 @@ def test_a_workspace_opens_with_the_first_batch_of_its_file_source(
         'scicat:fake': lambda folder, proposal: FolderFiles(folder, []),
     }
 
-    with TestClient(launch(tmp_path, allowed)) as http:
+    launcher = Launcher(tmp_path, LOKI, allowed=allowed)
+    with TestClient(create_launch_app(launcher)) as http:
         titles = {
             name: [
                 b['title']
@@ -168,25 +180,3 @@ def test_a_workspace_opens_with_the_first_batch_of_its_file_source(
         }
 
     assert titles == {'local': ['I(Q)', 'Subtracted'], 'catalogued': ['Raw runs']}
-
-
-def test_the_server_refuses_to_allow_no_file_source(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_:
-        main([str(tmp_path), '--no-local'])
-
-    assert exit_.value.code == 2
-    assert '--no-local needs --scicat' in capsys.readouterr().err
-
-
-def test_a_login_that_fails_at_the_start_ends_the_server_with_a_message(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exit_:
-        main([str(tmp_path), '--scicat', 'no-such-profile'])
-
-    assert exit_.value.code == 1
-    assert capsys.readouterr().err.startswith(
-        'Cannot log in to SciCat no-such-profile: '
-    )

@@ -5,6 +5,7 @@ The bank histogram, a stand-in for raw files of ESS, on files laid out as they
 are: ``entry/instrument/loki_detector_<bank>/detector_events``.
 """
 
+import dataclasses
 from pathlib import Path
 
 import h5py
@@ -18,11 +19,11 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
-from ess.batch.web import create_app
+from ess.batch.web import create_app, pages_of
+from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.batch import per_run
 from ess.instruments.loki.bindings import BINDINGS, bank_histogram_binding
 from ess.instruments.loki.specs import BANK_HISTOGRAM, BankHistogramParams
-from ess.instruments.loki.web import build
 from fastapi.testclient import TestClient
 
 from ess.apps.folder import write_files_table
@@ -110,7 +111,8 @@ def test_the_page_of_raw_runs_draws_a_histogram_per_run(tmp_path: Path) -> None:
         folder, header, BINDINGS, allowed=file_sources(['local'])
     )
     with client:
-        pages = build(client, files, definitions, first=('raw-runs',))
+        raw_runs = dataclasses.replace(LOKI, first={'local': LOKI.first['scicat']})
+        pages = pages_of(raw_runs, client, files, definitions, header)
         app = create_app(pages)
         manager = pages.intake.manager
         (label,) = manager.headers()

@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Scipp curves as a Plotly figure: a ``dict`` that Plotly.js draws as it is. So
-no Plotly package is needed in Python.
+no Plotly package is needed in Python, and an :class:`~ess.batch.App` that draws
+needs no web server.
 """
 
 from __future__ import annotations
@@ -17,8 +18,7 @@ import scipp as sc
 
 if TYPE_CHECKING:
     from ess.apps import Client
-
-    from .page import Draw, Shown
+    from ess.apps.records import Record
 
 PALETTE = (
     '#2f6fb3',
@@ -55,6 +55,21 @@ def colors(indices: Sequence[int]) -> list[str]:
 def _hues() -> Iterator[str]:
     for i in itertools.count():
         yield f'hsl({(20 + 137.5 * i) % 360:.1f}, 60%, {38 + 14 * (i % 2)}%)'
+
+
+@dataclass(frozen=True)
+class Shown:
+    """A result to draw: that of row ``key``, called ``name``, in ``color``."""
+
+    key: str
+    name: str
+    record: Record
+    outdated: bool
+    color: str
+
+
+type Draw = Callable[[Client, Sequence[Shown]], dict[str, Any]]
+"""Draws results as a Plotly figure, reading their outputs with the client."""
 
 
 @dataclass(frozen=True)
@@ -167,7 +182,6 @@ def figure(curves: Sequence[Curve], *, quantity: str = 'Intensity') -> dict[str,
 
 
 def draw(
-    client: Client,
     output: str,
     quantity: str,
     curve: Callable[[Any], sc.DataArray] = lambda value: value,
@@ -177,7 +191,7 @@ def draw(
     :func:`figure` of ``quantity``.
     """
 
-    def drawn(shown: Sequence[Shown]) -> dict[str, Any]:
+    def drawn(client: Client, shown: Sequence[Shown]) -> dict[str, Any]:
         curves = [
             Curve(s.name, curve(client.output(s.record, output)), s.color, s.outdated)
             for s in shown

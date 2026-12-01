@@ -3,23 +3,22 @@
 """
 The batches of a workspace as a web page: a JSON API in FastAPI (:mod:`.api`)
 and one page of plain JavaScript in ``static/``; and a launch page of the
-workspaces of a root folder (:mod:`.launch`). It needs the extra ``web``.
+workspaces of a root folder (:mod:`.launch`), which
+``python -m ess.batch.web MODULE:APP ROOT`` serves. It needs the extra ``web``.
 See ``README.md`` next to this file.
 """
 
 from .api import create_app, serve
-from .launch import Build, Launcher, create_launch_app
-from .page import Draw, Page, Shown
-from .pages import Pages
+from .launch import Launcher, create_launch_app
+from .page import Page
+from .pages import Pages, pages_of
 
 __all__ = [
-    'Build',
-    'Draw',
     'Launcher',
     'Page',
     'Pages',
-    'Shown',
     'create_app',
     'create_launch_app',
+    'pages_of',
     'serve',
 ]
