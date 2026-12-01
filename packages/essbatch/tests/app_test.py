@@ -70,7 +70,7 @@ def test_an_app_is_refused_where_its_parts_do_not_fit(
         ('ess.batch.web.demo', 'name it as package.module:NAME'),
         ('ess.batch.nowhere:APP', 'cannot import ess.batch.nowhere'),
         ('ess.batch.web.demo:NOWHERE', 'the module ess.batch.web.demo has no NOWHERE'),
-        ('ess.batch.web.demo:DEMO', 'is a WorkflowSpec, not an application'),
+        ('ess.batch.web.demo:IOFQ', 'is a WorkflowSpec, not an application'),
     ],
 )
 def test_an_app_is_named_by_module_and_attribute(name: str, message: str) -> None:

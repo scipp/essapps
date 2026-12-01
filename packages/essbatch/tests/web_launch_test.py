@@ -470,7 +470,7 @@ def test_the_server_refuses_a_name_of_no_application(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_:
-        main(['ess.batch.web.demo:DEMO', str(tmp_path)])
+        main(['ess.batch.web.demo:IOFQ', str(tmp_path)])
 
     assert exit_.value.code == 2
     assert 'is a WorkflowSpec, not an application' in capsys.readouterr().err
