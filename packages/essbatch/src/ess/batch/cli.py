@@ -153,7 +153,7 @@ refers to the output OUTPUT of the record RECORD:
     $B reduce can.yaml --source can-runs -l cans -o cans.csv
     $B reduce iofq.yaml runs.csv -l water
                                   # runs.csv has a column background, with a
-                                  # cell such as 8f3ae1.iofq in each row
+                                  # cell RECORD.iofq in each row
 
 files.csv lists each file with its run, kind, role and sample. No raw file
 and no SciCat dataset contains the role of its run, so a person adds it, in
