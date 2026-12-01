@@ -23,7 +23,7 @@ from ess.apps.records import Status
 from ess.spec import WorkflowSpec
 
 from ..corrections import CorrectedFiles
-from ..intake import Intake, fits, step_failure
+from ..intake import Intake, fits
 from ..source import Range, RowSource
 from ..table import read_table
 from ..writing import Writing
@@ -122,8 +122,7 @@ class Pages:
     runs:
         The files listed, for the pickers and the Runs view of every page.
     last_step:
-        What the last step of Follow said, for the page of the batch that
-        follows.
+        The outcome of the last step of Follow on each batch, for its page.
     """
 
     def __init__(
@@ -196,42 +195,36 @@ class Pages:
 
     def home(self) -> str | None:
         """
-        The label of the batch that follows, else of the only batch.
+        The label of the only batch that follows, else of the only batch.
 
-        ``None`` if no batch follows and there are zero or several batches, so
-        that ``/`` lists them.
+        ``None`` otherwise, so that ``/`` lists the batches.
         """
         with self.lock:
-            if (label := self.intake.following) is not None:
-                return label
-            headers = self.intake.manager.headers()
-            return next(iter(headers)) if len(headers) == 1 else None
+            labels = self.intake.following or tuple(self.intake.manager.headers())
+            return labels[0] if len(labels) == 1 else None
 
     def tick(self) -> None:
         """
-        Run one step of Follow on the batch that follows, if one does.
+        Run one step of Follow on each batch that follows
+        (:meth:`~ess.batch.Intake.step`).
 
-        Then the page of that batch shows the changes, if it is open.
-        Otherwise the files are listed again, so that every page shows the
-        new files at its next poll. If the step raises, the page of the batch
-        shows the error, and the next step tries again.
+        Then the page of each of these batches shows the changes, if it is
+        open. Otherwise the files are listed again, so that every page shows
+        the new files at its next poll. If the step of a batch raises, its
+        page shows the error, and the next step tries again.
         """
         # Under the lock, so that a tick that waited for a request sees its
         # effect: no step after "Stop following" or after the pages closed. No
         # exception, not even one whose message raises, may end the timer.
         with suppress(Exception), self.lock:
-            if (label := self.intake.following) is None:
-                return
-            try:
-                if (done := self.intake.step()) is None:
-                    return
-                self.last_step.record_step(label, done)
-            except Exception as error:  # the next step tries again
-                self.last_step.failure = step_failure(error)
-            if (page := self._pages.get(label)) is None:
+            stepped = self.intake.step()
+            for label, outcome in stepped.items():
+                self.last_step.record(label, outcome)
+            if any(label not in self._pages for label in stepped):
                 self.runs.list_again()
-            else:
-                page.after_step()
+            for label in stepped:
+                if (page := self._pages.get(label)) is not None:
+                    page.after_step()
 
     def batches(self) -> Batches:
         """The batches, as the Batches view of each page lists them."""
@@ -241,7 +234,7 @@ class Pages:
                     label=label,
                     title=header.title,
                     description=header.description,
-                    follows=label == self.intake.following,
+                    follows=label in self.intake.following,
                 )
                 for label, header in self.intake.manager.headers().items()
             ]
@@ -315,7 +308,7 @@ class Pages:
         ``file``, given as name and content, it holds the rows of the file.
         Otherwise it holds no rows. Each of ``new.parameter_columns`` that is
         not a source column becomes an empty column. With ``new.follow``, the
-        batch follows instead of the batch that followed before.
+        batch follows.
 
         The batch starts with the settings of the batch ``new.settings_from``,
         else with the settings that the application gives its spec. A setting
@@ -352,8 +345,6 @@ class Pages:
                     settings=settings,
                     follow=new.follow,
                 )
-                if new.follow:  # the failure was that of the batch that followed before
-                    self.last_step.failure = None
                 return Made(label=batch.label)
             batch = manager.create(
                 new.spec,
@@ -370,9 +361,9 @@ class Pages:
         Remove the batch ``label`` (:meth:`~ess.batch.BatchManager.remove`).
 
         Its definitions are deleted and its records stay. With ``clear``, the
-        outputs of its records are cleared first. If it follows, no batch
-        follows afterwards. A :class:`~.page.Page` of the batch handed out
-        before raises :class:`~.errors.NotFound` from then on.
+        outputs of its records are cleared first. If it follows, it stops. A
+        :class:`~.page.Page` of the batch handed out before raises
+        :class:`~.errors.NotFound` from then on.
 
         Raises :class:`~.errors.NotFound` if no batch has the label, and
         :class:`~.errors.Rejected` if the clear is refused or the definitions
@@ -384,6 +375,7 @@ class Pages:
             with reject_on_error('The batch was not removed'):
                 self.intake.manager.remove(label, clear=clear)
             self._pages.pop(label, None)
+            self.last_step.forget(label)
             cleared = ' and cleared its outputs' if clear else ''
             return Notice(notice=f'Removed {title}{cleared}.')
 
@@ -404,7 +396,7 @@ class Pages:
         """
         Reject every later request and step of Follow, so that the workspace
         can be closed: no reduction is submitted and no definition written
-        after. Whether a batch follows stays stored, so that it follows again
+        after. Which batches follow stays stored, so that they follow again
         once the workspace is opened again.
 
         Raises :class:`~.errors.Rejected`, and changes nothing, if a record of

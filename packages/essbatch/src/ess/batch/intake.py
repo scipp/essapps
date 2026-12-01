@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Rows of a row source into a batch, and which batch follows.
+Rows of a row source into a batch, and which batches follow.
 
 :class:`Intake` stores one entry of the definitions (:mod:`.definition`) for
 each batch made from a source::
@@ -9,7 +9,8 @@ each batch made from a source::
     source      the source, the keys seen, whether the batch follows, and the
                 label of the batch whose results the source reads
 
-:meth:`Intake.step` is one step of Follow on the batch that follows::
+:meth:`Intake.step` is one step of Follow on each batch that follows, a
+batch after the batch whose results its source reads::
 
     made = SOURCE.load(definitions, label)                   # source.json
     source = sources[made.row_source]
@@ -19,11 +20,10 @@ each batch made from a source::
     # if the step raised: made.seen_keys | the keys of the batch table
 
 A process that stops between ``table.json`` and ``source.json`` leaves rows
-whose keys are not seen yet. The next step sees them: it
-sees every key of the source that the batch table has. The order of the
-writes of :meth:`Intake.create` and :meth:`Intake.follow` is in the guide,
-"What is stored on disk". ``Intake`` has no timer and no lock: whoever serves
-owns both.
+whose keys are not seen yet. The next step sees them: it sees every key of the
+source that the batch table has. The order of the writes of
+:meth:`Intake.create` is in the guide, "What is stored on disk". ``Intake``
+has no timer and no lock: whoever serves owns both.
 
 Guide: ``packages/essbatch/docs/batch.md``, "From a row source" and "Follow".
 Decision: ``docs/developer/adr/0013-follow-adds-the-rows-not-considered.md``.
@@ -38,7 +38,7 @@ from typing import Any, NamedTuple
 
 import pandas as pd
 
-from ess.apps.errors import error_text
+from ess.apps.errors import Stopped, error_text
 from ess.spec import WorkflowSpec
 
 from . import auto, frames
@@ -100,7 +100,7 @@ class _Listed(NamedTuple):
 class Intake:
     """
     Brings the rows of row sources into the batches of ``manager``, and stores
-    which batch follows. It raises as ``batch.md``, "Errors", states.
+    which batches follow. It raises as ``batch.md``, "Errors", states.
 
     Parameters
     ----------
@@ -115,83 +115,60 @@ class Intake:
     ) -> None:
         self.manager = manager
         self.sources = sources
-        # The batch that follows, as read when the manager had this revision.
-        self._read: tuple[int, str | None] | None = None
+        # The batches that follow, as read when the manager had this revision.
+        self._read: tuple[int, tuple[str, ...]] | None = None
 
     @property
-    def following(self) -> str | None:
+    def following(self) -> tuple[str, ...]:
         """
-        The label of the batch that follows, ``None`` if none does. It is read
-        from the definitions again only when
-        :attr:`.manager.BatchManager.revision` moved.
+        The labels of the batches that follow, in the order that :meth:`step`
+        steps them: a batch after the batch whose results its source reads,
+        else by label. It is read from the definitions again only when
+        :attr:`.manager.BatchManager.revision` moved, or after :meth:`follow`
+        or :meth:`stop`.
         """
         revision = self.manager.revision
         if self._read is None or self._read[0] != revision:
             self._read = (revision, self._kept_following())
         return self._read[1]
 
-    def _kept_following(self) -> str | None:
-        """The first label whose readable ``source.json`` states that it follows."""
+    def _kept_following(self) -> tuple[str, ...]:
+        """The labels whose readable ``source.json`` states that they follow."""
+        upstream: dict[str, str | None] = {}
         for label in self.manager.headers():
-            try:
-                made = self._from(label)
-            except ValueError:
-                continue
-            if made is not None and made.follows:
-                return label
-        return None
-
-    def _set_following(self, label: str | None) -> None:
-        """Hold ``label`` as the batch that follows, as now written."""
-        self._read = (self.manager.revision, label)
+            with suppress(ValueError):
+                if (made := self._from(label)) is not None and made.follows:
+                    upstream[label] = made.upstream
+        return _upstream_first(upstream)
 
     def _write_follows(self, label: str, follows: bool) -> None:
         """Write whether the batch of ``label`` follows."""
         made = replace(self._made(label), follows=follows)
+        self._read = None  # also if the write raises: read what it left
         SOURCE.save(self.manager.definitions, label, made)
 
-    def stop(self) -> None:
-        """End Follow. Nothing is done if no batch follows."""
-        if (label := self.following) is None:
-            return
-        self._write_follows(label, False)
-        self._set_following(None)
+    def stop(self, label: str) -> None:
+        """
+        End Follow on the batch of ``label``. Nothing is done if it does not
+        follow. Raises :class:`~.definition.DefinitionWriteError` if the
+        definitions reject the write.
+        """
+        if label in self.following:
+            self._write_follows(label, False)
 
     def follow(self, label: str) -> None:
         """
-        Let the batch of ``label`` follow, in place of the batch that follows
-        now. Nothing is done if it follows already.
+        Let the batch of ``label`` follow. Nothing is done if it follows
+        already. The other batches that follow go on.
 
         Raises ``KeyError`` if no batch has the label, and ``ValueError`` if
         it was not made from a source or its source is not registered.
-        Raises :class:`~.definition.DefinitionWriteError` if the definitions reject a
-        write; the batch that followed then follows again.
+        Raises :class:`~.definition.DefinitionWriteError` if the definitions
+        reject the write.
         """
         self._source(self._made(label).row_source)
-        if (before := self.following) == label:
-            return
-        self._follow_instead(before, lambda: self._write_follows(label, True))
-        self._set_following(label)
-
-    def _follow_instead(self, before: str | None, write: Callable[[], None]) -> None:
-        """
-        End Follow on the batch of ``before``, if given, then call ``write``,
-        which writes the ``source.json`` of the batch that follows in its
-        place. In this order no two batches follow, also if the process stops
-        in between. If the definitions reject either write, ``before`` is
-        written to follow again.
-        """
-        ended = None  # the batch whose Follow was ended, to follow again
-        try:
-            if before is not None:
-                self._write_follows(before, False)
-                ended = before
-            write()
-        except DefinitionWriteError:
-            if ended is not None:
-                with suppress(DefinitionWriteError):  # the first error is what to say
-                    self._write_follows(ended, True)
-            raise
+        if label not in self.following:
+            self._write_follows(label, True)
 
     def _source(self, name: str) -> RowSource:
         """The source registered as ``name``; ``ValueError`` if none is."""
@@ -320,8 +297,7 @@ class Intake:
             ``lambda arrived: arrived[arrived.run >= 60339]``, or a
             :class:`~.source.Range`. All of ``arrived`` if not given.
         follow:
-            Whether the batch follows from its making, in place of the batch
-            that follows now.
+            Whether the batch follows from its making.
         upstream:
             For a source that reads a batch (:attr:`~.source.RowSource.reads`),
             the label of the batch it reads; stored, so that every later
@@ -339,8 +315,7 @@ class Intake:
             another spec than the source reads; and as
             :meth:`~.manager.BatchManager.create` raises.
         DefinitionWriteError
-            If the definitions reject a write. The batch is removed again,
-            and the batch that followed follows again.
+            If the definitions reject a write. The batch is removed again.
         """
         if follow and isinstance(choose, Range) and choose.last is not None:
             raise ValueError(
@@ -362,7 +337,6 @@ class Intake:
         arrived = given[complete(given, found.source_columns)]
         rows = arrived if choose is None else choose(arrived)
         _check_chosen(rows, arrived)
-        before = self.following
         batch = self.manager.create(
             spec,
             title=title,
@@ -377,16 +351,11 @@ class Intake:
             source, frozenset(arrived.index), follows=follow, upstream=upstream
         )
         try:
-            self._follow_instead(
-                before if follow else None,
-                lambda: SOURCE.save(self.manager.definitions, batch.label, made),
-            )
+            SOURCE.save(self.manager.definitions, batch.label, made)
         except DefinitionWriteError:
             with suppress(DefinitionWriteError):  # the first error is what to say
                 self.manager.remove(batch.label)
             raise
-        if follow:
-            self._set_following(batch.label)
         return batch
 
     def _from(self, label: str) -> SourceEntry | None:
@@ -410,19 +379,32 @@ class Intake:
         made = self._from(label)
         return None if made is None else made.row_source
 
-    def step(self) -> Step | None:
+    def step(self) -> dict[str, Step | Exception]:
         """
-        One step of Follow (:func:`~.auto.step`) on the batch that follows,
-        then store the keys seen; ``None`` if no batch follows.
+        One step of Follow (:func:`~.auto.step`) on each batch that follows,
+        in the order of :attr:`following`, each storing its keys seen; by
+        label, the :class:`~.auto.Step`, or the exception that the step raised.
 
-        Raises ``ValueError`` if the source of the batch is not registered,
-        if the batch that it reads is removed, if the source raises
-        ``ValueError``, or if the batch rejects a row that the source makes;
-        the message names the source, the row and the column. Raises what the
-        step raises otherwise.
+        A step that raises does not keep the next batch from its step. Its
+        exception is ``ValueError`` if the source of the batch is not
+        registered, if the batch that it reads is removed, if the source
+        raises ``ValueError``, or if the batch rejects a row that the source
+        makes; the message names the source, the row and the column. Else it
+        is what the step raised. :class:`~ess.apps.errors.Stopped` is raised,
+        since no step can work on a workspace that stopped.
         """
-        if (label := self.following) is None:
-            return None
+        done: dict[str, Step | Exception] = {}
+        for label in self.following:
+            try:
+                done[label] = self._step(label)
+            except Stopped:  # noqa: PERF203
+                raise
+            except Exception as error:  # code of the application
+                done[label] = error
+        return done
+
+    def _step(self, label: str) -> Step:
+        """:meth:`step` on the batch of ``label``, raising its exception."""
         made = self._made(label)
         batch = self.manager.batch(label)
         listing = self._listing(made.row_source, made.upstream)
@@ -531,6 +513,27 @@ class Intake:
         if seen_keys != made.seen_keys:
             kept = replace(made, seen_keys=seen_keys)
             SOURCE.save(self.manager.definitions, label, kept)
+
+
+def _upstream_first(upstream: Mapping[str, str | None]) -> tuple[str, ...]:
+    """
+    The keys of ``upstream`` in their order, except that a key comes after the
+    key it maps to. Raises ``ValueError`` if keys map to each other in a cycle.
+    """
+    ordered: dict[str, None] = {}
+
+    def visit(label: str, path: tuple[str, ...]) -> None:
+        if label in path:
+            cycle = ' -> '.join((*path[path.index(label) :], label))
+            raise ValueError(f'the batches read each other in a cycle: {cycle}')
+        if label not in ordered:
+            if (read := upstream[label]) in upstream:
+                visit(read, (*path, label))
+            ordered[label] = None
+
+    for label in upstream:
+        visit(label, ())
+    return tuple(ordered)
 
 
 def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:

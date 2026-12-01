@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-What the page of the batch that follows shows of the last step of Follow:
+What the page of a batch that follows shows of its last step of Follow:
 :class:`LastStep`.
 """
 
@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from ..auto import Step
-from ..intake import Intake
+from ..intake import Intake, step_failure
 from ..state import RowState, not_reduced
 from . import forms
 from .models import Following
@@ -19,13 +19,11 @@ from .models import Following
 
 class LastStep:
     """
-    The outcome of the last step of Follow, for the page of the batch that
-    follows.
+    The outcome of the last step of Follow on each batch, for the page of
+    that batch.
 
-    It reports only on the batch that follows now
-    (:attr:`~ess.batch.Intake.following`). After Follow moves to another
-    batch, it reports nothing on the batch before. Callers hold the lock of
-    all pages.
+    It reports only on a batch that follows now
+    (:attr:`~ess.batch.Intake.following`). Callers hold the lock of all pages.
 
     Parameters
     ----------
@@ -33,51 +31,52 @@ class LastStep:
         The intake that steps.
     interval:
         The seconds between two steps.
-
-    Attributes
-    ----------
-    failure:
-        What the last step raised, ``None`` if it raised nothing.
     """
 
     def __init__(self, intake: Intake, interval: float) -> None:
         self._intake = intake
         self._interval = interval
-        self.failure: str | None = None
-        self._last: tuple[str, Step] | None = None
+        # By label: the last step that did not raise, and what the last step raised.
+        self._steps: dict[str, Step] = {}
+        self._failures: dict[str, str] = {}
 
-    def record_step(self, label: str, step: Step) -> None:
-        """Store ``step``, which did not raise, on the batch of ``label``."""
-        self._last = (label, step)
-        self.failure = None
+    def record(self, label: str, outcome: Step | Exception) -> None:
+        """Store the ``outcome`` of a step on the batch of ``label``."""
+        if isinstance(outcome, Exception):
+            self._failures[label] = step_failure(outcome)
+        else:
+            self._steps[label] = outcome
+            self._failures.pop(label, None)
+
+    def forget(self, label: str) -> None:
+        """Forget the steps on the batch of ``label``, such as when it is removed."""
+        self._steps.pop(label, None)
+        self._failures.pop(label, None)
 
     def _step(self, label: str) -> Step | None:
-        """The last step that did not raise, if on ``label`` and ``label`` follows."""
-        if self._intake.following != label or self._last is None:
-            return None
-        on, step = self._last
-        return step if on == label else None
+        """The last step on ``label`` that did not raise, if ``label`` follows."""
+        return self._steps.get(label) if label in self._intake.following else None
 
     def token(self, label: str) -> object:
         """
         A value that changes when what the page of ``label`` shows of Follow
         changes. Compare it, do not read it.
         """
-        if self._intake.following != label:
+        if label not in self._intake.following:
             return None
         step = self._step(label)
         shown = None if step is None else (len(step.incomplete), step.submit_errors)
-        return self.failure, shown
+        return self._failures.get(label), shown
 
     def shown(self, label: str) -> Following:
         """Follow, as the page of the batch ``label`` shows it."""
-        on = self._intake.following == label
+        on = label in self._intake.following
         step = self._step(label)
         return Following(
             on=on,
             row_source=self._intake.row_source(label),
             interval=self._interval,
-            failure=self.failure if on else None,
+            failure=self._failures.get(label) if on else None,
             incomplete=0 if step is None else len(step.incomplete),
         )
 
@@ -102,4 +101,4 @@ class LastStep:
         these rows again with the new settings.
         """
         if (step := self._step(label)) is not None:
-            self._last = (label, replace(step, submit_errors={}))
+            self._steps[label] = replace(step, submit_errors={})

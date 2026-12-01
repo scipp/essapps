@@ -87,6 +87,40 @@ def test_a_step_that_raises_is_said_while_it_changes_and_the_steps_go_on(
     assert list(intake.manager.batch(label).table().index) == ['1', '2']
 
 
+def test_each_batch_that_follows_steps_and_one_that_raises_holds_back_no_other(
+    manager: BatchManager,
+    client: Client,
+    sample: toys.Measure,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    raising: list[Exception] = []
+
+    def rows(files: Sequence[FileInfo]) -> pd.DataFrame:
+        if raising:
+            raise raising[0]
+        return toys.pair(files)
+
+    flaky = RowSource(rows, toys.PAIRS.source_columns)
+    intake = Intake(manager, sources={'pairs': toys.PAIRS, 'flaky': flaky})
+    for label, source in [('a', 'flaky'), ('b', 'pairs')]:
+        intake.create('plain', title=label, source=source, label=label, follow=True)
+    raising.append(ValueError('no'))
+    sample(1, 'water')
+    lines: list[Mapping[str, Any]] = []
+
+    follow(
+        intake,
+        write_line=lines.append,
+        pause=lambda: None,
+        stopped=lambda: False,
+        steps=1,
+    )
+
+    assert capsys.readouterr().err == 'a: Follow could not step: the source flaky: no\n'
+    said = [(line['label'], line['added'], line['error']) for line in lines]
+    assert said[:2] == [('a', [], 'the source flaky: no'), ('b', ['1'], None)]
+
+
 def test_a_stop_asked_ends_the_steps_once_the_reductions_that_run_end(
     intake: Intake,
     following: Batch,

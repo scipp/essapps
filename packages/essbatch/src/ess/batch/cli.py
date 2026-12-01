@@ -52,6 +52,7 @@ from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
 from . import frames
+from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
 from .export import by_writer, export_table
 from .intake import Intake, not_registered, step_failure
@@ -130,7 +131,8 @@ A first session, in this order. Each command has its own --help:
                                   # them now; reduce --remaining reduces them
     $B follow -l water --steps 3  # add and reduce the rows that arrive: 3 steps,
                                   # or until Ctrl-C without --steps
-    $B stop                       # no batch follows
+    $B follow                     # go on with every batch that follows
+    $B stop -l water              # water follows no more; --all: no batch
     $B clear -l water             # delete the stored results of water, to free
                                   # disk; reduce -l water --remaining computes them
                                   # again; --all: of every record of the folder
@@ -173,9 +175,9 @@ once the I(Q) of the sample run and of its can are done:
     $B reduce iofq.yaml --source measured-runs -l iofq
     $B rows subtracted --upstream iofq   # the rows that subtracted makes now
     $B reduce subtract.yaml --source subtracted --upstream iofq -l subtract
-    $B follow -l iofq --steps 1; $B follow -l subtract --steps 1
-                                  # repeat both as runs arrive: one batch
-                                  # follows at a time
+    $B follow -l iofq --steps 1   # iofq follows
+    $B follow -l subtract         # subtract follows too: each step steps iofq,
+                                  # then subtract, which reads its results
 
 A row keeps the records it was added with. After a new can is named in the
 run table, or an I(Q) is reduced again (show lists it in the column newer),
@@ -231,34 +233,35 @@ reads was reduced again, such as an I(Q) with other q, and that result is
 done. The status stays. To use it, set the cell in a table file that show
 wrote and pass it to reduce as TABLE, or the setting with --set.
 
-follow -l water: water follows its row source, with a step every --interval
-seconds (5). A step adds the rows of the source that are complete and that
-water has not seen before: a row that a person removed, or left out when
-making the batch, stays out. Then it reduces each row that is ready and has
-no result. It never changes a row of the batch table: a row added with the
-transmission run that was newest then keeps it when a newer one arrives
-(compare rows SOURCE with show). It does not reduce a failed row again
-(reduce --remaining does). A step that did something writes a line, or with
---json an object, with "error" why the step raised (null if it did not):
+follow -l water: water follows its row source, and so do the batches that
+followed before, with a step on each every --interval seconds (5). A step
+adds the rows of the source that are complete and that water has not seen
+before: a row that a person removed, or left out when making the batch, stays
+out. Then it reduces each row that is ready and has no result. It never
+changes a row of the batch table: a row added with the transmission run that
+was newest then keeps it when a newer one arrives (compare rows SOURCE with
+show). It does not reduce a failed row again (reduce --remaining does). A
+step that did something on a batch writes a line, or with --json an object,
+with "error" why the step raised (null if it did not):
 
-    14:03:05 added 70011 | reducing 70011 | done 70009 | incomplete 70013
-    {"time": "2026-11-23T14:03:05+01:00", "added": ["70011"], "reducing": ["70011"],
-     "ended": {"70009": "done"}, "failure": {}, "submit_errors": {},
-     "incomplete": ["70013"], "error": null}
+    14:03:05 water: added 70011 | reducing 70011 | done 70009 | incomplete 70013
+    {"time": "2026-11-23T14:03:05+01:00", "label": "water", "added": ["70011"],
+     "reducing": ["70011"], "ended": {"70009": "done"}, "failure": {},
+     "submit_errors": {}, "incomplete": ["70013"], "error": null}
 
 ended: the status of each row whose reduction ended; failure, submit_errors: why. A
 run counts once files.csv lists it: "files ... -o files.csv" brings it up to
 date, also while follow runs. Ctrl-C, SIGTERM or the last of --steps ends
 follow once the running reductions are done (exit status 0 or 3), but water
-follows until stop: the next follow -l water, or a page, goes on with the
-rows that arrived meanwhile. One batch follows at a time. One that stopped
-can follow again. A second Ctrl-C ends follow at once: the running reduction
-gets status failed ("the workspace ended while it ran"), and the next command
-that opens the folder, show too, runs the reductions not started and waits
-for them.
+follows until stop: the next follow, or a page, goes on with the rows that
+arrived meanwhile. One that stopped can follow again. A batch whose step
+raised does not hold back the others. A second Ctrl-C ends follow at once:
+the running reduction gets status failed ("the workspace ended while it
+ran"), and the next command that opens the folder, show too, runs the
+reductions not started and waits for them.
 
 Exit status:
-    0    done; after reduce or follow, every row of the batch is done
+    0    done; after reduce or follow, every row of the batches is done
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
          file, or a row that cannot be reduced or published
@@ -620,7 +623,7 @@ def _batches(given: _Context) -> pd.DataFrame:
             }
         except ValueError as error:
             sys.stderr.write(f'{label}: {error}\n')
-        listed.append(row | {'follows': label == following})
+        listed.append(row | {'follows': label in following})
     columns = ['label', 'title', 'spec', 'rows', 'reduced', 'row_source', 'follows']
     return pd.DataFrame(listed, columns=columns).astype(
         {'rows': 'Int64', 'reduced': 'Int64'}
@@ -871,27 +874,37 @@ def _clear(given: _Context) -> int:
 
 
 def _stop(given: _Context) -> int:
-    """End Follow, and report which batch followed."""
+    """End Follow on the batch of -l, or on every batch with --all."""
+    args = given.args
     intake = given.intake()
-    label = intake.following
-    intake.stop()
-    sys.stderr.write(
-        'no batch followed\n' if label is None else f'{label} follows no more\n'
-    )
+    labels = intake.following if args.all else [_known(intake.manager, args.label)]
+    stopped = [label for label in labels if label in intake.following]
+    for label in stopped:
+        intake.stop(label)
+    if stopped:
+        verb = 'follows' if len(stopped) == 1 else 'follow'
+        sys.stderr.write(f'{", ".join(stopped)} {verb} no more\n')
+    else:
+        sys.stderr.write(
+            'no batch followed\n' if args.all else f'{args.label} did not follow\n'
+        )
     return 0
 
 
 def _follow(given: _Context) -> int:
     """
-    Let a batch follow, and run :func:`follow` on it until Ctrl-C or SIGTERM,
-    or for ``--steps``; 0 if every row of the batch is then done, else 3.
+    Let the batch of -l follow, if given, and run :func:`follow` on every
+    batch that follows until Ctrl-C or SIGTERM, or for ``--steps``; 0 if every
+    row of those batches is then done, else 3.
     """
     args = given.args
     intake = given.intake()
-    label = _known(intake.manager, args.label)
-    intake.follow(label)
+    if args.label is not None:
+        intake.follow(_known(intake.manager, args.label))
+    if not (labels := intake.following):
+        raise ValueError('no batch follows: follow -l LABEL lets one follow')
     sys.stderr.write(
-        f'{label} follows: a step every {args.interval:g} s'
+        f'following {", ".join(labels)}: a step every {args.interval:g} s'
         f'{"" if args.steps is None else f", {_count(args.steps, "step")}"}\n'
     )
     stop = threading.Event()
@@ -912,13 +925,16 @@ def _follow(given: _Context) -> int:
             stopped=stop.is_set,
             steps=args.steps,
         )
-    states, _ = intake.manager.batch(label).shown()
-    if left := sum(s.status != 'done' for s in states.values()):
-        sys.stderr.write(
-            f'{_count(left, "row")} of {label} not done: show -l {label} states why\n'
-        )
-        return 3
-    return 0
+    status = 0
+    for label in labels:
+        states, _ = intake.manager.batch(label).shown()
+        if left := sum(s.status != 'done' for s in states.values()):
+            sys.stderr.write(
+                f'{_count(left, "row")} of {label} not done: '
+                f'show -l {label} states why\n'
+            )
+            status = 3
+    return status
 
 
 @contextmanager
@@ -946,6 +962,58 @@ def _stopped_by_signals(stop: threading.Event) -> Iterator[None]:
             signal.signal(number, handler)
 
 
+@dataclass
+class _Followed:
+    """What :func:`follow` holds of one batch from one step to the next."""
+
+    label: str
+    batch: Batch
+    running: dict[str, Record]
+    """The records that run, by key."""
+    shown: tuple[Mapping[str, str], list[str]] = ({}, [])
+    """``submit_errors`` and ``incomplete`` as last written."""
+    failed: str | None = None
+    """What the step before raised, as reported."""
+
+    def report(
+        self,
+        outcome: Step | Exception | None,
+        write_line: Callable[[Mapping[str, Any]], None],
+    ) -> None:
+        """Report a step with ``outcome``, ``None`` for none, if it did something."""
+        error = error_text(outcome) if isinstance(outcome, Exception) else None
+        if fresh := error is not None and error != self.failed:
+            sys.stderr.write(f'{self.label}: {step_failure(outcome)}\n')
+        self.failed = error
+        added: list[str] = []
+        reducing: list[str] = []
+        submit_errors, incomplete = self.shown
+        if isinstance(outcome, Step):
+            added = list(outcome.added)
+            reducing = list(outcome.records)
+            submit_errors = dict(outcome.submit_errors)
+            incomplete = list(outcome.incomplete)
+            self.running |= outcome.records
+        ended = _ended(self.batch, self.running)
+        if (
+            added
+            or reducing
+            or ended['ended']
+            or (submit_errors, incomplete) != self.shown
+            or fresh
+        ):
+            self.shown = (submit_errors, incomplete)
+            line = _line(added, reducing, ended, submit_errors, incomplete, error)
+            write_line({'label': self.label, **line})
+
+    def finish(self, write_line: Callable[[Mapping[str, Any]], None]) -> None:
+        """Wait for the records that run, and report those that ended."""
+        if self.running:
+            self.batch.client.wait(list(self.running.values()))
+            line = _line([], [], _ended(self.batch, self.running), *self.shown, None)
+            write_line({'label': self.label, **line})
+
+
 def follow(
     intake: Intake,
     *,
@@ -955,12 +1023,14 @@ def follow(
     steps: int | None = None,
 ) -> None:
     """
-    Steps of Follow (:meth:`.intake.Intake.step`) on the batch that follows,
+    Steps of Follow (:meth:`.intake.Intake.step`) on the batches that follow,
     with ``pause()`` between two, until ``stopped()`` or after ``steps``
     steps; then wait for the reductions that run, and return.
 
-    After a step that did something, it calls ``write_line`` with a mapping::
+    After a step that did something on a batch, it calls ``write_line`` with
+    a mapping::
 
+        label       the label of the batch
         added       the rows that the step added, a list of keys
         reducing    the rows that it submitted
         ended       the status of each row whose reduction ended since
@@ -974,20 +1044,20 @@ def follow(
 
     A step did something if it added or submitted rows, if a reduction ended,
     if ``submit_errors`` or ``incomplete`` changed since ``write_line`` was last
-    called, or if it raised another error than the step before. After the
-    wait, it calls ``write_line`` with the reductions that ended meanwhile.
+    called on the batch, or if it raised another error than the step before.
+    After the wait, it calls ``write_line`` with the reductions that ended
+    meanwhile.
 
-    A step may raise anything, as the code of the source may
-    (:meth:`.intake.Intake.step`). The error is written to stderr
-    (:func:`.intake.step_failure`), once while the message stays the same,
-    and the next step tries again. A workspace that stopped
-    (:class:`~ess.apps.errors.Stopped`) is raised, since no step can work on
-    it.
+    The step of a batch may raise anything, as the code of the source may.
+    The error is written to stderr (:func:`.intake.step_failure`), after the
+    label, once while the message stays the same, and the next step tries
+    again. A workspace that stopped (:class:`~ess.apps.errors.Stopped`) is
+    raised, since no step can work on it.
 
     Parameters
     ----------
     intake:
-        The intake, whose batch follows; ``ValueError`` if none does.
+        The intake, whose batches follow; ``ValueError`` if none does.
     pause:
         Waits between two steps, such as ``event.wait(seconds)``.
     stopped:
@@ -995,16 +1065,9 @@ def follow(
     steps:
         The number of steps, unbounded if not given.
     """
-    if (label := intake.following) is None:
+    if not (labels := intake.following):
         raise ValueError('no batch follows')
-    batch = intake.manager.batch(label)
-    running = {
-        key: state.record
-        for key, state in batch.state(compare=False).items()
-        if state.record is not None and state.record_status is Status.PENDING
-    }
-    shown: tuple[Mapping[str, str], list[str]] = ({}, [])  # submit_errors, incomplete
-    failed: str | None = None  # what the step before raised, as reported
+    followed = [_following(label, intake.manager.batch(label)) for label in labels]
     done = 0
     while steps is None or done < steps:
         if done:
@@ -1013,41 +1076,21 @@ def follow(
             sys.stderr.write('stopping after the reductions that run\n')
             break
         done += 1
-        error = None  # why the step raised, for the line
-        told = ''  # what stderr reports of it
-        try:
-            # None only if no batch follows, which this process alone changes.
-            stepped = intake.step()
-        except Stopped:
-            raise
-        except Exception as raised:  # code of the application, as on the page
-            stepped, error, told = None, error_text(raised), step_failure(raised)
-        if fresh := error is not None and error != failed:
-            sys.stderr.write(f'{told}\n')
-        failed = error
-        if stepped is None:
-            added: list[str] = []
-            reducing: list[str] = []
-            submit_errors, incomplete = shown
-        else:
-            added = list(stepped.added)
-            reducing = list(stepped.records)
-            submit_errors = dict(stepped.submit_errors)
-            incomplete = list(stepped.incomplete)
-            running |= stepped.records
-        line = _ended(batch, running)
-        if (
-            added
-            or reducing
-            or line['ended']
-            or (submit_errors, incomplete) != shown
-            or fresh
-        ):
-            write_line(_line(added, reducing, line, submit_errors, incomplete, error))
-            shown = (submit_errors, incomplete)
-    if running:
-        batch.client.wait(list(running.values()))
-        write_line(_line([], [], _ended(batch, running), *shown, None))
+        stepped = intake.step()
+        for held in followed:
+            held.report(stepped.get(held.label), write_line)
+    for held in followed:
+        held.finish(write_line)
+
+
+def _following(label: str, batch: Batch) -> _Followed:
+    """What :func:`follow` holds of the batch ``label`` before its first step."""
+    running = {
+        key: state.record
+        for key, state in batch.state(compare=False).items()
+        if state.record is not None and state.record_status is Status.PENDING
+    }
+    return _Followed(label, batch, running)
 
 
 def _line(
@@ -1117,7 +1160,7 @@ def _line_text(line: Mapping[str, Any]) -> str | None:
         ('incomplete', line['incomplete'], {}),
     ]
     text = ' | '.join(f'{name} {keys(k, why)}' for name, k, why in parts if k)
-    return f'{line["time"][11:19]} {text}' if text else None
+    return f'{line["time"][11:19]} {line["label"]}: {text}' if text else None
 
 
 def _label(command: argparse.ArgumentParser, *, required: bool, help: str) -> None:
@@ -1377,7 +1420,11 @@ def _steps(text: str) -> int:
 
 
 def _follow_arguments(command: argparse.ArgumentParser) -> None:
-    _label(command, required=True, help='the label of the batch')
+    _label(
+        command,
+        required=False,
+        help='the label of a batch to follow too (default: only those that follow)',
+    )
     command.add_argument(
         '--interval',
         type=_seconds,
@@ -1391,6 +1438,20 @@ def _follow_arguments(command: argparse.ArgumentParser) -> None:
         metavar='N',
         help='do N steps, wait for the reductions, and exit',
     )
+
+
+def _stop_arguments(command: argparse.ArgumentParser) -> None:
+    _label(command, required=False, help='the label of the batch')
+    command.add_argument(
+        '--all', action='store_true', help='stop every batch that follows'
+    )
+
+
+def _stop_check(args: argparse.Namespace) -> str | None:
+    """What is wrong with the arguments of stop: -l LABEL or --all, not both."""
+    if args.all == (args.label is not None):
+        return 'give -l LABEL or --all, one of them'
+    return None
 
 
 def _with_sources(name: str) -> Callable[[argparse.Namespace], str | None]:
@@ -1592,13 +1653,14 @@ _COMMANDS = {
     ),
     'follow': _Command(
         _follow,
-        description='Let the batch of LABEL follow its row source, in place '
-        'of the batch that followed, and do a step every SECONDS until Ctrl-C '
+        description='Let the batch of LABEL follow its row source, if given, '
+        'and do a step on every batch that follows every SECONDS until Ctrl-C '
         'or SIGTERM, or for N steps; then wait for the running reductions. '
-        'A step adds the rows of the source that are complete and that the '
-        'batch has not seen before, and reduces the rows that are ready and '
-        'have no result. It writes a line per step that did something, an '
-        'object with --json. The batch still follows when the command exits: '
+        'A batch steps after the batch whose results its source reads. A step '
+        'adds the rows of the source that are complete and that the batch has '
+        'not seen before, and reduces the rows that are ready and have no '
+        'result. It writes a line per batch and step that did something, an '
+        'object with --json. The batches still follow when the command exits: '
         'stop ends that.',
         arguments=_follow_arguments,
         check=_with_sources('follow'),
@@ -1606,7 +1668,10 @@ _COMMANDS = {
     ),
     'stop': _Command(
         _stop,
-        description='Let no batch follow, and report which one did.',
+        description='End Follow on the batch of LABEL, or with --all on every '
+        'batch, and report which batches followed.',
+        arguments=_stop_arguments,
+        check=_stop_check,
         output=None,
     ),
     'clear': _Command(

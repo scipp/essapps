@@ -74,7 +74,7 @@ What the process holds, and what it reads and writes outside:
 ```mermaid
 flowchart TD
     subgraph process ["DMSC server, one process per instrument"]
-        follow["Follow: a step every few seconds on the batch that follows, per proposal"]
+        follow["Follow: a step every few seconds on each batch that follows, per proposal"]
         page["page to configure the reduction"]
         configuration["configuration: per instrument, adjusted per proposal"]
         workspaces["a Client and a Workspace per proposal: history and store on disk; threads run the bindings"]

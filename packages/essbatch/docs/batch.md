@@ -66,7 +66,7 @@ Not drawn: the page lists the runs, and the manager finds the specs bound, throu
 | source columns | the parameters that the row source of a batch fills: `batch.source_columns` |
 | complete, incomplete | a row of a source with, or without, a value in each source column |
 | seen, `seen_keys` | the keys of its source that a batch has added, left out, or held |
-| Follow, the batch that follows | a step every few seconds on one batch: add new rows, reduce them |
+| Follow, a batch that follows | a step every few seconds on each such batch: add new rows, reduce them |
 
 The value and the request of a row are defined in [The request of a row](#the-request-of-a-row); its status in [The state of a row](#the-state-of-a-row-and-the-rules-over-it).
 The status `incomplete` of a row of the batch table covers any problem, not only an incomplete row of the source.
@@ -164,7 +164,7 @@ After `set_table`, row 60340 has status `outdated`, since its cell 2.0 differs f
 | d | the transmission of sample 60339 is measured again | unchanged: row 60339 keeps its cell | unchanged |
 
 ```python
-done = intake.step()         # a Step, or None if no batch follows
+done = intake.step()['afternoon']   # by label: a Step, or the exception it raised
 done.incomplete              # the keys of the incomplete rows
 done.submit_errors           # why rows of this step were rejected, by key
 done.records                 # the records of the rows reduced, by key
@@ -177,25 +177,26 @@ In step b, `table.json` is written first, then `source.json`.
 ```python
 manager = BatchManager(client, definitions=definitions)
 intake = Intake(manager, sources={'sample-runs': SAMPLE_RUNS})
-intake.following             # 'afternoon'
+intake.following             # ('afternoon',)
 intake.step()                # adds 60343 and reduces it
 ```
 
 The results are read from the records, so no row is reduced twice.
 
 **6. The next batch.** In the evening a person wants the runs from 60400 on in a batch of their own.
-They make it from the source, with the settings of the afternoon, and with Follow:
+They stop Follow on the afternoon, and make the next batch from the source, with the settings of the afternoon, and with Follow:
 
 ```python
+intake.stop('afternoon')
 evening = intake.create('loki-iofq', title='Evening', source='sample-runs',
                         choose=Range(first='60400'),
                         settings=manager.batch('afternoon').settings, label='evening',
-                        follow=True)  # 'afternoon' stops following
+                        follow=True)
 ```
 
 No row moves between batches.
 `afternoon` keeps its rows, also those from 60400 on that it added before, until a person removes them.
-`intake.follow('afternoon')` would let it follow again, in place of `evening`. Its next step would add every complete row that it has not seen, also those that `evening` added.
+`intake.follow('afternoon')` would let it follow again, next to `evening`. Its next step would add every complete row that it has not seen, also those that `evening` added, and from then on both batches would reduce each new run.
 For a batch of only the rows that arrive from now on, pass `choose=Range(later=True)`.
 Every row complete now is then seen, and none is reduced again.
 
@@ -497,23 +498,28 @@ stateDiagram-v2
     [*] --> still: create(...)
     [*] --> follows: intake.create(..., follow=True)
     still --> follows: intake.follow(label)
-    follows --> still: stop(), or another batch starts to follow
+    follows --> still: intake.stop(label)
     still --> removed: remove()
     follows --> removed: remove()
 ```
 
 ```python
-intake.create(..., source='sample-runs', follow=True)    # follows; the batch that followed stops
-intake.following              # its label, or None
-intake.stop()                 # none follows
-intake.follow(label)          # this batch follows; the batch that followed stops
-done = intake.step()          # a Step, or None if none follows
-done.submit_errors            # why rows were rejected, by key; they do not hold back the others
+intake.create(..., source='sample-runs', follow=True)    # follows, next to the batches that follow
+intake.following              # the labels of the batches that follow, in the order of a step
+intake.stop(label)            # this batch follows no more
+intake.follow(label)          # this batch follows too
+done = intake.step()          # by label: a Step, or the exception that its step raised
+done[label].submit_errors     # why rows were rejected, by key; they do not hold back the others
 intake.available_rows(label)  # the rows of the source that the batch table lacks, with a boolean column `incomplete`
 intake.add_rows(label, keys)  # add these rows as the source makes them now, also seen ones; then mark them seen
 intake.changed_rows(label)    # the rows of the batch table that the source now makes with other cells, with a column `changed`
 intake.add_rows(label, keys, replace=True)  # set the cells of these rows at the columns that the source makes
 ```
+
+Any number of batches follow.
+`intake.step()` steps them in the order of `intake.following`: a batch after the batch whose results its source reads (its `upstream`), else by label.
+A step that raises does not keep the next batch from its step.
+Two batches that follow the same source each add and reduce every new run.
 
 A person replaces a row that the source would make differently now, as after a new can is named in the run table, or after a result that the row reads is reduced again.
 `replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness that a person set.
@@ -542,21 +548,23 @@ sequenceDiagram
     participant batch as Batch
     participant definitions
     timer->>intake: step()
-    intake->>definitions: read source.json: the source, seen_keys
-    intake->>step: step(batch, rows, seen_keys)
-    step->>batch: table()
-    step->>source: rows()
-    Note over source: lists the files and the results of the batch read
-    source-->>step: given: every row the source makes now
-    Note over step: new: not seen, not in the batch table, complete. Incomplete: not complete yet.
-    opt rows are new
-        step->>batch: set_table(table + new)
-        batch->>definitions: write table.json
+    loop each batch that follows, in the order of intake.following
+        intake->>definitions: read source.json: the source, seen_keys
+        intake->>step: step(batch, rows, seen_keys)
+        step->>batch: table()
+        step->>source: rows()
+        Note over source: lists the files and the results of the batch read
+        source-->>step: given: every row the source makes now
+        Note over step: new: not seen, not in the batch table, complete. Incomplete: not complete yet.
+        opt rows are new
+            step->>batch: set_table(table + new)
+            batch->>definitions: write table.json
+        end
+        step->>batch: reduce(rows ready and without a result)
+        step-->>intake: Step: added, seen_keys, submit_errors, incomplete, records
+        intake->>definitions: write source.json: seen, if it changed
     end
-    step->>batch: reduce(rows ready and without a result)
-    step-->>intake: Step: added, seen_keys, submit_errors, incomplete, records
-    intake->>definitions: write source.json: seen, if it changed
-    intake-->>timer: Step
+    intake-->>timer: by label: Step, or the exception
 ```
 
 A removed row stays away: its key is seen, and only `intake.add_rows` brings it back.
@@ -607,7 +615,8 @@ iofq.set_table(table)
 ```
 
 Without such code, a row source with `reads='loki-beam-centre'` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
-Since one batch follows at a time, the two batches follow in turn, as in `essbatch follow -l find --steps 1; essbatch follow -l iofq --steps 1`.
+Both batches can follow, and a step steps `find` before `iofq` ([Follow](#follow)).
+So a row of `find` whose reduction ended before the step of `iofq` comes into `iofq` in the same step, and one that still runs comes at a later step.
 A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it until a person replaces the row ([Follow](#follow)).
 
 A cell may refer to a record that still runs. If that record failed or was cancelled, the row has the problem "the record it reads is failed". If its outputs are cleared, the problem says how to point the cell to a new result ("Clearing outputs").
@@ -682,9 +691,7 @@ A label is a batch if and only if `header.json` exists.
 `manager.create` writes the batch table and the settings, then the header.
 `manager.remove` deletes the header, then every other file of the label, `source.json` too.
 So whether a batch follows goes with its label: a batch made again with the label does not follow unless made so.
-`intake.create` makes the batch with the manager. With `follow=True`, it then writes `"follows": false` to the `source.json` of the batch that followed. Then it writes the `source.json` of the batch. If the definitions reject a write, it removes the batch again.
-`intake.follow(label)` writes `"follows": false` to the `source.json` of the batch that followed, then `"follows": true` to that of `label`.
-A process that stops between these writes leaves no batch that follows.
+`intake.create` makes the batch with the manager, then writes its `source.json`. If the definitions reject that write, it removes the batch again.
 A process that stops between the header and the `source.json` of `intake.create` leaves a batch made without a source, which has no available rows and does not follow.
 
 `FolderDefinitions` rejects a folder with labels and no `format.json`, or of another format, with a `ValueError` that ends "make a new folder".
@@ -702,5 +709,5 @@ A folder read with the wrong meaning would reduce rows with wrong values, and no
 - A step never changes a cell or removes a row.
 - A correction of a run changes no batch.
 - No range of runs is stored: "from run 60339 on" is the choice of rows when the batch is made.
-- One batch follows at a time. The page offers no action to let a stopped batch follow again; `intake.follow(label)` and `essbatch follow` do.
+- The page shows no control to let a stopped batch follow again; `intake.follow(label)` and `essbatch follow -l` do.
 - The batch layer has no lock: whoever serves holds one.

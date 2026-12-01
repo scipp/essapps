@@ -50,6 +50,7 @@ from .toys import (
     from_pairs,
     pair,
     rows,
+    step_on,
     unreachable,
 )
 
@@ -581,7 +582,7 @@ def seen_keys(definitions: FolderDefinitions) -> frozenset[str]:
 def test_a_batch_made_from_a_source_sees_every_row_it_gave(
     following: Intake, client: Client, definitions: FolderDefinitions
 ) -> None:
-    following.step()
+    step_on(following, 'a')
 
     client.wait(client.records(label='a'))
     assert list(following.manager.batch('a').table().index) == ['3', '4']
@@ -598,9 +599,9 @@ def test_a_row_of_a_sample_measured_before_its_transmission_waits_then_is_added(
 ) -> None:
     sample(5, 'oil', partner=False)
 
-    waits = following.step()
+    waits = step_on(following, 'a')
     fake.measure(1005, 1.0, role='transmission', sample='oil')
-    adds = following.step()
+    adds = step_on(following, 'a')
 
     assert isinstance(waits, Step)
     assert isinstance(adds, Step)
@@ -614,7 +615,7 @@ def test_a_row_that_a_person_removes_stays_away(following: Intake) -> None:
     batch = following.manager.batch('a')
     batch.set_table(batch.table().drop('4'))
 
-    following.step()
+    step_on(following, 'a')
 
     assert list(batch.table().index) == ['3']
 
@@ -625,10 +626,10 @@ def test_a_row_added_by_hand_with_a_key_the_source_gives_later_stays_away_once_r
     batch = following.manager.batch('a')
     edit(batch, '5', sample='uuid:run-1', transmission='uuid:run-1')
     sample(5, 'oil')
-    following.step()  # the table has 5: the step adds no row, and sees it
+    step_on(following, 'a')  # the table has 5: the step adds no row, and sees it
     batch.set_table(batch.table().drop('5'))
 
-    following.step()
+    step_on(following, 'a')
 
     assert list(batch.table().index) == ['3', '4']
 
@@ -639,14 +640,14 @@ def test_a_row_of_a_step_cut_off_before_seen_stays_away_once_removed(
     sample(5, 'oil')
     refusing.part = 'source'  # as a process that stops after table.json
     with pytest.raises(DefinitionWriteError):
-        following.step()
+        step_on(following, 'a')
     refusing.part = None
     client.wait(client.records(label='a'))
-    following.step()  # the table has 5: the step sees it
+    step_on(following, 'a')  # the table has 5: the step sees it
     batch = following.manager.batch('a')
     batch.set_table(batch.table().drop('5'))
 
-    following.step()
+    step_on(following, 'a')
 
     assert list(batch.table().index) == ['3', '4']
 
@@ -661,7 +662,7 @@ def test_an_error_of_a_step_is_said_also_if_seen_keys_is_refused_after_it(
     refusing.part = 'source'
 
     with pytest.raises(ConnectionError):
-        intake.step()
+        step_on(intake, 'a')
 
 
 class _Refusing(Flaky):
@@ -680,7 +681,7 @@ def test_a_value_error_of_a_submission_is_not_said_as_one_of_the_source(
     sample(1, 'water')
 
     with pytest.raises(ValueError, match=r'^the service refused the connection$'):
-        intake.step()
+        step_on(intake, 'a')
 
 
 def test_a_row_added_by_a_step_whose_submission_raised_stays_away_once_removed(
@@ -694,11 +695,11 @@ def test_a_row_added_by_a_step_whose_submission_raised_stays_away_once_removed(
     sample(1, 'water')
     flaky.fail = 1
     with pytest.raises(ConnectionError):
-        intake.step()
+        step_on(intake, 'a')
     batch = intake.manager.batch('a')
     batch.set_table(batch.table().drop('1'))
 
-    intake.step()
+    step_on(intake, 'a')
 
     assert batch.table().empty
     assert seen_keys(definitions) == {'1'}
@@ -719,7 +720,7 @@ def test_a_cell_of_the_source_that_the_batch_refuses_is_named_with_the_source(
     with pytest.raises(
         ValueError, match=r"the source pairs: .*row '1', column 'thickness'"
     ):
-        intake.step()
+        step_on(intake, 'a')
 
 
 def test_a_step_after_a_restart_adds_the_rows_that_arrived_meanwhile(
@@ -728,25 +729,25 @@ def test_a_step_after_a_restart_adds_the_rows_that_arrived_meanwhile(
     definitions: FolderDefinitions,
     sample: Measure,
 ) -> None:
-    following.step()
+    step_on(following, 'a')
     sample(6, 'oil')
     again = Intake(
         BatchManager(client, definitions=definitions), sources=following.sources
     )
 
-    again.step()
+    step_on(again, 'a')
 
-    assert again.following == 'a'
+    assert again.following == ('a',)
     assert list(again.manager.batch('a').table().index) == ['3', '4', '6']
 
 
 def test_a_transmission_measured_again_changes_no_row(
     following: Intake, fake: FakeFiles
 ) -> None:
-    following.step()
+    step_on(following, 'a')
     fake.measure(2003, 1.0, role='transmission', sample='dmso')
 
-    following.step()
+    step_on(following, 'a')
 
     assert (
         following.manager.batch('a').table().loc['3', 'transmission'] == 'uuid:run-1003'

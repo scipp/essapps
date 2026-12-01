@@ -165,19 +165,48 @@ def test_remove_with_clear_clears_the_results_of_the_batch(
         assert client.cleared(client.records(label='x')) == [True, True]
 
 
-def test_stop_ends_follow_and_says_on_which_batch(
+def test_stop_ends_follow_on_the_batch_given_or_on_all_and_says_which(
     command: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with intake_on(folder) as intake:
-        label = later(intake, follow=True)
+        later(intake, follow=True, label='a')
+        later(intake, follow=True, label='b')
+        later(intake, follow=True, label='c')
 
-    assert main([*command, 'stop']) == 0
-    assert main([*command, 'stop']) == 0
+    assert main([*command, 'stop', '-l', 'a']) == 0
+    assert main([*command, 'stop', '-l', 'a']) == 0
+    assert main([*command, 'stop', '--all']) == 0
+    assert main([*command, 'stop', '--all']) == 0
 
     err = capsys.readouterr().err.splitlines()
-    assert err == [f'{label} follows no more', 'no batch followed']
+    assert err == [
+        'a follows no more',
+        'a did not follow',
+        'b, c follow no more',
+        'no batch followed',
+    ]
     with intake_on(folder) as intake:
-        assert intake.following is None
+        assert intake.following == ()
+
+
+def test_follow_without_a_label_steps_the_batches_that_follow_or_is_refused(
+    from_3: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*from_3, 'follow', '--steps', '1']) == 2
+    assert (
+        'no batch follows: follow -l LABEL lets one follow' in capsys.readouterr().err
+    )
+    with intake_on(folder) as intake:
+        intake.follow('x')
+        later(intake, follow=True, label='y')
+    arrive(folder, 5)
+
+    assert main([*from_3, 'follow', '--steps', '1']) == 0
+
+    said = capsys.readouterr()
+    assert 'following x, y: a step every 5 s, 1 step' in said.err
+    assert 'x: added 5 | reducing 5' in said.out
+    assert 'y: added 5 | reducing 2 3 5' in said.out
 
 
 def test_follow_adds_and_reduces_the_rows_that_arrived_and_goes_on_where_it_ended(
@@ -196,7 +225,7 @@ def test_follow_adds_and_reduces_the_rows_that_arrived_and_goes_on_where_it_ende
     with intake_on(folder) as intake:
         records = intake.manager.client.records(label='x')
         assert sorted(r.member for r in records) == ['3', '5', '6', '7']
-        assert intake.following == 'x'
+        assert intake.following == ('x',)
 
 
 def test_follow_writes_an_object_per_line_with_json(
@@ -207,11 +236,13 @@ def test_follow_writes_an_object_per_line_with_json(
     assert main(['--json', *from_3, 'follow', '-l', 'x', '--steps', '1']) == 0
 
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line['label'] for line in lines] == ['x'] * len(lines)
     assert lines[0]['added'] == ['5']
     assert lines[0]['reducing'] == ['5']
     assert {k: v for line in lines for k, v in line['ended'].items()} == {'5': 'done'}
     assert set(lines[0]) == {
         'time',
+        'label',
         'added',
         'reducing',
         'ended',

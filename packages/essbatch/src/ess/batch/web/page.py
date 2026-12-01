@@ -202,8 +202,8 @@ class Page:
         self._titles = view.titles(batch.spec.params)
 
     def _follows(self) -> bool:
-        """Whether this batch is the one that follows."""
-        return self.pages.intake.following == self.label
+        """Whether this batch follows."""
+        return self.label in self.pages.intake.following
 
     # Reading
 
@@ -620,15 +620,25 @@ class Page:
     # Follow
 
     @_action
-    def stop_following(self) -> str:
+    def follow(self) -> str:
         """
-        Stop Follow if this batch follows (:meth:`~ess.batch.Intake.stop`).
+        Let this batch follow its row source (:meth:`~ess.batch.Intake.follow`).
 
-        The page has no action to resume it.
+        Raises :class:`~.errors.Rejected` if it was made without a row source,
+        or its source is not registered.
         """
+        if self._follows():
+            return ''
+        with reject_on_error('The batch does not follow'):
+            self.pages.intake.follow(self.label)
+        return 'Following.'
+
+    @_action
+    def stop_following(self) -> str:
+        """Stop Follow if this batch follows (:meth:`~ess.batch.Intake.stop`)."""
         if not self._follows():
-            return ''  # another batch follows, or none
-        self.pages.intake.stop()
+            return ''
+        self.pages.intake.stop(self.label)
         return 'Stopped following.'
 
     def after_step(self) -> None:

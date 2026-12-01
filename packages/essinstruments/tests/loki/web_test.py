@@ -97,12 +97,13 @@ def test_the_batch_of_sample_runs_follows_only_if_asked(tmp_path: Path) -> None:
     client, files, definitions = opened(folder)
     with client:
         intake = build(client, files, definitions).intake
-        assert intake.following is None
+        assert intake.following == ()
         for label in intake.manager.headers():
             intake.manager.remove(label)
         intake = build(client, files, definitions, follow='sample-runs').intake
-        assert intake.following is not None
-        assert intake.row_source(intake.following) == 'sample-runs'
+        assert [intake.row_source(label) for label in intake.following] == [
+            'sample-runs'
+        ]
 
 
 def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(

@@ -537,8 +537,8 @@ async function show(url, page, how) {
 // server validates the batch, and an error shows at the form. Opened on the
 // page of a batch, the form starts with that batch's source, workflow,
 // columns and settings, so that the next batch needs only a range that starts
-// later. Follow is off unless ticked, since it stops the batch that follows
-// now, which the page cannot make follow again, and it reduces rows at once.
+// later. Follow is off unless ticked, since it reduces rows at once, and a
+// batch of the same source that follows reduces each new run a second time.
 let choices = []; // what a new batch can be made with, as last loaded
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
@@ -605,14 +605,14 @@ function chooseSource() {
 
 // The text beside the Follow box.
 function drawFollowChoice() {
-  const other = view.batchData?.rows.find((batch) => batch.follows);
+  const others = (view.batchData?.rows ?? []).filter((batch) => batch.follows).map((batch) => batch.title);
   const ticked = $('new-batch').elements.follow.checked;
   const n = ticked && sourceRows ? sourceRows.rows.filter((row) => row.mark === 'taken').length : 0;
   const none = ticked && rangeChosen().later;
   $('new-follow-other').textContent = [
     n ? `${count(n)} taken ${n === 1 ? 'is' : 'are'} reduced at once.` : '',
     none ? 'The batch gets only the rows that arrive later.' : '',
-    other ? `${other.title} ${ticked ? 'stops following' : 'follows'}.` : '',
+    others.length ? `${others.join(', ')} ${others.length === 1 ? 'follows' : 'follow'}${ticked ? ' too' : ''}.` : '',
   ].join(' ').trim();
 }
 
