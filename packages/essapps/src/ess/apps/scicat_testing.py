@@ -5,7 +5,8 @@ A SciCat in memory for tests of :class:`~ess.apps.scicat.ScicatFiles`. It needs
 the extra ``scicat``.
 
 scitacean's ``FakeClient`` holds datasets but answers no queries, so
-:class:`FakeCatalogue` extends it to answer ``query_datasets``::
+:class:`FakeCatalogue` extends it to answer the query of datasets that
+``ScicatFiles`` sends::
 
     catalogue = FakeCatalogue()
     ref = catalogue.add(385, minutes=0, sample='water')
@@ -14,6 +15,7 @@ scitacean's ``FakeClient`` holds datasets but answers no queries, so
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,36 +31,68 @@ START = datetime(2026, 11, 25, 10, tzinfo=UTC)
 
 
 class _QueryingScicat(FakeScicatClient):
-    """scitacean's fake, answering ``query_datasets`` by equal fields."""
+    """
+    scitacean's fake, answering a query of the v4 ``datasets`` endpoint as
+    SciCat does: a field equals the value, or a list field holds it, and the
+    file lists are included on request.
+    """
 
     main: FakeCatalogue
 
-    def query_datasets(
-        self, fields: dict[str, Any], **kwargs: Any
-    ) -> list[model.DownloadDataset]:
+    def call_endpoint(
+        self,
+        *,
+        cmd: str,
+        url: str,
+        operation: str,
+        data: Any = None,
+        params: dict[str, Any] | None = None,
+        version: str = 'v3',
+    ) -> Any:
+        if (cmd, url, version, data) != ('get', 'datasets', 'v4', None):
+            raise NotImplementedError(f'{cmd} {version}/{url}')
         self.main.asked.append('datasets')
-        if 'query_datasets' in self.main.disabled:
-            raise self.main.disabled['query_datasets']
-        return [
-            d.model_copy(deep=True)
+        if 'call_endpoint' in self.main.disabled:
+            raise self.main.disabled['call_endpoint']
+        query = json.loads((params or {})['filter'])
+        found = [
+            d
             for d in self.main.datasets.values()
-            if all(getattr(d, k) == v for k, v in fields.items())
+            if all(_matches(getattr(d, k), v) for k, v in query['where'].items())
         ]
+        limits = query.get('limits', {})
+        skip = limits.get('skip', 0)
+        page = found[skip : skip + limits.get('limit', 10)]
+        included = query.get('include') == [{'relation': 'origdatablocks'}]
+        blocks = self.main.orig_datablocks if included else None
+        return [_answer(d, blocks) for d in page]
 
-    def get_dataset_model(
-        self, pid: PID, *args: Any, **kwargs: Any
-    ) -> model.DownloadDataset:
-        self.main.asked.append(f'files of {pid}')
-        return super().get_dataset_model(pid, *args, **kwargs)
+
+def _matches(field: Any, value: Any) -> bool:
+    return value in field if isinstance(field, list) else field == value
+
+
+def _answer(
+    dataset: model.DownloadDataset,
+    blocks: dict[PID, list[model.DownloadOrigDatablock]] | None,
+) -> dict[str, Any]:
+    """``dataset`` as JSON, with its file lists if ``blocks`` holds them."""
+    answer = dataset.model_dump(mode='json', exclude_none=True)
+    if blocks is not None:
+        answer['origdatablocks'] = [
+            b.model_dump(mode='json', exclude_none=True)
+            for b in blocks.get(dataset.pid, [])
+        ]
+    return answer
 
 
 class FakeCatalogue(FakeClient):
     """
     A SciCat in memory that answers queries.
 
-    :attr:`asked` lists the queries: ``'datasets'`` for a query of datasets,
-    ``'files of <pid>'`` for the file list of a dataset. As in ``FakeClient``,
-    a method named in :attr:`disabled` raises the error stored there.
+    :attr:`asked` lists the queries, ``'datasets'`` for each page of a query
+    of datasets. As in ``FakeClient``, a method named in :attr:`disabled`
+    raises the error stored there, such as ``'call_endpoint'``.
     """
 
     def __init__(self) -> None:
@@ -102,13 +136,19 @@ class FakeCatalogue(FakeClient):
                 {} if sample is None else {'sample_name': {'value': sample}}
             ),
         )
+        ref = FileRef(file=f'pid:{pid}')
+        self.set_files(ref, *(f.format(run=run) for f in files))
+        return ref
+
+    def set_files(self, ref: FileRef, *paths: str) -> None:
+        """Sets the file list of the dataset of ``ref`` to ``paths``."""
+        pid = PID.parse(ref.file.removeprefix('pid:'))
         self.orig_datablocks[pid] = [
             model.DownloadOrigDatablock(
                 datasetId=pid,
                 dataFileList=[
-                    model.DownloadDataFile(path=f.format(run=run), size=1, time=START)
-                    for f in files
+                    model.DownloadDataFile(path=path, size=1, time=START)
+                    for path in paths
                 ],
             )
         ]
-        return FileRef(file=f'pid:{pid}')
