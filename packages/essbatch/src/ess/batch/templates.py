@@ -20,7 +20,6 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pydantic_core import to_jsonable_python
 
-from ess.apps.client import Client
 from ess.apps.records import SpecId, Template
 from ess.spec import File, WorkflowSpec, field_types
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
@@ -29,37 +28,6 @@ from .definition import template_data, template_of
 from .reduction import Batch
 from .source import RowSource
 from .table import as_request, not_outputs
-
-
-def with_latest(client: Client, value: Any) -> Any:
-    """
-    ``value`` with each object of the key ``@latest`` replaced by a reference
-    to an output of the newest record under that label::
-
-        with_latest(client, {'masks': {'@latest': 'masks', 'output': 'masks'}})
-        # {'masks': OutputRef(record='r17', output='masks')}
-
-    An optional ``member`` selects among the members of the label. The newest
-    record is the one now, so a request made of the result holds that record's
-    ID.
-
-    Raises ``ValueError`` if no record has the label, or the record lacks the
-    output.
-    """
-    if isinstance(value, list):
-        return [with_latest(client, v) for v in value]
-    if not isinstance(value, Mapping):
-        return value
-    if '@latest' not in value:
-        return {k: with_latest(client, v) for k, v in value.items()}
-    if value.keys() - {'@latest', 'member', 'output'}:
-        raise ValueError(f'{dict(value)}: @latest goes with member and output only')
-    if not all(isinstance(v, str) for v in value.values()):
-        raise ValueError(f'{dict(value)}: write each of these as text, in quotes')
-    try:
-        return client.latest(value['@latest'], value.get('member')).ref(value['output'])
-    except KeyError as error:
-        raise ValueError(f'{dict(value)}: {error.args[0]}') from None
 
 
 def load_template(path: Path) -> Template:
@@ -80,13 +48,12 @@ def load_template(path: Path) -> Template:
 
 
 def checked_settings(
-    client: Client, spec: WorkflowSpec[Any, Any], template: Template
+    spec: WorkflowSpec[Any, Any], template: Template
 ) -> dict[str, Any]:
     """
     The settings of ``spec`` in ``template``, as a request reads them.
 
-    Files are converted as in a cell (:func:`~.table.as_request`), and
-    ``@latest`` is resolved on ``client`` (:func:`with_latest`). The
+    Files are converted as in a cell (:func:`~.table.as_request`). The
     ``blanks`` of ``template`` are ignored: a batch takes its parameter
     columns from its batch table.
 
@@ -108,12 +75,11 @@ def checked_settings(
         raise ValueError(
             '; '.join(f'{n}: {values[n]!r} {_NOT_AN_OUTPUT}' for n in names)
         )
-    return with_latest(client, values)
+    return values
 
 
 _NOT_AN_OUTPUT = (
-    "names no output: a template names one as {'@latest': LABEL, output: NAME} "
-    'or RECORD.OUTPUT'
+    'names no output: a template names one as RECORD.OUTPUT, such as r17.centre'
 )
 """Error text for a value that refers to no output where one is expected."""
 
@@ -144,10 +110,7 @@ How to write a value:
   a file        path:raw/70003.nxs, its path in files.csv
   a file in a group, or in a list of groups:
                 {'@ref': file, file: run:70003}, {'@ref': file, file: path:...}
-  an output     {'@latest': LABEL, output: NAME}: the output NAME of the newest
-                record under the label LABEL; add member: KEY for the row KEY
-                of a batch
-                RECORD.OUTPUT: the output OUTPUT of the record RECORD, as the
+  an output     RECORD.OUTPUT: the output OUTPUT of the record RECORD, as the
                 column record of "show" gives it; in a group, write
                 {'@ref': output, record: RECORD, output: OUTPUT}
   a group       {start: 0.01, stop: 0.3, num_bins: 100}, or a field per line

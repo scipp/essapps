@@ -884,7 +884,7 @@ class Page:
                 ) from None
         try:
             batch = self.batch
-            self._fill(checked_settings(batch.client, batch.spec, template))
+            self._fill(checked_settings(batch.spec, template))
         except (ValueError, KeyError) as error:
             raise Rejected(
                 f'{cannot} {forms.message(request_error_text(error))}.'
