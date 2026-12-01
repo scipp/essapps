@@ -404,6 +404,7 @@ background: row 70001 of iofq has a newer result 9f3a...
 ```
 
 To read the newer result, set the cell to it, or the setting with `--set` (below).
+In a batch made from a source, replace the row as the source makes it now ([Follow](#follow)).
 
 ### Clearing outputs
 
@@ -510,7 +511,13 @@ done = intake.step()          # a Step, or None if none follows
 done.submit_errors            # why rows were rejected, by key; they do not hold back the others
 intake.available_rows(label)  # the rows of the source that the batch table lacks, with a boolean column `incomplete`
 intake.add_rows(label, keys)  # add these rows as the source makes them now, also seen ones; then mark them seen
+intake.changed_rows(label)    # the rows of the batch table that the source now makes with other cells, with a column `changed`
+intake.add_rows(label, keys, replace=True)  # set the cells of these rows at the columns that the source makes
 ```
+
+A person replaces a row that the source would make differently now, as after a new can is named in the run table, or after a result that the row reads is reduced again.
+`replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness that a person set.
+A row whose cells changed has status `outdated`: `left_to_reduce` lists it, and a step does not reduce it.
 
 A step (`auto.step(batch, rows, seen_keys)`, with `rows` a function that lists the source), as code:
 
@@ -601,7 +608,7 @@ iofq.set_table(table)
 
 Without such code, a row source with `reads='loki-beam-centre'` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
 Since one batch follows at a time, the two batches follow in turn, as in `essbatch follow -l find --steps 1; essbatch follow -l iofq --steps 1`.
-A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it.
+A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it until a person replaces the row ([Follow](#follow)).
 
 A cell may refer to a record that still runs. If that record failed or was cancelled, the row has the problem "the record it reads is failed". If its outputs are cleared, the problem says how to point the cell to a new result ("Clearing outputs").
 

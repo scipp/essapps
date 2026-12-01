@@ -4,6 +4,7 @@
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from ess.batch import BatchManager, FolderDefinitions, Intake, Range, rows_of
 from ess.batch.cli import main
@@ -17,13 +18,19 @@ from ess.apps.testing import FakeFiles
 from ess.spec import FileRef
 
 from .conftest import arrive, intake_on
-from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure
+from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure, edit
 
 
 def _reduce(intake: Intake, label: str) -> None:
     """Reduce the rows of ``label`` left to reduce, and wait for them."""
     batch = intake.manager.batch(label)
     records = batch.reduce(left_to_reduce(batch.state()))
+    intake.manager.client.wait(list(records.values()))
+
+
+def _reduce_again(intake: Intake, label: str, key: str) -> None:
+    """Reduce the row ``key`` of ``label`` again, and wait for it."""
+    records = intake.manager.batch(label).reduce([key])
     intake.manager.client.wait(list(records.values()))
 
 
@@ -195,16 +202,116 @@ def test_a_row_names_a_newer_result_of_the_row_it_reads_and_stays_done(
     chain: Intake,
 ) -> None:
     _reduce(chain, 'chain')
-    again = chain.manager.batch('find').reduce(['1'])
-    chain.manager.client.wait(list(again.values()))
+    _reduce_again(chain, 'find', '1')
 
     batch = chain.manager.batch('chain')
     shown = with_results(batch, batch.state())
 
     assert shown.loc['2', ['status', 'newer']].tolist() == [
         'done',
-        f'offset: row 1 of Find has a newer result {again["1"].id}',
+        f'offset: row 1 of Find has a newer result {_record(chain, "find", "1")}',
     ]
+
+
+@pytest.fixture
+def done(chain: Intake) -> Intake:
+    """``chain`` with its row 2 reduced and a person's thickness 2.0 in it."""
+    batch = chain.manager.batch('chain')
+    batch.make_column('thickness')
+    edit(batch, '2', thickness=2.0)
+    _reduce(chain, 'chain')
+    return chain
+
+
+def test_a_row_replaced_after_a_newer_result_reads_it_and_is_outdated(
+    done: Intake,
+) -> None:
+    _reduce_again(done, 'find', '1')
+    newer = _record(done, 'find', '1')
+
+    changed = done.changed_rows('chain')
+    done.add_rows('chain', ['2'], replace=True)
+
+    batch = done.manager.batch('chain')
+    assert changed[['offset', 'changed']].to_dict('index') == {
+        '2': {'offset': f'{newer}.offset', 'changed': 'offset'}
+    }
+    assert batch.table().loc['2', ['offset', 'thickness']].tolist() == [
+        f'{newer}.offset',
+        2.0,
+    ]
+    assert batch.state()['2'].status == 'outdated'
+    assert left_to_reduce(batch.state()) == ['2']
+    assert done.changed_rows('chain').empty
+
+
+def test_a_replaced_row_reduced_again_names_no_newer_result(done: Intake) -> None:
+    _reduce_again(done, 'find', '1')
+    done.add_rows('chain', ['2'], replace=True)
+
+    _reduce(done, 'chain')
+
+    batch = done.manager.batch('chain')
+    shown = with_results(batch, batch.state())
+    assert shown.loc['2', ['status', 'newer']].tolist() == ['done', '']
+
+
+def test_a_row_replaced_after_its_files_name_another_row_read_reads_that_row(
+    done: Intake, runs: dict[int, FileRef], fake: FakeFiles
+) -> None:
+    fake.correct(runs[2], by='2')  # as a new can named in a run table
+
+    assert done.changed_rows('chain')['changed'].to_dict() == {'2': 'offset'}
+    done.add_rows('chain', ['2'], replace=True)
+
+    table = done.manager.batch('chain').table()
+    assert table.loc['2', 'offset'] == f'{_record(done, "find", "2")}.offset'
+
+
+def test_follow_does_not_reduce_a_replaced_row(done: Intake) -> None:
+    _reduce_again(done, 'find', '1')
+    done.add_rows('chain', ['2'], replace=True)
+    done.follow('chain')
+
+    step = done.step()
+
+    assert step is not None
+    assert step.records == {}
+    assert done.manager.batch('chain').state()['2'].status == 'outdated'
+
+
+def test_rows_the_source_makes_as_the_batch_has_them_or_no_longer_are_not_changed(
+    done: Intake, runs: dict[int, FileRef], fake: FakeFiles
+) -> None:
+    assert done.changed_rows('chain').empty
+    _reduce_again(done, 'find', '1')
+    fake.correct(runs[2], exclude=True)
+
+    assert done.changed_rows('chain').empty
+
+
+@pytest.mark.parametrize(
+    ('key', 'said'),
+    [
+        ('9', r"the source offset-by makes no rows \['9'\]"),
+        ('1', r"the batch has no rows \['1'\] to replace"),
+        (
+            '2',
+            'makes these rows incomplete now, so nothing is replaced: 2 has no offset',
+        ),
+    ],
+    ids=['not made by the source', 'not in the batch', 'incomplete'],
+)
+def test_a_row_that_cannot_be_replaced_is_refused_and_nothing_changes(
+    done: Intake, runs: dict[int, FileRef], fake: FakeFiles, key: str, said: str
+) -> None:
+    fake.correct(runs[2], by='7')  # a run without a row read: no offset
+    before = done.manager.batch('chain').table()
+
+    with pytest.raises(ValueError, match=said):
+        done.add_rows('chain', [key], replace=True)
+
+    pd.testing.assert_frame_equal(done.manager.batch('chain').table(), before)
 
 
 # Through essbatch, on a folder: ``found`` reads a batch of cli-find.
@@ -271,6 +378,31 @@ def test_essbatch_show_names_a_newer_result_of_the_row_read(
         for k, s in records.items()
         if s.record is not None
     }
+
+
+def test_essbatch_replaces_the_rows_that_read_a_result_reduced_again(
+    found: list[str], cli_template: Path, folder: Path
+) -> None:
+    chain = [str(cli_template), '--source', 'found', '--upstream', 'find']
+    assert main([*found, 'reduce', *chain, '-l', 'chain']) == 0
+    assert main([*found, 'reduce', '-l', 'find']) == 0
+    changed, added, shown = (folder / f'{n}.csv' for n in ('changed', 'added', 'shown'))
+    available = ['available', '-l', 'chain', '--changed', '-o', str(changed)]
+    replace = ['add', '-l', 'chain', '--replace', '1', '3', '-o', str(added)]
+
+    assert main([*found, *available]) == 0
+    assert main([*found, *replace]) == 0
+    assert main([*found, 'reduce', '-l', 'chain', '--remaining']) == 0
+    assert main([*found, 'show', '-l', 'chain', '-o', str(shown)]) == 0
+
+    assert read_text(changed).set_index(KEY)['changed'].to_dict() == {
+        '1': 'offset',
+        '2': 'offset',
+        '3': 'offset',
+    }
+    assert set(read_text(added)['status']) == {'outdated'}
+    newer = read_text(shown).set_index(KEY)['newer'].to_dict()
+    assert [k for k, said in newer.items() if said] == ['2']
 
 
 def test_essbatch_follow_on_each_batch_in_turn_reduces_a_run_that_arrives(
