@@ -160,15 +160,22 @@ After a new result of the detector, NEW, pass it to the masks:
 
     $B reduce -l masks --set detector=$NEW.detector --remaining --settings-changed
 
-A row may read a result of another batch, such as the I(Q) of the can that
-each sample run subtracts. Reduce that batch first. The column record of its
-results identifies the record of each of its rows, and the cell RECORD.OUTPUT
-refers to the output of that record:
+A row may read a result of another batch, such as the I(Q) of a sample run
+and of its can. A row source with a value in the column reads of sources makes
+its rows from the results of a batch of that spec, which --upstream names when
+the batch is made. Its description states when a row is complete, such as
+once the I(Q) of the sample run and of its can are done:
 
-    $B reduce can.yaml --source can-runs -l cans -o cans.csv
-    $B reduce iofq.yaml runs.csv -l water
-                                  # runs.csv has a column background, with a
-                                  # cell RECORD.iofq in each row
+    $B reduce iofq.yaml --source measured-runs -l iofq
+    $B rows subtracted --upstream iofq   # the rows that subtracted makes now
+    $B reduce subtract.yaml --source subtracted --upstream iofq -l subtract
+    $B follow -l iofq --steps 1; $B follow -l subtract --steps 1
+                                  # repeat both as runs arrive: one batch
+                                  # follows at a time
+
+The column record of the results of a batch identifies the record of each of
+its rows, and a cell RECORD.OUTPUT of a table file refers to the output of
+that record, as such a row source fills it.
 
 files.csv lists each file with its run, kind, role and sample. No raw file
 and no SciCat dataset contains the role of its run, so a person adds it, in
@@ -547,17 +554,27 @@ def _template(given: _Context) -> str:
 
 
 def _row_sources(given: _Context) -> pd.DataFrame:
-    """A row per row source: its name, what it fills, and its description."""
+    """
+    A row per row source: its name, what it fills, the spec of the batch it
+    reads, and its description.
+    """
     sources = [
-        [name, _names(given, source.source_columns), source.description]
+        [
+            name,
+            _names(given, source.source_columns),
+            source.reads,
+            source.description,
+        ]
         for name, source in given.sources.items()
     ]
-    return pd.DataFrame(sources, columns=['name', 'source_columns', 'description'])
+    columns = ['name', 'source_columns', 'reads', 'description']
+    return pd.DataFrame(sources, columns=columns)
 
 
 def _rows(given: _Context) -> pd.DataFrame:
     """The rows that the row source of the name given makes now."""
-    return given.intake().rows_of(given.args.source)
+    args = given.args
+    return given.intake().rows_of(args.source, upstream=args.upstream)
 
 
 def _batches(given: _Context) -> pd.DataFrame:
@@ -662,6 +679,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
             choose=Range(args.first, args.last, later=args.later),
             settings=settings,
             label=label,
+            upstream=args.upstream,
         )
     else:
         batch = manager.create(
@@ -1113,6 +1131,16 @@ def _rows_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'source', metavar='NAME', help='the name of a row source in -s/--row-sources'
     )
+    _upstream_argument(command, 'NAME')
+
+
+def _upstream_argument(command: argparse.ArgumentParser, source: str) -> None:
+    command.add_argument(
+        '--upstream',
+        metavar='LABEL',
+        help=f'the batch whose results {source} reads, for a row source with a '
+        'spec in the column reads of sources',
+    )
 
 
 def _show_arguments(command: argparse.ArgumentParser) -> None:
@@ -1189,6 +1217,7 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         help='make a new batch of the rows of the row source NAME in '
         '-s/--row-sources that are complete now; not with a table file',
     )
+    _upstream_argument(command, '--source')
     command.add_argument(
         '--first', metavar='KEY', help='with --source, the rows from the row KEY on'
     )
@@ -1350,6 +1379,8 @@ def _reduce_check(args: argparse.Namespace) -> str | None:
         return 'give a table file or --source, not both'
     if args.source is None and (args.first or args.last or args.later):
         return '--first, --last and --later pick rows of --source'
+    if args.source is None and args.upstream is not None:
+        return '--upstream names the batch that --source reads'
     if args.source is not None and not args.row_sources:
         return '--source needs -s/--row-sources'
     return None
@@ -1411,14 +1442,16 @@ _COMMANDS = {
     'sources': _Command(
         _row_sources,
         description='List the row sources of -s/--row-sources by name, with the '
-        'parameters that each fills for each row, and what a row is.',
+        'parameters that each fills for each row, the spec of the batch whose '
+        'results it reads, if any, and what a row is.',
         check=_with_sources('sources'),
         folder=False,
     ),
     'rows': _Command(
         _rows,
         description='Write the rows that the row source NAME makes from the '
-        'files now. It reads and writes no batch.',
+        'files now, and from the results of the batch of --upstream for a source '
+        'that reads a batch. It writes no batch.',
         arguments=_rows_arguments,
         check=_with_sources('rows'),
     ),

@@ -59,10 +59,12 @@ def test_a_batch_on_a_moved_folder_shows_what_it_showed_and_reduces_nothing(
     (folder / 'files.csv').write_text('\n'.join(lines))
 
     with open_folder(folder, BINDINGS) as first:
-        found = list(step(_found(first), RUNS, ()).records.values())
+        found = list(
+            step(_found(first), lambda: rows_of(first, RUNS), ()).records.values()
+        )
         first.wait(found)
         table = _table(first)
 
     with open_folder(folder.rename(folder.with_name('moved')), BINDINGS) as second:
-        assert step(_found(second), RUNS, ()).records == {}
+        assert step(_found(second), lambda: rows_of(second, RUNS), ()).records == {}
         assert _table(second).equals(table)

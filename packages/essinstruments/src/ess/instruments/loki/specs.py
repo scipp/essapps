@@ -321,3 +321,27 @@ IOFQ = WorkflowSpec(
     params=IofQParams,
     outputs=IofQOutputs,
 )
+
+
+class SubtractParams(BaseModel):
+    sample: Referenced[IofQ] = Field(
+        description='The I(Q) of the sample, reduced with background None.'
+    )
+    background: Referenced[IofQ] = Field(
+        description='The I(Q) of the can, reduced with background None and the same '
+        'Q bins and wavelength range as the sample.'
+    )
+
+
+class SubtractOutputs(BaseModel, arbitrary_types_allowed=True):
+    iofq: IofQ
+
+
+SUBTRACT = WorkflowSpec(
+    name='loki-subtract',
+    version=1,
+    title='Subtract background',
+    description='The I(Q) of a sample minus the I(Q) of a can, two records of I(Q).',
+    params=SubtractParams,
+    outputs=SubtractOutputs,
+)

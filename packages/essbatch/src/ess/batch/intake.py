@@ -6,12 +6,15 @@ Rows of a row source into a batch, and which batch follows.
 :class:`Intake` stores one entry of the definitions (:mod:`.definition`) for
 each batch made from a source::
 
-    source      the source, the keys seen, and whether the batch follows
+    source      the source, the keys seen, whether the batch follows, and the
+                label of the batch whose results the source reads
 
 :meth:`Intake.step` is one step of Follow on the batch that follows::
 
     made = SOURCE.load(definitions, label)                   # source.json
-    done = step(batch(label), sources[made.row_source], made.seen_keys)
+    source = sources[made.row_source]
+    read = results(made.upstream)      # if source.reads, else no argument
+    done = step(batch(label), lambda: rows_of(client, source, read), made.seen_keys)
     source.json = replace(made, seen_keys=done.seen_keys)  # after table.json
     # if the step raised: made.seen_keys | the keys of the batch table
 
@@ -38,7 +41,7 @@ import pandas as pd
 from ess.apps.errors import error_text
 from ess.spec import WorkflowSpec
 
-from . import auto
+from . import auto, frames
 from .auto import SourceError, Step
 from .definition import SOURCE, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
@@ -186,13 +189,64 @@ class Intake:
             raise ValueError(not_registered(name, self.sources))
         return self.sources[name]
 
-    def rows_of(self, source: str) -> pd.DataFrame:
+    def _listing(self, source: str, upstream: str | None) -> Callable[[], pd.DataFrame]:
         """
-        The rows that the source registered as ``source`` makes from the
-        files now (:func:`~.source.rows_of`). Raises ``ValueError`` if no
-        source is registered so.
+        A function that lists the rows that the source registered as
+        ``source`` makes then, from the files and the results of the batch of
+        ``upstream``. Raises ``ValueError`` now if no source is registered
+        so, or ``upstream`` does not fit it (:meth:`_upstream`).
         """
-        return rows_of(self.manager.client, self._source(source))
+        found = self._source(source)
+        read = self._upstream(source, found, upstream)
+        client = self.manager.client
+        if read is None:
+            return lambda: rows_of(client, found)
+        # Read when the files are listed, not now: both change between steps.
+        return lambda: rows_of(
+            client, found, frames.with_results(read, read.shown()[0])
+        )
+
+    def _upstream(
+        self, source: str, found: RowSource, upstream: str | None
+    ) -> Batch | None:
+        """
+        The batch of ``upstream``, whose results the registered source
+        ``source`` reads; ``None`` for a source that reads none. Raises
+        ``ValueError`` if ``upstream`` is given for a source that reads none,
+        is missing for one that reads one, has no batch, or has a batch of
+        another spec than the source reads.
+        """
+        reads = found.reads
+        if reads is None:
+            if upstream is not None:
+                raise ValueError(
+                    f'the source {source} reads no batch, so it cannot read {upstream}'
+                )
+            return None
+        if upstream is None:
+            raise ValueError(
+                f'the source {source} reads the results of a batch of the spec '
+                f'{reads}: give its label'
+            )
+        if upstream not in self.manager.headers():
+            raise ValueError(f'no batch has the label {upstream} to read')
+        read = self.manager.batch(upstream)
+        if read.spec.name != reads:
+            raise ValueError(
+                f'the batch {upstream} is of the spec {read.spec.name}; the '
+                f'source {source} reads a batch of {reads}'
+            )
+        return read
+
+    def rows_of(self, source: str, upstream: str | None = None) -> pd.DataFrame:
+        """
+        The rows that the source registered as ``source`` makes now
+        (:func:`~.source.rows_of`), from the files and, for a source that
+        reads a batch, from the results of the batch of ``upstream``. Raises
+        ``ValueError`` if no source is registered so, or ``upstream`` does
+        not fit it.
+        """
+        return self._listing(source, upstream)()
 
     def marked(
         self,
@@ -200,15 +254,16 @@ class Intake:
         choose: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     ) -> pd.DataFrame:
         """
-        The rows that the source registered as ``source`` makes now, with a
-        column ``incomplete``, whether the row is incomplete, and a column ``taken``,
-        whether :meth:`create` adds it with ``choose``, such as
-        ``Range(first='60339')`` (:class:`~.source.Range`); every complete
-        row if not given. Raises ``ValueError`` if no source is
-        registered so, and what ``choose`` raises.
+        The rows that the source registered as ``source`` makes now
+        (:meth:`rows_of`, so a source that reads a batch raises ``ValueError``),
+        with a column ``incomplete``, whether the row is
+        incomplete, and a column ``taken``, whether :meth:`create` adds it
+        with ``choose``, such as ``Range(first='60339')``
+        (:class:`~.source.Range`); every complete row if not given. Raises
+        ``ValueError`` as :meth:`rows_of`, and what ``choose`` raises.
         """
         found = self._source(source)
-        given = rows_of(self.manager.client, found)
+        given = self.rows_of(source)
         incomplete = ~complete(given, found.source_columns)
         arrived = given[~incomplete]
         taken = arrived.index if choose is None else choose(arrived).index
@@ -226,20 +281,22 @@ class Intake:
         description: str = '',
         settings: Mapping[str, Any] | None = None,
         label: str | None = None,
+        upstream: str | None = None,
     ) -> Batch:
         """
         Make a batch from the rows of ``source`` with the manager
         (:meth:`~.manager.BatchManager.create`), and store the keys seen;
         its ``Batch``. The source is listed once::
 
-            given = rows_of(client, source)
+            given = rows_of(client, source)  # and the results of upstream
             arrived = given[complete]        # a value in each of source.source_columns
             rows = arrived if choose is None else choose(arrived)
             seen_keys = arrived.index       # the rows taken and those left out
 
-        The label, the spec, the source and whether the spec fits it are
-        checked before the source is listed. Nothing is written if a check
-        fails. The order of the writes: ``batch.md``, "What is stored on disk".
+        The label, the spec, the source, whether the spec fits it, and
+        ``upstream`` are checked before the source is listed. Nothing is
+        written if a check fails. The order of the writes: ``batch.md``,
+        "What is stored on disk".
 
         Parameters
         ----------
@@ -255,6 +312,10 @@ class Intake:
         follow:
             Whether the batch follows from its making, in place of the batch
             that follows now.
+        upstream:
+            For a source that reads a batch (:attr:`~.source.RowSource.reads`),
+            the label of the batch it reads; stored, so that every later
+            listing of the source reads that batch.
 
         Raises
         ------
@@ -263,7 +324,10 @@ class Intake:
             :class:`~.source.Range`; if no source ``source`` is registered;
             if the source fills a parameter that the spec lacks
             (:func:`fits`); if ``choose`` returns a row that the source did
-            not; and as :meth:`~.manager.BatchManager.create` raises.
+            not; if ``upstream`` is given for a source that reads no batch,
+            is missing for one that reads one, has no batch, or has a batch of
+            another spec than the source reads; and as
+            :meth:`~.manager.BatchManager.create` raises.
         DefinitionWriteError
             If the definitions reject a write. The batch is removed again,
             and the batch that followed follows again.
@@ -283,7 +347,8 @@ class Intake:
                 f'the spec {spec} has no {named}{", ".join(lacked)}, which the '
                 f'source {source} fills'
             )
-        given = rows_of(self.manager.client, found)
+        listing = self._listing(source, upstream)
+        given = listing()
         arrived = given[complete(given, found.source_columns)]
         rows = arrived if choose is None else choose(arrived)
         _check_chosen(rows, arrived)
@@ -298,7 +363,9 @@ class Intake:
             settings=settings,
             label=label,
         )
-        made = SourceEntry(source, frozenset(arrived.index), follows=follow)
+        made = SourceEntry(
+            source, frozenset(arrived.index), follows=follow, upstream=upstream
+        )
         try:
             self._follow_instead(
                 before if follow else None,
@@ -339,17 +406,18 @@ class Intake:
         then store the keys seen; ``None`` if no batch follows.
 
         Raises ``ValueError`` if the source of the batch is not registered,
-        if the source raises ``ValueError``, or if the batch rejects a row
-        that the source makes; the message names the source, the row and the
-        column. Raises what the step raises otherwise.
+        if the batch that it reads is removed, if the source raises
+        ``ValueError``, or if the batch rejects a row that the source makes;
+        the message names the source, the row and the column. Raises what the
+        step raises otherwise.
         """
         if (label := self.following) is None:
             return None
         made = self._made(label)
         batch = self.manager.batch(label)
-        source = self._source(made.row_source)
+        listing = self._listing(made.row_source, made.upstream)
         try:
-            done = auto.step(batch, source, made.seen_keys)
+            done = auto.step(batch, listing, made.seen_keys)
         except SourceError as error:  # a defect of the code of the source
             raise ValueError(f'the source {made.row_source}: {error}') from error
         except BaseException:
@@ -372,13 +440,14 @@ class Intake:
         Raises ``KeyError`` if no batch has the label, and ``ValueError`` if
         it was not made from a source, if its source is not registered, or
         raises ``ValueError``, or no longer makes a source column of the batch
-        (:func:`~.source.complete`).
+        (:func:`~.source.complete`), or if the batch that the source reads is
+        removed.
         """
         made = self._made(label)
-        source = self._source(made.row_source)
+        listing = self._listing(made.row_source, made.upstream)
         batch = self.manager.batch(label)
         try:
-            given = rows_of(self.manager.client, source)
+            given = listing()
             incomplete = ~complete(given, batch.source_columns)
         except ValueError as error:  # as step says it
             raise ValueError(
@@ -396,10 +465,11 @@ class Intake:
 
         Raises ``KeyError`` if no batch has the label; ``ValueError`` if it
         was not made from a source, if its source is not registered or makes
-        no row of a key, or if its batch table has a row of a key.
+        no row of a key, if the batch that the source reads is removed, or if
+        its batch table has a row of a key.
         """
         made = self._made(label)
-        given = self.rows_of(made.row_source)
+        given = self.rows_of(made.row_source, made.upstream)
         keys = list(keys)
         if unknown := [k for k in keys if k not in given.index]:
             raise ValueError(f'the source {made.row_source} makes no rows {unknown}')

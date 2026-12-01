@@ -13,7 +13,7 @@ Cost: ``docs/developer/automatic-reduction.md``, "Why a step reads every file".
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 
 import pandas as pd
@@ -22,7 +22,7 @@ from ess.apps.errors import SubmitError, error_text
 from ess.apps.records import Record
 
 from .reduction import Batch
-from .source import RowSource, complete, rows_of
+from .source import complete
 from .state import not_reduced
 
 
@@ -85,9 +85,11 @@ class Step:
     records: Mapping[str, Record]
 
 
-def step(batch: Batch, source: RowSource, seen_keys: Collection[str]) -> Step:
+def step(
+    batch: Batch, rows: Callable[[], pd.DataFrame], seen_keys: Collection[str]
+) -> Step:
     """
-    Add the rows of ``source`` that are new and complete to ``batch``, then
+    Add the rows of the source that are new and complete to ``batch``, then
     reduce the rows of :func:`~.state.not_reduced`. A row whose request is
     rejected does not hold back the others: :attr:`Step.submit_errors` states why.
 
@@ -96,20 +98,21 @@ def step(batch: Batch, source: RowSource, seen_keys: Collection[str]) -> Step:
     batch:
         The batch. It should persist what it submits (``persist=True``),
         since nothing releases its records.
-    source:
-        The source that the rows are added from.
+    rows:
+        Lists the rows of the source now, such as
+        ``lambda: rows_of(client, source)`` (:func:`~.source.rows_of`).
     seen_keys:
         The keys of the source that the batch has seen.
 
     Raises
     ------
     SourceError
-        If the source raises ``ValueError``, or the batch rejects the rows it
-        made; nothing is added.
+        If ``rows`` raises ``ValueError``, or the batch rejects the rows it
+        returned; nothing is added.
     """
     table = batch.table()
     try:
-        given = rows_of(batch.client, source)
+        given = rows()
         new, incomplete = added(table, given, batch.source_columns, seen_keys)
         if len(new):
             batch.set_table(pd.concat([table, new]))

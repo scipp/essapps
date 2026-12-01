@@ -255,9 +255,28 @@ def samples(files: Sequence[FileInfo]) -> pd.DataFrame:
     return pd.DataFrame.from_records(rows, columns=[KEY, 'sample']).set_index(KEY)
 
 
+def offset_by(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+    """
+    The rows of :func:`pair` whose key is done in ``read``, the result table of
+    a batch of :data:`FIND`, with the offset found for the run that the
+    metadata ``by`` of the sample run names; empty if none is done.
+    """
+    done = read[read['status'] == 'done']
+    found = {key: f'{record}.offset' for key, record in done['record'].items()}
+    by = {str(f.metadata['run']): f.metadata.get('by') for f in files}
+    rows = pair(files)
+    rows = rows[rows.index.isin(list(found))]
+    return rows.assign(offset=[found.get(by[key]) for key in rows.index])
+
+
 PAIRS = RowSource(pair, source_columns=('sample', 'transmission'))
 SAMPLES = RowSource(samples, source_columns=('sample',))
+OFFSET_BY = RowSource(
+    offset_by, source_columns=('sample', 'transmission', 'offset'), reads='find'
+)
 SOURCES = {'pairs': PAIRS}
+CHAINED = {'pairs': PAIRS, 'samples': SAMPLES, 'offset-by': OFFSET_BY}
+"""A source of a batch of :data:`FIND`, and one that reads such a batch."""
 STAGED_NAMES = frozenset({STAGED.name})
 """The specs whose batches run through a stage."""
 

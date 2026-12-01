@@ -420,6 +420,22 @@ BROKEN = RowSource(
 SOURCES = {'pairs': PAIRS, 'broken': BROKEN}
 
 
+def found(files, read):
+    done = read[read['status'] == 'done']
+    rows = pair(files)
+    rows = rows[rows.index.isin(list(done.index))]
+    return rows.assign(offset=[f'{done.at[k, "record"]}.offset' for k in rows.index])
+
+
+FOUND = RowSource(
+    found,
+    source_columns=('sample', 'offset'),
+    reads='cli-find',
+    description='A row per sample run whose offset is found.',
+)
+CHAINED = {'pairs': PAIRS, 'found': FOUND}
+
+
 class Metadata(BaseModel):
     run: int
 

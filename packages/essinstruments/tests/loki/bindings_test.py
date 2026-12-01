@@ -27,6 +27,7 @@ from ess.instruments.loki.specs import (
     IofQParams,
     MasksParams,
     PixelMasks,
+    SubtractParams,
 )
 from ess.loki.workflow import DETECTOR_BANK_SIZES
 from ess.reduce.masking import write_pixel_masks
@@ -483,6 +484,56 @@ def test_a_background_with_a_background_subtracted_is_refused(
             direct_beam=None,
             banks=['loki_detector_0'],
             background=subtracted,
+        )
+
+
+def toy_iofq(values: list[float], run: str, q_stop: float = 0.3) -> IofQ:
+    """An I(Q) of 3 Q bins, with variances equal to the values."""
+    intensity = sc.DataArray(
+        sc.array(dims=['Q'], values=values, variances=values),
+        coords={
+            'Q': sc.linspace('Q', 0.0, q_stop, 4, unit='1/angstrom'),
+            'wavelength': sc.array(dims=['wavelength'], values=[3.0, 10.0], unit='Å'),
+        },
+    )
+    return IofQ(intensity=intensity, title=f'run {run}', run=run, background_run=None)
+
+
+def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> None:
+    outputs = bindings.subtract_binding.compute(
+        SubtractParams(
+            sample=toy_iofq([5.0, 6.0, 7.0], '1'),
+            background=toy_iofq([1.0, 2.0, 3.0], '2'),
+        )
+    )
+
+    assert sc.identical(
+        outputs.iofq.intensity.data,
+        sc.array(dims=['Q'], values=[4.0, 4.0, 4.0], variances=[6.0, 8.0, 10.0]),
+    )
+    assert (outputs.iofq.title, outputs.iofq.run) == ('run 1', '1')
+    assert outputs.iofq.background_run == '2'
+
+
+def test_subtract_refuses_a_sample_with_a_background_subtracted() -> None:
+    sample = toy_iofq([5.0, 6.0, 7.0], '1').model_copy(update={'background_run': '7'})
+    with pytest.raises(
+        ValueError,
+        match=r'sample: the I\(Q\) of run 1 has the background of run 7 subtracted; '
+        r'refer to an I\(Q\) of the sample reduced with background None',
+    ):
+        bindings.subtract_binding.compute(
+            SubtractParams(sample=sample, background=toy_iofq([1.0, 2.0, 3.0], '2'))
+        )
+
+
+def test_subtract_refuses_a_can_of_other_q_bins() -> None:
+    with pytest.raises(ValueError, match='the Q bins of the background'):
+        bindings.subtract_binding.compute(
+            SubtractParams(
+                sample=toy_iofq([5.0, 6.0, 7.0], '1'),
+                background=toy_iofq([1.0, 2.0, 3.0], '2', q_stop=0.6),
+            )
         )
 
 

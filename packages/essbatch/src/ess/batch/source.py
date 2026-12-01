@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Row sources: code of an application that makes rows of a batch table from
-the files.
+the files, and from the results of another batch.
 
 Guide: ``packages/essbatch/docs/batch.md``, "Writing a row source".
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 from pydantic import BaseModel
@@ -48,14 +48,29 @@ a file as its name (:func:`~.table.cell_of`); and other columns as notes, such
 as ``run`` and ``name``.
 """
 
+type ChainRowFunction = Callable[[Sequence[FileInfo], pd.DataFrame], pd.DataFrame]
+"""
+A function from the files and the result table of another batch to the rows of
+a source, returned as by a :data:`RowFunction`.
+
+The result table is the batch table of the batch read, with the columns that
+:func:`~.frames.with_results` adds: ``status``, ``record``, ``failure`` and
+``published``. A cell that refers to an output of a row read is
+``f'{record}.{output}'``.
+"""
+
 
 @dataclass(frozen=True)
 class RowSource:
     """
-    A :data:`RowFunction`, the columns it fills, and the files it receives.
+    A :data:`RowFunction` or :data:`ChainRowFunction`, the columns it fills,
+    and the files it receives.
 
     Parameters
     ----------
+    rows:
+        A :data:`ChainRowFunction` if ``reads`` is given, else a
+        :data:`RowFunction`.
     source_columns:
         The columns that ``rows`` fills, each named as a parameter of the
         specs it fits (:func:`~.intake.fits`). Follow adds a row only once it
@@ -65,24 +80,41 @@ class RowSource:
     description:
         For a person: what a row is and how ``rows`` pairs the files.
         ``essbatch sources`` shows it.
+    reads:
+        The name of the spec of the batch whose result table ``rows``
+        receives. Which batch of that spec is chosen when a batch is made
+        from the source (:meth:`~.intake.Intake.create`).
     """
 
-    rows: RowFunction
+    rows: RowFunction | ChainRowFunction
     source_columns: tuple[str, ...]
     selector: Selector | None = None
     description: str = ''
+    reads: str | None = None
 
 
-def rows_of(client: Client, source: RowSource) -> pd.DataFrame:
+def rows_of(
+    client: Client, source: RowSource, read: pd.DataFrame | None = None
+) -> pd.DataFrame:
     """
-    The rows that ``source`` makes from the files listed now.
+    The rows that ``source`` makes from the files listed now, and from
+    ``read``, the result table of the batch it reads, if it reads one.
 
     It adds an empty column for each source column that the rows lack, so
     that a batch made before any file is listed has its columns.
 
-    Raises ``ValueError`` if the rows cannot be a table (:func:`~.table.typed`).
+    Raises ``ValueError`` if the rows cannot be a table (:func:`~.table.typed`),
+    and if ``read`` is given for a source that reads no batch or the reverse.
     """
-    frame = source.rows(_file_infos(client, source.selector))
+    if (read is None) != (source.reads is None):
+        raise ValueError(
+            'give the result table of a batch exactly for a source that reads one'
+        )
+    files = _file_infos(client, source.selector)
+    if read is None:
+        frame = cast(RowFunction, source.rows)(files)
+    else:
+        frame = cast(ChainRowFunction, source.rows)(files, read)
     empty = {
         c: pd.Series(pd.NA, index=frame.index, dtype='string')
         for c in source.source_columns

@@ -64,3 +64,4 @@ A cut-off by age or by count, of the files given to the row source, would bound 
 
 A person who wants "only the runs from 60339 on" chooses the rows when the batch is created.
 The rows before are then seen and never added, and the row source still reads every file.
+A step of a batch whose source reads another batch also reads every row of that batch (`Batch.shown()` and the failures of its records), on each step.

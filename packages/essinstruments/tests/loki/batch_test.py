@@ -9,7 +9,13 @@ import pandas as pd
 import pytest
 from ess.batch import Batch, FileInfo, left_to_reduce, ready, rows_of
 from ess.batch.table import dtypes
-from ess.instruments.loki.batch import CAN_RUNS, SAMPLE_RUNS, pair_by_sample
+from ess.instruments.loki.batch import (
+    CAN_RUNS,
+    MEASURED_RUNS,
+    SAMPLE_RUNS,
+    SUBTRACTED,
+    pair_by_sample,
+)
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
@@ -74,6 +80,31 @@ def test_a_can_run_pairs_with_the_last_transmission_run_of_its_can() -> None:
     assert list(SAMPLE_RUNS.rows(files).index) == ['3']
 
 
+def test_measured_runs_are_samples_and_cans_with_their_role() -> None:
+    files = [
+        info(1, role='background', sample='can'),
+        info(2, role='transmission', sample='can'),
+        info(3, role='sample', sample='water'),
+        info(4, role='transmission', sample='water'),
+        info(5, role='transmission'),
+    ]
+
+    assert MEASURED_RUNS.rows(files).to_dict('index') == {
+        '1': {
+            'name': 'can',
+            'role': 'background',
+            'run': 'uuid:1',
+            'transmission': 'uuid:2',
+        },
+        '3': {
+            'name': 'water',
+            'role': 'sample',
+            'run': 'uuid:3',
+            'transmission': 'uuid:4',
+        },
+    }
+
+
 def test_the_rows_do_not_depend_on_the_order_the_files_are_listed_in() -> None:
     files = [
         info(10, role='sample', sample='water'),
@@ -122,6 +153,62 @@ def test_a_sample_run_without_a_partner_has_an_empty_cell(
 
 def test_other_runs_make_no_row() -> None:
     assert pair_by_sample([info(1, role='background'), info(2)]).empty
+
+
+def iofq_results(**status: str) -> pd.DataFrame:
+    """A result table of a batch of I(Q): a row per key, its record ``r<key>``."""
+    keys = list(status)
+    return pd.DataFrame(
+        {'status': list(status.values()), 'record': [f'r{k}' for k in keys]},
+        index=pd.Index(keys, name='key'),
+    )
+
+
+def test_subtracted_pairs_each_sample_done_with_the_iofq_of_its_can() -> None:
+    files = [
+        info(1, role='background', sample='can'),
+        info(4, role='sample', sample='water', can='1'),
+        info(5, role='sample', sample='sds', can='1'),
+        info(7, role='sample', sample='dmso', can='1'),
+    ]
+    read = iofq_results(**{'1': 'done', '4': 'done', '5': 'done', '7': 'running'})
+
+    rows = SUBTRACTED.rows(files, read)
+
+    assert rows.to_dict('index') == {
+        '4': {
+            'name': 'water',
+            'can': '1',
+            'sample': 'r4.iofq',
+            'background': 'r1.iofq',
+        },
+        '5': {'name': 'sds', 'can': '1', 'sample': 'r5.iofq', 'background': 'r1.iofq'},
+    }
+
+
+@pytest.mark.parametrize(
+    ('can', 'status'),
+    [(None, 'done'), ('1', 'failed'), ('1', 'running'), ('2', 'done')],
+    ids=['no can', 'can failed', 'can running', 'can not in the batch read'],
+)
+def test_subtracted_leaves_the_background_empty_until_the_can_is_done(
+    can: str | None, status: str
+) -> None:
+    sample = {} if can is None else {'can': can}
+    files = [info(1, role='background'), info(4, role='sample', **sample)]
+
+    rows = SUBTRACTED.rows(files, iofq_results(**{'1': status, '4': 'done'}))
+
+    assert rows.at['4', 'sample'] == 'r4.iofq'
+    assert pd.isna(rows.at['4', 'background'])
+
+
+def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
+    read = iofq_results(**{'1': 'done', '2': 'done', '4': 'done'})
+    files = [info(1), info(2), info(4, role='sample', can='2')]
+
+    assert SUBTRACTED.rows(files, read).at['4', 'background'] == 'r2.iofq'
+    assert SUBTRACTED.rows([info(4, role='background')], read).empty
 
 
 def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:

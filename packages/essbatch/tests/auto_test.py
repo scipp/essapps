@@ -8,6 +8,7 @@ run; what a source makes.
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +73,8 @@ class Stepping:
 
     def step(self) -> Mapping[str, Record]:
         """A step; the records of the rows it reduced, by key."""
-        done = step(self.batch, self.source, self.seen_keys)
+        listing = partial(rows_of, self.batch.client, self.source)
+        done = step(self.batch, listing, self.seen_keys)
         self.seen_keys = done.seen_keys
         self.submit_errors, self.incomplete = done.submit_errors, done.incomplete
         return done.records
