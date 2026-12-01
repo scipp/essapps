@@ -796,6 +796,44 @@ def test_main_reduces_with_the_newest_record_of_a_label_in_the_template(
         assert record.request.params['offset'].record == found.id
 
 
+@pytest.mark.parametrize('bindings', ['BINDINGS', 'STAGING'])
+def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
+    command: list[str],
+    cli_template: Path,
+    find_template: Path,
+    folder: Path,
+    bindings: str,
+) -> None:
+    # The steps of LoKI's cans and samples: reduce the cans, then give each
+    # sample run its can as RECORD.OUTPUT, the record from the cans' results.
+    command = [*command[:-1], f'cli_toys_batch_files:{bindings}']
+    found = folder / 'found.csv'
+    runs = write_rows(folder, ['1', '2'])
+    find = [str(find_template), str(runs), '-l', 'offsets', '-o', str(found)]
+    assert main([*command, 'reduce', *find]) == 0
+    records = read_text(found).set_index(KEY)['record']
+    table = pd.DataFrame(
+        {
+            'sample': ['run:1', 'run:2'],
+            'offset': [f'{records["row-1"]}.offset', f'{records["row-0"]}.offset'],
+        },
+        index=pd.Index(['a', 'b'], name=KEY),
+    )
+    table.to_csv(folder / 'samples.csv')
+    staged = ['--staged'] if bindings == 'STAGING' else []
+
+    samples = [str(cli_template), str(folder / 'samples.csv'), '-l', 'samples']
+    code = main([*command, 'reduce', *samples, *staged])
+
+    assert code == 0
+    with open_folder(folder, []) as client:
+        offsets = {
+            r.member: r.request.params['offset'].record
+            for r in client.records(label='samples')
+        }
+    assert offsets == {'a': records['row-1'], 'b': records['row-0']}
+
+
 def test_main_returns_2_and_says_why_if_the_template_names_a_label_without_records(
     command: list[str],
     offset_template: Path,

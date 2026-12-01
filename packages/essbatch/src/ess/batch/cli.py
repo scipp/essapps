@@ -145,6 +145,16 @@ detector, and mask_files a list of one file, by its path in files.csv: reduce
 the detector first, under a label of its own. The template that "template SPEC"
 writes explains how to write each kind of value.
 
+A row may read a result of another batch, such as the I(Q) of the can that
+each sample run subtracts. Reduce that batch first. The column record of its
+results identifies the record of each of its rows, and the cell RECORD.OUTPUT
+refers to the output OUTPUT of the record RECORD:
+
+    $B reduce can.yaml --source can-runs -l cans -o cans.csv
+    $B reduce iofq.yaml runs.csv -l water
+                                  # runs.csv has a column background, with a
+                                  # cell such as 8f3ae1.iofq in each row
+
 files.csv lists each file with its run, kind, role and sample. No raw file
 and no SciCat dataset contains the role of its run, so a person adds it, in
 one of two ways:
