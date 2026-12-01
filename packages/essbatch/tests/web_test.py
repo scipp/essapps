@@ -27,6 +27,7 @@ from ess.batch import (
     Intake,
     RowSource,
     WorkspaceHeader,
+    demo_experiment,
     plots,
 )
 from ess.batch.definition import (
@@ -1877,19 +1878,10 @@ def test_a_figure_has_error_bars_axes_with_units_and_no_nan() -> None:
     assert figure['layout']['yaxis']['title']['text'] == 'I(Q) [1/cm]'
 
 
-def test_the_demo_measures_its_samples_again_under_numbered_names() -> None:
-    groups = demo.measurements(len(demo.SAMPLES) + 2)
-
-    runs = [run for group in groups for run in group]
-    samples = [run.sample for run in runs if run.role == 'sample']
-    assert samples[-2:] == ['SDS 10 mM in D2O #2', 'SDS 50 mM in D2O #2']
-    assert len({run.number for run in runs}) == len(runs)
-
-
 def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     tmp_path: Path,
 ) -> None:
-    groups = demo.measurements()
+    groups = demo_experiment.measurements()
     # The can D2O buffer, a sample in it, and Silica 20 nm, whose can is late.
     demo.measure(tmp_path, groups[0] + groups[1] + groups[4])
     client, files, definitions, header = demo.open_demo(tmp_path)
@@ -1920,7 +1912,9 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     sample, can = groups[4][0], groups[7][0]
     edges = curve.coords['Q'].values
     q = (edges[:-1] + edges[1:]) / 2
-    particles = demo.scattering(q, sample.content) - demo.scattering(q, can.content)
+    particles = demo_experiment.scattering(
+        q, sample.content
+    ) - demo_experiment.scattering(q, can.content)
     # Before the first minimum of the form factor of the particles.
     low = q < 0.03
     assert np.allclose(curve.values[low], particles[low], rtol=0.1)

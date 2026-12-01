@@ -49,7 +49,7 @@ def copy_run(
     FileExistsError
         If ``target`` exists.
     ValueError
-        If ``pulses`` is not from 1 to the pulses of ``source``, or if the event
+        If ``pulses`` is not from 0 to the pulses of ``source``, or if the event
         data of a bank has cues or fields that this function does not know.
         ``target`` is not written then.
     """
@@ -84,9 +84,9 @@ def _kept_events(events: h5py.Group, pulses: int) -> dict[str, np.ndarray]:
             'copy another file'
         )
     index = events['event_index'][()]
-    if not 0 < pulses <= index.size:
+    if not 0 <= pulses <= index.size:
         raise ValueError(
-            f'{where} holds {index.size} pulses; give pulses from 1 to {index.size}, '
+            f'{where} holds {index.size} pulses; give pulses from 0 to {index.size}, '
             f'not {pulses}'
         )
     kept = int(index[pulses]) if pulses < index.size else events['event_id'].size

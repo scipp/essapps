@@ -29,7 +29,9 @@ def test_the_logic_of_the_toolbox_imports_no_widget_library() -> None:
 
 
 def test_the_logic_of_the_toolbox_imports_nothing_of_the_page() -> None:
-    loaded = modules_after('import ess.batch, ess.batch.auto')
+    loaded = modules_after(
+        'import ess.batch, ess.batch.auto, ess.batch.demo_experiment'
+    )
 
     assert not any(m.startswith('ess.batch.web') for m in loaded)
 

@@ -9,19 +9,17 @@ A local workspace opened with no batch gets a chain of two batches, as LoKI's
 "Subtracted" of every sample run minus its can, whose row source reads "I(Q)".
 With ``--arrive``, both follow.
 
-Each sample run holds the size of its particles and the scattering of its can,
-so the curves of samples differ, and a subtracted curve is close to the
-scattering of the particles alone. Three samples have no transmission run, one
-sample run holds no events and fails, and a reduction of I(Q) takes 0.3 to 1 s.
-One of the two cans arrives after three samples in it, so their rows in
-"Subtracted" wait for it.
+The runs are those of :mod:`ess.batch.demo_experiment`, each a JSON file of its
+:attr:`~ess.batch.demo_experiment.Run.content`. The fake I(Q) of a run is its
+:func:`~ess.batch.demo_experiment.scattering` with Poisson noise, so a
+subtracted curve is close to the scattering of the particles alone. A run
+without events fails, and a reduction of I(Q) takes 0.3 to 1 s.
 """
 
 from __future__ import annotations
 
 import argparse
 import dataclasses
-import itertools
 import json
 import sys
 import tempfile
@@ -29,7 +27,7 @@ import time
 from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import numpy as np
 import pandas as pd
@@ -63,6 +61,7 @@ from .. import (
     read_workspace_header,
     write_workspace_header,
 )
+from ..demo_experiment import AT_START, SAMPLES, Run, measurements, scattering
 from ..table import KEY, cell_of
 from ..workspaces import WORKSPACE_FILE
 from . import create_app, pages_of, serve
@@ -172,22 +171,6 @@ def _edges(binning: LinearQ | LogQ) -> np.ndarray:
     decades = np.log10(binning.q_max / binning.q_min)
     n = max(2, round(decades * binning.per_decade))
     return np.geomspace(binning.q_min, binning.q_max, n + 1)
-
-
-def _sphere(q: np.ndarray, radius: float) -> np.ndarray:
-    x = q * radius
-    return (3 * (np.sin(x) - x * np.cos(x)) / x**3) ** 2
-
-
-def scattering(q: np.ndarray, run: dict[str, Any]) -> np.ndarray:
-    """
-    The I(Q) in 1/cm that a run of the demo would measure without noise, from
-    the content of its file: that of its can, plus its particles if it holds any.
-    """
-    level = run['incoherent'] + run['rise'] * (0.01 / q) ** 2
-    if 'radius' in run:
-        level = level + run['scale'] * _sphere(q, run['radius'])
-    return level
 
 
 def _reduce(params: IofQParams) -> IofQOutputs:
@@ -322,111 +305,6 @@ The demo. A workspace opened with no batch gets the batch "I(Q)" of the sample
 and can runs with a transmission run, with a column of thickness, and the batch
 "Subtracted" that reads it.
 """
-
-
-CANS = {
-    # name: incoherent level in 1/cm, low-Q rise in 1/cm at Q = 0.01/Å
-    'D2O buffer': (0.05, 0.002),
-    'H2O buffer': (0.25, 0.004),
-}
-SAMPLES = (
-    # name, particle radius in Å, contrast scale, can
-    ('SDS 10 mM in D2O', 20, 0.6, 'D2O buffer'),
-    ('SDS 50 mM in D2O', 21, 2.4, 'D2O buffer'),
-    ('CTAB micelles', 26, 1.8, 'D2O buffer'),
-    ('Silica 20 nm', 100, 40.0, 'H2O buffer'),
-    ('Silica 50 nm', 250, 90.0, 'H2O buffer'),
-    ('Polystyrene latex', 300, 120.0, 'H2O buffer'),
-    ('Lysozyme 5 mg/ml', 16, 0.4, 'D2O buffer'),
-    ('Lysozyme 10 mg/ml', 16, 0.8, 'D2O buffer'),
-    ('BSA 20 mg/ml', 30, 1.5, 'D2O buffer'),
-    ('Apoferritin', 60, 6.0, 'D2O buffer'),
-    ('P123 at 25 °C', 45, 3.0, 'D2O buffer'),
-    ('P123 at 40 °C', 70, 7.0, 'D2O buffer'),
-    ('Pluronic F127', 55, 4.5, 'D2O buffer'),
-    ('Gold nanoparticles 10 nm', 50, 12.0, 'H2O buffer'),
-    ('DOPC liposomes', 150, 20.0, 'D2O buffer'),
-    ('DPPC liposomes', 170, 24.0, 'D2O buffer'),
-    ('Cellulose nanocrystals', 80, 9.0, 'H2O buffer'),
-    ('Casein micelles', 120, 30.0, 'H2O buffer'),
-    ('Water-in-oil microemulsion', 40, 5.0, 'D2O buffer'),
-    ('PS-PI block copolymer', 90, 15.0, 'D2O buffer'),
-    ('Nanodiscs MSP1D1', 45, 2.2, 'D2O buffer'),
-    ('Detector check', 30, 1.0, 'H2O buffer'),
-)
-_NO_TRANSMISSION = {'SDS 50 mM in D2O', 'Apoferritin', 'Casein micelles'}
-_NO_EVENTS = 'Detector check'
-_LATE_CAN = 'H2O buffer'
-_LATE_CAN_WITH = 7
-"""The group in which the late can arrives: that of the seventh sample."""
-_EVENTS = 2_000_000
-FIRST_RUN = 60301
-AT_START = 3
-"""How many samples exist at the start with ``--arrive``."""
-
-
-class Run(NamedTuple):
-    """A run of the demo's experiment."""
-
-    number: int
-    content: dict[str, Any]
-    """The content of its file."""
-    role: Literal['sample', 'transmission', 'background']
-    sample: str
-    """The name of its sample, or of the can."""
-    can: int | None = None
-    """For a sample run: the run number of its can."""
-
-
-def measurements(samples: int = len(SAMPLES)) -> list[list[Run]]:
-    """
-    The runs in groups that arrive together: the can D2O buffer, then each of
-    the first ``samples`` samples with its transmission run if it has one. The
-    can H2O buffer arrives with the seventh sample, or with the last if there
-    are fewer. A can has a transmission run. Beyond :data:`SAMPLES`, the
-    samples repeat, named ``#2``, ``#3``...
-    """
-
-    def can(name: str) -> list[Run]:
-        incoherent, rise = CANS[name]
-        content = {'incoherent': incoherent, 'rise': rise, 'events': _EVENTS}
-        return [
-            Run(0, content, 'background', name),
-            Run(0, {'transmission': 0.97}, 'transmission', name),
-        ]
-
-    can_of: dict[str, str] = {}
-    planned = [can('D2O buffer')]
-    for i in range(samples):
-        kind, radius, scale, its_can = SAMPLES[i % len(SAMPLES)]
-        repeat = i // len(SAMPLES)
-        name = f'{kind} #{repeat + 1}' if repeat else kind
-        can_of[name] = its_can
-        incoherent, rise = CANS[its_can]
-        content = {
-            'radius': radius,
-            'scale': scale,
-            'incoherent': incoherent,
-            'rise': rise,
-            'events': 0 if kind == _NO_EVENTS else _EVENTS,
-        }
-        group = [Run(0, content, 'sample', name)]
-        if kind not in _NO_TRANSMISSION:
-            content = {'transmission': 0.95 - 0.01 * (i % 9)}
-            group.append(Run(0, content, 'transmission', name))
-        planned.append(group)
-    late = min(_LATE_CAN_WITH, samples)
-    planned[late] = can(_LATE_CAN) + planned[late]
-    numbers = itertools.count(FIRST_RUN)
-    groups = [[r._replace(number=next(numbers)) for r in group] for group in planned]
-    cans = {r.sample: r.number for g in groups for r in g if r.role == 'background'}
-    return [
-        [
-            r._replace(can=cans[can_of[r.sample]]) if r.role == 'sample' else r
-            for r in group
-        ]
-        for group in groups
-    ]
 
 
 DEMO_PID_PREFIX = '20.500.12269'
