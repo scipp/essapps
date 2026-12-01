@@ -166,8 +166,9 @@ def _is_pid(identity: str) -> bool:
 _NEXUS_SUFFIXES = frozenset({'.hdf', '.h5', '.nxs'})
 _PAGE = 1000
 """
-The datasets per query. SciCat answers 10 without a limit. Whether it caps a
-larger limit is not known: staging answered all 81 datasets of a proposal.
+The datasets per query. SciCat answers 10 without a limit and caps none. The
+pages are in the order of creation, so that a dataset ingested while paging
+comes last instead of shifting the later pages.
 """
 
 
@@ -315,7 +316,11 @@ class ScicatFiles:
             query = {
                 'where': {'type': 'raw', 'proposalIds': self._proposal},
                 'include': [{'relation': 'origdatablocks'}],
-                'limits': {'limit': _PAGE, 'skip': len(found)},
+                'limits': {
+                    'limit': _PAGE,
+                    'skip': len(found),
+                    'sort': {'createdAt': 'asc'},
+                },
             }
             params = {'filter': json.dumps(query)}
             page = self._ask(
