@@ -62,7 +62,7 @@ Not drawn: the page lists the runs, and the manager finds the specs bound, throu
 | label | the name of a batch, unique in a workspace; the label of its records |
 | setting | the value of a parameter for the whole batch: an item of `batch.settings` |
 | result of a row | the newest record under the label with the key of the row as member |
-| row source | the application's code that makes rows from the files (a `RowSource`) |
+| row source | the application's code that makes rows from the files, and maybe from the results of another batch (a `RowSource`) |
 | source columns | the parameters that the row source of a batch fills: `batch.source_columns` |
 | complete, incomplete | a row of a source with, or without, a value in each source column |
 | seen, `seen_keys` | the keys of its source that a batch has added, left out, or held |
@@ -224,6 +224,28 @@ SAMPLE_RUNS = RowSource(pair_by_sample, source_columns=('run', 'transmission'))
 - A file is its name, `str(f.ref)`, such as `'run:60339'`.
 - The note column `name`, if any, names the row on the page and in a published dataset.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
+
+A row source with `reads`, the name of a spec, also receives the result table of a batch of that spec: its batch table with the columns `status` and `record` ([Chains](#chains)).
+The batch read is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
+LoKI's source of a batch of `loki-subtract`, shortened:
+
+```python
+def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+    done = read[read.status == 'done']
+    iofq = {key: f'{record}.iofq' for key, record in done.record.items()}
+    rows = [
+        {'key': key, 'sample': iofq[key],
+         'background': iofq.get(f.metadata.get('can'))}   # None until the can is done
+        for f in files
+        if f.metadata.get('role') == 'sample' and (key := str(f.metadata['run'])) in iofq
+    ]
+    return pd.DataFrame.from_records(rows, columns=['key', 'sample', 'background']).set_index('key')
+
+SUBTRACTED = RowSource(subtracted, source_columns=('sample', 'background'), reads='loki-iofq')
+```
+
+- Read the metadata, such as `role` and `can`, from the files. A note of `read` holds the metadata of when its row was added.
+- A row whose row in `read` is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
 
 ## Cells and their dtypes
 
@@ -440,7 +462,13 @@ intake.marked('sample-runs', Range(first='60339'))
 intake.create(..., choose=Range(later=True), follow=True)
                                          # no row now: Follow adds the rows that arrive later
 intake.row_source(batch.label)           # 'sample-runs'; None for a batch made without a source: it cannot follow
+subtract = intake.create('loki-subtract', title='Subtracted', source='subtracted',
+                         upstream=batch.label)   # a source with reads: the label of the batch read
+intake.rows_of('subtracted', upstream=batch.label)
 ```
+
+The batch stores `upstream`, and every later listing of its source reads the results of that batch as they are then.
+If that batch is removed, a step of Follow and `available_rows` raise `ValueError`.
 
 ## Follow
 
@@ -556,6 +584,10 @@ for key, record in centres.items():
 iofq.set_table(table)
 ```
 
+Without such code, a row source with `reads='loki-beam-centre'` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
+Since one batch follows at a time, the two batches follow in turn, as in `essbatch follow -l find --steps 1; essbatch follow -l iofq --steps 1`.
+A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it.
+
 A cell may refer to a record that still runs. If that record failed or was cancelled, the row has the problem "the record it reads is failed". If its outputs are cleared, the problem says how to point the cell to a new result ("Clearing outputs").
 
 ## Workspaces of a root folder
@@ -611,7 +643,7 @@ The launch page of [`web/README.md`](../src/ess/batch/web/README.md) lists the w
 | `definitions/labels/<label>/header.json` | `{"title": ..., "description": ...}` | manager |
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
 | `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
-| `definitions/labels/<label>/source.json` | `{"row_source": "sample-runs", "seen_keys": ["60337", ...], "follows": true}` | `Intake` |
+| `definitions/labels/<label>/source.json` | `{"row_source": "sample-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": null}` | `Intake` |
 | `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
 | `definitions/corrections.json` | metadata of files set by hand | `CorrectedFiles` |

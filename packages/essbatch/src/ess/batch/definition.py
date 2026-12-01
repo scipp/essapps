@@ -254,7 +254,9 @@ class SourceEntry:
     What a batch made from a row source stores of it, in ``source.json``.
 
     ``seen_keys`` are the keys of the rows of the source that the batch has
-    seen (guide, "Follow").
+    seen (guide, "Follow"). ``upstream`` is the label of the batch whose
+    results the source reads (:attr:`.source.RowSource.reads`), ``None`` for a
+    source that reads none.
     """
 
     __pydantic_config__ = ConfigDict(extra='forbid')
@@ -262,6 +264,7 @@ class SourceEntry:
     row_source: str
     seen_keys: frozenset[str]
     follows: bool
+    upstream: str | None = None
 
 
 class OutputOptions(BaseModel, frozen=True):
@@ -391,6 +394,7 @@ def _source_data(made: SourceEntry) -> dict[str, Any]:
         'row_source': made.row_source,
         'seen_keys': sorted(made.seen_keys),
         'follows': made.follows,
+        'upstream': made.upstream,
     }
 
 

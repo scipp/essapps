@@ -48,6 +48,7 @@ from ess.spec import FileRef, SampleRunFile, WorkflowSpec, function_binding
 
 from . import toys
 from .toys import (
+    OFFSET_BY,
     PLAIN,
     SOURCES,
     STAGED,
@@ -2253,6 +2254,17 @@ def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
     manager = BatchManager(client, definitions=definitions)
 
     pages = Pages(Intake(manager, sources={'odd': odd}))
+    offered = TestClient(create_app(pages)).get('/api/sources').json()
+
+    assert [s['name'] for s in offered] == [None]
+
+
+def test_a_source_that_reads_a_batch_is_not_offered(
+    client: Client, definitions: DefinitionStore
+) -> None:
+    manager = BatchManager(client, definitions=definitions)
+
+    pages = Pages(Intake(manager, sources={'offset-by': OFFSET_BY}))
     offered = TestClient(create_app(pages)).get('/api/sources').json()
 
     assert [s['name'] for s in offered] == [None]

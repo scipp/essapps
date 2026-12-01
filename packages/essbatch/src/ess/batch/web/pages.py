@@ -257,7 +257,8 @@ class Pages:
 
         Each registered row source comes with the specs that fit it
         (:func:`~ess.batch.intake.fits`), and a row source that no spec fits is
-        left out. The last choice is no row source, with every spec. The
+        left out. So is a row source that reads a batch: the form cannot
+        choose that batch. The last choice is no row source, with every spec. The
         parameters offered as columns are the source columns, then each other
         parameter whose cell the page can edit.
         """
@@ -279,7 +280,9 @@ class Pages:
                     ],
                 )
 
-            given = [choice(n, s) for n, s in self.intake.sources.items()]
+            given = [
+                choice(n, s) for n, s in self.intake.sources.items() if s.reads is None
+            ]
             return [c for c in given if c.specs] + [choice(None, None)]
 
     def rows_of(

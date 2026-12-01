@@ -12,7 +12,14 @@ from .definition import DefinitionStore, DefinitionWriteError, FolderDefinitions
 from .intake import Intake
 from .manager import BatchManager
 from .reduction import Batch
-from .source import FileInfo, Range, RowFunction, RowSource, rows_of
+from .source import (
+    ChainRowFunction,
+    FileInfo,
+    Range,
+    RowFunction,
+    RowSource,
+    rows_of,
+)
 from .state import (
     RowState,
     left_to_reduce,
@@ -37,6 +44,7 @@ from .workspaces import (
 __all__ = [
     'Batch',
     'BatchManager',
+    'ChainRowFunction',
     'CorrectedFiles',
     'DefinitionStore',
     'DefinitionWriteError',
