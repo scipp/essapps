@@ -239,18 +239,19 @@ class Intake:
         self,
         source: str,
         choose: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+        upstream: str | None = None,
     ) -> pd.DataFrame:
         """
         The rows that the source registered as ``source`` makes now
-        (:meth:`rows_of`, so a source that reads a batch raises ``ValueError``),
-        with a column ``incomplete``, whether the row is
-        incomplete, and a column ``taken``, whether :meth:`create` adds it
-        with ``choose``, such as ``Range(first='60339')``
-        (:class:`~.source.Range`); every complete row if not given. Raises
-        ``ValueError`` as :meth:`rows_of`, and what ``choose`` raises.
+        (:meth:`rows_of` with ``upstream``), with a column ``incomplete``,
+        whether the row is incomplete, and a column ``taken``, whether
+        :meth:`create` adds it with ``choose``, such as
+        ``Range(first='60339')`` (:class:`~.source.Range`); every complete row
+        if not given. Raises ``ValueError`` as :meth:`rows_of`, and what
+        ``choose`` raises.
         """
         found = self._source(source)
-        given = self.rows_of(source)
+        given = self.rows_of(source, upstream)
         incomplete = ~complete(given, found.source_columns)
         arrived = given[~incomplete]
         taken = arrived.index if choose is None else choose(arrived).index

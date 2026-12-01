@@ -36,6 +36,7 @@ from .errors import (
 )
 from .last_step import LastStep
 from .models import (
+    BatchChoice,
     BatchCounts,
     Batches,
     BatchRow,
@@ -158,7 +159,13 @@ class Pages:
         self.draw = {} if draw is None else draw
         self.folder = folder
         self.lock = _Lock()
-        self.runs = Runs(intake.manager.client, self.lock, marks=marks, corrected=files)
+        self.runs = Runs(
+            intake.manager.client,
+            self.lock,
+            marks=marks,
+            corrected=files,
+            titles=self.titles,
+        )
         self.last_step = LastStep(intake, interval)
         self._pages: dict[str, Page] = {}
 
@@ -180,6 +187,11 @@ class Pages:
                     raise Rejected(f'Cannot show {label}: {error}') from None
                 self._pages[label] = page
             return page
+
+    def titles(self) -> dict[str, str]:
+        """The title of each batch, by label."""
+        with self.lock:
+            return {k: h.title for k, h in self.intake.manager.headers().items()}
 
     def check(self, label: str) -> None:
         """
@@ -250,19 +262,23 @@ class Pages:
 
         Each registered row source comes with the specs that fit it
         (:func:`~ess.batch.intake.fits`), and a row source that no spec fits is
-        left out. So is a row source that reads a batch: the form cannot
-        choose that batch. The last choice is no row source, with every spec. The
-        parameters offered as columns are the source columns, then each other
-        parameter whose cell the page can edit.
+        left out. A row source that reads a batch comes with the batches of
+        the spec it reads, which may be none. The last choice is no row
+        source, with every spec. The parameters offered as columns are the
+        source columns, then each other parameter whose cell the page can
+        edit.
         """
         with self.lock:
-            client = self.intake.manager.client
-            names = dict.fromkeys(spec.name for spec in client.specs())
-            specs = [client.spec_named(name) for name in names]
+            manager = self.intake.manager
+            names = dict.fromkeys(spec.name for spec in manager.client.specs())
+            specs = [manager.client.spec_named(name) for name in names]
             listing = self.runs.listing
+            titles = {spec.name: spec.title for spec in specs}
+            batches = self._batches_by_spec()
 
             def choice(name: str | None, source: RowSource | None) -> SourceChoice:
                 source_columns = () if source is None else source.source_columns
+                reads = None if source is None else source.reads
                 return SourceChoice(
                     name=name,
                     source_columns=list(source_columns),
@@ -271,12 +287,26 @@ class Pages:
                         for spec in specs
                         if fits(spec, source)
                     ],
+                    reads=None if reads is None else titles.get(reads, reads),
+                    upstream=[] if reads is None else batches.get(reads, []),
                 )
 
-            given = [
-                choice(n, s) for n, s in self.intake.sources.items() if s.reads is None
-            ]
+            given = [choice(n, s) for n, s in self.intake.sources.items()]
             return [c for c in given if c.specs] + [choice(None, None)]
+
+    def _batches_by_spec(self) -> dict[str, list[BatchChoice]]:
+        """The batches by the name of their spec, except those that cannot load."""
+        manager = self.intake.manager
+        found: dict[str, list[BatchChoice]] = {}
+        for label, header in manager.headers().items():
+            try:
+                spec = manager.batch(label).spec.name
+            except (ValueError, OSError):
+                continue
+            found.setdefault(spec, []).append(
+                BatchChoice(label=label, title=header.title)
+            )
+        return found
 
     def rows_of(
         self,
@@ -284,17 +314,20 @@ class Pages:
         first: str | None = None,
         last: str | None = None,
         later: bool = False,
+        upstream: str | None = None,
     ) -> SourceRows:
         """
-        The rows of the row source ``source`` now, each marked for a new batch
-        of ``Range(first, last, later)`` (:meth:`~ess.batch.Intake.marked`).
+        The rows of the row source ``source`` now, from the results of the
+        batch ``upstream`` if it reads a batch, each marked for a new batch of
+        ``Range(first, last, later)`` (:meth:`~ess.batch.Intake.marked`).
 
         Raises :class:`~.errors.Rejected` if no row source has that name, if
-        the range is invalid, or if the source raises.
+        ``upstream`` does not fit it, if the range is invalid, or if the
+        source raises.
         """
         with self.lock:
             with reject_on_error():
-                given = self.intake.marked(source, Range(first, last, later))
+                given = self.intake.marked(source, Range(first, last, later), upstream)
             return view.listed(given, self.intake.sources[source].source_columns)
 
     def create(self, new: NewBatch, file: tuple[str, bytes] | None = None) -> Made:
@@ -304,7 +337,8 @@ class Pages:
 
         With ``new.source``, the batch holds the rows of
         ``Range(new.first, new.last, new.later)`` among the rows of the source
-        complete now (:meth:`~ess.batch.Intake.create`). With a table
+        complete now (:meth:`~ess.batch.Intake.create`), which reads the
+        batch ``new.upstream`` if it reads one. With a table
         ``file``, given as name and content, it holds the rows of the file.
         Otherwise it holds no rows. Each of ``new.parameter_columns`` that is
         not a source column becomes an empty column. With ``new.follow``, the
@@ -344,6 +378,7 @@ class Pages:
                     parameter_columns=new.parameter_columns,
                     settings=settings,
                     follow=new.follow,
+                    upstream=new.upstream,
                 )
                 return Made(label=batch.label)
             batch = manager.create(

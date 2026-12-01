@@ -709,5 +709,4 @@ A folder read with the wrong meaning would reduce rows with wrong values, and no
 - A step never changes a cell or removes a row.
 - A correction of a run changes no batch.
 - No range of runs is stored: "from run 60339 on" is the choice of rows when the batch is made.
-- The page shows no control to let a stopped batch follow again; `intake.follow(label)` and `essbatch follow -l` do.
 - The batch layer has no lock: whoever serves holds one.

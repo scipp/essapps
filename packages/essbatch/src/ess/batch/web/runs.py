@@ -4,7 +4,9 @@
 The files that the client lists, shared by every page: :class:`Runs`.
 
 The pickers and the Runs view of every page use one listing
-(:attr:`Runs.listing`). A correction of a run changes no batch table: a cell
+(:attr:`Runs.listing`). It names a record of a batch by its row and the title
+of its batch, such as ``row 70001 of Cans: IofQ (15:01)``, in a cell and in
+a choice "From a result". A correction of a run changes no batch table: a cell
 refers to a file, and the page shows the file with its metadata now. The Runs
 view gets the batches of each run from
 :meth:`Pages.counts <.pages.Pages.counts>`, not from :meth:`Runs.shown`, since
@@ -13,7 +15,7 @@ Follow adds rows to a batch without a change of the runs.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Any
 
@@ -24,9 +26,11 @@ from ess.apps.errors import error_text
 from ess.apps.fields import UNSET, Fields
 from ess.apps.files import Selector
 from ess.apps.listing import Listing
+from ess.apps.records import Record
 from ess.spec import File, FileRef
 
 from ..corrections import CorrectedFiles
+from ..reduction import record_name
 from . import forms, models, view
 from .errors import Rejected, reject_on_write_error
 from .models import CellEdit, Cells, Column, Notice, RunCell, RunRow
@@ -44,8 +48,14 @@ class SafeListing(Listing):
     error: str | None = None
     """What the file source raised, ``None`` if it raised nothing."""
 
-    def __init__(self, client: Client, previous: SafeListing | None = None) -> None:
-        super().__init__(client, previous)
+    def __init__(
+        self,
+        client: Client,
+        previous: SafeListing | None = None,
+        *,
+        origin: Callable[[Record], str | None] = lambda _: None,
+    ) -> None:
+        super().__init__(client, previous, origin=origin)
         self.files_listed = self.listed(Selector())
         # A snapshot: a picker may list files later and set :attr:`error`.
         self._shown = (self.files_listed, self.failure)
@@ -92,6 +102,8 @@ class Runs:
         The fields of a run that a person corrects, as a pydantic model.
     corrected:
         The file source of the client, to correct runs in.
+    titles:
+        The title of each batch by label, read at each listing.
     """
 
     def __init__(
@@ -101,14 +113,16 @@ class Runs:
         *,
         marks: type[BaseModel] | None = None,
         corrected: CorrectedFiles | None = None,
+        titles: Callable[[], Mapping[str, str]] = dict,
     ) -> None:
         self._client = client
         self._lock = lock
+        self._titles = titles
         # What a person corrects of a run, and where; None if nothing.
         self._marking = (
             None if marks is None or corrected is None else (marks, corrected)
         )
-        self._listing = SafeListing(client)
+        self._listing = SafeListing(client, origin=self._origin())
 
     @property
     def listing(self) -> SafeListing:
@@ -131,7 +145,20 @@ class Runs:
     def list_again(self) -> None:
         """Replace :attr:`listing` with what the client lists now."""
         with self._lock:
-            self._listing = SafeListing(self._client, previous=self._listing)
+            self._listing = SafeListing(
+                self._client, previous=self._listing, origin=self._origin()
+            )
+
+    def _origin(self) -> Callable[[Record], str | None]:
+        """Names a record of a batch by its row and the title of its batch now."""
+        titles = self._titles()
+
+        def origin(record: Record) -> str | None:
+            if record.label is None:
+                return None
+            return record_name(record, lambda label: titles.get(label, label))
+
+        return origin
 
     def _marks(self) -> tuple[Fields, CorrectedFiles]:
         """The fields of a run that a person corrects, and the file source."""

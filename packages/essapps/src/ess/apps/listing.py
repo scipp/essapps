@@ -10,7 +10,7 @@ labels (scipp/essapps#95).
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic_core import to_json
@@ -45,9 +45,21 @@ class Listing:
         Find centre (11:45, 2f9c01)         a record whose label would repeat
         BeamCentre (11:45, centre)          an output whose label would repeat
         BeamCentre (11:45, centre, 2f9c01)  ... and would still repeat
+
+    ``origin`` names where a record comes from, ``None`` if it cannot. A label
+    of a record that it names starts with that name::
+
+        row 2 of Cans: Find centre (11:45)
+        row 2 of Cans: BeamCentre (11:45)
     """
 
-    def __init__(self, client: Client, previous: Listing | None = None) -> None:
+    def __init__(
+        self,
+        client: Client,
+        previous: Listing | None = None,
+        *,
+        origin: Callable[[Record], str | None] = lambda _: None,
+    ) -> None:
         self._client = client
         self._metadata: dict[FileRef, dict[str, Any]] = {}
         self._listed: dict[str, list[FileRef]] = {}
@@ -70,12 +82,19 @@ class Listing:
         }
         self.status |= {r.id: s for r, s in zip(changed, statuses, strict=True)}
         self.readable |= {r.id: n for r, n in zip(changed, readable, strict=True)}
+        named = {
+            r.id: '' if (o := origin(r)) is None else f'{o}: ' for r in self.records
+        }
         self.labels = _labels(
-            {r.id: (self.title(r), r, (r.id[:6],)) for r in self.records}
+            {r.id: (named[r.id] + self.title(r), r, (r.id[:6],)) for r in self.records}
         )
         self._output_labels = _labels(
             {
-                r.ref(name): (self.type_name(r, name), r, (name, r.id[:6]))
+                r.ref(name): (
+                    named[r.id] + self.type_name(r, name),
+                    r,
+                    (name, r.id[:6]),
+                )
                 for r in self.records
                 for name in r.outputs
             }

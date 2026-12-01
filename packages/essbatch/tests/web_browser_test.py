@@ -44,10 +44,11 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from ess.apps import Client
+from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
 from . import toys
-from .toys import SOURCES, STAGED, TEXT, Gate, Measure, Refusing
+from .toys import CHAINED, FIND, SOURCES, STAGED, TEXT, Gate, Measure, Refusing
 
 
 def unavailable(reason: str) -> NoReturn:
@@ -754,7 +755,7 @@ def test_while_a_batch_follows_rows_appear_and_are_reduced_without_a_click(
     assert following.inner_text('#follow-status') == 'Following, every 0.2 s'
 
 
-def test_stop_following_asks_once_and_then_the_page_has_no_follow_control(
+def test_stop_following_asks_once_and_follow_asks_and_follows_again(
     following: Any, intake: Intake
 ) -> None:
     asked: list[str] = []
@@ -769,14 +770,22 @@ def test_stop_following_asks_once_and_then_the_page_has_no_follow_control(
 
     following.click('#stop-follow')
 
-    following.wait_for_selector('#stop-follow', state='hidden')
+    following.wait_for_selector('#follow:not([hidden])')
+    assert following.is_hidden('#stop-follow')
     assert following.is_hidden('#follow-status')
     assert intake.following == ()
-    assert 'follow again' in asked[0]
+    assert 'follows again' in asked[0]
     assert 'Add rows from the runs' in asked[0]
 
+    following.click('#follow')
 
-def test_a_batch_that_does_not_follow_has_no_follow_control(
+    following.wait_for_selector('#stop-follow:not([hidden])')
+    assert following.is_hidden('#follow')
+    assert intake.following == ('scan',)
+    assert asked[2].startswith('Follow? Every 0.2 s,')
+
+
+def test_a_batch_that_does_not_follow_offers_follow_and_no_stop(
     page: Any, intake: Intake
 ) -> None:
     toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
@@ -788,6 +797,7 @@ def test_a_batch_that_does_not_follow_has_no_follow_control(
     page.click('[data-view=rows]')
     assert page.is_hidden('#stop-follow')
     assert page.is_hidden('#follow-status')
+    assert page.is_visible('#follow')
 
 
 HTML = '<img src=x onerror="window.__xss = 1">'
@@ -1733,6 +1743,95 @@ def test_rows_picked_in_the_dialog_are_added_from_the_runs(
 
     page.wait_for_selector('#rows .tabulator-row:has-text("ethanol")')
     assert list(batch.table().index) == ['1', '2', '3', '4']
+
+
+@pytest.fixture
+def chained(
+    browser: Any,
+    manager: BatchManager,
+    files: CorrectedFiles,
+    sample: Measure,
+    fake: FakeFiles,
+) -> Iterator[Any]:
+    """
+    The page of the batch Find (``find``) of runs 1 and 2, done, of an intake
+    of ``CHAINED``. Run 2 takes its offset by run 1.
+    """
+    sample(1, 'water')
+    fake.correct(sample(2, 'sds'), by='1')
+    intake = Intake(manager, sources=CHAINED)
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    reduce_again(manager, 'find', '1', '2')
+    pages = Pages(intake, interval=0.2, files=files, marks=Marks)
+    with serve(create_app(pages)) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/find/')
+        page.wait_for_selector('#rows .tabulator-row')
+        yield page
+        page.close()
+    assert page.errors == []
+
+
+def reduce_again(manager: BatchManager, label: str, *keys: str) -> None:
+    """Reduce the rows ``keys`` of the batch ``label`` and wait for them."""
+    batch = manager.batch(label)
+    batch.client.wait(list(batch.reduce(list(keys)).values()))
+
+
+def make_chain(page: Any) -> None:
+    """Make the batch Chain of Plain on the form, from ``offset-by``, reading Find."""
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    page.select_option('#new-source', label='from offset-by')
+    page.wait_for_selector('#new-rows:has-text("The batch gets 1 row;")')
+    assert page.inner_text('#new-upstream option:checked') == 'Find'
+    page.fill('#new-title', 'Chain')
+    page.select_option('#new-spec', label='Plain')
+    page.click('#new-batch [type=submit]')
+    page.wait_for_selector('#title:has-text("Chain")')
+    page.wait_for_selector('#rows .tabulator-row:has-text("sds")')
+
+
+def test_a_batch_that_reads_another_is_made_on_the_form_and_names_the_rows_read(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+
+    offset = cell(chained, 'sds', 'offset')
+    assert offset.inner_text().startswith('row 1 of Find: Offset (')
+    (label,) = (k for k, h in manager.headers().items() if h.title == 'Chain')
+    assert list(manager.batch(label).table().index) == ['2']
+
+
+def test_a_row_whose_record_read_has_a_newer_result_is_marked(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+
+    reduce_again(manager, 'find', '1')
+
+    row = chained.locator('#rows .tabulator-row', has_text='sds')
+    row.locator('.status .newer').wait_for()
+    select(chained, 'sds')
+    chained.click('[data-tab=row]')
+    chained.wait_for_selector('#tab-row .reason.newer:has-text("row 1 of Find")')
+
+
+def test_a_row_replaced_from_the_runs_after_a_newer_result_is_outdated(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+    chained.click('#reduce')
+    chained.wait_for_selector('.chip.st-done')
+    reduce_again(manager, 'find', '1')
+    chained.wait_for_selector('#rows .status .newer')
+
+    chained.click('#replace-rows-open')
+    chained.check('#replace-rows-list input[aria-label=sds]')
+    chained.click('#replace-rows [value=replace]')
+
+    chained.wait_for_selector('#rows .pill.st-outdated')
+    assert chained.locator('#rows .status .newer').count() == 0
 
 
 def test_a_column_made_a_setting_and_a_column_again_keeps_its_cell_editors(

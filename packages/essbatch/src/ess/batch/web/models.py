@@ -93,11 +93,13 @@ class Cell(BaseModel):
     """
     One cell. ``value`` is where its editor starts, ``text`` is what it shows.
     ``problem`` is why the row cannot be reduced, if the reason is at this cell.
+    ``outputs`` are the outputs that it refers to, as ``RECORD.OUTPUT``.
     """
 
     value: Any = None
     text: str = ''
     problem: str | None = None
+    outputs: list[str] = []
 
 
 class RunCell(Cell):
@@ -120,7 +122,9 @@ class Row(BaseModel):
     changed since its result, such as ``'Binning changed'``. ``published`` is
     the catalogue identifier of its published result. ``publishable`` is true
     if its result may be published and is not yet
-    (:func:`~ess.batch.state.publishable`).
+    (:func:`~ess.batch.state.publishable`). ``newer`` names the records that
+    the row reads whose rows have a newer result
+    (:func:`~ess.batch.frames.newer_text`), empty if none.
     """
 
     key: str
@@ -134,6 +138,7 @@ class Row(BaseModel):
     cells: dict[str, Cell]
     published: str = ''
     publishable: bool = False
+    newer: str = ''
 
 
 class Action(BaseModel):
@@ -337,16 +342,26 @@ class SpecChoice(BaseModel):
     params: list[Param]
 
 
+class BatchChoice(BaseModel):
+    label: str
+    title: str
+
+
 class SourceChoice(BaseModel):
     """
     A row source offered for a new batch, ``name=None`` for none.
     ``source_columns`` are the parameters that it fills. ``specs`` are the
     specs that have each of these parameters.
+
+    A source that reads the results of a batch has ``reads``, the title of
+    the spec of that batch, and ``upstream``, the batches of that spec.
     """
 
     name: str | None
     source_columns: list[str]
     specs: list[SpecChoice]
+    reads: str | None = None
+    upstream: list[BatchChoice] = []
 
 
 class SourceRow(BaseModel):
@@ -431,6 +446,8 @@ class NewBatch(BaseModel):
 
     With a ``source``, ``first``, ``last`` and ``later`` choose its rows
     among the complete rows of the source (:class:`~ess.batch.Range`).
+    ``upstream`` is the label of the batch whose results the source reads, if
+    it reads one.
     The columns that the source fills are columns whether or not
     ``parameter_columns`` lists them.
     The batch starts with the settings of the batch ``settings_from``, else
@@ -448,6 +465,7 @@ class NewBatch(BaseModel):
     settings_from: str | None = None
     later: bool = False
     follow: bool = False
+    upstream: str | None = None
 
     @model_validator(mode='after')
     def _follows_a_source(self) -> Self:

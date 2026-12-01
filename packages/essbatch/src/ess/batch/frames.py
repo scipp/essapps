@@ -16,7 +16,7 @@ A table file written from the result reads back as the batch table:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 import pandas as pd
 
@@ -25,7 +25,7 @@ from ess.apps.records import Template
 from ess.spec.refs import loc_text
 
 from . import definition
-from .reduction import Batch, record_name
+from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
 from .table import RESULT
 from .templates import checked_settings
@@ -168,19 +168,23 @@ def with_results(
     records = [states[key].record for key in keys]
     found = [r for r in records if r is not None]
     failure = dict(zip((r.id for r in found), client.failure(found), strict=True))
-    newer = {n.result.id: n.result for k in keys for n in states[k].newer}
-    named = {i: record_name(r, kept) for i, r in newer.items()}
+    title = stored_title(kept)
     return frame.drop(columns=list(RESULT), errors='ignore').assign(
         status=[states[key].status for key in keys],
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
         published=['' if r is None else published.get(r.id, '') for r in records],
-        newer=[
-            '; '.join(
-                f'{loc_text(n.loc)}: {named[n.result.id]} has a newer result '
-                f'{n.result.id}'
-                for n in states[key].newer
-            )
-            for key in keys
-        ],
+        newer=[newer_text(states[key], title) for key in keys],
+    )
+
+
+def newer_text(state: RowState, title: Callable[[str], str]) -> str:
+    """
+    The column ``newer`` of :func:`with_results` of a row, with the title of a
+    batch by its label from ``title``.
+    """
+    return '; '.join(
+        f'{loc_text(n.loc)}: {record_name(n.result, title)} has a newer result '
+        f'{n.result.id}'
+        for n in state.newer
     )

@@ -26,7 +26,7 @@ How the value of a parameter for a row is found: guide
 from __future__ import annotations
 
 import copy
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
@@ -892,27 +892,25 @@ def clear_refusal(
     """
     ids = [error.record] if error.held_by != 'record' else [error.record, error.reader]
     named = {r.id: r for r in client.records(ids=ids)}
-    held = record_name(named[error.record], definitions)
+    title = stored_title(definitions)
+    held = record_name(named[error.record], title)
     if error.held_by in ('pending', 'running'):
         return f'{held} is still running'
     if error.held_by == 'record':
-        reader = record_name(named[error.reader], definitions)
+        reader = record_name(named[error.reader], title)
         return f'{held} is read by {reader}, which is still running'
     if error.held_by == 'stage':
         label = stages.get(error.reader)
         stage = (
-            'an open stage'
-            if label is None
-            else f'the open stage of {_title(label, definitions)}'
+            'an open stage' if label is None else f'the open stage of {title(label)}'
         )
         return f'{held} is read by {stage}'
     return f'{held} is read by an accumulator'
 
 
-def record_name(record: Record, definitions: DefinitionStore | None) -> str:
+def record_name(record: Record, title: Callable[[str], str]) -> str:
     """
-    A record named by its row and the title of its batch, from
-    ``definitions``, or its label without them::
+    A record named by its row and the title of its batch, ``title(label)``::
 
         row 1 of Find offset
         a record of Find offset  # without a member
@@ -921,10 +919,17 @@ def record_name(record: Record, definitions: DefinitionStore | None) -> str:
     if record.label is None:
         return 'a record of no batch'
     if record.member is None:
-        return f'a record of {_title(record.label, definitions)}'
-    return f'row {record.member} of {_title(record.label, definitions)}'
+        return f'a record of {title(record.label)}'
+    return f'row {record.member} of {title(record.label)}'
 
 
-def _title(label: str, definitions: DefinitionStore | None) -> str:
-    header = None if definitions is None else definition.HEADER.load(definitions, label)
-    return label if header is None else header.title
+def stored_title(definitions: DefinitionStore | None) -> Callable[[str], str]:
+    """The title of the batch of a label in ``definitions``; the label if none."""
+
+    def title(label: str) -> str:
+        header = (
+            None if definitions is None else definition.HEADER.load(definitions, label)
+        )
+        return label if header is None else header.title
+
+    return title
