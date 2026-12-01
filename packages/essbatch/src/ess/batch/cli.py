@@ -124,6 +124,10 @@ A first session, in this order. Each command has its own --help:
                                   # publish the results of KEY... to SciCat
     $B available -l water         # the rows of the row source that water lacks
     $B add -l water KEY...        # add those rows to water; reduces nothing
+    $B available -l water --changed      # the rows of water that the source
+                                  # now makes with other cells
+    $B add -l water --replace KEY...     # take those rows as the source makes
+                                  # them now; reduce --remaining reduces them
     $B follow -l water --steps 3  # add and reduce the rows that arrive: 3 steps,
                                   # or until Ctrl-C without --steps
     $B stop                       # no batch follows
@@ -172,6 +176,14 @@ once the I(Q) of the sample run and of its can are done:
     $B follow -l iofq --steps 1; $B follow -l subtract --steps 1
                                   # repeat both as runs arrive: one batch
                                   # follows at a time
+
+A row keeps the records it was added with. After a new can is named in the
+run table, or an I(Q) is reduced again (show lists it in the column newer),
+take the rows as the source makes them now, and reduce them:
+
+    $B available -l subtract --changed
+    $B add -l subtract --replace KEY...
+    $B reduce -l subtract --remaining
 
 The column record of the results of a batch identifies the record of each of
 its rows, and a cell RECORD.OUTPUT of a table file refers to the output of
@@ -791,17 +803,27 @@ def _publish(given: _Context) -> pd.DataFrame:
 
 
 def _available(given: _Context) -> pd.DataFrame:
-    """The rows of the source of a batch that its batch table lacks."""
+    """
+    The rows of the source of a batch that its batch table lacks, or with
+    ``--changed`` those it has with other cells.
+    """
     intake = given.intake()
-    return intake.available_rows(_known(intake.manager, given.args.label))
+    label = _known(intake.manager, given.args.label)
+    if given.args.changed:
+        return intake.changed_rows(label)
+    return intake.available_rows(label)
 
 
 def _add(given: _Context) -> pd.DataFrame:
-    """Add rows of its source to a batch; those rows, as ``show`` writes them."""
+    """
+    Add rows of its source to a batch, or replace them; those rows, as
+    ``show`` writes them.
+    """
     args = given.args
     intake = given.intake()
-    intake.add_rows(_known(intake.manager, args.label), args.keys)
-    return _table(intake.manager.batch(args.label), args.keys)
+    label = _known(intake.manager, args.label)
+    intake.add_rows(label, args.keys, replace=args.replace)
+    return _table(intake.manager.batch(label), args.keys)
 
 
 def _remove(given: _Context) -> int:
@@ -1294,10 +1316,26 @@ def _export_arguments(command: argparse.ArgumentParser) -> None:
     )
 
 
+def _available_arguments(command: argparse.ArgumentParser) -> None:
+    _show_arguments(command)
+    command.add_argument(
+        '--changed',
+        action='store_true',
+        help='the rows of the batch that the source now makes with other cells, '
+        'with a column changed that names those columns',
+    )
+
+
 def _add_arguments(command: argparse.ArgumentParser) -> None:
     _label(command, required=True, help='the label of the batch')
     command.add_argument(
         'keys', metavar='KEY', nargs='+', help='the key of a row that available lists'
+    )
+    command.add_argument(
+        '--replace',
+        action='store_true',
+        help='set the cells that the source makes, of rows that the batch has, '
+        'as "available --changed" lists them',
     )
 
 
@@ -1531,8 +1569,11 @@ _COMMANDS = {
         'makes now and its batch table lacks, with a column incomplete: whether a '
         'parameter that the source fills is empty. follow adds a row once it '
         'is complete, unless the batch left it out when made or a person '
-        'removed it; add adds any.',
-        arguments=_show_arguments,
+        'removed it; add adds any. With --changed, list instead the rows of the '
+        'batch table that the source now makes with another cell, such as a '
+        'row whose can is named in the run table since, or reads a result that '
+        'was reduced again; add --replace sets them so.',
+        arguments=_available_arguments,
         check=_with_sources('available'),
     ),
     'add': _Command(
@@ -1541,7 +1582,11 @@ _COMMANDS = {
         'LABEL makes them now, to its batch table, and write them as show does. '
         'It reduces nothing. An incomplete row of the source is added with its '
         'cell empty, and stays incomplete until a person fills it: follow changes '
-        'no row of the batch table.',
+        'no row of the batch table. With --replace, each KEY is a row of the '
+        'batch, and its cells at the columns that the source makes are set as '
+        'the source makes them now; its other cells stay. A row whose cells '
+        'changed has status outdated, and reduce --remaining reduces it; '
+        'follow does not. An incomplete row of the source replaces no row.',
         arguments=_add_arguments,
         check=_with_sources('add'),
     ),

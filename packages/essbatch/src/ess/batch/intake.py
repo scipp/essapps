@@ -34,7 +34,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 
@@ -47,6 +47,7 @@ from .definition import SOURCE, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
 from .reduction import Batch
 from .source import Range, RowSource, complete, rows_of
+from .table import KEY, data_of, typed
 
 
 def fits(spec: WorkflowSpec[Any, Any], source: RowSource | None) -> bool:
@@ -85,6 +86,15 @@ def _check_chosen(chosen: pd.DataFrame, arrived: pd.DataFrame) -> None:
         raise ValueError(f'choose gives a {type(chosen).__name__}, not a frame')
     if rows := [k for k in chosen.index if k not in arrived.index]:
         raise ValueError(f'choose gives rows {rows} that the source does not')
+
+
+class _Listed(NamedTuple):
+    """The rows that the source of a batch makes now, and what they are read with."""
+
+    made: SourceEntry
+    batch: Batch
+    given: pd.DataFrame
+    incomplete: pd.Series
 
 
 class Intake:
@@ -430,6 +440,20 @@ class Intake:
         self._mark_seen(label, made, done.seen_keys)
         return done
 
+    def _listed(self, label: str) -> _Listed:
+        """The source of ``label`` listed now. Raises as :meth:`available_rows`."""
+        made = self._made(label)
+        listing = self._listing(made.row_source, made.upstream)
+        batch = self.manager.batch(label)
+        try:
+            given = listing()
+            incomplete = ~complete(given, batch.source_columns)
+        except ValueError as error:  # as step says it
+            raise ValueError(
+                f'the source {made.row_source}: {error_text(error)}'
+            ) from error
+        return _Listed(made, batch, given, incomplete)
+
     def available_rows(self, label: str) -> pd.DataFrame:
         """
         The rows that the source of the batch of ``label`` makes now and its
@@ -443,43 +467,61 @@ class Intake:
         (:func:`~.source.complete`), or if the batch that the source reads is
         removed.
         """
-        made = self._made(label)
-        listing = self._listing(made.row_source, made.upstream)
-        batch = self.manager.batch(label)
-        try:
-            given = listing()
-            incomplete = ~complete(given, batch.source_columns)
-        except ValueError as error:  # as step says it
-            raise ValueError(
-                f'the source {made.row_source}: {error_text(error)}'
-            ) from error
+        _, batch, given, incomplete = self._listed(label)
         return given.assign(incomplete=incomplete)[
             ~given.index.isin(batch.table().index)
         ]
 
-    def add_rows(self, label: str, keys: Iterable[str]) -> None:
+    def changed_rows(self, label: str) -> pd.DataFrame:
+        """
+        The rows of the batch of ``label`` that its source makes now with
+        another cell in a column of the batch table, as :meth:`available_rows`
+        lists rows, and a column ``changed``: those columns, comma-separated.
+        Pass their keys to ``add_rows(label, keys, replace=True)``. Raises as
+        :meth:`available_rows`.
+        """
+        _, batch, given, incomplete = self._listed(label)
+        changed = _changed(batch, given)
+        return given.assign(
+            incomplete=incomplete,
+            changed=pd.Series(changed, dtype='string').reindex(given.index),
+        ).loc[list(changed)]
+
+    def add_rows(
+        self, label: str, keys: Iterable[str], *, replace: bool = False
+    ) -> None:
         """
         Add the rows of ``keys`` to the batch of ``label``, as its source
         makes them now, with the columns of its batch table; then mark
         them seen. A seen key may be added.
 
-        Raises ``KeyError`` if no batch has the label; ``ValueError`` if it
-        was not made from a source, if its source is not registered or makes
-        no row of a key, if the batch that the source reads is removed, or if
-        its batch table has a row of a key.
+        With ``replace``, each key is a row of the batch table already, and
+        its cells at the columns that the source makes are set as the source
+        makes them now. Its other cells stay.
+
+        Raises ``KeyError`` if no batch has the label; ``ValueError`` as
+        :meth:`available_rows`, if the source makes no row of a key, or if its
+        batch table has a row of a key. With ``replace``, raises
+        ``ValueError`` instead if the batch table lacks a row of a key, or if
+        the source makes a row of a key incomplete.
         """
-        made = self._made(label)
-        given = self.rows_of(made.row_source, made.upstream)
+        made, batch, given, incomplete = self._listed(label)
         keys = list(keys)
         if unknown := [k for k in keys if k not in given.index]:
             raise ValueError(f'the source {made.row_source} makes no rows {unknown}')
-        batch = self.manager.batch(label)
         table = batch.table()
-        if held := [k for k in keys if k in table.index]:
-            raise ValueError(f'rows {held} are in the batch already')
-        batch.set_table(
-            pd.concat([table, given.loc[keys].reindex(columns=table.columns)])
-        )
+        if replace:
+            if absent := [k for k in keys if k not in table.index]:
+                raise ValueError(f'the batch has no rows {absent} to replace')
+            if gaps := [k for k in keys if incomplete[k]]:
+                raise ValueError(_incomplete(made.row_source, given.loc[gaps], batch))
+            batch.set_table(_with_cells(table, given.loc[keys]))
+        else:
+            if held := [k for k in keys if k in table.index]:
+                raise ValueError(f'rows {held} are in the batch already')
+            batch.set_table(
+                pd.concat([table, given.loc[keys].reindex(columns=table.columns)])
+            )
         self._mark_seen(label, made, made.seen_keys | set(keys))
 
     def _mark_seen(
@@ -489,3 +531,42 @@ class Intake:
         if seen_keys != made.seen_keys:
             kept = replace(made, seen_keys=seen_keys)
             SOURCE.save(self.manager.definitions, label, kept)
+
+
+def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:
+    """
+    By key of a row of ``batch`` and of ``given``, the columns of its batch
+    table at which ``given`` has another cell, comma-separated; rows without
+    such a column are left out.
+    """
+    table = batch.table()
+    keys = [k for k in table.index if k in given.index]
+    columns = [c for c in table.columns if c in given.columns]
+    now = data_of(typed(given.loc[keys, columns], batch.spec.params))['data']
+    was = data_of(table.loc[keys, columns])['data']
+    differ = {
+        n[KEY]: ', '.join(c for c in columns if n[c] != w[c])
+        for n, w in zip(now, was, strict=True)
+    }
+    return {k: names for k, names in differ.items() if names}
+
+
+def _with_cells(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """Set the cells of ``rows`` in ``table`` at the columns both have; ``table``."""
+    for c in [c for c in table.columns if c in rows.columns]:
+        cells = [rows.at[k, c] if k in rows.index else v for k, v in table[c].items()]
+        table[c] = pd.Series(cells, index=table.index, dtype=object)
+    return table
+
+
+def _incomplete(source: str, rows: pd.DataFrame, batch: Batch) -> str:
+    """Why rows of ``source`` that lack a source column of ``batch`` do not replace."""
+    empty = rows[sorted(batch.source_columns)].isna()
+    lacked = [
+        f'{key} has no {", ".join(empty.columns[e.to_numpy()])}'
+        for key, e in empty.iterrows()
+    ]
+    return (
+        f'the source {source} makes these rows incomplete now, so nothing is '
+        f'replaced: {"; ".join(lacked)}'
+    )
