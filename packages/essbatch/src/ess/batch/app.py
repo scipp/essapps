@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-A batch application as one object, :class:`App`, which the page reads.
+A batch application as one object, :class:`App`, which the page and the command
+``essbatch`` read.
 
 Guide: ``packages/essbatch/docs/batch.md``, "An application".
 """
@@ -45,7 +46,7 @@ FILE_SOURCE_KINDS = ('local', 'scicat')
 @dataclass(frozen=True, kw_only=True)
 class App:
     """
-    What a batch application gives the page.
+    What a batch application gives the page and ``essbatch``.
 
     Raises ``ValueError`` if a key of ``first`` is no kind of file source, a
     first batch has no row source in ``sources`` or reads the batches of a spec

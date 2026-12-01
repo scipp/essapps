@@ -3,8 +3,8 @@
 """
 LoKI's row sources for :mod:`ess.batch`. It needs the extra ``[loki-app]``.
 
-``essbatch`` accepts them as ``-s ess.instruments.loki.batch:SOURCES``, and one
-source by its name, such as ``essbatch -s ... rows measured-runs``.
+``essbatch`` reads them from the application, ``-a ess.instruments.loki.app:LOKI``,
+and one source by its name, such as ``essbatch -a ... rows measured-runs``.
 """
 
 import sys

@@ -19,7 +19,7 @@ from ess.apps import Client
 from ess.apps.testing import FakeFiles
 from ess.spec import FileRef
 
-from .conftest import arrive, intake_on
+from .conftest import arrive, intake_on, with_app
 from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure, edit, step_on
 
 
@@ -335,8 +335,6 @@ def test_a_row_that_cannot_be_replaced_is_refused_and_nothing_changes(
 
 # Through essbatch, on a folder: ``found`` reads a batch of cli-find.
 
-CHAINED_SOURCES = ['-s', 'cli_toys_batch_files:CHAINED']
-
 
 @pytest.fixture
 def find_template(folder: Path) -> Path:
@@ -348,7 +346,7 @@ def find_template(folder: Path) -> Path:
 @pytest.fixture
 def found(command: list[str], find_template: Path, folder: Path) -> list[str]:
     """The folder with the batch ``find`` of every sample run, reduced; the command."""
-    given = [*command, *CHAINED_SOURCES]
+    given = with_app(folder, 'CHAINED_APP')
     find = [str(find_template), '--source', 'pairs', '-l', 'find']
     assert main([*given, 'reduce', *find]) == 0
     return given
@@ -456,7 +454,7 @@ def test_essbatch_follow_steps_both_batches_of_a_chain(
 def test_essbatch_sources_lists_the_spec_that_a_source_reads(
     folder: Path, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    assert main(['-w', str(folder), *CHAINED_SOURCES, 'sources']) == 0
+    assert main([*with_app(folder, 'CHAINED_APP'), 'sources']) == 0
 
     assert capsys.readouterr().out.splitlines()[2] == (
         'found,sample offset,cli-find,A row per sample run whose offset is found.'
@@ -464,12 +462,15 @@ def test_essbatch_sources_lists_the_spec_that_a_source_reads(
 
 
 def test_essbatch_refuses_upstream_without_source(
-    command: list[str], cli_template: Path, capsys: pytest.CaptureFixture[str]
+    command: list[str],
+    folder: Path,
+    cli_template: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     reduce = [str(cli_template), '--upstream', 'find', '-l', 'x']
 
     with pytest.raises(SystemExit):
-        main([*command, *CHAINED_SOURCES, 'reduce', *reduce])
+        main([*with_app(folder, 'CHAINED_APP'), 'reduce', *reduce])
 
     assert '--upstream names the batch that --source reads' in capsys.readouterr().err
 

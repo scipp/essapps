@@ -33,7 +33,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from importlib import import_module
 from pathlib import Path
 from types import FrameType
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,17 +47,17 @@ from ess.apps.files import replace_at_once
 from ess.apps.folder import described, folder_files, scan_folder
 from ess.apps.log import Log, Opened, Submitted
 from ess.apps.records import Record, SpecId, Status, Template
-from ess.apps.writers import Writer
-from ess.spec import Binding, WorkflowSpec
+from ess.spec import WorkflowSpec
 
 from . import frames
+from .app import App, imported, imported_app
 from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
 from .export import by_writer, export_table
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range, RowSource
+from .source import Range
 from .table import KEY, SUFFIXES, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
 from .workspaces import (
@@ -83,14 +82,13 @@ A batch is a template and a batch table, stored in the folder under a label.
 Each row of the batch table is one reduction, such as of one sample run. The
 template holds the settings that the rows share.
 
-The options before the command give the folder, the bindings (the reductions
-that the folder runs), the row sources (which make rows from the files) and
-the writers of the specs (the file formats of the results, besides scipp
-HDF5). publish also needs the catalogue (-c), a function from the proposal
-of the folder to the catalogue, which needs the extra scicat:
+The options before the command give the folder and the application
+(ess.batch.App): the reductions that the folder runs, the row sources (which
+make rows from the files) and the file formats of the results besides scipp
+HDF5. publish also needs the catalogue (-c), a function from the proposal of
+the folder to the catalogue, which needs the extra scicat:
 
-    B="essbatch -w FOLDER -b package.module:BINDINGS -s package.module:SOURCES
-       -W package.module:WRITERS"
+    B="essbatch -w FOLDER -a package.module:APP"
 
 A first session, in this order. Each command has its own --help:
 
@@ -286,61 +284,20 @@ class _CommandError(Exception):
     """
 
 
-def _named(name: str) -> Any:
+def _imported(name: str) -> Any:
     """The object that ``package.module:NAME`` refers to; ``_UsageError`` if none."""
-    module, colon, attribute = name.partition(':')
-    if not (module and colon and attribute):
-        raise _UsageError(f'{name}: name it as package.module:NAME')
     try:
-        found = import_module(module)
-    except Exception as error:  # any error of the module's code, too
-        raise _UsageError(
-            f'{name}: cannot import {module}: {type(error).__name__}: {error}'
-        ) from None
-    if not hasattr(found, attribute):
-        raise _UsageError(f'{name}: the module {module} has no {attribute}')
-    return getattr(found, attribute)
+        return imported(name)
+    except ValueError as error:
+        raise _UsageError(str(error)) from None
 
 
-def _bindings(name: str) -> list[Binding[Any, Any]]:
-    """The bindings that ``name`` refers to; ``_UsageError`` if something else."""
-    bind = _named(name)
-    if isinstance(bind, str | bytes) or not (
-        isinstance(bind, Sequence) and all(isinstance(b, Binding) for b in bind)
-    ):
-        raise _UsageError(
-            f'{name} is a {type(bind).__name__}, not a list of bindings '
-            '(ess.spec.Binding), such as package.module:BINDINGS'
-        )
-    return list(bind)
-
-
-def _sources(name: str) -> Mapping[str, RowSource]:
-    """The row sources by name that ``name`` refers to; else ``_UsageError``."""
-    sources = _named(name)
-    if not isinstance(sources, Mapping) or not all(
-        isinstance(source, RowSource) for source in sources.values()
-    ):
-        raise _UsageError(
-            f'{name} is a {type(sources).__name__}, not a mapping of names to '
-            'row sources (ess.batch.RowSource), such as package.module:SOURCES'
-        )
-    return sources
-
-
-def _writers(name: str) -> Mapping[str, Sequence[Writer]]:
-    """The writers by spec that ``name`` refers to; else ``_UsageError``."""
-    writers = _named(name)
-    if not isinstance(writers, Mapping) or not all(
-        isinstance(given, Sequence) and all(isinstance(w, Writer) for w in given)
-        for given in writers.values()
-    ):
-        raise _UsageError(
-            f'{name} is a {type(writers).__name__}, not a mapping of spec names '
-            'to lists of writers (ess.apps.writers.Writer), such as '
-            'package.module:WRITERS'
-        )
-    return writers
+def _app(name: str) -> App:
+    """The application that ``name`` refers to; ``_UsageError`` if another thing."""
+    try:
+        return imported_app(name)
+    except ValueError as error:
+        raise _UsageError(str(error)) from None
 
 
 def _catalogue(name: str) -> Callable[[str], Any]:
@@ -348,7 +305,7 @@ def _catalogue(name: str) -> Callable[[str], Any]:
     The function that ``name`` refers to, such as
     :func:`ess.batch.web.demo.fake_catalogue`; ``_UsageError`` if something else.
     """
-    make = _named(name)
+    make = _imported(name)
     if not callable(make):
         raise _UsageError(
             f'{name} is a {type(make).__name__}, not a function from '
@@ -382,7 +339,7 @@ def _the_catalogue(given: _Context, proposal: str) -> Catalogue | None:
 
 def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
     """
-    The :class:`Writing` of the folder, with the writers of ``-W``. With
+    The :class:`Writing` of the folder, with the writers of ``-a``. With
     ``catalogue``, the default owner and contact are the principal
     investigator of the proposal.
     """
@@ -391,7 +348,7 @@ def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
         from ess.apps.scicat import principal_investigator
 
         contact = principal_investigator(catalogue, given.client.proposal)
-    return Writing(given.manager, given.writers, contact)
+    return Writing(given.manager, given.app.writers, contact)
 
 
 def _publisher(given: _Context) -> Publisher:
@@ -415,15 +372,20 @@ def _existing(text: str) -> Path:
 @dataclass(frozen=True)
 class _Context:
     """
-    What a command runs with: its arguments, the row sources by name, the
-    writers by spec name, and the client and definitions of the folder, if
-    the command opens it.
+    What a command runs with: its arguments, the application of ``-a`` if
+    the command needs it, and the client and definitions of the folder, if the
+    command opens it.
     """
 
     args: argparse.Namespace
-    sources: Mapping[str, RowSource]
-    writers: Mapping[str, Sequence[Writer]]
+    application: App | None = None
     folder: tuple[Client, FolderDefinitions] | None = None
+
+    @property
+    def app(self) -> App:
+        if self.application is None:
+            raise RuntimeError('the command needs no application')
+        return self.application
 
     @property
     def client(self) -> Client:
@@ -435,18 +397,13 @@ class _Context:
     def manager(self) -> BatchManager:
         """
         The batches of the folder, made at the first use, so that a command
-        has one ``Batch`` of each label. With ``--staged``, their rows run
-        through a stage.
+        has one ``Batch`` of each label. The rows of the specs that the
+        application stages run through a stage, as on the page.
         """
         if self.folder is None:
             raise RuntimeError('the command does not open the folder')
         client, definitions = self.folder
-        staged = getattr(self.args, 'staged', False)
-        return BatchManager(
-            client,
-            definitions=definitions,
-            staged={bound.name for bound in client.specs()} if staged else (),
-        )
+        return BatchManager(client, definitions=definitions, staged=self.app.staged)
 
     def batch(self, label: str) -> Batch:
         """The batch of ``label``; ``ValueError`` if the label has none."""
@@ -454,7 +411,7 @@ class _Context:
 
     def intake(self) -> Intake:
         """The batches of the folder, with the row sources."""
-        return Intake(self.manager, sources=self.sources)
+        return Intake(self.manager, sources=self.app.sources)
 
 
 def _known(manager: BatchManager, label: str) -> str:
@@ -499,7 +456,7 @@ def _files(given: _Context) -> pd.DataFrame:
     if args.read is None:
         rows = _catalogue_files(given, proposal)
     else:
-        read = _named(args.read)
+        read = _imported(args.read)
         if not callable(read):
             raise _UsageError(
                 f'{args.read} is a {type(read).__name__}, not a function from the '
@@ -570,7 +527,7 @@ def _template(given: _Context) -> str:
         spec = given.client.spec_named(args.spec)
     except KeyError as error:
         raise ValueError(f'{error.args[0]}; specs lists them') from None
-    return template_to_fill(spec, given.client.specs(), given.sources)
+    return template_to_fill(spec, given.client.specs(), given.app.sources)
 
 
 def _row_sources(given: _Context) -> pd.DataFrame:
@@ -585,7 +542,7 @@ def _row_sources(given: _Context) -> pd.DataFrame:
             source.reads,
             source.description,
         ]
-        for name, source in given.sources.items()
+        for name, source in given.app.sources.items()
     ]
     columns = ['name', 'source_columns', 'reads', 'description']
     return pd.DataFrame(sources, columns=columns)
@@ -691,7 +648,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
         if settings is not None:
             batch.settings = batch.settable(settings)
     elif args.source is not None:
-        intake = Intake(manager, sources=given.sources)
+        intake = Intake(manager, sources=given.app.sources)
         batch = intake.create(
             spec.name,
             title=label,
@@ -767,7 +724,7 @@ def _export(given: _Context) -> pd.DataFrame:
     args = given.args
     if args.label is not None:
         table = _show(given)
-        write, _ = Writing(given.manager, given.writers).by_options(args.label)
+        write, _ = Writing(given.manager, given.app.writers).by_options(args.label)
     else:
         table = read_text(args.table)
         if KEY not in table.columns:
@@ -1199,7 +1156,7 @@ def _template_arguments(command: argparse.ArgumentParser) -> None:
 
 def _rows_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
-        'source', metavar='NAME', help='the name of a row source in -s/--row-sources'
+        'source', metavar='NAME', help='the name of a row source of -a/--app'
     )
     _upstream_argument(command, 'NAME')
 
@@ -1285,7 +1242,7 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         '--source',
         metavar='NAME',
         help='make a new batch of the rows of the row source NAME in '
-        '-s/--row-sources that are complete now; not with a table file',
+        '-a/--app that are complete now; not with a table file',
     )
     _upstream_argument(command, '--source')
     command.add_argument(
@@ -1299,11 +1256,6 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         action='store_true',
         help='with --source, no rows now: follow adds the rows that are '
         'complete from now on, and add adds any',
-    )
-    command.add_argument(
-        '--staged',
-        action='store_true',
-        help='run the rows through a stage, which reduces once what they share',
     )
     command.add_argument(
         '--remaining',
@@ -1454,9 +1406,14 @@ def _stop_check(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _with_sources(name: str) -> Callable[[argparse.Namespace], str | None]:
-    """A check that -s/--row-sources is given to the command ``name``."""
-    return lambda args: None if args.row_sources else f'{name} needs -s/--row-sources'
+def _with_app(name: str) -> Callable[[argparse.Namespace], str | None]:
+    """A check that -a/--app is given to the command ``name``."""
+    return lambda args: None if args.app else f'{name} needs -a/--app'
+
+
+def _with_catalogue(name: str) -> Callable[[argparse.Namespace], str | None]:
+    """A check that -c/--catalogue is given to the command ``name``."""
+    return lambda args: None if args.catalogue else f'{name} needs -c/--catalogue'
 
 
 def _one_of(first: str, second: str) -> Callable[[argparse.Namespace], str | None]:
@@ -1471,11 +1428,6 @@ def _one_of(first: str, second: str) -> Callable[[argparse.Namespace], str | Non
     return check
 
 
-def _with_catalogue(name: str) -> Callable[[argparse.Namespace], str | None]:
-    """A check that -c/--catalogue is given to the command ``name``."""
-    return lambda args: None if args.catalogue else f'{name} needs -c/--catalogue'
-
-
 def _reduce_check(args: argparse.Namespace) -> str | None:
     if args.settings_changed and not args.remaining:
         return '--settings-changed needs --remaining'
@@ -1485,8 +1437,6 @@ def _reduce_check(args: argparse.Namespace) -> str | None:
         return '--first, --last and --later pick rows of --source'
     if args.source is None and args.upstream is not None:
         return '--upstream names the batch that --source reads'
-    if args.source is not None and not args.row_sources:
-        return '--source needs -s/--row-sources'
     return None
 
 
@@ -1500,7 +1450,7 @@ class _Command:
     as it runs, and ``run`` returns its exit status. ``check`` returns what is
     wrong with the arguments, before anything runs. ``status`` returns the
     exit status of what was written. ``folder``: the command opens the
-    folder, so it needs the bindings.
+    folder, so it needs the application.
     """
 
     run: Callable[[_Context], _Result]
@@ -1545,10 +1495,10 @@ _COMMANDS = {
     ),
     'sources': _Command(
         _row_sources,
-        description='List the row sources of -s/--row-sources by name, with the '
+        description='List the row sources of -a/--app by name, with the '
         'parameters that each fills for each row, the spec of the batch whose '
         'results it reads, if any, and what a row is.',
-        check=_with_sources('sources'),
+        check=_with_app('sources'),
         folder=False,
     ),
     'rows': _Command(
@@ -1557,7 +1507,6 @@ _COMMANDS = {
         'files now, and from the results of the batch of --upstream for a source '
         'that reads a batch. It writes no batch.',
         arguments=_rows_arguments,
-        check=_with_sources('rows'),
     ),
     'batches': _Command(
         _batches,
@@ -1596,9 +1545,9 @@ _COMMANDS = {
         'give back: the format that export -l, publish and the page write the '
         'results in, the outputs for a format of chosen outputs, and the name, '
         'description, keywords, owner and contact email of the results. Until '
-        'output options are stored, the format is the first that -W gives for '
-        'the spec, else scipp HDF5, and with -c the owner and contact are the '
-        'principal investigator of the proposal, as the catalogue lists.',
+        'output options are stored, the format is the first writer that -a '
+        'gives for the spec, else scipp HDF5, and with -c the owner and contact '
+        'are the principal investigator of the proposal, as the catalogue lists.',
         arguments=_output_options_arguments,
         output='text',
     ),
@@ -1635,7 +1584,6 @@ _COMMANDS = {
         'row whose can is named in the run table since, or reads a result that '
         'was reduced again; add --replace sets them so.',
         arguments=_available_arguments,
-        check=_with_sources('available'),
     ),
     'add': _Command(
         _add,
@@ -1649,7 +1597,6 @@ _COMMANDS = {
         'changed has status outdated, and reduce --remaining reduces it; '
         'follow does not. An incomplete row of the source replaces no row.',
         arguments=_add_arguments,
-        check=_with_sources('add'),
     ),
     'follow': _Command(
         _follow,
@@ -1663,7 +1610,6 @@ _COMMANDS = {
         'object with --json. The batches still follow when the command exits: '
         'stop ends that.',
         arguments=_follow_arguments,
-        check=_with_sources('follow'),
         output=None,
     ),
     'stop': _Command(
@@ -1716,33 +1662,19 @@ def _parser() -> argparse.ArgumentParser:
         help='the folder, with its files.csv (default: here)',
     )
     parser.add_argument(
-        '-b',
-        '--bind',
+        '-a',
+        '--app',
         metavar='MODULE:NAME',
-        help='the bindings, the reductions that the folder runs; '
-        'every command except files and sources needs them',
-    )
-    parser.add_argument(
-        '-s',
-        '--row-sources',
-        metavar='MODULE:NAME',
-        help='the row sources by name, for sources, rows, available, add, '
-        'follow, reduce --source and template',
+        help='the application (ess.batch.App): the bindings, row sources and '
+        'writers; every command except files needs it',
     )
     parser.add_argument(
         '-c',
         '--catalogue',
         metavar='MODULE:NAME',
         help='a function from the proposal to the catalogue to publish to '
-        '(ess.apps.scicat.Catalogue), for publish; output-options reads the '
-        'default owner and contact from it',
-    )
-    parser.add_argument(
-        '-W',
-        '--writers',
-        metavar='MODULE:NAME',
-        help='the writers of the specs: a mapping of spec name to a list of '
-        'writers (ess.apps.writers.Writer), for output-options, export -l and publish',
+        '(ess.apps.scicat.Catalogue), for publish and files without READ; '
+        'output-options reads the default owner and contact from it',
     )
     parser.add_argument(
         '--json',
@@ -1806,10 +1738,6 @@ def _write(result: pd.DataFrame | str, args: argparse.Namespace) -> None:
 def _opened(given: _Context, command: _Command) -> _Result:
     """Run ``command`` on the folder, which it opens and closes."""
     args = given.args
-    if args.bind is None:
-        # a workspace goes on with pending records, which need their bindings
-        raise _UsageError('--bind is required: the bindings of the workspace')
-    bind = _bindings(args.bind)
     folder = args.workspace
     table = folder / 'files.csv'
     try:
@@ -1825,13 +1753,13 @@ def _opened(given: _Context, command: _Command) -> _Result:
             raise ValueError(f'files.csv: {error}') from None
     allowed = file_sources([header.files])  # logs in at the first query
     try:
-        client, _, definitions = open_workspace(folder, header, bind, allowed=allowed)
+        client, _, definitions = open_workspace(
+            folder, header, given.app.bindings, allowed=allowed
+        )
     except RuntimeError as error:  # another process holds the folder
         raise _CommandError(str(error)) from None
     with client:
-        return command.run(
-            _Context(args, given.sources, given.writers, (client, definitions))
-        )
+        return command.run(_Context(args, given.app, (client, definitions)))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1846,18 +1774,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise _UsageError(
                     f'{args.output}: write a file of {", ".join(suffixes)}'
                 )
-        sources = {} if args.row_sources is None else _sources(args.row_sources)
-        writers = {} if args.writers is None else _writers(args.writers)
+        if command.folder and args.app is None:
+            # a workspace goes on with pending records, which need their bindings
+            raise _UsageError('-a/--app is required: the application of the workspace')
         if (wrong := command.check(args)) is not None:
             raise _UsageError(wrong)
         if args.catalogue is not None:
             _catalogue(args.catalogue)  # rejected before the folder is opened
+        given = _Context(args, None if args.app is None else _app(args.app))
         # A name of the command line, so rejected before the folder is opened,
         # also while another process holds it.
         source = getattr(args, 'source', None)
-        if source is not None and source not in sources:
-            raise _UsageError(not_registered(source, sources))
-        given = _Context(args, sources, writers)
+        if source is not None and source not in given.app.sources:
+            raise _UsageError(not_registered(source, given.app.sources))
         result = _opened(given, command) if command.folder else command.run(given)
     except _UsageError as error:
         parser.error(str(error))

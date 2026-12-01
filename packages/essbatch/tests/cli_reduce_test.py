@@ -23,11 +23,11 @@ from ess.apps.folder import open_folder
 
 from .conftest import (
     BAD,
-    SOURCES,
     app,
     edit,
     intake_on,
     later,
+    with_app,
     write_rows,
 )
 
@@ -276,9 +276,9 @@ def test_a_value_of_the_template_at_a_column_is_that_of_each_empty_cell(
     assert totals == {'row-0': 2.0, 'row-1': 3.0}
 
 
-@pytest.mark.parametrize('sources', [SOURCES, []], ids=['sources', 'no-sources'])
+@pytest.mark.parametrize('app', ['APP', 'NO_SOURCES'])
 def test_a_template_leaves_out_a_value_at_a_column_that_the_source_fills(
-    command: list[str], folder: Path, sources: list[str]
+    command: list[str], folder: Path, app: str
 ) -> None:
     with intake_on(folder) as intake:
         label = later(intake)
@@ -291,7 +291,7 @@ def test_a_template_leaves_out_a_value_at_a_column_that_the_source_fills(
         'params: {sample: run:1, offset: {value: 0.5}}\n'
     )
 
-    main([*command, *sources, 'reduce', str(template), '-l', label])
+    main([*with_app(folder, app), 'reduce', str(template), '-l', label])
 
     with intake_on(folder) as intake:
         batch = intake.manager.batch(label)
@@ -310,7 +310,7 @@ def test_a_table_given_with_a_source_is_refused(
     reduce = ['--source', 'pairs', str(cli_template), str(runs), '-l', 'x']
 
     with pytest.raises(SystemExit):
-        main([*command, *SOURCES, 'reduce', *reduce])
+        main([*command, 'reduce', *reduce])
 
     assert 'give a table file or --source, not both' in capsys.readouterr().err
     assert FolderDefinitions(folder).labels() == []
@@ -321,7 +321,7 @@ def test_reduce_on_a_new_label_writes_a_header_so_the_manager_lists_it(
 ) -> None:
     reduce = [str(cli_template), '-l', 'x', '--source', 'pairs']
 
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 0
+    assert main([*command, 'reduce', *reduce]) == 0
 
     with intake_on(folder) as intake:
         assert intake.manager.headers() == {'x': Header(title='x')}
@@ -333,7 +333,7 @@ def test_reduce_with_a_source_and_no_table_makes_a_batch_of_every_row_of_the_sou
     out = folder / 'done.csv'
     reduce = [str(cli_template), '-l', 'x', '--source', 'pairs', '-o', str(out)]
 
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 0
+    assert main([*command, 'reduce', *reduce]) == 0
 
     assert list(read_text(out)['key']) == ['1', '2', '3']
     with intake_on(folder) as intake:
@@ -392,7 +392,7 @@ def test_reduce_refuses_a_source_for_a_batch_that_exists(
     runs = write_rows(folder, ['1'])
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
 
-    code = main([*command, *SOURCES, 'reduce', '--source', 'pairs', '-l', 'x'])
+    code = main([*command, 'reduce', '--source', 'pairs', '-l', 'x'])
 
     assert code == 2
     assert 'x: the batch exists; --source makes a new batch' in capsys.readouterr().err
@@ -439,7 +439,7 @@ def test_reduce_takes_the_version_of_the_spec_that_the_workspace_binds(
 ) -> None:
     runs = write_rows(folder, ['1'])
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
-    upgraded = [*command[:-1], 'cli_toys_batch_files:UPGRADED']
+    upgraded = with_app(folder, 'UPGRADED_APP')
 
     assert main([*upgraded, 'reduce', '-l', 'x', '--remaining']) == 0
 
@@ -456,7 +456,7 @@ def test_reduce_refuses_a_template_of_another_version_as_the_page_does(
 ) -> None:
     runs = write_rows(folder, ['1'])
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
-    upgraded = [*command[:-1], 'cli_toys_batch_files:UPGRADED']
+    upgraded = with_app(folder, 'UPGRADED_APP')
 
     code = main([*upgraded, 'reduce', str(cli_template), str(runs), '-l', 'x'])
 
@@ -517,7 +517,7 @@ def test_a_source_that_raises_is_an_error_and_leaves_no_batch(
     reduce = [str(cli_template), '-l', 'x', '--source', 'broken']
 
     with pytest.raises(KeyError, match='nope'):
-        main([*command, *SOURCES, 'reduce', *reduce])
+        main([*command, 'reduce', *reduce])
 
     assert FolderDefinitions(folder).labels() == []
 
@@ -529,7 +529,7 @@ def test_reduce_refuses_a_source_that_fills_a_parameter_the_spec_lacks(
     template.write_text('spec: {name: cli-pair, version: 1}\n')
     reduce = [str(template), '-l', 'x', '--source', 'pairs']
 
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 2
+    assert main([*command, 'reduce', *reduce]) == 2
 
     assert capsys.readouterr().err == (
         'the spec cli-pair has no parameter sample, which the source pairs fills\n'
@@ -563,7 +563,7 @@ def test_a_refused_reduce_changes_neither_the_settings_nor_the_rows_of_a_batch(
     runs = folder / 'runs.csv'
     runs.write_text(table)
 
-    code = main([*command, *SOURCES, 'reduce', str(template), str(runs), '-l', label])
+    code = main([*command, 'reduce', str(template), str(runs), '-l', label])
 
     assert code == 2
     assert kept(folder, label) == before
@@ -613,16 +613,17 @@ def test_a_template_without_a_table_is_the_settings_of_a_batch_that_keeps_its_ro
         assert intake.manager.batch(label).settings == {'offset': {'value': 0.5}}
 
 
-def test_reduce_with_staged_runs_the_rows_of_its_batch_through_a_stage(
+def test_reduce_runs_the_rows_of_a_spec_that_the_app_stages_through_a_stage(
     command: list[str], cli_template: Path, folder: Path
 ) -> None:
     runs = write_rows(folder, ['1'])
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x']) == 0
-    staging = [*command[:-1], 'cli_toys_batch_files:STAGING']
+    staging = with_app(folder, 'STAGED_APP')
 
-    assert main([*staging, 'reduce', '-l', 'x', '--staged']) == 0
+    assert main([*staging, 'reduce', '-l', 'x']) == 0
 
-    assert import_module('cli_toys_batch_files').STAGING[0].staged == [('sample',)]
+    staged = import_module('cli_toys_batch_files').STAGED_BINDINGS[0].staged
+    assert staged == [('sample',)]
 
 
 def test_reduce_refuses_a_spec_that_the_bindings_lack(
@@ -662,32 +663,30 @@ def test_main_reduces_a_template_without_a_table_as_one_row_keyed_by_the_label(
     ('arguments', 'said'),
     [
         (
-            ['-s', 'cli_toys_batch_files:pair', 'sources'],
-            'is a function, not a mapping of names to row sources',
+            ['-a', 'cli_toys_batch_files:SOURCES', 'sources'],
+            'is a dict, not an application',
         ),
-        (['-s', 'nope.module:SOURCES', 'sources'], 'cannot import nope.module'),
-        (['-s', 'cli_toys_batch_files:NOPE', 'sources'], 'has no NOPE'),
-        (['-s', 'cli_toys_batch_files', 'sources'], 'as package.module:NAME'),
-        (['-b', 'cli_toys_batch_files:SOURCES', 'specs'], 'not a list of bindings'),
-        (['-b', 'cli_toys_batch_files:NOPE', 'specs'], 'has no NOPE'),
+        (['-a', 'nope.module:APP', 'sources'], 'cannot import nope.module'),
+        (['-a', 'cli_toys_batch_files:NOPE', 'specs'], 'has no NOPE'),
+        (['-a', 'cli_toys_batch_files', 'sources'], 'as package.module:NAME'),
         (['files', 'cli_toys_batch_files:SPEC'], 'is a WorkflowSpec, not a function'),
         (['files', 'nope:read'], 'cannot import nope'),
         (['reduce', 'nope.yaml', '-l', 'x'], 'nope.yaml: no such file'),
         (['export', 'nope.csv', 'out'], 'nope.csv: no such file'),
         (
-            ['-b', 'cli_toys_batch_files:BINDINGS', '-w', 'nope', 'specs'],
+            ['-a', 'cli_toys_batch_files:APP', '-w', 'nope', 'specs'],
             'nope has no workspace.json: "essbatch -w nope files" writes it',
         ),
         (
-            [*SOURCES, 'rows', 'p'],
+            ['-a', 'cli_toys_batch_files:APP', 'rows', 'p'],
             'the source p is not registered; registered: pairs, broken',
         ),
         (
-            [*SOURCES, 'reduce', '--source', 'p', '-l', 'x'],
+            ['-a', 'cli_toys_batch_files:APP', 'reduce', '--source', 'p', '-l', 'x'],
             'the source p is not registered; registered: pairs, broken',
         ),
-        (['rows', 'pairs'], 'rows needs -s/--row-sources'),
-        (['reduce', '--source', 'pairs', '-l', 'x'], '--source needs -s/--row-sources'),
+        (['rows', 'pairs'], '-a/--app is required'),
+        (['sources'], 'sources needs -a/--app'),
     ],
 )
 def test_main_refuses_a_wrong_name_in_a_line_before_the_folder_is_opened(
@@ -860,17 +859,17 @@ def test_set_of_an_unknown_parameter_or_an_invalid_value_is_refused_changing_not
         assert len(batch.client.records(label='x')) == 1
 
 
-@pytest.mark.parametrize('bindings', ['BINDINGS', 'STAGING'])
+@pytest.mark.parametrize('app', ['APP', 'STAGED_APP'])
 def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
     command: list[str],
     cli_template: Path,
     find_template: Path,
     folder: Path,
-    bindings: str,
+    app: str,
 ) -> None:
     # The steps of LoKI's cans and samples: reduce the cans, then give each
     # sample run its can as RECORD.OUTPUT, the record from the cans' results.
-    command = [*command[:-1], f'cli_toys_batch_files:{bindings}']
+    command = with_app(folder, app)
     found = folder / 'found.csv'
     runs = write_rows(folder, ['1', '2'])
     find = [str(find_template), str(runs), '-l', 'offsets', '-o', str(found)]
@@ -884,10 +883,9 @@ def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
         index=pd.Index(['a', 'b'], name=KEY),
     )
     table.to_csv(folder / 'samples.csv')
-    staged = ['--staged'] if bindings == 'STAGING' else []
 
     samples = [str(cli_template), str(folder / 'samples.csv'), '-l', 'samples']
-    code = main([*command, 'reduce', *samples, *staged])
+    code = main([*command, 'reduce', *samples])
 
     assert code == 0
     with open_folder(folder, []) as client:
@@ -901,7 +899,7 @@ def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
 @pytest.mark.parametrize(
     'arguments',
     [
-        [*SOURCES, 'rows', 'pairs'],
+        ['rows', 'pairs'],
         ['export', 'done.csv', 'out'],
         ['specs'],
         ['template', 'cli-toy'],
@@ -909,7 +907,7 @@ def test_each_row_refers_to_a_record_of_another_batch_by_its_column(
         ['show', '-l', 'x'],
     ],
 )
-def test_main_refuses_the_commands_that_need_bindings_without_them(
+def test_main_refuses_the_commands_that_need_an_application_without_it(
     folder: Path, command: list[str], arguments: list[str]
 ) -> None:
     with pytest.raises(SystemExit) as exit_:
@@ -925,7 +923,7 @@ def test_a_reduce_that_makes_a_batch_and_is_refused_leaves_none(
     template.write_text(
         'spec: {name: cli-toy, version: 1}\nparams: {offset: {value: nope}}\n'
     )
-    reduce = [*command, *SOURCES, 'reduce', str(template), '--source', 'pairs']
+    reduce = [*command, 'reduce', str(template), '--source', 'pairs']
 
     assert main([*reduce, '-l', 'a']) == 2
 
@@ -941,7 +939,7 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
     template.write_text('spec: {name: cli-lock, version: 1}\nparams: {lock: x}\n')
     labels = folder / 'definitions' / 'labels'
     import_module('cli_toys_batch_files').LOCKED.append(labels / 'a')
-    reduce = [*SOURCES, 'reduce', str(template), '--source', 'pairs', '-l', 'a']
+    reduce = ['reduce', str(template), '--source', 'pairs', '-l', 'a']
     try:
         code = main([*command, *reduce])
     finally:

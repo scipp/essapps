@@ -71,13 +71,11 @@ The masks read the detector, and I(Q) the masks, by the record that
 ``--print-record`` writes and ``--set`` passes on (``essbatch --help``)::
 
     set -e
-    B="essbatch -w ROOT/NAME -b ess.instruments.loki.bindings:BINDINGS
-       -s ess.instruments.loki.batch:SOURCES"
+    B="essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI"
     DETECTOR=$($B reduce detector.yaml -l detector --remaining --print-record)
     MASKS=$($B reduce masks.yaml -l masks --set detector=$DETECTOR.detector \\
         --remaining --print-record)
-    $B reduce iofq.yaml -l iofq --source measured-runs --staged \\
-        --set masks=$MASKS.masks
+    $B reduce iofq.yaml -l iofq --source measured-runs --set masks=$MASKS.masks
     echo 'spec: {name: loki-subtract, version: 1}' > subtract.yaml
     $B reduce subtract.yaml -l subtracted --source subtracted --upstream iofq
 

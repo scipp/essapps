@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The writers of LoKI's outputs, by spec name, for example for
-``essbatch -W ess.instruments.loki.writers:WRITERS``. It needs the extra ``[loki]``.
+The writers of LoKI's outputs, by spec name, for the application
+(:data:`.app.LOKI`). It needs the extra ``[loki]``.
 """
 
 from collections.abc import Mapping

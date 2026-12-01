@@ -13,7 +13,6 @@ from ess.batch.cli import main
 from ess.batch.table import read_text
 
 from .conftest import (
-    SOURCES,
     arrive,
     intake_on,
     later,
@@ -36,7 +35,7 @@ def test_reduce_with_a_source_makes_a_batch_of_the_rows_picked(
     out = folder / 'done.csv'
     reduce = [str(cli_template), '--source', 'pairs', *pick, '-l', 'x', '-o', str(out)]
 
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 0
+    assert main([*command, 'reduce', *reduce]) == 0
 
     assert list(read_text(out)['key']) == keys
 
@@ -59,7 +58,7 @@ def test_rows_picked_that_the_source_refuses_leave_no_batch(
 ) -> None:
     reduce = [str(cli_template), '--source', 'pairs', *pick, '-l', 'x']
 
-    assert main([*command, *SOURCES, 'reduce', *reduce]) == 2
+    assert main([*command, 'reduce', *reduce]) == 2
 
     assert said in capsys.readouterr().err
     assert FolderDefinitions(folder).labels() == []
@@ -80,7 +79,7 @@ def test_add_puts_available_rows_into_the_batch_and_reduces_nothing(
     with intake_on(folder) as intake:
         label = later(intake)
     available, added = folder / 'available.csv', folder / 'added.csv'
-    act = [*command, *SOURCES]
+    act = command
 
     assert main([*act, 'available', '-l', label, '-o', str(available)]) == 0
     assert main([*act, 'add', '-l', label, '1', '-o', str(added)]) == 0
@@ -281,6 +280,6 @@ def test_follow_on_a_batch_that_cannot_follow_is_refused(
     runs = write_rows(folder, ['1'])
     assert main([*command, 'reduce', str(cli_template), str(runs), '-l', 'y']) == 0
 
-    assert main([*command, *SOURCES, 'follow', '-l', label, '--steps', '1']) == 2
+    assert main([*command, 'follow', '-l', label, '--steps', '1']) == 2
 
     assert said in capsys.readouterr().err
