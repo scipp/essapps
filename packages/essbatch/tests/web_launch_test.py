@@ -20,6 +20,7 @@ from ess.batch import (
     workspaces,
 )
 from ess.batch.web import Launcher, create_launch_app
+from ess.batch.web.launch import main
 from fastapi.testclient import TestClient
 
 from ess.apps.errors import Stopped
@@ -450,3 +451,38 @@ def test_a_workspace_that_waits_for_its_records_at_the_stop_blocks_no_request(
     # The stop waits for the reduction, which runs until the gate opens.
 
     assert answered[0] < released[0]
+
+
+DEMO = 'ess.batch.web.demo:DEMO_APP'
+
+
+def test_the_server_refuses_to_allow_no_file_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        main([DEMO, str(tmp_path), '--no-local'])
+
+    assert exit_.value.code == 2
+    assert '--no-local needs --scicat' in capsys.readouterr().err
+
+
+def test_the_server_refuses_a_name_of_no_application(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        main(['ess.batch.web.demo:DEMO', str(tmp_path)])
+
+    assert exit_.value.code == 2
+    assert 'is a WorkflowSpec, not an application' in capsys.readouterr().err
+
+
+def test_a_login_that_fails_at_the_start_ends_the_server_with_a_message(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_:
+        main([DEMO, str(tmp_path), '--scicat', 'no-such-profile'])
+
+    assert exit_.value.code == 1
+    assert capsys.readouterr().err.startswith(
+        'Cannot log in to SciCat no-such-profile: '
+    )

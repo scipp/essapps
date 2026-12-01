@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import numpy as np
 import pandas as pd
 import scipp as sc
-from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
 from ess.apps import Client
@@ -38,22 +37,23 @@ from ess.spec import (
 )
 
 from .. import (
-    BatchManager,
+    App,
     CorrectedFiles,
     FileInfo,
+    FirstBatch,
     FolderDefinitions,
     Header,
-    Intake,
     RowSource,
     WorkspaceHeader,
     file_sources,
     open_workspace,
+    plots,
     read_workspace_header,
     write_workspace_header,
 )
 from ..table import KEY, cell_of
 from ..workspaces import WORKSPACE_FILE
-from . import Pages, create_app, plots, serve
+from . import create_app, pages_of, serve
 from .api import every
 
 if TYPE_CHECKING:
@@ -174,10 +174,6 @@ def _reduce(params: Params) -> Outputs:
     )
 
 
-BINDINGS = [StagedFunction(DEMO, _reduce)]
-"""The bindings of the demo's workspace."""
-
-
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     """
     A row per sample run, keyed by its run number, with the transmission run
@@ -203,12 +199,32 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
 
 
-SOURCES = {
-    'sample-runs': RowSource(pair_by_sample, source_columns=('sample', 'transmission'))
-}
-"""The sources of the demo's batches, by name."""
-STAGED = frozenset({DEMO.name})
-"""The specs whose batches run through a stage: the demo's."""
+DEMO_APP = App(
+    title=DEMO.title,
+    bindings=[StagedFunction(DEMO, _reduce)],
+    sources={
+        'sample-runs': RowSource(
+            pair_by_sample, source_columns=('sample', 'transmission')
+        )
+    },
+    staged={DEMO.name},
+    first={
+        'local': [
+            FirstBatch(
+                source='sample-runs',
+                spec=DEMO,
+                title='Samples',
+                parameter_columns=['thickness'],
+            )
+        ]
+    },
+    marks=Marks,
+    draw={DEMO.name: plots.draw('iofq', 'I(Q)')},
+)
+"""
+The demo. A workspace opened with no batch gets a batch of the samples with a
+transmission run, with a column of thickness.
+"""
 
 
 SAMPLES = (
@@ -303,12 +319,12 @@ def measure(directory: Path, runs: Sequence[Run]) -> None:
 
 def open_demo(
     directory: Path, *, samples: int = len(SAMPLES)
-) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
+) -> tuple[Client, CorrectedFiles, FolderDefinitions, WorkspaceHeader]:
     """
-    A client of the demo's workspace in ``directory``, its file source, and the
-    folder's definitions. A folder without ``files.csv`` gets the runs of
-    ``samples`` samples, and one without ``workspace.json`` a local workspace
-    of the proposal ``local``.
+    A client of the demo's workspace in ``directory``, its file source, the
+    folder's definitions, and its header. A folder without ``files.csv`` gets
+    the runs of ``samples`` samples, and one without ``workspace.json`` a local
+    workspace of the proposal ``local``.
     """
     if not (directory / 'files.csv').exists():
         runs = [run for group in measurements(samples) for run in group]
@@ -316,45 +332,10 @@ def open_demo(
     if not (directory / WORKSPACE_FILE).exists():
         write_workspace_header(directory, WorkspaceHeader(Header('Demo')))
     header = read_workspace_header(directory)
-    return open_workspace(directory, header, BINDINGS, allowed=file_sources(['local']))
-
-
-def build(
-    client: Client,
-    files: CorrectedFiles,
-    definitions: FolderDefinitions,
-    folder: str = '',
-    *,
-    interval: float = 5.0,
-    catalogue: Catalogue | None = None,
-) -> FastAPI:
-    """
-    The application on what :func:`open_demo` returns, with "Publish" if
-    given a ``catalogue``. If the workspace has no batch, such as after a
-    person removed the last one, it creates a batch of the samples with a
-    transmission run, with a column of thickness.
-    """
-    intake = Intake(
-        BatchManager(client, definitions=definitions, staged=STAGED), sources=SOURCES
+    opened = open_workspace(
+        directory, header, DEMO_APP.bindings, allowed=file_sources(['local'])
     )
-    if not intake.manager.headers():
-        intake.create(
-            DEMO.name,
-            title='Samples',
-            source='sample-runs',
-            parameter_columns=['thickness'],
-        )
-    pages = Pages(
-        intake,
-        interval=interval,
-        title=DEMO.title,
-        draw={DEMO.name: plots.draw(client, 'iofq', 'I(Q)')},
-        files=files,
-        marks=Marks,
-        folder=folder,
-        catalogue=catalogue,
-    )
-    return create_app(pages)
+    return *opened, header
 
 
 def fake_catalogue(proposal: str) -> Catalogue:
@@ -439,20 +420,20 @@ def main() -> None:
 
         plan = [partial(arrive, g) for g in groups[start:]]
     try:
-        client, files, definitions = open_demo(directory, samples=args.samples)
+        client, files, definitions, header = open_demo(directory, samples=args.samples)
     except ValueError as error:  # such as definitions of another format
         raise SystemExit(str(error)) from None
     with client, every(args.arrive or 0, plan):
-        catalogue = fake_catalogue(client.proposal) if args.fake_catalogue else None
-        app = build(
+        pages = pages_of(
+            DEMO_APP,
             client,
             files,
             definitions,
-            folder=directory.name,
+            header,
             interval=args.interval,
-            catalogue=catalogue,
+            catalogue=fake_catalogue if args.fake_catalogue else None,
         )
-        serve(app, port=args.port)
+        serve(create_app(pages), port=args.port)
 
 
 if __name__ == '__main__':

@@ -42,23 +42,23 @@ import uuid
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from ess.apps.errors import FieldError, SubmitError, error_text
 from ess.apps.fields import UNSET, Fields
-from ess.apps.records import Record, Status
+from ess.apps.records import Status
 
-from .. import definition, frames
+from .. import definition, frames, plots
 from ..definition import OutputOptions
 from ..export import export_table
+from ..plots import Shown
 from ..reduction import Batch
 from ..state import RowState, publishable, to_reduce
 from ..table import KEY, NAME, cell_of, read_table, row_names, write_table
 from ..templates import checked_settings, load_template, settings_text
-from . import forms, plots, view
+from . import forms, view
 from .draft import Draft
 from .errors import Rejected, reject_on_error, reject_on_write_error, request_error_text
 from .models import (
@@ -82,20 +82,6 @@ from .tempfiles import named_file, read_file
 if TYPE_CHECKING:
     from .pages import Pages
 
-
-@dataclass(frozen=True)
-class Shown:
-    """A result to draw: that of row ``key``, called ``name``, in ``color``."""
-
-    key: str
-    name: str
-    record: Record
-    outdated: bool
-    color: str
-
-
-type Draw = Callable[[Sequence[Shown]], dict[str, Any]]
-"""Draws results as a Plotly figure."""
 
 _ENDED = (Status.FAILED, Status.CANCELLED)
 _DRAWN = 12
@@ -867,7 +853,7 @@ class Page:
         ]
         try:
             return Plot(
-                figure=draw(shown),
+                figure=draw(self.batch.client, shown),
                 note=note,
                 colors={s.key: s.color for s in shown},
             )

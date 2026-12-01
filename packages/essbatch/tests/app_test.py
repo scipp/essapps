@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+"""An application as one object, and the batches a new workspace gets."""
+
+from typing import Any
+
+import pytest
+from ess.batch import App, BatchManager, FirstBatch, Intake
+from ess.batch.app import create_first, imported_app
+from ess.batch.definition import SOURCE
+
+from ess.spec import function_binding
+
+from .toys import CHAINED, FIND, PLAIN
+
+FIND_FIRST = FirstBatch(source='samples', spec=FIND, title='Find')
+CHAIN_FIRST = FirstBatch(source='offset-by', spec=PLAIN, title='Chain', follow=True)
+
+
+def test_a_first_batch_reads_the_one_made_before_it_of_the_spec_it_reads(
+    manager: BatchManager,
+) -> None:
+    intake = Intake(manager, sources=CHAINED)
+
+    create_first(intake, [FIND_FIRST, CHAIN_FIRST])
+
+    labels = {h.title: label for label, h in manager.headers().items()}
+    assert SOURCE.load(manager.definitions, labels['Chain']).upstream == labels['Find']
+    assert intake.following == (labels['Chain'],)
+
+
+def unused(params: Any) -> Any:
+    raise AssertionError('not reduced')
+
+
+BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
+
+
+@pytest.mark.parametrize(
+    ('given', 'message'),
+    [
+        ({'first': {'remote': [FIND_FIRST]}}, "first: 'remote' is no kind of file"),
+        (
+            {'first': {'scicat': [FirstBatch(source='x', spec=PLAIN, title='X')]}},
+            "first\\['scicat'\\]: no row source 'x'",
+        ),
+        (
+            {'first': {'local': [CHAIN_FIRST, FIND_FIRST]}},
+            'offset-by reads find, of which no batch is made before it',
+        ),
+        (
+            {'first': {'local': [FIND_FIRST]}, 'bindings': []},
+            'first: no binding of find',
+        ),
+        ({'staged': ['nope']}, 'staged: no binding of nope'),
+        ({'draw': {'nope': unused}}, 'draw: no binding of nope'),
+        ({'writers': {'nope': []}}, 'writers: no binding of nope'),
+    ],
+)
+def test_an_app_is_refused_where_its_parts_do_not_fit(
+    given: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        App(**{'title': 'Toy', 'bindings': BINDINGS, 'sources': CHAINED, **given})
+
+
+@pytest.mark.parametrize(
+    ('name', 'message'),
+    [
+        ('ess.batch.web.demo', 'name it as package.module:NAME'),
+        ('ess.batch.nowhere:APP', 'cannot import ess.batch.nowhere'),
+        ('ess.batch.web.demo:NOWHERE', 'the module ess.batch.web.demo has no NOWHERE'),
+        ('ess.batch.web.demo:DEMO', 'is a WorkflowSpec, not an application'),
+    ],
+)
+def test_an_app_is_named_by_module_and_attribute(name: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        imported_app(name)

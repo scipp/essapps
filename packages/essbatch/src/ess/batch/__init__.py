@@ -7,6 +7,7 @@ The page is in :mod:`ess.batch.web`, the command in :mod:`ess.batch.cli`.
 Guide for application developers: ``packages/essbatch/docs/batch.md``.
 """
 
+from .app import App, FirstBatch
 from .corrections import CorrectedFiles
 from .definition import DefinitionStore, DefinitionWriteError, FolderDefinitions, Header
 from .intake import Intake
@@ -42,6 +43,7 @@ from .workspaces import (
 )
 
 __all__ = [
+    'App',
     'Batch',
     'BatchManager',
     'ChainRowFunction',
@@ -50,6 +52,7 @@ __all__ = [
     'DefinitionWriteError',
     'FileInfo',
     'FileSources',
+    'FirstBatch',
     'FolderDefinitions',
     'Header',
     'Intake',

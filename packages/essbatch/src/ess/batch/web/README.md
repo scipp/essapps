@@ -15,8 +15,8 @@ How to work with batches in code: [the batch guide](../../../../docs/batch.md).
 sh packages/essbatch/src/ess/batch/web/static/vendor.sh   # once: the page's libraries into static/vendor/ (needs npm)
 
 python -m ess.batch.web.demo [FOLDER] --port 8000              # fake runs, fake I(Q); needs essbatch[web]
-python -m ess.instruments.loki.web ROOT --port 8000             # LoKI's I(Q) on the workspaces of ROOT; needs essinstruments[loki-app]
-python -m ess.instruments.loki.web ROOT --scicat staging.ess    # also the raw datasets of SciCat staging; needs essbatch[scicat] too
+python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --port 8000            # LoKI's I(Q) on the workspaces of ROOT; needs essinstruments[loki-app]
+python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --scicat staging.ess   # also the raw datasets of SciCat staging; needs essbatch[scicat] too
 python -m ess.instruments.loki.arrivals [FOLDER] --arrive 15    # LoKI's I(Q), runs arriving in a new folder
 ```
 
@@ -24,7 +24,7 @@ Each command lists its options with `--help`.
 Open `http://localhost:8000/`.
 `FOLDER` is a workspace folder (`ess.apps.folder`); without it, the demos create a temporary folder and print its path.
 `ROOT` is a folder of workspace folders ([the batch guide](../../../../docs/batch.md), "Workspaces of a root folder").
-The LoKI page reads the masks from a record. Reduce the detector and the masks first, with the `essbatch` commands in [the docstring of `ess.instruments.loki.web`](../../../../../essinstruments/src/ess/instruments/loki/web.py). `loki.arrivals` does this itself. It makes the batches "I(Q)", of each sample run and the can, and "Subtracted", of each sample run minus the can, whose row source reads "I(Q)". With `--follow` both follow, so `/` lists the batches.
+The LoKI page reads the masks from a record. Reduce the detector and the masks first, with the `essbatch` commands in [the docstring of `ess.instruments.loki.app`](../../../../../essinstruments/src/ess/instruments/loki/app.py). `loki.arrivals` does this itself. It makes the batches "I(Q)", of each sample run and the can, and "Subtracted", of each sample run minus the can, whose row source reads "I(Q)". With `--follow` both follow, so `/` lists the batches.
 
 ## The objects and their state
 
@@ -212,14 +212,11 @@ A parent that mounts batch apps while it runs, as the launch app does, enters th
 
 ## The launch page
 
-`create_launch_app(Launcher(root, build, bind=..., allowed=...))` serves at `/` the list of the workspaces of `root` and the form "New workspace".
-The application gives the bindings, the file sources it allows (`ess.batch.file_sources`), and `build`, which makes the `Pages` of a workspace once the launcher opened it:
-
-```python
-def build(client, files, definitions, header) -> Pages: ...
-```
-
-So the launch page knows no instrument: `ess.instruments.loki.web.launch` is an example.
+`create_launch_app(Launcher(root, app, allowed=...))` serves at `/` the list of the workspaces of `root` and the form "New workspace".
+The application (`ess.batch.App`) gives the bindings, the first batches and what the pages show; the server gives the file sources it allows (`ess.batch.file_sources`).
+Once the launcher opened a workspace, `pages_of(app, client, files, definitions, header)` makes its `Pages`.
+So the launch page knows no instrument.
+`python -m ess.batch.web MODULE:APP ROOT` serves it.
 The header of each batch page links back to the launch page (`create_app(pages, home=...)`).
 
 Opening a workspace, from a click in the list:
@@ -230,7 +227,7 @@ sequenceDiagram
     participant launch as launch app
     participant batch as batch app of NAME
     browser->>launch: POST api/workspaces/NAME/open
-    launch->>launch: read workspace.json, open_workspace, build, create_app(pages)
+    launch->>launch: read workspace.json, open_workspace, pages_of, create_app(pages)
     launch->>batch: enter its lifespan: the timer of Follow starts
     launch->>launch: mount it at workspaces/NAME/
     launch-->>browser: Notice

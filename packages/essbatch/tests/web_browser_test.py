@@ -26,6 +26,7 @@ import pandas as pd
 import pytest
 import uvicorn
 from ess.batch import (
+    App,
     Batch,
     BatchManager,
     CorrectedFiles,
@@ -37,7 +38,8 @@ from ess.batch import (
     workspaces,
 )
 from ess.batch.definition import TABLE
-from ess.batch.web import Launcher, Pages, Shown, create_app, create_launch_app
+from ess.batch.plots import Shown
+from ess.batch.web import Launcher, Pages, create_app, create_launch_app
 from ess.batch.web.api import STATIC
 from ess.batch.writing import Writing
 from fastapi import FastAPI
@@ -69,7 +71,7 @@ class Marks(BaseModel):
     role: str | None = None
 
 
-def draw(shown: Sequence[Shown]) -> dict[str, Any]:
+def draw(_: Client, shown: Sequence[Shown]) -> dict[str, Any]:
     return {'data': [{'y': [1, 2], 'name': s.name} for s in shown], 'layout': {}}
 
 
@@ -2399,10 +2401,8 @@ def test_the_batch_page_of_a_workspace_links_back_to_the_launch_page(
 def test_the_form_hides_the_file_source_if_one_is_allowed(
     browser: Any, tmp_path: Path
 ) -> None:
-    def build(*_: object) -> NoReturn:
-        raise AssertionError('no workspace is opened')
-
-    one = Launcher(tmp_path, build, bind=[], allowed=file_sources(['local']))
+    app = App(title='Empty', bindings=[])
+    one = Launcher(tmp_path, app, allowed=file_sources(['local']))
     with serve(create_launch_app(one)) as root:
         page = watched(browser)
         page.goto(root)
