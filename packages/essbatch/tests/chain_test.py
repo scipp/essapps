@@ -16,7 +16,7 @@ from ess.apps.testing import FakeFiles
 from ess.spec import FileRef
 
 from .conftest import arrive, intake_on
-from .toys import CHAINED, FIND, OFFSET_BY, PLAIN, Measure
+from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure
 
 
 def _reduce(intake: Intake, label: str) -> None:
@@ -166,6 +166,15 @@ def test_rows_of_refuses_a_source_that_reads_a_batch_without_its_results(
         rows_of(client, OFFSET_BY)
 
 
+def test_rows_of_refuses_results_for_a_source_that_reads_no_batch(
+    client: Client, chain: Intake
+) -> None:
+    results = chain.manager.batch('find').shown()[0]
+
+    with pytest.raises(ValueError, match='exactly for a source that reads one'):
+        rows_of(client, PAIRS, results)
+
+
 def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
     chain: Intake,
 ) -> None:
@@ -259,7 +268,7 @@ def test_essbatch_sources_lists_the_spec_that_a_source_reads(
     )
 
 
-def test_essbatch_refuses_reads_without_source(
+def test_essbatch_refuses_upstream_without_source(
     command: list[str], cli_template: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     reduce = [str(cli_template), '--upstream', 'find', '-l', 'x']
@@ -270,7 +279,7 @@ def test_essbatch_refuses_reads_without_source(
     assert '--upstream names the batch that --source reads' in capsys.readouterr().err
 
 
-def test_essbatch_refuses_a_source_that_reads_a_batch_without_reads(
+def test_essbatch_refuses_a_source_that_reads_a_batch_without_upstream(
     found: list[str],
     cli_template: Path,
     folder: Path,

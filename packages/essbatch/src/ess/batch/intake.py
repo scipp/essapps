@@ -197,7 +197,7 @@ class Intake:
         so, or ``upstream`` does not fit it (:meth:`_upstream`).
         """
         found = self._source(source)
-        read = self._upstream(source, upstream)
+        read = self._upstream(source, found, upstream)
         client = self.manager.client
         if read is None:
             return lambda: rows_of(client, found)
@@ -206,7 +206,9 @@ class Intake:
             client, found, frames.with_results(read, read.shown()[0])
         )
 
-    def _upstream(self, source: str, upstream: str | None) -> Batch | None:
+    def _upstream(
+        self, source: str, found: RowSource, upstream: str | None
+    ) -> Batch | None:
         """
         The batch of ``upstream``, whose results the registered source
         ``source`` reads; ``None`` for a source that reads none. Raises
@@ -214,7 +216,7 @@ class Intake:
         is missing for one that reads one, has no batch, or has a batch of
         another spec than the source reads.
         """
-        reads = self._source(source).reads
+        reads = found.reads
         if reads is None:
             if upstream is not None:
                 raise ValueError(
@@ -250,19 +252,18 @@ class Intake:
         self,
         source: str,
         choose: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-        *,
-        upstream: str | None = None,
     ) -> pd.DataFrame:
         """
         The rows that the source registered as ``source`` makes now
-        (:meth:`rows_of`), with a column ``incomplete``, whether the row is
+        (:meth:`rows_of`, so a source that reads a batch raises ``ValueError``),
+        with a column ``incomplete``, whether the row is
         incomplete, and a column ``taken``, whether :meth:`create` adds it
         with ``choose``, such as ``Range(first='60339')``
         (:class:`~.source.Range`); every complete row if not given. Raises
         ``ValueError`` as :meth:`rows_of`, and what ``choose`` raises.
         """
         found = self._source(source)
-        given = self.rows_of(source, upstream)
+        given = self.rows_of(source)
         incomplete = ~complete(given, found.source_columns)
         arrived = given[~incomplete]
         taken = arrived.index if choose is None else choose(arrived).index

@@ -235,7 +235,7 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     iofq = {key: f'{record}.iofq' for key, record in done.record.items()}
     rows = [
         {'key': key, 'sample': iofq[key],
-         'background': iofq.get(f.metadata.get('can'))}   # None until the can is done
+         'background': iofq.get(str(f.metadata.get('can')))}   # None until the can is done
         for f in files
         if f.metadata.get('role') == 'sample' and (key := str(f.metadata['run'])) in iofq
     ]
@@ -468,7 +468,7 @@ intake.rows_of('subtracted', upstream=batch.label)
 ```
 
 The batch stores `upstream`, and every later listing of its source reads the results of that batch as they are then.
-If that batch is removed, a step of Follow and `available_rows` raise `ValueError`.
+If that batch is removed, every listing of the source raises `ValueError`.
 
 ## Follow
 
@@ -497,11 +497,11 @@ intake.available_rows(label)  # the rows of the source that the batch table lack
 intake.add_rows(label, keys)  # add these rows as the source makes them now, also seen ones; then mark them seen
 ```
 
-A step (`auto.step(batch, source, seen_keys)`), as code:
+A step (`auto.step(batch, rows, seen_keys)`, with `rows` a function that lists the source), as code:
 
 ```python
 table = batch.table()
-given = rows_of(batch.client, source)                  # every row the source makes now
+given = rows()                                         # every row the source makes now
 new, incomplete = added(table, given, batch.source_columns, seen_keys)
 batch.set_table(pd.concat([table, new]))               # only the columns of the batch table
 seen_keys |= set(new.index) | (set(given.index) & set(table.index))
@@ -521,10 +521,10 @@ sequenceDiagram
     participant definitions
     timer->>intake: step()
     intake->>definitions: read source.json: the source, seen_keys
-    intake->>step: step(batch, source, seen_keys)
+    intake->>step: step(batch, rows, seen_keys)
     step->>batch: table()
-    step->>source: rows_of(client, source)
-    Note over source: lists the files
+    step->>source: rows()
+    Note over source: lists the files and the results of the batch read
     source-->>step: given: every row the source makes now
     Note over step: new: not seen, not in the batch table, complete. Incomplete: not complete yet.
     opt rows are new
@@ -551,7 +551,7 @@ after run 3:  si@2,3,4  runs=[2, 3, 4]   # listed after run 4: a new key too
 Each list is a new row, which a step adds and reduces. The earlier rows keep their results.
 The key names the whole list, since a step adds a row only under a key that is not seen.
 
-`auto.step(batch, source, seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
+`auto.step(batch, lambda: rows_of(client, source), seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
 A batch of the manager persists what it submits. A `Batch` made in code for `auto.step` needs `persist=True`, since nothing releases its records.
 The batch layer has no timer: the page's server (`every` of `ess.batch.web.api`) and `essbatch follow` (`cli.follow`) call `intake.step()`.
 
