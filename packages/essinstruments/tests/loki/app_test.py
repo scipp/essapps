@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 The application through its widgets, in the order a person uses it: detector,
-masks, beam centre, an angle mask around it, and I(Q) of one run.
+masks, beam centre, an angle mask around it, I(Q) of a can and of a sample, and
+the sample minus the can.
 """
 
 from collections.abc import Iterator
@@ -32,7 +33,8 @@ class Session:
     centre: Record
     angles: Record
     can: Record
-    iofq: Record
+    sample: Record
+    subtracted: Record
 
 
 @pytest.fixture
@@ -79,24 +81,16 @@ def session(
             'banks': TWO_BANKS,
         }
         can = submit(
-            'I(Q)',
-            {
-                **settings,
-                'run': file(run=2),
-                'transmission': file(run=2),
-                'background': None,
-            },
+            'I(Q)', {**settings, 'run': file(run=2), 'transmission': file(run=2)}
         )
-        iofq = submit(
-            'I(Q)',
-            {
-                **settings,
-                'run': file(run=1),
-                'transmission': file(run=1),
-                'background': can.ref('iofq'),
-            },
+        sample = submit(
+            'I(Q)', {**settings, 'run': file(run=1), 'transmission': file(run=1)}
         )
-        yield Session(app, detector, masks, centre, angles, can, iofq)
+        subtracted = submit(
+            'Subtract background',
+            {'sample': sample.ref('iofq'), 'background': can.ref('iofq')},
+        )
+        yield Session(app, detector, masks, centre, angles, can, sample, subtracted)
 
 
 def test_masks_then_centre_then_angles_then_a_can_and_a_sample_are_computed(
@@ -110,14 +104,18 @@ def test_masks_then_centre_then_angles_then_a_can_and_a_sample_are_computed(
         session.centre,
         session.angles,
         session.can,
-        session.iofq,
+        session.sample,
+        session.subtracted,
     ):
         assert client.failure(record) is None
     assert session.angles.request.params['beam_centre'] == session.centre.ref('centre')
-    assert session.iofq.request.params['beam_centre'] == session.centre.ref('centre')
-    assert session.iofq.request.params['masks'] == session.angles.ref('masks')
-    assert session.iofq.request.params['banks'] == TWO_BANKS
-    assert session.iofq.request.params['background'] == session.can.ref('iofq')
+    assert session.sample.request.params['beam_centre'] == session.centre.ref('centre')
+    assert session.sample.request.params['masks'] == session.angles.ref('masks')
+    assert session.sample.request.params['banks'] == TWO_BANKS
+    assert session.subtracted.request.params == {
+        'sample': session.sample.ref('iofq'),
+        'background': session.can.ref('iofq'),
+    }
 
 
 def by_title(figure: Any) -> dict[str, Any]:
@@ -138,8 +136,9 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
         (session.masks, 'masks', 'Masks on image'),
         (session.centre, 'centre', 'Centre on image'),
         (session.angles, 'masks', 'Masks on image'),
-        (session.iofq, 'iofq', 'I(Q)'),
-        (session.iofq, 'transmission_fraction', 'Transmission'),
+        (session.sample, 'iofq', 'I(Q)'),
+        (session.sample, 'transmission_fraction', 'Transmission'),
+        (session.subtracted, 'iofq', 'I(Q)'),
     ]:
         outputs.select(record, name)
         outputs.views.value = view
@@ -166,8 +165,10 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     (cross,) = (line for line in centre.lines if line.get_marker() == '+')
     found = session.app.client.output(session.centre, 'centre')
     assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (found.x, found.y)
-    (iofq,) = drawn[session.iofq.id, 'I(Q)'].axes
+    (iofq,) = drawn[session.sample.id, 'I(Q)'].axes
     assert iofq.get_yscale() == 'log'
-    (transmission,) = drawn[session.iofq.id, 'Transmission'].axes
+    (subtracted,) = drawn[session.subtracted.id, 'I(Q)'].axes
+    assert subtracted.get_title() == 'I(Q) minus run 2'
+    (transmission,) = drawn[session.sample.id, 'Transmission'].axes
     assert transmission.get_title() == 'Transmission'
     assert transmission.get_legend() is None  # the one curve of the run

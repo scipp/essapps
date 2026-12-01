@@ -14,9 +14,8 @@ I(Q) is a pipeline binding, so that it can run in stages. Its stages are those o
 masks and the direct beam reach each bank through providers that read
 ``NeXusDetectorName``, so that the masks may be a blank. This replaces esssans'
 providers that read them from files. The run of a request, a sample or a can, is
-esssans' ``SampleRun``. The final stage subtracts the background, an I(Q) that
-another record computed. The subtraction is also a function binding of its own,
-of two records of I(Q).
+esssans' ``SampleRun``. The subtraction of a can is a function binding of its
+own, of two records of I(Q).
 
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
@@ -101,9 +100,6 @@ _ANGLE_RANGES = 'angle ranges'
 
 DirectBeams = NewType('DirectBeams', sc.DataGroup)
 """The direct-beam function of each bank, by bank."""
-
-Background = NewType('Background', IofQ | None)
-"""The I(Q) to subtract from that of the run, or ``None``."""
 
 
 @cache
@@ -328,24 +324,19 @@ def _refuse_subtracted(iofq: IofQ, param: str, run: str) -> None:
     if iofq.background_run is not None:
         raise ValueError(
             f'{param}: the I(Q) of run {iofq.run} has the background of run '
-            f'{iofq.background_run} subtracted; refer to an I(Q) of the {run} '
-            'reduced with background None'
+            f'{iofq.background_run} subtracted; refer to the I(Q) of the {run} '
+            'of loki-iofq'
         )
 
 
 def _iofq(
-    intensity: IntensityQ[SampleRun],
-    background: Background,
-    measurement: Measurement[SampleRun],
+    intensity: IntensityQ[SampleRun], measurement: Measurement[SampleRun]
 ) -> IofQ:
-    if background is not None:
-        _refuse_subtracted(background, 'background', 'can')
-        intensity = _subtract(intensity, background)
     return IofQ(
         intensity=intensity,
         title=measurement.title,
         run=measurement.run_number,
-        background_run=None if background is None else background.run,
+        background_run=None,
     )
 
 
@@ -448,7 +439,6 @@ iofq_binding = PipelineBinding(
         'empty_beam': (Filename[EmptyBeamRun],),
         'direct_beam': (),
         'banks': (),
-        'background': (Background,),
         'transmission_fraction': (TransmissionFraction[SampleRun],),
     },
     make_cut=_iofq_over_banks,

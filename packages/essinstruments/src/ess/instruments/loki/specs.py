@@ -13,10 +13,10 @@ next::
                                                 'masks': masks.ref('masks')})
     can = client.submit(IOFQ, params={'run': file(run=29871),
                                       'masks': masks.ref('masks'),
-                                      'beam_centre': centre.ref('centre'),
-                                      'background': None, ...})
-    iofq = client.submit(IOFQ, params={'run': file(run=29869),
-                                       'background': can.ref('iofq'), ...})
+                                      'beam_centre': centre.ref('centre'), ...})
+    sample = client.submit(IOFQ, params={'run': file(run=29869), ...})
+    iofq = client.submit(SUBTRACT, params={'sample': sample.ref('iofq'),
+                                           'background': can.ref('iofq')})
 
 The detector is loaded once. The specs that read it accept it by reference and
 return only small outputs. So the request of such a record refers to the detector
@@ -27,12 +27,11 @@ A value that can serve several samples has a spec of its own. The masks hold for
 experiment. One beam centre can serve the samples of a sample changer, while a more
 invasive change of sample needs its own.
 
-I(Q) is that of one run, a sample or a can. The I(Q) of a sample refers to the
-record of its can as ``background``, so the can is reduced once for all its
-samples. The binding rejects a background whose Q bins or wavelength range differ
-from those of the sample. It does not compare the masks, the beam centre, the banks,
-or the number of wavelength bins. A background must be an I(Q) without a background
-of its own.
+I(Q) is that of one run, a sample or a can. The subtraction is a spec of its own,
+of two records of I(Q), so the can is reduced once for all its samples. Its binding
+rejects a can whose Q bins or wavelength range differ from those of the sample. It
+does not compare the masks, the beam centre, the banks, or the number of wavelength
+bins. Neither I(Q) may have a background subtracted already.
 
 The detector, the masks, and I(Q) hold all banks of the detector, so a request has
 the same shape for one bank or nine. I(Q) is one curve over the banks that its
@@ -135,16 +134,16 @@ class Corrections(BaseModel):
 
 class IofQ(BaseModel, arbitrary_types_allowed=True):
     """
-    I(Q) of a run, minus a background if its request gives one, with the title and
-    run number of the run's file. An NXcanSAS file holds both, and its writer has
-    only the outputs.
+    I(Q) of a run, with the title and run number of the run's file. An NXcanSAS file
+    holds both, and its writer has only the outputs.
     """
 
     intensity: sc.DataArray
     title: str | None
     run: str | None
     background_run: str | None = Field(
-        description='The run of the background subtracted, or None if none was.'
+        description='The run of the background that loki-subtract subtracted, or '
+        'None for the I(Q) of loki-iofq.'
     )
 
 
@@ -299,10 +298,6 @@ class IofQParams(BaseModel):
         min_length=1,
         description='The banks whose counts are summed into the one I(Q).',
     )
-    background: Referenced[IofQ] | None = Field(
-        description='The I(Q) of the can, to subtract, with the same Q bins and '
-        'wavelength range. None subtracts nothing, as for the can itself.'
-    )
 
 
 class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
@@ -314,10 +309,10 @@ class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
-    version=2,
+    version=3,
     title='I(Q)',
-    description='I(Q) of one run, a sample or a can, over the banks given, minus a '
-    'background if one is given.',
+    description='I(Q) of one run, a sample or a can, over the banks given. '
+    'loki-subtract subtracts the I(Q) of a can from that of a sample.',
     params=IofQParams,
     outputs=IofQOutputs,
 )
@@ -325,11 +320,11 @@ IOFQ = WorkflowSpec(
 
 class SubtractParams(BaseModel):
     sample: Referenced[IofQ] = Field(
-        description='The I(Q) of the sample, reduced with background None.'
+        description='The I(Q) of the sample, of loki-iofq.'
     )
     background: Referenced[IofQ] = Field(
-        description='The I(Q) of the can, reduced with background None and the same '
-        'Q bins and wavelength range as the sample.'
+        description='The I(Q) of the can, of loki-iofq, with the same Q bins and '
+        'wavelength range as the sample.'
     )
 
 

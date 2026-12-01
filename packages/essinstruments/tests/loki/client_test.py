@@ -17,6 +17,7 @@ from ess.instruments.loki.specs import (
     CREATE_MASK,
     IOFQ,
     MASKS,
+    SUBTRACT,
     BeamCentre,
     IofQParams,
 )
@@ -59,7 +60,6 @@ def iofq_settings(direct_beam: Path, beam_centre: BeamCentre) -> dict[str, objec
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
         'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
         'banks': ONE_BANK,
-        'background': None,
     }
 
 
@@ -210,7 +210,7 @@ def test_a_mask_without_ranges_is_refused_at_submit(
         )
 
 
-def test_each_sample_of_a_stage_subtracts_the_one_record_of_the_can(
+def test_subtract_reads_the_iofq_of_each_sample_of_a_stage_and_of_the_can(
     client: Client, masks: Record, iofq_settings: dict[str, object]
 ) -> None:
     settings = {**iofq_settings, 'masks': masks.ref('masks')}
@@ -218,55 +218,29 @@ def test_each_sample_of_a_stage_subtracts_the_one_record_of_the_can(
         IOFQ, params={**settings, 'run': file(run=2), 'transmission': file(run=2)}
     )
     stage = client.stage(
-        Template(
-            IOFQ,
-            params={**settings, 'background': can.ref('iofq')},
-            blanks=('run', 'transmission'),
-        )
+        Template(IOFQ, params=settings, blanks=('run', 'transmission'))
     )
     runs = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 3)}
-    records = {run: client.submit(stage, params=params) for run, params in runs.items()}
-    client.wait(list(records.values()))
+    samples = {run: client.submit(stage, params=params) for run, params in runs.items()}
+    subtracted = {
+        run: client.submit(
+            SUBTRACT,
+            params={'sample': sample.ref('iofq'), 'background': can.ref('iofq')},
+        )
+        for run, sample in samples.items()
+    }
+    client.wait(list(subtracted.values()))
 
     can_iofq = client.output(can, 'iofq').intensity
-    for run, record in records.items():
-        assert record.request.params['background'] == can.ref('iofq')
+    for run, record in subtracted.items():
+        result = client.output(record, 'iofq')
         alone = client.compute(IOFQ, params={**settings, **runs[run]})
+        assert result.background_run == '2'
         assert sc.identical(
-            client.output(record, 'iofq').intensity,
+            result.intensity,
             client.output(alone, 'iofq').intensity - can_iofq,
             equal_nan=True,
         )
-
-
-def test_each_row_of_a_stage_may_have_a_background_of_its_own(
-    client: Client, masks: Record, iofq_settings: dict[str, object]
-) -> None:
-    settings = {**iofq_settings, 'masks': masks.ref('masks')}
-    files = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 2)}
-    cans = {
-        run: client.submit(IOFQ, params={**settings, **files[run]}) for run in files
-    }
-    stage = client.stage(
-        Template(IOFQ, params=settings, blanks=('run', 'transmission', 'background'))
-    )
-    sample = {'run': file(run=3), 'transmission': file(run=1)}
-    backgrounds = {1: cans[1].ref('iofq'), 2: cans[2].ref('iofq'), None: None}
-    records = {
-        run: client.submit(stage, params={**sample, 'background': background})
-        for run, background in backgrounds.items()
-    }
-    client.wait(list(records.values()))
-
-    alone = client.output(client.compute(IOFQ, params={**settings, **sample}), 'iofq')
-    for run, record in records.items():
-        result = client.output(record, 'iofq')
-        expected = alone.intensity
-        if run is not None:
-            can = client.output(cans[run], 'iofq')
-            expected = expected - can.intensity
-        assert result.background_run == (None if run is None else can.run)
-        assert sc.identical(result.intensity, expected, equal_nan=True)
 
 
 def test_a_file_of_another_kind_is_refused(

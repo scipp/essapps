@@ -61,8 +61,8 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
     ValueError
         If ``keys`` refers to no field of the spec or has a wrong number of
         keys, if a parameter whose class names no role lacks its ``keys``,
-        if one typed ``X | None`` is not named in ``keys``, or is a union
-        with keys, or if two fields share a key.
+        if one typed ``X | None`` has keys other than ``()``, or if two
+        fields share a key.
     TypeError
         If a value of ``keys`` is not a tuple.
     """
@@ -113,13 +113,11 @@ class PipelineBinding[P: BaseModel, O: BaseModel]:
         if optional_params := sorted(
             n
             for n, f in declared.items()
-            if field_types.optional(f.annotation)[1]
-            and (n not in keys or (n in unions and keys[n] != ()))
+            if field_types.optional(f.annotation)[1] and keys.get(n) != ()
         ):
             raise ValueError(
-                f'{spec.name}: {optional_params}: a parameter typed X | None needs '
-                'keys=: () to use it in make_pipeline, or, unless it is a union, a '
-                'key whose value may be None'
+                f'{spec.name}: {optional_params}: a parameter typed X | None sets no '
+                'key; give it keys=() and use it in make_pipeline'
             )
         all_keys = {
             **{n: keys.get(n, own[n]) for n in declared},

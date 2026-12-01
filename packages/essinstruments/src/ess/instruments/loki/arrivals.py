@@ -11,10 +11,10 @@ downloads at the first start.
 The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
-the can is not 0. The run numbers, sample names, roles, masks and beam centre are
-made up here. The page lists two batches of I(Q): "Cans", whose one row is the can,
-and "Sample runs", whose rows subtract it (:func:`pages`). The detector and the
-masks are records that no batch lists.
+the can is not 0. The run numbers, sample names, roles, cans, masks and beam centre
+are made up here. The page lists the batches of :func:`.web.build`: "I(Q)", of each
+sample run and the can, and "Subtracted", of each sample run minus the can. The
+detector and the masks are records that no batch lists.
 """
 
 from __future__ import annotations
@@ -33,10 +33,8 @@ from ess.batch import (
     CorrectedFiles,
     FolderDefinitions,
     Header,
-    Intake,
     WorkspaceHeader,
     file_sources,
-    left_to_reduce,
     open_workspace,
     write_workspace_header,
 )
@@ -52,7 +50,7 @@ from ess.spec import FileRef
 from .bindings import BINDINGS
 from .copies import copy_run
 from .specs import BANKS, CALIBRATED_DETECTOR, MASKS
-from .web import build
+from .web import LOCAL_BATCHES, build
 
 FIRST_RUN = 70001
 
@@ -108,7 +106,7 @@ class Instrument:
     Writes runs into ``directory`` and lists each in its ``files.csv``.
 
     It starts with the mask file, the can, the can's transmission run, and the
-    empty-beam run.
+    empty-beam run. Each sample run lists that can in the column ``can``.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -126,6 +124,7 @@ class Instrument:
             instrument='LOKI',
         )
         self.rows.append({'file': 'calibration/beamstop.nxs', 'kind': 'mask'})
+        self.can_run = self.next_run
         self.can = self.measure('background', 'empty can', CAN_PULSES)
         self.measure('transmission', 'empty can', PULSES)
         self.empty_beam = self.measure(None, None, PULSES)
@@ -136,7 +135,14 @@ class Instrument:
         name = f'raw/{run}.nxs'
         copy_run(self._coda, self.directory / name, pulses=pulses, run=str(run))
         self.rows.append(
-            {'file': name, 'run': run, 'kind': 'raw', 'role': role, 'sample': sample}
+            {
+                'file': name,
+                'run': run,
+                'kind': 'raw',
+                'role': role,
+                'sample': sample,
+                'can': self.can_run if role == 'sample' else None,
+            }
         )
         write_files_table(self.directory, self.rows)
         return FileRef(file=f'path:{name}')
@@ -153,37 +159,33 @@ def pages(
     follow: bool = False,
 ) -> Pages:
     """
-    Returns the batch pages of I(Q) over ``banks`` (:func:`.web.build`), with the
-    can reduced and subtracted from the sample runs.
+    Returns the batch pages of I(Q) over ``banks`` (:func:`.web.build`).
 
-    Reduces and persists the detector and its masks, for the settings of I(Q) to
-    refer to. Then reduces the one row of the batch "Cans", and sets the
-    ``background`` of the batch "Sample runs" to its I(Q).
+    Reduces and persists the detector and its masks first, for the settings of
+    I(Q) to refer to.
 
     Parameters
     ----------
     interval:
         The seconds between two steps of Follow.
     follow:
-        Whether the batch "Sample runs" follows.
+        Whether the batches "I(Q)" and "Subtracted" follow.
     """
-    made = build(
+    return build(
         client,
         files,
         definitions,
         folder=instrument.directory.name,
         settings=_settings(client, instrument, banks),
         interval=interval,
-        follow='sample-runs' if follow else None,
+        follow=LOCAL_BATCHES if follow else (),
     )
-    _subtract_can(made.intake)
-    return made
 
 
 def _settings(
     client: Client, instrument: Instrument, banks: Sequence[str]
 ) -> dict[str, Any]:
-    """The settings of I(Q) other than ``background``, with the masks reduced."""
+    """The settings of I(Q), with the masks reduced."""
     detector = client.submit(
         CALIBRATED_DETECTOR, params={'run': instrument.can}, persist=True
     )
@@ -209,21 +211,6 @@ def _settings(
         'q': {'start': 0.01, 'stop': 1.0, 'num_bins': 100},
         'banks': list(banks),
     }
-
-
-def _subtract_can(intake: Intake) -> None:
-    """
-    Reduce the batch of the source ``can-runs``, and set the ``background`` of
-    the batch of ``sample-runs`` to the I(Q) of its one row.
-    """
-    labels = {intake.row_source(label): label for label in intake.manager.headers()}
-    cans = intake.manager.batch(labels['can-runs'])
-    (can,) = cans.reduce(left_to_reduce(cans.state())).values()
-    client = intake.manager.client
-    if client.wait([can]) != [Status.COMPLETED]:
-        raise RuntimeError(f'the can: {client.failure([can])}')
-    samples = intake.manager.batch(labels['sample-runs'])
-    samples.settings = {**samples.settings, 'background': can.ref('iofq')}
 
 
 def _say(text: str) -> None:
@@ -256,7 +243,7 @@ def main() -> None:
         nargs='?',
         const=5.0,
         metavar='SECONDS',
-        help='make the batch "Sample runs" follow the files, a step every SECONDS (5)',
+        help='make the batches follow the files, a step every SECONDS (5)',
     )
     args = parser.parse_args()
     if not (STATIC / 'vendor').is_dir():
@@ -270,7 +257,7 @@ def main() -> None:
     client, files, definitions = open_workspace(
         directory, header, BINDINGS, allowed=file_sources(['local'])
     )
-    _say(f'folder {directory}; reducing the detector, the masks and the can')
+    _say(f'folder {directory}; reducing the detector and the masks')
     with client:
 
         def arrive(sample: str, role: str, pulses: int) -> None:

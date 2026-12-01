@@ -26,12 +26,14 @@ from .specs import (
     CREATE_MASK,
     IOFQ,
     MASKS,
+    SUBTRACT,
     BeamCentreOutputs,
     CalibratedDetectorOutputs,
     DetectorImage,
     IofQOutputs,
     MasksOutputs,
     PixelMasks,
+    SubtractOutputs,
 )
 
 
@@ -96,7 +98,7 @@ def centre_on_image(
     return figure
 
 
-def iofq_curve(outputs: IofQOutputs) -> Figure:
+def iofq_curve(outputs: IofQOutputs | SubtractOutputs) -> Figure:
     """I(Q), on a logarithmic axis."""
     iofq = outputs.iofq
     title = (
@@ -125,4 +127,5 @@ PLOTS = {
         'I(Q)': Plot(iofq_curve),
         'Transmission': Plot(transmission_curve),
     },
+    SpecId.of(SUBTRACT): {'I(Q)': Plot(iofq_curve)},
 }

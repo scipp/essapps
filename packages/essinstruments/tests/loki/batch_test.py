@@ -7,26 +7,21 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, FileInfo, left_to_reduce, ready, rows_of
+from ess.batch import Batch, FileInfo, frames, rows_of
 from ess.batch.table import dtypes
-from ess.instruments.loki.batch import (
-    CAN_RUNS,
-    MEASURED_RUNS,
-    SAMPLE_RUNS,
-    SUBTRACTED,
-    pair_by_sample,
-)
+from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
     CALIBRATED_DETECTOR,
     IOFQ,
     MASKS,
+    SUBTRACT,
     BeamCentre,
     IofQParams,
 )
 
-from ess.apps import Client, FolderFiles, file, local
+from ess.apps import Client, FolderFiles, Template, file, local
 from ess.spec import FileRef
 
 
@@ -46,7 +41,6 @@ def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
         'q': 'object',
         'corrections': 'object',
         'banks': 'object',
-        'background': 'string',
     }
 
 
@@ -61,23 +55,13 @@ def test_a_sample_run_pairs_with_the_last_transmission_run_of_its_sample() -> No
     )
 
     assert rows.to_dict('index') == {
-        '1': {'name': 'water', 'run': 'uuid:1', 'transmission': 'uuid:3'}
+        '1': {
+            'name': 'water',
+            'role': 'sample',
+            'run': 'uuid:1',
+            'transmission': 'uuid:3',
+        }
     }
-
-
-def test_a_can_run_pairs_with_the_last_transmission_run_of_its_can() -> None:
-    files = [
-        info(1, role='background', sample='can'),
-        info(2, role='transmission', sample='can'),
-        info(3, role='sample', sample='water'),
-        info(4, role='transmission', sample='water'),
-        info(5, role='transmission', sample='can'),
-    ]
-
-    assert CAN_RUNS.rows(files).to_dict('index') == {
-        '1': {'name': 'can', 'run': 'uuid:1', 'transmission': 'uuid:5'}
-    }
-    assert list(SAMPLE_RUNS.rows(files).index) == ['3']
 
 
 def test_measured_runs_are_samples_and_cans_with_their_role() -> None:
@@ -152,7 +136,7 @@ def test_a_sample_run_without_a_partner_has_an_empty_cell(
 
 
 def test_other_runs_make_no_row() -> None:
-    assert pair_by_sample([info(1, role='background'), info(2)]).empty
+    assert pair_by_sample([info(1, role='transmission'), info(2)]).empty
 
 
 def iofq_results(**status: str) -> pd.DataFrame:
@@ -213,7 +197,7 @@ def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
 
 def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
     with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
-        batch = Batch(client, IOFQ, label='iofq', table=rows_of(client, SAMPLE_RUNS))
+        batch = Batch(client, IOFQ, label='iofq', table=rows_of(client, MEASURED_RUNS))
 
     assert batch.parameter_columns == ('run', 'transmission')
 
@@ -235,12 +219,17 @@ def client(
     mask_file: Path,
     direct_beam: Path,
 ) -> Iterator[Client]:
-    """Two sample runs, 1 and 4, and two cans, 2 and 3, with no transmission run."""
+    """
+    Two sample runs, 1 with the can 2 and 4 with the can 3, and no transmission
+    run.
+    """
     table = [
-        {'file': str(coda_file), 'run': 1, 'role': 'sample', 'sample': 'water'},
+        {'file': str(coda_file), 'run': 1, 'role': 'sample', 'sample': 'water'}
+        | {'can': 2},
         {'file': str(can_file), 'run': 2, 'role': 'background', 'sample': 'can A'},
         {'file': str(beam_file), 'run': 3, 'role': 'background', 'sample': 'can B'},
-        {'file': str(oil_file), 'run': 4, 'role': 'sample', 'sample': 'oil'},
+        {'file': str(oil_file), 'run': 4, 'role': 'sample', 'sample': 'oil'}
+        | {'can': 3},
         {'file': str(mask_file), 'kind': 'mask'},
         {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
     ]
@@ -250,7 +239,7 @@ def client(
         yield client
 
 
-def test_sample_runs_subtract_the_cans_of_a_batch_that_their_cells_refer_to(
+def test_a_batch_of_subtracted_reads_the_iofq_of_samples_and_cans_of_another(
     client: Client, mask_file: Path, direct_beam: Path, beam_centre: BeamCentre
 ) -> None:
     detector = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=1)})
@@ -272,31 +261,23 @@ def test_sample_runs_subtract_the_cans_of_a_batch_that_their_cells_refer_to(
     }
     # Run 1 is the transmission run of each row: the role of a raw file only
     # narrows what pairs and what a form offers.
-    cans = Batch(
+    iofq = frames.reduce_table(
         client,
-        IOFQ,
-        label='cans',
-        table=rows_of(client, CAN_RUNS).assign(transmission='run:1'),
-        settings=settings | {'background': None},
+        Template(IOFQ, params=settings),
+        rows_of(client, MEASURED_RUNS).assign(transmission='run:1'),
+        label='iofq',
         staged=True,
     )
-    can = cans.reduce(ready(cans.state()))
-    # The background is a column: each row of a staged batch may have its own.
-    background = {'1': str(can['2'].ref('iofq')), '4': str(can['3'].ref('iofq'))}
-    table = rows_of(client, SAMPLE_RUNS).assign(
-        transmission='run:1', background=pd.Series(background)
-    )
-    samples = Batch(
-        client, IOFQ, label='samples', table=table, settings=settings, staged=True
-    )
-    assert ready(samples.state()) == ['1', '4']
+    table = rows_of(client, SUBTRACTED, read=iofq)
 
-    records = samples.reduce(ready(samples.state()))
+    done = frames.reduce_table(client, Template(SUBTRACT), table, label='subtracted')
 
-    assert client.wait(records) == {'1': 'completed', '4': 'completed'}
-    iofq = {key: client.output(record, 'iofq') for key, record in records.items()}
-    assert iofq['1'].intensity.sizes == {'Q': 100}
-    assert {key: q.background_run for key, q in iofq.items()} == {'1': '2', '4': '3'}
-    assert left_to_reduce(samples.state()) == []
-    samples.close()
-    cans.close()
+    assert list(iofq['status']) == ['done'] * 4
+    assert list(done['status']) == ['done'] * 2
+    records = client.records(ids=list(done['record']))
+    result = {
+        key: client.output(record, 'iofq')
+        for key, record in zip(done.index, records, strict=True)
+    }
+    assert result['1'].intensity.sizes == {'Q': 100}
+    assert {key: q.background_run for key, q in result.items()} == {'1': '2', '4': '3'}
