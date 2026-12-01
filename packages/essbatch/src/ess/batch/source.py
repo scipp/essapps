@@ -54,8 +54,8 @@ A function from the files and the result table of another batch to the rows of
 a source, returned as by a :data:`RowFunction`.
 
 The result table is the batch table of the batch read, with the columns that
-:func:`~.frames.with_results` adds: ``status``, ``record``, ``failure`` and
-``published``. A cell that refers to an output of a row read is
+:func:`~.frames.with_results` adds: ``status``, ``record``, ``failure``,
+``published`` and ``newer``. A cell that refers to an output of a row read is
 ``f'{record}.{output}'``.
 """
 

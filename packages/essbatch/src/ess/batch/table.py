@@ -400,7 +400,7 @@ def table_of(data: Any) -> pd.DataFrame:
     return pd.DataFrame(columns, index=index, columns=names)
 
 
-RESULT = ('status', 'record', 'failure', 'published')
+RESULT = ('status', 'record', 'failure', 'published', 'newer')
 """The result columns, which a table file may hold."""
 
 _READERS: dict[str, Callable[..., pd.DataFrame]] = {

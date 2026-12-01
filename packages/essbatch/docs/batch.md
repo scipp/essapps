@@ -390,6 +390,21 @@ Which cells are empty is read from the batch table now, so a row whose cell was 
 A person reduces `left_to_reduce`, or chooses the rows.
 The page and the command choose with `to_reduce`.
 
+### A newer result of a record that a row reads
+
+A cell refers to a record, not to a row of another batch, so it keeps referring to that record when that row is reduced again.
+`RowState.newer` lists each reference of the row whose record has a newer result: the newest record of its label and member is another one, completed and with its outputs.
+A newest record that is running, failed or cancelled, or whose outputs are cleared, is not listed. A record without a label or member has none.
+The references are those in the cells and in the settings outside the columns, which every row lists since every row uses them.
+A newer result is not a problem and changes no status: the row is reduced, followed and published as before.
+`frames.with_results`, and so `essbatch show`, writes it in the column `newer`:
+
+```
+background: row 70001 of iofq has a newer result 9f3a...
+```
+
+To read the newer result, set the cell to it, or the setting with `--set` (below).
+
 ### Clearing outputs
 
 Clearing frees the disk space of stored outputs, which a reduction computes again from the raw files.
@@ -567,7 +582,7 @@ key,run,thickness,binning,name
 
 - `table.write_table(table, path)` writes a table file, and `table.read_table(path, spec.params)` reads it as a batch table. `table.read_text(path)` reads a table file as text, without a spec.
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
-- `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `published`, which `frames.with_results` adds.
+- `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure`, `published` and `newer`, which `frames.with_results` adds.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
