@@ -5,7 +5,6 @@
 # ruff: noqa: F821
 
 from collections.abc import Callable, Sequence
-from functools import partial
 
 import pandas as pd
 import pytest
@@ -85,7 +84,7 @@ def test_e1_series_grows_reduction_follows(
     # Run 4 is listed before run 3, and run 2 is listed again at the end.
     for run, key in [(2, 'si@2'), (4, 'si@2,4'), (3, 'si@2,3,4'), (2, None)]:
         measure(run, counts[run], role='sample', sample='si')
-        done = step(batch, partial(rows_of, batch.client, source), seen_keys)
+        done = step(batch, rows_of(batch.client, source), seen_keys)
         seen_keys = done.seen_keys
         reduced |= done.records
         # The newest row only; the same list again is the same key: no row.
@@ -118,7 +117,7 @@ def test_e2_automatic_reduction_goes_quiet(
     batch = iofq_batch(upgraded)
     measure(1, [1.0, 1.0], role='sample')
 
-    done = step(batch, partial(rows_of, batch.client, PER_RUN), ())
+    done = step(batch, rows_of(batch.client, PER_RUN), ())
     assert done.records == {}
     assert done.submit_errors == {'1': 'unknown spec sans-iofq/v1'}
 
@@ -129,15 +128,12 @@ def test_e3_reduction_of_our_own_output(
 ) -> None:
     batch = iofq_batch(client)
     measure(1, [1.0, 2.0, 3.0, 4.0])
-    first = step(batch, partial(rows_of, batch.client, PER_RUN), ())
+    first = step(batch, rows_of(batch.client, PER_RUN), ())
     (reduced,) = first.records.values()
     pid = client.publish(reduced.ref('iofq'), 'scicat')
     files.add_published(scicat.entries[pid])
 
-    assert (
-        step(batch, partial(rows_of, batch.client, PER_RUN), first.seen_keys).records
-        == {}
-    )
+    assert step(batch, rows_of(batch.client, PER_RUN), first.seen_keys).records == {}
 
 
 def test_e4_template_improved_during_a_beamtime(
@@ -145,14 +141,14 @@ def test_e4_template_improved_during_a_beamtime(
 ) -> None:
     following = iofq_batch(client)
     first = measure(1, [1.0, 2.0, 3.0, 4.0], role='sample')
-    done = step(following, partial(rows_of, following.client, PER_RUN), ())
+    done = step(following, rows_of(following.client, PER_RUN), ())
     (before,) = done.records.values()
 
     settings = {'reduction': toys.Reduction(threshold=1.5), 'normalization': None}
     following.settings = settings
     second = measure(2, [1.0, 2.0, 3.0, 4.0], role='sample')
     (after,) = step(
-        following, partial(rows_of, following.client, PER_RUN), done.seen_keys
+        following, rows_of(following.client, PER_RUN), done.seen_keys
     ).records.values()
 
     user = connect()  # any client of the proposal

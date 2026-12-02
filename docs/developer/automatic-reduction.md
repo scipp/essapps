@@ -20,7 +20,7 @@ So two `Batch` objects on one label, such as two made in code, share their resul
 A step stores only `seen_keys` on disk, in `source.json`.
 It reads the rest at each step: the files, the batch table, the settings, and the records under the label.
 So a step that raises loses nothing, and the next step tries again.
-If a step raises, `Intake` still marks the keys of the batch table as seen, so a row that the step added and a person removes stays away.
+A step stores `seen_keys` before it reduces, so a row that the step added and a person removes stays away, also if the reduction raises.
 A restarted application reduces no row again that has a result.
 A record that was running when the workspace ended fails at the restart, so a person retries its row.
 This holds while the proposal's history exists.

@@ -8,7 +8,6 @@ run; what a source makes.
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -74,8 +73,8 @@ class Stepping:
 
     def step(self) -> Mapping[str, Record]:
         """A step; the records of the rows it reduced, by key."""
-        listing = partial(rows_of, self.batch.client, self.source)
-        done = step(self.batch, listing, self.seen_keys)
+        given = rows_of(self.batch.client, self.source)
+        done = step(self.batch, given, self.seen_keys)
         self.seen_keys = done.seen_keys
         self.submit_errors, self.incomplete = done.submit_errors, done.incomplete
         return done.records
@@ -652,17 +651,22 @@ def test_a_row_of_a_step_cut_off_before_seen_stays_away_once_removed(
     assert list(batch.table().index) == ['3', '4']
 
 
-def test_an_error_of_a_step_is_said_also_if_seen_keys_is_refused_after_it(
-    client: Client, refusing: Refusing, sample: Measure
+def test_a_step_whose_seen_keys_are_refused_reduces_its_rows_at_the_next_step(
+    following: Intake, refusing: Refusing, client: Client, sample: Measure
 ) -> None:
-    intake = Intake(BatchManager(Flaky(client), definitions=refusing), sources=SOURCES)
-    intake.create(PLAIN.name, title='A', source='pairs', label='a', follow=True)
-    sample(1, 'water')
-    intake.manager.client.fail = 1  # type: ignore[attr-defined]
+    step_on(following, 'a')
+    client.wait(client.records(label='a'))
+    sample(5, 'oil')
     refusing.part = 'source'
+    with pytest.raises(DefinitionWriteError):
+        step_on(following, 'a')
+    cut_off = {r.member for r in client.records(label='a')}
+    refusing.part = None
 
-    with pytest.raises(ConnectionError):
-        step_on(intake, 'a')
+    done = step_on(following, 'a')
+
+    assert cut_off == {'3', '4'}
+    assert list(done.records) == ['5']
 
 
 class _Refusing(Flaky):
