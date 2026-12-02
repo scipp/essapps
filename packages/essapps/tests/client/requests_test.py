@@ -26,7 +26,15 @@ from ess.apps import (
     local,
 )
 from ess.apps.testing import FakeFiles, StagedFunction, list_driver
-from ess.spec import Binding, File, OutputRef, Referenced, RunFile, function_binding
+from ess.spec import (
+    Binding,
+    File,
+    OutputRef,
+    Referenced,
+    RunFile,
+    edges,
+    function_binding,
+)
 
 from . import toys
 
@@ -240,6 +248,26 @@ def test_a_reference_with_a_key_into_a_list_is_by_integer(client: Client) -> Non
         named = split.ref('pieces', key=key)
         with pytest.raises(SubmitError, match=r'^source: .*: the key of an element of'):
             client.submit(toys.SHIFT, params={'source': named})
+
+
+def test_submission_accepts_the_outputs_that_the_edges_of_the_specs_list(
+    client: Client,
+) -> None:
+    load = client.submit(toys.load_request(1))
+    split = client.submit(toys.SPLIT, params={'sample': file(run=2)})
+    into_source = [
+        str(e)
+        for e in edges([toys.LOAD, toys.SPLIT, toys.SHIFT])
+        if (e.consumer, e.param) == ('shift/v1', 'source')
+    ]
+    assert 'load/v1:value -> shift/v1:source' in into_source
+    assert 'split/v1:pieces[] -> shift/v1:source' in into_source
+    assert 'split/v1:pieces -> shift/v1:source' not in into_source
+
+    client.submit(toys.SHIFT, params={'source': load.ref('value')})
+    client.submit(toys.SHIFT, params={'source': split.ref('pieces', key='0')})
+    with pytest.raises(SubmitError, match='does not fit Amount'):
+        client.submit(toys.SHIFT, params={'source': split.ref('pieces')})
 
 
 def test_a_reference_to_an_element_of_an_output_without_elements_is_refused(

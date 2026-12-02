@@ -14,8 +14,8 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import BaseModel, Field, create_model
 
-from ess.spec import Referenced, SpecGraph, WorkflowSpec
-from ess.spec.graph import Edge
+from ess.spec import Referenced, WorkflowSpec, edges, outputs_fitting
+from ess.spec.graph import Edge, Fit
 from ess.spec.testing import check_edges, write_edges
 
 
@@ -60,12 +60,12 @@ CENTRE = _spec('centre', outputs={'centre': (Centre, ...)})
 
 
 def _edges(*specs: WorkflowSpec[Any, Any]) -> list[str]:
-    return [str(e) for e in SpecGraph(specs).edges]
+    return [str(e) for e in edges(specs)]
 
 
 def test_an_output_fills_a_referenced_parameter_of_its_type() -> None:
     iofq = _spec('iofq', {'centre': (Referenced[Centre], ...)})
-    assert SpecGraph([CENTRE, iofq]).edges == [
+    assert edges([CENTRE, iofq]) == [
         Edge('centre/v1', 'centre', 'iofq/v1', 'centre', element=False)
     ]
 
@@ -112,20 +112,34 @@ def test_an_element_of_a_list_or_dict_output_fills_a_parameter_marked_in_text() 
         outputs={'centres': (list[Centre], ...), 'by_bank': (dict[str, Centre], ...)},
     )
     iofq = _spec('iofq', {'centre': (Referenced[Centre], ...)})
-    graph = SpecGraph([scan, iofq])
-    assert all(e.element for e in graph.edges)
-    assert graph.text() == (
-        'scan/v1:by_bank[] -> iofq/v1:centre\nscan/v1:centres[] -> iofq/v1:centre\n'
+    assert all(e.element for e in edges([scan, iofq]))
+    assert _edges(scan, iofq) == [
+        'scan/v1:by_bank[] -> iofq/v1:centre',
+        'scan/v1:centres[] -> iofq/v1:centre',
+    ]
+
+
+def test_the_outputs_fitting_a_type_are_whole_outputs_and_elements_in_order() -> None:
+    scan = _spec(
+        'scan',
+        outputs={
+            'centres': (list[Centre], ...),
+            'centre': (FoundCentre | None, None),
+            'mask': (Mask, ...),
+        },
     )
+    assert outputs_fitting(scan, Centre) == [
+        Fit('centres', element=True),
+        Fit('centre', element=False),
+    ]
 
 
 def test_two_specs_may_produce_the_output_that_fills_one_parameter() -> None:
     other = _spec('other', outputs={'found': (Centre, ...)})
     iofq = _spec('iofq', {'centre': (Referenced[Centre], ...)})
-    graph = SpecGraph([CENTRE, other, iofq])
-    assert [(e.producer, e.output) for e in graph.producers('iofq/v1', 'centre')] == [
-        ('centre/v1', 'centre'),
-        ('other/v1', 'found'),
+    assert _edges(CENTRE, other, iofq) == [
+        'centre/v1:centre -> iofq/v1:centre',
+        'other/v1:found -> iofq/v1:centre',
     ]
 
 
@@ -135,9 +149,7 @@ def test_an_output_may_fill_a_parameter_of_its_own_spec() -> None:
         {'start': (Centre | Referenced[Centre], Centre())},
         {'centre': (Centre, ...)},
     )
-    graph = SpecGraph([refine])
     assert _edges(refine) == ['refine/v1:centre -> refine/v1:start']
-    assert graph.consumers('refine/v1', 'centre') == graph.edges
 
 
 def test_no_edge_joins_an_output_to_a_field_of_another_type() -> None:
@@ -164,19 +176,7 @@ def test_two_versions_of_a_spec_are_two_nodes() -> None:
 
 def test_two_specs_of_one_name_and_version_are_rejected() -> None:
     with pytest.raises(ValueError, match='centre/v1: two specs'):
-        SpecGraph([CENTRE, CENTRE])
-
-
-def test_text_and_mermaid_list_the_specs_in_sorted_order() -> None:
-    iofq = _spec('iofq', {'centre': (Referenced[Centre], ...)})
-    graph = SpecGraph([iofq, CENTRE])
-    assert graph.text() == 'centre/v1:centre -> iofq/v1:centre\n'
-    assert graph.mermaid() == (
-        'flowchart LR\n'
-        '    s0["Centre<br/>centre/v1"]\n'
-        '    s1["Iofq<br/>iofq/v1"]\n'
-        '    s0 -- "centre -> centre" --> s1\n'
-    )
+        edges([CENTRE, CENTRE])
 
 
 @pytest.fixture

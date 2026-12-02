@@ -28,7 +28,7 @@ from pydantic import BaseModel
 from . import validation
 from ._workflow_spec import WorkflowSpec
 from .binding import Binding, Driver, StageBinding, fixed_values
-from .graph import SpecGraph
+from .graph import edges
 
 Rows = Sequence[Any]
 """A table's rows, as a push carries them."""
@@ -95,17 +95,17 @@ def _digests(specs: Iterable[WorkflowSpec[Any, Any]]) -> dict[str, str]:
 
 def check_edges(specs: Iterable[WorkflowSpec[Any, Any]], path: Path) -> None:
     """
-    Raise ``AssertionError`` unless the file at ``path`` holds the edges of
-    the :class:`~ess.spec.graph.SpecGraph` of ``specs``, as
-    :func:`write_edges` writes them.
+    Raise ``AssertionError`` unless the file at ``path`` holds the edges
+    between ``specs`` (:func:`~ess.spec.graph.edges`), as :func:`write_edges`
+    writes them.
 
     The message lists each edge added, ``+ a/v1:x -> b/v1:y``, and each
     edge removed, ``- ...``.
     """
-    edges = SpecGraph(specs).text().splitlines()
+    lines = [str(edge) for edge in edges(specs)]
     kept = path.read_text().splitlines() if path.exists() else []
-    changed = [f'+ {e}' for e in edges if e not in kept]
-    changed += [f'- {e}' for e in kept if e not in edges]
+    changed = [f'+ {e}' for e in lines if e not in kept]
+    changed += [f'- {e}' for e in kept if e not in lines]
     if changed:
         raise AssertionError(
             f'the edges between the specs differ from {path}; if the change is '
@@ -116,7 +116,7 @@ def check_edges(specs: Iterable[WorkflowSpec[Any, Any]], path: Path) -> None:
 
 def write_edges(specs: Iterable[WorkflowSpec[Any, Any]], path: Path) -> None:
     """Write the edges between ``specs`` to ``path``, as :func:`check_edges` reads."""
-    path.write_text(SpecGraph(specs).text())
+    path.write_text(''.join(f'{edge}\n' for edge in edges(specs)))
 
 
 def check_one_row(

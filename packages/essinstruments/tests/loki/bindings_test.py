@@ -4,7 +4,7 @@
 The bindings on a raw file of LoKI with nine banks, against plain esssans.
 """
 
-from collections.abc import Mapping
+import re
 from pathlib import Path
 from typing import Any
 
@@ -410,92 +410,75 @@ def test_iofq_is_that_of_the_sample_run_of_plain_esssans(
     assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
 
 
-class AnyValue:
+def computation_differences(
+    pipeline: sciline.Pipeline, key: Any, other: Any
+) -> list[str]:
     """
-    A handler of ``sciline.Pipeline.get`` that sets ``None`` at each key without a
-    value or a provider, so that a graph without the values of a request
-    serializes.
-    """
-
-    def handle_unsatisfied_requirement(
-        self, tp: Any, *explanation: str
-    ) -> sciline.Provider:
-        return sciline.Provider.parameter(None)
-
-
-Node = tuple[str, str | None, tuple[str, ...]]
-"""A key, the function that computes it or ``None`` for a value, and its inputs."""
-
-
-def nodes(graph: Mapping[str, Any]) -> tuple[str, dict[str, Node]]:
-    """
-    The id of the target of a serialized task graph, and each of its keys by id.
-    The inputs of a key are ids, in the order of the function's arguments.
-    """
-    by_id = {n['id']: n for n in graph['nodes']}
-    source = {e['id']: e['source'] for e in graph['edges']}
-    computed_by = {
-        e['target']: by_id[e['source']]
-        for e in graph['edges']
-        if by_id[e['source']]['kind'] == 'function'
-    }
-    keys: dict[str, Node] = {}
-    for id_, node in by_id.items():
-        if node['kind'] != 'data':
-            continue
-        if (function := computed_by.get(id_)) is None:
-            keys[id_] = (node['label'], None, ())
-        else:
-            edges = [*function['args'], *function['kwargs'].values()]
-            inputs = tuple(source[e] for e in edges)
-            keys[id_] = (node['label'], function['function'], inputs)
-    (target,) = keys.keys() - set(source.values())
-    return target, keys
-
-
-def provider_differences(pipeline: sciline.Pipeline, key: Any, other: Any) -> list[str]:
-    """
-    Where the providers that compute ``other`` differ from those that compute
-    ``key``, each as ``'X[Other] by f, X[Key] by g'``, or ``as a value``.
+    Where the computation of ``other`` differs from that of ``key`` in
+    ``pipeline``: a key computed by another function, ``'X[Other] by f,
+    X[Key] by g'``; or set to another value, ``'X[Other] = 2.0, X[Key] = 1.0'``.
+    A key without a value and without a function is a value not set.
 
     The two graphs are walked together, argument by argument, so that each key
     of one is compared with the key in its place in the other.
     """
-    (first, first_keys), (second, second_keys) = (
-        nodes(pipeline.get(k, handler=AnyValue()).serialize()) for k in (key, other)
-    )
+    first, second = (pipeline[k].to_networkx().nodes for k in (key, other))
     differences = []
-    pairs, seen = [(first, second)], set()
+    pairs, seen = [(key, other)], set()
     while pairs:
         if (pair := pairs.pop()) in seen:
             continue
         seen.add(pair)
-        (a, a_function, a_inputs), (b, b_function, b_inputs) = (
-            first_keys[pair[0]],
-            second_keys[pair[1]],
-        )
-        if a_function == b_function:
-            pairs.extend(zip(a_inputs, b_inputs, strict=True))
-        else:
-            differences.append(f'{_by(b, b_function)}, {_by(a, a_function)}')
+        a, b = pair
+        f, g = first[a].get('provider'), second[b].get('provider')
+        if f is not None and g is not None and f.func is g.func:
+            pairs.extend(zip(_inputs(f), _inputs(g), strict=True))
+        elif f is not None or g is not None:
+            differences.append(f'{_by(b, g)}, {_by(a, f)}')
+        elif not _same(first[a].get('value', _UNSET), second[b].get('value', _UNSET)):
+            differences.append(
+                f'{_name(b)} = {second[b].get("value", "unset")}, '
+                f'{_name(a)} = {first[a].get("value", "unset")}'
+            )
     return sorted(differences)
 
 
-def _by(key: str, function: str | None) -> str:
-    return f'{key} as a value' if function is None else f'{key} by {function}'
+_UNSET = object()
 
 
-def test_esssans_computes_iofq_of_a_background_run_as_that_of_a_sample_run() -> None:
+def _inputs(provider: sciline.Provider) -> list[Any]:
+    """The keys that ``provider`` reads, in the order of its arguments."""
+    return [*provider.arg_spec.args, *(k for _, k in provider.arg_spec.kwargs)]
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, sc.Variable | sc.DataArray | sc.Dataset | sc.DataGroup):
+        return isinstance(b, type(a)) and sc.identical(a, b)
+    return bool(a == b)
+
+
+def _name(key: Any) -> str:
+    """``key`` without the modules of its types: ``Filename[SampleRun]``."""
+    return re.sub(r'[\w.]+\.(\w+)', r'\1', str(key))
+
+
+def _by(key: Any, provider: sciline.Provider | None) -> str:
+    if provider is None:
+        return f'{_name(key)} as a value'
+    return f'{_name(key)} by {provider.func.__qualname__}'
+
+
+def test_the_iofq_binding_pipeline_computes_a_background_run_as_a_sample_run() -> None:
     # loki-iofq reduces every run, a sample or a can, as esssans' SampleRun.
     pipeline = bindings.iofq_binding.pipeline({'banks': BANKS, 'direct_beam': None})
-    differences = provider_differences(
+    differences = computation_differences(
         pipeline, IntensityQ[SampleRun], IntensityQ[BackgroundRun]
     )
     assert not differences, (
-        "loki-iofq reduces a can as esssans' SampleRun, but esssans computes I(Q) "
-        f'of a BackgroundRun otherwise: {"; ".join(differences)}. So the role of a '
-        'run changes its I(Q): make the role a parameter of loki-iofq, and set the '
-        'run at the key of its role.'
+        "loki-iofq reduces a can as esssans' SampleRun, but its pipeline computes "
+        f'I(Q) of a BackgroundRun otherwise: {"; ".join(differences)}. So the role '
+        'of a run changes its I(Q): make the role a parameter of loki-iofq, and set '
+        'the run at the key of its role.'
     )
 
 
