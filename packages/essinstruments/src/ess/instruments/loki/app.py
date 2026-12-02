@@ -59,7 +59,7 @@ of the folder, write three templates::
       mask_files: [path:calibration/beamstop.nxs]
 
     # iofq.yaml
-    spec: {name: loki-iofq, version: 3}
+    spec: {name: loki-iofq, version: 4}
     params:
       empty_beam: 70003
       direct_beam: null
@@ -76,7 +76,7 @@ The masks read the detector, and I(Q) the masks, by the record that
     MASKS=$($B reduce masks.yaml -l masks --set detector=$DETECTOR.detector \\
         --remaining --print-record)
     $B reduce iofq.yaml -l iofq --source measured-runs --set masks=$MASKS.masks
-    echo 'spec: {name: loki-subtract, version: 1}' > subtract.yaml
+    echo 'spec: {name: loki-subtract, version: 2}' > subtract.yaml
     $B reduce subtract.yaml -l subtracted --source subtracted --upstream iofq
 
 The first two steps change nothing when run again. The last two make the batches,

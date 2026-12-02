@@ -140,6 +140,16 @@ A field that accepts either of two groups is typed `Referenced[A] | Referenced[B
 `T` holds no `Path` and no `Referenced[...]` at any depth, since no output holds either ([Outputs](#outputs)).
 Apart from these and the rule on `NewType`s, a field of `T` may be of any type, such as `sc.DataArray`.
 
+The class of an output decides which fields it fits.
+So an output has the class of an input only if the spec, applied to that output, makes sense.
+Where the workflow computes the output at a key of its own, such as esssans' `BackgroundSubtractedIofQ` from `IntensityQ[SampleRun]`, the spec gives it a class of its own, not a subclass of the input's class.
+LoKI's subtraction of a can:
+
+```python
+sample: Referenced[IofQ]      # a parameter, as is background
+iofq: SubtractedIofQ          # the output; as an IofQ, it would fit sample
+```
+
 `Referenced[T]` is `Annotated[T, REFERENCED]`, so pydantic, the binding and any direct use of the params model see `T`.
 A value that one user types in and another computes is a union of both, and the request picks one member:
 

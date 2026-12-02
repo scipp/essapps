@@ -10,9 +10,11 @@ from ess.instruments.loki.specs import AngleRange, BeamCentre
 from pydantic import ValidationError
 
 from ess.spec import WorkflowSpec
-from ess.spec.testing import check_digests
+from ess.spec.testing import check_digests, check_edges
 
 DIGESTS = Path(__file__).with_name('spec_digests.json')
+EDGES = Path(__file__).with_name('spec_edges.txt')
+SPECS = [s for s in vars(specs).values() if isinstance(s, WorkflowSpec)]
 
 
 def test_specs_load_without_the_workflow_package() -> None:
@@ -26,9 +28,11 @@ def test_specs_load_without_the_workflow_package() -> None:
 
 
 def test_each_spec_has_the_digest_kept_for_its_version() -> None:
-    check_digests(
-        [s for s in vars(specs).values() if isinstance(s, WorkflowSpec)], DIGESTS
-    )
+    check_digests(SPECS, DIGESTS)
+
+
+def test_the_outputs_that_may_fill_each_parameter_are_those_kept() -> None:
+    check_edges(SPECS, EDGES)
 
 
 @pytest.mark.parametrize('z', [0.0, -1.0])

@@ -33,6 +33,7 @@ from .specs import (
     IofQOutputs,
     MasksOutputs,
     PixelMasks,
+    SubtractedIofQ,
     SubtractOutputs,
 )
 
@@ -102,9 +103,9 @@ def iofq_curve(outputs: IofQOutputs | SubtractOutputs) -> Figure:
     """I(Q), on a logarithmic axis."""
     iofq = outputs.iofq
     title = (
-        'I(Q)'
-        if iofq.background_run is None
-        else f'I(Q) minus run {iofq.background_run}'
+        f'I(Q) minus run {iofq.background_run}'
+        if isinstance(iofq, SubtractedIofQ)
+        else 'I(Q)'
     )
     return pp.plot(iofq.intensity, norm='log', title=title)
 

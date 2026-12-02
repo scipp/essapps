@@ -4,12 +4,14 @@
 The bindings on a raw file of LoKI with nine banks, against plain esssans.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import h5py
 import numpy as np
 import pytest
+import sciline
 import scipp as sc
 import scippnexus as snx
 from ess import loki
@@ -32,6 +34,7 @@ from ess.instruments.loki.specs import (
 from ess.loki.workflow import DETECTOR_BANK_SIZES
 from ess.reduce.masking import write_pixel_masks
 from ess.sans.types import (
+    BackgroundRun,
     BackgroundSubtractedIofQ,
     DirectBeam,
     Filename,
@@ -404,8 +407,96 @@ def test_iofq_is_that_of_the_sample_run_of_plain_esssans(
     assert_has_finite_non_zero_values(one_bank.iofq.intensity)
     assert one_bank.iofq.title == 'loki'
     assert one_bank.iofq.run == '29868'
-    assert one_bank.iofq.background_run is None
     assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
+
+
+class AnyValue:
+    """
+    A handler of ``sciline.Pipeline.get`` that sets ``None`` at each key without a
+    value or a provider, so that a graph without the values of a request
+    serializes.
+    """
+
+    def handle_unsatisfied_requirement(
+        self, tp: Any, *explanation: str
+    ) -> sciline.Provider:
+        return sciline.Provider.parameter(None)
+
+
+Node = tuple[str, str | None, tuple[str, ...]]
+"""A key, the function that computes it or ``None`` for a value, and its inputs."""
+
+
+def nodes(graph: Mapping[str, Any]) -> tuple[str, dict[str, Node]]:
+    """
+    The id of the target of a serialized task graph, and each of its keys by id.
+    The inputs of a key are ids, in the order of the function's arguments.
+    """
+    by_id = {n['id']: n for n in graph['nodes']}
+    source = {e['id']: e['source'] for e in graph['edges']}
+    computed_by = {
+        e['target']: by_id[e['source']]
+        for e in graph['edges']
+        if by_id[e['source']]['kind'] == 'function'
+    }
+    keys: dict[str, Node] = {}
+    for id_, node in by_id.items():
+        if node['kind'] != 'data':
+            continue
+        if (function := computed_by.get(id_)) is None:
+            keys[id_] = (node['label'], None, ())
+        else:
+            edges = [*function['args'], *function['kwargs'].values()]
+            inputs = tuple(source[e] for e in edges)
+            keys[id_] = (node['label'], function['function'], inputs)
+    (target,) = keys.keys() - set(source.values())
+    return target, keys
+
+
+def provider_differences(pipeline: sciline.Pipeline, key: Any, other: Any) -> list[str]:
+    """
+    Where the providers that compute ``other`` differ from those that compute
+    ``key``, each as ``'X[Other] by f, X[Key] by g'``, or ``as a value``.
+
+    The two graphs are walked together, argument by argument, so that each key
+    of one is compared with the key in its place in the other.
+    """
+    (first, first_keys), (second, second_keys) = (
+        nodes(pipeline.get(k, handler=AnyValue()).serialize()) for k in (key, other)
+    )
+    differences = []
+    pairs, seen = [(first, second)], set()
+    while pairs:
+        if (pair := pairs.pop()) in seen:
+            continue
+        seen.add(pair)
+        (a, a_function, a_inputs), (b, b_function, b_inputs) = (
+            first_keys[pair[0]],
+            second_keys[pair[1]],
+        )
+        if a_function == b_function:
+            pairs.extend(zip(a_inputs, b_inputs, strict=True))
+        else:
+            differences.append(f'{_by(b, b_function)}, {_by(a, a_function)}')
+    return sorted(differences)
+
+
+def _by(key: str, function: str | None) -> str:
+    return f'{key} as a value' if function is None else f'{key} by {function}'
+
+
+def test_esssans_computes_iofq_of_a_background_run_as_that_of_a_sample_run() -> None:
+    # loki-iofq reduces every run, a sample or a can, as esssans' SampleRun.
+    pipeline = bindings.iofq_binding.pipeline({'banks': BANKS, 'direct_beam': None})
+    differences = provider_differences(
+        pipeline, IntensityQ[SampleRun], IntensityQ[BackgroundRun]
+    )
+    assert not differences, (
+        "loki-iofq reduces a can as esssans' SampleRun, but esssans computes I(Q) "
+        f'of a BackgroundRun otherwise: {"; ".join(differences)}. So the role of a '
+        'run changes its I(Q): make the role a parameter of loki-iofq, and set the '
+        'run at the key of its role.'
+    )
 
 
 def test_subtract_of_iofq_and_a_can_is_that_of_one_workflow_of_plain_esssans(
@@ -437,7 +528,7 @@ def toy_iofq(values: list[float], run: str) -> IofQ:
             'wavelength': sc.array(dims=['wavelength'], values=[3.0, 10.0], unit='Å'),
         },
     )
-    return IofQ(intensity=intensity, title=f'run {run}', run=run, background_run=None)
+    return IofQ(intensity=intensity, title=f'run {run}', run=run)
 
 
 def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> None:
@@ -454,33 +545,6 @@ def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> N
     )
     assert (outputs.iofq.title, outputs.iofq.run) == ('run 1', '1')
     assert outputs.iofq.background_run == '2'
-
-
-@pytest.mark.parametrize(
-    ('param', 'match'),
-    [
-        (
-            'sample',
-            r'sample: the I\(Q\) of run 1 has the background of run 7 subtracted; '
-            r'refer to the I\(Q\) of the sample of loki-iofq',
-        ),
-        (
-            'background',
-            r'background: the I\(Q\) of run 2 has the background of run 7 '
-            r'subtracted; refer to the I\(Q\) of the can of loki-iofq',
-        ),
-    ],
-)
-def test_subtract_refuses_an_iofq_with_a_background_subtracted(
-    param: str, match: str
-) -> None:
-    given = {
-        'sample': toy_iofq([5.0, 6.0, 7.0], '1'),
-        'background': toy_iofq([1.0, 2.0, 3.0], '2'),
-    }
-    given[param] = given[param].model_copy(update={'background_run': '7'})
-    with pytest.raises(ValueError, match=match):
-        bindings.subtract_binding.compute(SubtractParams(**given))
 
 
 @pytest.mark.parametrize(

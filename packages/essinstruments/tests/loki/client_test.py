@@ -243,6 +243,24 @@ def test_subtract_reads_the_iofq_of_each_sample_of_a_stage_and_of_the_can(
         )
 
 
+@pytest.mark.parametrize('param', ['sample', 'background'])
+def test_a_subtracted_iofq_is_refused_at_submit_as_sample_or_can_of_a_subtraction(
+    client: Client, masks: Record, iofq_settings: dict[str, object], param: str
+) -> None:
+    runs = {'run': file(run=1), 'transmission': file(run=1)}
+    iofq = client.submit(
+        IOFQ, params={**iofq_settings, **runs, 'masks': masks.ref('masks')}
+    ).ref('iofq')
+    subtracted = client.submit(SUBTRACT, params={'sample': iofq, 'background': iofq})
+    with pytest.raises(
+        SubmitError, match=rf'{param}: .* of type SubtractedIofQ, does not fit IofQ'
+    ):
+        client.submit(
+            SUBTRACT,
+            params={'sample': iofq, 'background': iofq, param: subtracted.ref('iofq')},
+        )
+
+
 def test_a_file_of_another_kind_is_refused(
     client: Client, masks: Record, mask_file: Path, iofq_settings: dict[str, object]
 ) -> None:
