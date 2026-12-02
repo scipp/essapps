@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Serves the LoKI batch page (:data:`.app.LOKI`) on a new folder into which runs arrive
-over time, as if the instrument wrote them.
+Serves the LoKI batch page (:data:`.app.LOKI`) on a new folder into which the runs
+of :mod:`ess.batch.demo_experiment` arrive over time, as if the instrument wrote
+them.
 
 It needs the extra ``[loki-app]`` and esssans' test data, which ``ess.loki.data``
 downloads at the first start.
@@ -11,11 +12,10 @@ downloads at the first start.
 The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
-the can is not 0. The run numbers, sample names, roles, cans, masks and beam centre
-are made up here. The page lists the first batches of a local workspace of
-:data:`.app.LOKI`: "I(Q)", of each sample run and the can, and "Subtracted", of
-each sample run minus the can. The detector and the masks are records that no
-batch lists.
+its can is not 0. The masks, the empty-beam run and the beam centre are made up
+here. The page lists the first batches of a local workspace of :data:`.app.LOKI`:
+"I(Q)", of each sample run and can run, and "Subtracted", of each sample run minus
+its can. The detector and the masks are records that no batch lists.
 """
 
 from __future__ import annotations
@@ -40,6 +40,13 @@ from ess.batch import (
     open_workspace,
     write_workspace_header,
 )
+from ess.batch.demo_experiment import (
+    AT_START,
+    FIRST_RUN,
+    SAMPLES,
+    Run,
+    measurements,
+)
 from ess.batch.web import Pages, pages_of
 from ess.batch.web.api import STATIC, create_app, every
 from ess.loki import data
@@ -53,67 +60,43 @@ from .app import LOKI
 from .copies import copy_run
 from .specs import BANKS, CALIBRATED_DETECTOR, IOFQ, MASKS
 
-FIRST_RUN = 70001
-
-EXPERIMENT = (
-    ('AgBeh', 'sample', 5),
-    ('AgBeh', 'transmission', 5),
-    ('porous silica', 'sample', 4),
-    ('porous silica', 'transmission', 5),
-    ('ISIS polymer', 'sample', 3),
-    ('ISIS polymer', 'transmission', 5),
-    ('d-SDS', 'sample', 2),
-    ('d-SDS', 'transmission', 5),
-    ('water', 'sample', 5),
-    ('water', 'transmission', 5),
-    ('water', 'sample', 4),  # measured again: a second row
-    ('water', 'transmission', 5),  # a newer transmission run
-)
-"""
-The runs that arrive, in order, as ``(sample, role, pulses)``: the number of
-pulses whose events the run holds, of the :data:`PULSES` of the raw file.
-
-The last transmission run changes no row. The two rows of ``water`` retain the
-transmission run they were added with.
-"""
-
 PULSES = 5
 """The pulses of the raw file."""
 
-CAN_PULSES = 1
-"""The pulses of the can, fewer than those of any sample."""
+EMPTY_BEAM_RUN = FIRST_RUN - 1
+"""The run number of the empty beam, which precedes the experiment."""
 
 BEAM_CENTRE = {'x': 0.0, 'y': 0.0, 'z': 5.0}
 """On the axis, at the rear bank: the counts are noise and show no beam."""
 
 
-def arrivals(count: int) -> list[tuple[str, str, int]]:
+def pulses(run: Run) -> int:
     """
-    Returns the first ``count`` arrivals of :data:`EXPERIMENT`, repeated with
-    numbered samples::
+    The pulses of the raw file whose events the copy of ``run`` holds.
 
-        arrivals(13)[-1]  # ('AgBeh #2', 'sample', 5)
+    None for a run without events. One for a can, fewer than any sample, so
+    that a sample minus its can is not 0. From 2 to 5 for a sample, by run
+    number, so that samples differ. Every pulse for a transmission run.
     """
-    plan = []
-    for i in range(count):
-        sample, role, pulses = EXPERIMENT[i % len(EXPERIMENT)]
-        repeat = i // len(EXPERIMENT)
-        plan.append((f'{sample} #{repeat + 1}' if repeat else sample, role, pulses))
-    return plan
+    if run.content.get('events') == 0:
+        return 0
+    if run.role == 'background':
+        return 1
+    if run.role == 'sample':
+        return 2 + run.number % 4
+    return PULSES
 
 
 class Instrument:
     """
     Writes runs into ``directory`` and lists each in its ``files.csv``.
 
-    It starts with the mask file, the can, the can's transmission run, and the
-    empty-beam run. Each sample run lists that can in the column ``can``.
+    It starts with the mask file and the empty-beam run.
     """
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.rows: list[dict[str, Any]] = []
-        self.next_run = FIRST_RUN
         self._coda = Path(data.loki_coda_file())
         (directory / 'raw').mkdir(parents=True)
         (directory / 'calibration').mkdir()
@@ -125,28 +108,31 @@ class Instrument:
             instrument='LOKI',
         )
         self.rows.append({'file': 'calibration/beamstop.nxs', 'kind': 'mask'})
-        self.can_run = self.next_run
-        self.can = self.measure('background', 'empty can', CAN_PULSES)
-        self.measure('transmission', 'empty can', PULSES)
-        self.empty_beam = self.measure(None, None, PULSES)
+        name = self._copy(EMPTY_BEAM_RUN, PULSES)
+        self.empty_beam = FileRef(file=f'path:{name}')
+        self.rows.append({'file': name, 'run': EMPTY_BEAM_RUN, 'kind': 'raw'})
+        write_files_table(directory, self.rows)
 
-    def measure(self, role: str | None, sample: str | None, pulses: int) -> FileRef:
-        """Writes a run with the next number, of the events of ``pulses`` pulses."""
-        run, self.next_run = self.next_run, self.next_run + 1
+    def measure(self, runs: Sequence[Run]) -> None:
+        """Writes a copy of each of ``runs`` and lists it."""
+        for run in runs:
+            self.rows.append(
+                {
+                    'file': self._copy(run.number, pulses(run)),
+                    'run': run.number,
+                    'kind': 'raw',
+                    'role': run.role,
+                    'sample': run.sample,
+                    'can': run.can,
+                }
+            )
+        write_files_table(self.directory, self.rows)
+
+    def _copy(self, run: int, pulses: int) -> str:
+        """Writes a copy of the raw file as ``run``; returns its path in the folder."""
         name = f'raw/{run}.nxs'
         copy_run(self._coda, self.directory / name, pulses=pulses, run=str(run))
-        self.rows.append(
-            {
-                'file': name,
-                'run': run,
-                'kind': 'raw',
-                'role': role,
-                'sample': sample,
-                'can': self.can_run if role == 'sample' else None,
-            }
-        )
-        write_files_table(self.directory, self.rows)
-        return FileRef(file=f'path:{name}')
+        return name
 
 
 def pages(
@@ -190,7 +176,7 @@ def _settings(
 ) -> dict[str, Any]:
     """The settings of I(Q), with the masks reduced."""
     detector = client.submit(
-        CALIBRATED_DETECTOR, params={'run': instrument.can}, persist=True
+        CALIBRATED_DETECTOR, params={'run': instrument.empty_beam}, persist=True
     )
     masks = client.submit(
         MASKS,
@@ -230,15 +216,20 @@ def main() -> None:
     parser.add_argument('folder', type=Path, nargs='?', help='a new or empty folder')
     parser.add_argument('--port', type=int, default=8000)
     parser.add_argument(
-        '--arrive',
-        type=float,
-        default=15.0,
-        metavar='SECONDS',
-        help='a run every SECONDS',
+        '--arrive', type=float, metavar='SECONDS', help='a sample every SECONDS'
     )
-    parser.add_argument('--count', type=int, default=len(EXPERIMENT), help='runs')
     parser.add_argument(
-        '--start', type=int, default=0, metavar='M', help='runs there at the start'
+        '--samples',
+        type=int,
+        default=len(SAMPLES),
+        metavar='N',
+        help=f'the samples ({len(SAMPLES)})',
+    )
+    parser.add_argument(
+        '--start',
+        type=int,
+        metavar='M',
+        help=f'with --arrive: the samples there at the start ({AT_START})',
     )
     parser.add_argument(
         '--follow',
@@ -249,6 +240,8 @@ def main() -> None:
         help='make the batches follow the files, a step every SECONDS (5)',
     )
     args = parser.parse_args()
+    if args.start is not None and args.arrive is None:
+        parser.error('--start goes with --arrive')
     if not (STATIC / 'vendor').is_dir():
         parser.exit(1, f'The page needs its libraries: sh {STATIC / "vendor.sh"}\n')
     directory = args.folder or Path(tempfile.mkdtemp(prefix='loki-arrivals-'))
@@ -263,14 +256,18 @@ def main() -> None:
     _say(f'folder {directory}; reducing the detector and the masks')
     with client:
 
-        def arrive(sample: str, role: str, pulses: int) -> None:
-            ref = instrument.measure(role, sample, pulses)
-            name = ref.file.removeprefix('path:')
-            _say(f'arrived {name}: {role} run of {sample!r}, {pulses} pulses')
+        def arrive(group: list[Run]) -> None:
+            instrument.measure(group)
+            for run in group:
+                _say(f'arrived run {run.number}: {run.role} run of {run.sample!r}')
 
-        plan = arrivals(args.count)
-        for arrival in plan[: args.start]:
-            arrive(*arrival)
+        groups = measurements(args.samples)
+        # The first group holds a can and no sample.
+        start = len(groups)
+        if args.arrive is not None:
+            start = 1 + (AT_START if args.start is None else args.start)
+        for group in groups[:start]:
+            arrive(group)
         made = pages(
             client,
             files,
@@ -281,9 +278,9 @@ def main() -> None:
             follow=args.follow is not None,
         )
 
-        later = [functools.partial(arrive, *a) for a in plan[args.start :]]
+        later = [functools.partial(arrive, g) for g in groups[start:]]
         _say(f'serving http://localhost:{args.port}/; Ctrl-C stops')
-        with every(args.arrive, later):
+        with every(args.arrive or 0, later):
             uvicorn.run(
                 create_app(made), host='localhost', port=args.port, log_level='warning'
             )

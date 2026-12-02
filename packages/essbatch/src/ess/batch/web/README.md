@@ -17,7 +17,7 @@ sh packages/essbatch/src/ess/batch/web/static/vendor.sh   # once: the page's lib
 python -m ess.batch.web.demo [FOLDER] --port 8000              # fake runs, fake I(Q) and subtraction; needs essbatch[web]
 python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --port 8000            # LoKI's I(Q) on the workspaces of ROOT; needs essinstruments[loki-app]
 python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --scicat staging.ess   # also the raw datasets of SciCat staging; needs essbatch[scicat] too
-python -m ess.instruments.loki.arrivals [FOLDER] --arrive 15    # LoKI's I(Q), runs arriving in a new folder
+python -m ess.instruments.loki.arrivals [FOLDER] --arrive 15    # LoKI's I(Q), samples arriving in a new folder
 ```
 
 Each command lists its options with `--help`.
@@ -25,7 +25,7 @@ Open `http://localhost:8000/`.
 `FOLDER` is a workspace folder (`ess.apps.folder`); without it, the demos create a temporary folder and print its path.
 `ROOT` is a folder of workspace folders ([the batch guide](../../../../docs/batch.md), "Workspaces of a root folder").
 The LoKI page reads the masks from a record. Reduce the detector and the masks first, with the `essbatch` commands in [the docstring of `ess.instruments.loki.app`](../../../../../essinstruments/src/ess/instruments/loki/app.py). `loki.arrivals` does this itself.
-Both `loki.arrivals` and the fake demo make the batches "I(Q)", of each sample run and can run, and "Subtracted", of each sample run minus its can, whose row source reads "I(Q)". With `--follow` (LoKI) or `--arrive` (the fake demo) both follow. `/` lists the batches.
+Both `loki.arrivals` and the fake demo write the runs of the experiment in `ess.batch.demo_experiment`, and make the batches "I(Q)", of each sample run and can run, and "Subtracted", of each sample run minus its can, whose row source reads "I(Q)". With `--follow` (LoKI) or `--arrive` (the fake demo) both follow. `/` lists the batches.
 
 ## The objects and their state
 

@@ -17,14 +17,9 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
+from ess.batch.demo_experiment import measurements
 from ess.batch.web import create_app
-from ess.instruments.loki.arrivals import (
-    EXPERIMENT,
-    FIRST_RUN,
-    Instrument,
-    arrivals,
-    pages,
-)
+from ess.instruments.loki.arrivals import Instrument, pages
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.files import read_metadata
 from fastapi.testclient import TestClient
@@ -33,6 +28,8 @@ from ess.apps import Client
 
 ONE_BANK = ['loki_detector_0']
 HEADER = WorkspaceHeader(Header('Arrivals'))
+CAN, SAMPLE = measurements(2)[:2]
+"""The runs of the can D2O buffer, and those of a sample in it."""
 
 
 def opened(folder: Path) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
@@ -40,20 +37,11 @@ def opened(folder: Path) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
     return open_workspace(folder, HEADER, BINDINGS, allowed=file_sources(['local']))
 
 
-def test_the_experiment_comes_again_with_its_samples_numbered() -> None:
-    plan = arrivals(len(EXPERIMENT) + 2)
-
-    assert plan[: len(EXPERIMENT)] == list(EXPERIMENT)
-    assert plan[len(EXPERIMENT) :] == [
-        ('AgBeh #2', 'sample', 5),
-        ('AgBeh #2', 'transmission', 5),
-    ]
-
-
 @pytest.fixture
 def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     folder = create_workspace(tmp_path, 'arrivals', HEADER)
     instrument = Instrument(folder)
+    instrument.measure(CAN)
     client, files, definitions = opened(folder)
     with client:
         made = pages(
@@ -84,26 +72,18 @@ def test_a_sample_whose_runs_arrived_is_added_and_reduced_by_a_step_of_follow(
     page: tuple[TestClient, Instrument, Client],
 ) -> None:
     http, instrument, client = page
-    plan = [(role, sample, pulses) for sample, role, pulses in arrivals(4)]
     made = http.app.state.pages  # type: ignore[attr-defined]
     iofq = page_of(http, 'I(Q)')
-    for arrival in plan[:3]:
-        instrument.measure(*arrival)
+    instrument.measure(SAMPLE)
 
     relisted = iofq.post('/api/relist').json()
     made.tick()
     client.wait(client.records())
-    first = iofq.get('/api/state').json()
-    instrument.measure(*plan[3])
-    made.tick()
-    client.wait(client.records())
 
-    assert rows(relisted) == {'empty can': 'ready'}
-    assert rows(first) == {'empty can': 'done', 'AgBeh': 'done'}
+    assert rows(relisted) == {'D2O buffer': 'ready'}
     assert rows(iofq.get('/api/state').json()) == {
-        'empty can': 'done',
-        'AgBeh': 'done',
-        'porous silica': 'done',
+        'D2O buffer': 'done',
+        'SDS 10 mM in D2O': 'done',
     }
 
 
@@ -112,9 +92,7 @@ def test_a_sample_run_minus_the_can_is_added_by_the_step_after_its_iofq_is_done(
     page: tuple[TestClient, Instrument, Client],
 ) -> None:
     http, instrument, client = page
-    for sample, role, pulses in arrivals(2):
-        instrument.measure(role, sample, pulses)
-    run = str(instrument.next_run - 2)
+    instrument.measure(SAMPLE)
     made = http.app.state.pages  # type: ignore[attr-defined]
     subtracted = page_of(http, 'Subtracted')
 
@@ -126,10 +104,12 @@ def test_a_sample_run_minus_the_can_is_added_by_the_step_after_its_iofq_is_done(
     (record,) = client.records(label=label_of(http, 'Subtracted'))
     result = client.output(record, 'iofq')
 
+    sample = SAMPLE[0]
     assert after_one == {}
-    assert rows(subtracted.get('/api/state').json()) == {'AgBeh': 'done'}
+    assert rows(subtracted.get('/api/state').json()) == {'SDS 10 mM in D2O': 'done'}
     values = result.intensity.values
     assert (np.isfinite(values) & (values != 0)).any()
-    assert result.background_run == str(FIRST_RUN)
-    assert result.run == run
-    assert read_metadata(instrument.directory / 'raw' / f'{run}.nxs')['run'] == run
+    assert result.background_run == str(CAN[0].number)
+    assert result.run == str(sample.number)
+    path = instrument.directory / 'raw' / f'{sample.number}.nxs'
+    assert read_metadata(path)['run'] == str(sample.number)

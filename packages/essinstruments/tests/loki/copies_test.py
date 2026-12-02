@@ -17,16 +17,17 @@ def events(path: Path, bank: str) -> dict[str, np.ndarray]:
         return {name: data[name][()] for name in ('event_index', 'event_id')}
 
 
+@pytest.mark.parametrize('pulses', [0, 2])
 def test_a_copy_holds_the_events_of_the_first_pulses_and_its_own_run(
-    coda_file: Path, tmp_path: Path
+    coda_file: Path, tmp_path: Path, pulses: int
 ) -> None:
     copy = tmp_path / 'copy.hdf'
 
-    copy_run(coda_file, copy, pulses=2, run='7')
+    copy_run(coda_file, copy, pulses=pulses, run='7')
 
     for bank in BANKS:
         raw, copied = events(coda_file, bank), events(copy, bank)
-        kept = raw['event_index'][2]
+        kept = raw['event_index'][pulses]
         assert np.array_equal(
             copied['event_index'], np.minimum(raw['event_index'], kept)
         )
@@ -70,11 +71,11 @@ def test_a_copy_of_every_pulse_without_run_is_the_source_by_its_metadata(
     assert read_metadata(copy) == read_metadata(coda_file)
 
 
-@pytest.mark.parametrize('pulses', [0, 6])
+@pytest.mark.parametrize('pulses', [-1, 6])
 def test_pulses_that_the_source_lacks_raise_and_write_no_file(
     coda_file: Path, tmp_path: Path, pulses: int
 ) -> None:
-    with pytest.raises(ValueError, match='holds 5 pulses; give pulses from 1 to 5'):
+    with pytest.raises(ValueError, match='holds 5 pulses; give pulses from 0 to 5'):
         copy_run(coda_file, tmp_path / 'copy.hdf', pulses=pulses)
     assert list(tmp_path.iterdir()) == []
 
