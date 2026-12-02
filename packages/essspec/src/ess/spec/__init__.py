@@ -20,6 +20,7 @@ from .binding import (
     StageCall,
     function_binding,
 )
+from .graph import SpecGraph
 from .parameters import (
     BackgroundRunFile,
     EmptyBeamRunFile,
@@ -50,6 +51,7 @@ __all__ = [
     'RunFile',
     'SampleRunFile',
     'SerializedWorkflowSpec',
+    'SpecGraph',
     'StageBinding',
     'StageCall',
     'TransmissionRunFile',
