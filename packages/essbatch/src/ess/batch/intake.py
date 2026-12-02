@@ -10,14 +10,8 @@ each batch made from a source::
                 label of the batch whose results the source reads
 
 :meth:`Intake.step` is one step of Follow on each batch that follows, a
-batch after the batch whose results its source reads::
-
-    made = SOURCE.load(definitions, label)                   # source.json
-    source = sources[made.row_source]
-    read = results(made.upstream)      # if source.reads, else no argument
-    done = step(batch(label), lambda: rows_of(client, source, read), made.seen_keys)
-    source.json = replace(made, seen_keys=done.seen_keys)  # after table.json
-    # if the step raised: made.seen_keys | the keys of the batch table
+batch after the batch whose results its source reads. A step adds rows
+(``table.json``), stores the keys seen (``source.json``), then reduces.
 
 A process that stops between ``table.json`` and ``source.json`` leaves rows
 whose keys are not seen yet. The next step sees them: it sees every key of the
@@ -31,10 +25,10 @@ Decision: ``docs/developer/adr/0013-follow-adds-the-rows-not-considered.md``.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable, Mapping
-from contextlib import suppress
-from dataclasses import replace
-from typing import Any, NamedTuple
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
+from typing import Any
 
 import pandas as pd
 
@@ -42,8 +36,8 @@ from ess.apps.errors import Stopped, error_text
 from ess.spec import WorkflowSpec
 
 from . import auto, frames
-from .auto import SourceError, Step
-from .definition import SOURCE, DefinitionWriteError, SourceEntry
+from .auto import Step
+from .definition import SOURCE, DefinitionStore, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
 from .reduction import Batch
 from .source import Range, RowSource, complete, rows_of
@@ -88,13 +82,48 @@ def _check_chosen(chosen: pd.DataFrame, arrived: pd.DataFrame) -> None:
         raise ValueError(f'choose gives rows {rows} that the source does not')
 
 
-class _Listed(NamedTuple):
-    """The rows that the source of a batch makes now, and what they are read with."""
+@dataclass
+class _Sourced:
+    """
+    A batch made from a row source, for one call of :class:`Intake`: its
+    ``source.json`` as read at the call, and how to list its source.
+    """
 
-    made: SourceEntry
+    label: str
+    entry: SourceEntry
     batch: Batch
-    given: pd.DataFrame
-    incomplete: pd.Series
+    rows: Callable[[], pd.DataFrame]
+    definitions: DefinitionStore
+
+    @contextmanager
+    def _named(self) -> Iterator[None]:
+        """Name the source in a ``ValueError`` raised for its rows."""
+        try:
+            yield
+        except ValueError as error:
+            raise ValueError(
+                f'the source {self.entry.row_source}: {error_text(error)}'
+            ) from error
+
+    def listed(self) -> tuple[pd.DataFrame, pd.Series]:
+        """The rows that the source makes now, and whether each is incomplete."""
+        with self._named():
+            given = self.rows()
+            return given, ~complete(given, self.batch.source_columns)
+
+    def mark_seen(self, seen_keys: frozenset[str]) -> None:
+        """Store ``seen_keys``, if they changed."""
+        if seen_keys != self.entry.seen_keys:
+            entry = replace(self.entry, seen_keys=seen_keys)
+            SOURCE.save(self.definitions, self.label, entry)
+            self.entry = entry
+
+    def step(self) -> Step:
+        """One step of Follow. The keys seen are stored before a row is reduced."""
+        with self._named():
+            added = auto.add(self.batch, self.rows(), self.entry.seen_keys)
+        self.mark_seen(added.seen_keys)
+        return auto.reduce(self.batch, added)
 
 
 class Intake:
@@ -397,45 +426,23 @@ class Intake:
         done: dict[str, Step | Exception] = {}
         for label in self.following:
             try:
-                done[label] = self._step(label)
+                done[label] = self._sourced(label).step()
             except Stopped:  # noqa: PERF203
                 raise
             except Exception as error:  # code of the application
                 done[label] = error
         return done
 
-    def _step(self, label: str) -> Step:
-        """:meth:`step` on the batch of ``label``, raising its exception."""
+    def _sourced(self, label: str) -> _Sourced:
+        """
+        The batch of ``label`` with its source. Raises ``KeyError`` if no batch
+        has the label, and ``ValueError`` if it was not made from a source, or
+        as :meth:`_listing` raises.
+        """
         made = self._made(label)
+        rows = self._listing(made.row_source, made.upstream)
         batch = self.manager.batch(label)
-        listing = self._listing(made.row_source, made.upstream)
-        try:
-            done = auto.step(batch, listing, made.seen_keys)
-        except SourceError as error:  # a defect of the code of the source
-            raise ValueError(f'the source {made.row_source}: {error}') from error
-        except BaseException:
-            with suppress(
-                DefinitionWriteError
-            ):  # the exception of the step is what to say
-                kept = made.seen_keys | set(batch.table().index)
-                self._mark_seen(label, made, kept)
-            raise
-        self._mark_seen(label, made, done.seen_keys)
-        return done
-
-    def _listed(self, label: str) -> _Listed:
-        """The source of ``label`` listed now. Raises as :meth:`available_rows`."""
-        made = self._made(label)
-        listing = self._listing(made.row_source, made.upstream)
-        batch = self.manager.batch(label)
-        try:
-            given = listing()
-            incomplete = ~complete(given, batch.source_columns)
-        except ValueError as error:  # as step says it
-            raise ValueError(
-                f'the source {made.row_source}: {error_text(error)}'
-            ) from error
-        return _Listed(made, batch, given, incomplete)
+        return _Sourced(label, made, batch, rows, self.manager.definitions)
 
     def available_rows(self, label: str) -> pd.DataFrame:
         """
@@ -450,9 +457,10 @@ class Intake:
         (:func:`~.source.complete`), or if the batch that the source reads is
         removed.
         """
-        _, batch, given, incomplete = self._listed(label)
+        sourced = self._sourced(label)
+        given, incomplete = sourced.listed()
         return given.assign(incomplete=incomplete)[
-            ~given.index.isin(batch.table().index)
+            ~given.index.isin(sourced.batch.table().index)
         ]
 
     def changed_rows(self, label: str) -> pd.DataFrame:
@@ -463,8 +471,9 @@ class Intake:
         Pass their keys to ``add_rows(label, keys, replace=True)``. Raises as
         :meth:`available_rows`.
         """
-        _, batch, given, incomplete = self._listed(label)
-        changed = _changed(batch, given)
+        sourced = self._sourced(label)
+        given, incomplete = sourced.listed()
+        changed = _changed(sourced.batch, given)
         return given.assign(
             incomplete=incomplete,
             changed=pd.Series(changed, dtype='string').reindex(given.index),
@@ -488,16 +497,18 @@ class Intake:
         ``ValueError`` instead if the batch table lacks a row of a key, or if
         the source makes a row of a key incomplete.
         """
-        made, batch, given, incomplete = self._listed(label)
+        sourced = self._sourced(label)
+        batch, source = sourced.batch, sourced.entry.row_source
+        given, incomplete = sourced.listed()
         keys = list(keys)
         if unknown := [k for k in keys if k not in given.index]:
-            raise ValueError(f'the source {made.row_source} makes no rows {unknown}')
+            raise ValueError(f'the source {source} makes no rows {unknown}')
         table = batch.table()
         if replace:
             if absent := [k for k in keys if k not in table.index]:
                 raise ValueError(f'the batch has no rows {absent} to replace')
             if gaps := [k for k in keys if incomplete[k]]:
-                raise ValueError(_incomplete(made.row_source, given.loc[gaps], batch))
+                raise ValueError(_incomplete(source, given.loc[gaps], batch))
             batch.set_table(_with_cells(table, given.loc[keys]))
         else:
             if held := [k for k in keys if k in table.index]:
@@ -505,15 +516,7 @@ class Intake:
             batch.set_table(
                 pd.concat([table, given.loc[keys].reindex(columns=table.columns)])
             )
-        self._mark_seen(label, made, made.seen_keys | set(keys))
-
-    def _mark_seen(
-        self, label: str, made: SourceEntry, seen_keys: frozenset[str]
-    ) -> None:
-        """Store ``seen_keys`` as those of the source of ``label``, if changed."""
-        if seen_keys != made.seen_keys:
-            kept = replace(made, seen_keys=seen_keys)
-            SOURCE.save(self.manager.definitions, label, kept)
+        sourced.mark_seen(sourced.entry.seen_keys | set(keys))
 
 
 def _upstream_first(upstream: Mapping[str, str | None]) -> tuple[str, ...]:

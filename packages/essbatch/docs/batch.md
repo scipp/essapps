@@ -27,7 +27,7 @@ flowchart TD
             settings
             table["batch table"]
         end
-        step["step: auto.step"]
+        step["step: auto.add, auto.reduce"]
         source["source: RowSource"]
     end
     definitions["definitions"]
@@ -43,7 +43,6 @@ flowchart TD
     manager --> batch
     manager --> definitions
     step --> batch
-    step --> source
     batch --> definitions
     batch --> client
     source --> client
@@ -525,17 +524,21 @@ A person replaces a row that the source would make differently now, as after a n
 `replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness that a person set.
 A row whose cells changed has status `outdated`: `left_to_reduce` lists it, and a step does not reduce it.
 
-A step (`auto.step(batch, rows, seen_keys)`, with `rows` a function that lists the source), as code:
+A step is `auto.add(batch, given, seen_keys)`, then `auto.reduce`, with `given` every row the source makes now. As code:
 
 ```python
+# auto.add
 table = batch.table()
-given = rows()                                         # every row the source makes now
 new, incomplete = added(table, given, batch.source_columns, seen_keys)
 batch.set_table(pd.concat([table, new]))               # only the columns of the batch table
 seen_keys |= set(new.index) | (set(given.index) & set(table.index))
+# auto.reduce
 candidates = not_reduced(batch.state(compare=False))   # ready as given, no result
 batch.reduce(not_reduced(batch.state(candidates)))
 ```
+
+`Intake` stores `seen_keys` between the two. If `auto.reduce` raises, the rows added are seen all the same.
+If the definitions reject `source.json`, the step raises that and reduces nothing; the next step reduces the rows added.
 
 One step of Follow, from the timer to `seen_keys` stored:
 
@@ -543,26 +546,28 @@ One step of Follow, from the timer to `seen_keys` stored:
 sequenceDiagram
     participant timer as timer: Pages.tick
     participant intake as intake: Intake
-    participant step as step: auto.step
+    participant auto as auto
     participant source as source: RowSource
     participant batch as Batch
     participant definitions
     timer->>intake: step()
     loop each batch that follows, in the order of intake.following
         intake->>definitions: read source.json: the source, seen_keys
-        intake->>step: step(batch, rows, seen_keys)
-        step->>batch: table()
-        step->>source: rows()
+        intake->>source: rows_of(client, source)
         Note over source: lists the files and the results of the batch read
-        source-->>step: given: every row the source makes now
-        Note over step: new: not seen, not in the batch table, complete. Incomplete: not complete yet.
+        source-->>intake: given: every row the source makes now
+        intake->>auto: add(batch, given, seen_keys)
+        auto->>batch: table()
+        Note over auto: new: not seen, not in the batch table, complete. Incomplete: not complete yet.
         opt rows are new
-            step->>batch: set_table(table + new)
+            auto->>batch: set_table(table + new)
             batch->>definitions: write table.json
         end
-        step->>batch: reduce(rows ready and without a result)
-        step-->>intake: Step: added, seen_keys, submit_errors, incomplete, records
+        auto-->>intake: Added: keys, seen_keys, incomplete
         intake->>definitions: write source.json: seen, if it changed
+        intake->>auto: reduce(batch, added)
+        auto->>batch: reduce(rows ready and without a result)
+        auto-->>intake: Step: added, seen_keys, submit_errors, incomplete, records
     end
     intake-->>timer: by label: Step, or the exception
 ```
@@ -581,7 +586,7 @@ after run 3:  si@2,3,4  runs=[2, 3, 4]   # listed after run 4: a new key too
 Each list is a new row, which a step adds and reduces. The earlier rows keep their results.
 The key names the whole list, since a step adds a row only under a key that is not seen.
 
-`auto.step(batch, lambda: rows_of(client, source), seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
+`auto.step(batch, rows_of(client, source), seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
 A batch of the manager persists what it submits. A `Batch` made in code for `auto.step` needs `persist=True`, since nothing releases its records.
 The batch layer has no timer: the page's server (`every` of `ess.batch.web.api`) and `essbatch follow` (`cli.follow`) call `intake.step()`.
 
