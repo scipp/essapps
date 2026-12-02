@@ -21,7 +21,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import to_jsonable_python
 
 from ess.apps.records import SpecId, Template
-from ess.spec import File, WorkflowSpec, field_types
+from ess.spec import File, WorkflowSpec, field_types, outputs_fitting
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
 
 from .definition import template_data, template_of
@@ -144,7 +144,7 @@ def template_to_fill(
     """
     filled: dict[str, list[str]] = {}
     for name, source in (sources or {}).items():
-        for parameter in source.source_columns if fits(spec, source) else ():
+        for parameter in source.source_columns if fits(source, spec) else ():
             filled.setdefault(parameter, []).append(name)
     title = f'A template of {spec.name}, version {spec.version}: {spec.title}.'
     lines = [*_comment(f'{title} {spec.description}', 0), '#']
@@ -306,10 +306,10 @@ def _scalar(tp: Any) -> str:
 def _output(tp: Any, bound: Sequence[WorkflowSpec[Any, Any]]) -> str:
     """What a field of type ``Referenced[tp]`` accepts: the outputs that fit."""
     fitting = dict.fromkeys(
-        f'{name} of {spec.name}'
+        f'{fit.output} of {spec.name}'
         for spec in bound
-        for name, info in spec.outputs.model_fields.items()
-        if field_types.fits(info.annotation, tp)
+        for fit in outputs_fitting(spec, tp)
+        if not fit.element
     )
     said = f'an output of type {field_types.type_name(tp)}'
     if not fitting:

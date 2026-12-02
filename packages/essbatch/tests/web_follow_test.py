@@ -10,6 +10,7 @@ runs the app's timer.
 import functools
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -18,7 +19,6 @@ from ess.batch import (
     CorrectedFiles,
     FolderDefinitions,
     Intake,
-    RowSource,
 )
 from ess.batch.web import Page, Pages, create_app
 from ess.batch.web.api import every
@@ -687,7 +687,7 @@ def test_the_failure_of_the_step_of_one_batch_is_said_on_its_page_only(
             raise ValueError('the files cannot be listed')
         return toys.pair(files)
 
-    flaky = RowSource(listed, toys.PAIRS.row)
+    flaky = replace(toys.PAIRS, rows=listed)
     pages = Pages(Intake(intake.manager, sources={**SOURCES, 'flaky': flaky}))
     made = pages.intake.create(
         STAGED.name, title='Other', source='flaky', label='other', follow=True

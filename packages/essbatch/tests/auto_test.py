@@ -45,8 +45,9 @@ from .toys import (
     STAGED,
     Flaky,
     Measure,
-    OffsetRow,
-    PairRow,
+    OffsetFills,
+    PairFills,
+    PairNotes,
     Refusing,
     edit,
     from_pairs,
@@ -59,13 +60,13 @@ from .toys import (
 SETTINGS: dict[str, Any] = {'binning': {'bins': 2}}
 
 
-class ThickRow(PairRow):
-    thickness: float | None
+class ThickFills(PairFills):
+    thickness: float
 
 
-class RepeatedRow(BaseModel):
+class RepeatedFills(BaseModel):
     sample_runs: list[RunFile]
-    trans_runs: list[RunFile] | None
+    trans_runs: list[RunFile]
 
 
 class Stepping:
@@ -98,11 +99,11 @@ def loop(batch: Batch) -> Stepping:
 
 
 def _loop(
-    client: Any, make: RowFunction = pair, row: type[BaseModel] = PairRow
+    client: Any, make: RowFunction = pair, fills: type[BaseModel] = PairFills
 ) -> Stepping:
     """A loop on ``client``, which may be a fake that wraps a client."""
     batch = Batch(client, PLAIN, label='scan', table=rows(client))
-    return Stepping(batch, RowSource(make, row))
+    return Stepping(batch, RowSource(make, fills=fills, notes=PairNotes))
 
 
 def _changed(make: RowFunction, **cells: Any) -> RowFunction:
@@ -130,7 +131,7 @@ def test_a_source_makes_a_table_with_a_column_for_each_it_fills(
     empty = rows_of(client, SAMPLES)
     sample(1, 'water')
 
-    made = rows_of(client, replace(PAIRS, row=OffsetRow))
+    made = rows_of(client, replace(PAIRS, fills=OffsetFills))
 
     assert (empty.index.name, list(empty.columns)) == (KEY, ['sample'])
     assert list(made.index) == ['1']
@@ -143,7 +144,7 @@ def test_a_source_that_makes_a_key_twice_is_refused(
     client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
-    twice = RowSource(lambda files: pd.concat([pair(files)] * 2), PAIRS.row)
+    twice = replace(PAIRS, rows=lambda files: pd.concat([pair(files)] * 2))
 
     with pytest.raises(ValueError, match="the key '1' is given twice"):
         rows_of(client, twice)
@@ -199,7 +200,7 @@ def _per_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
 
 
 def _repeated(client: Client) -> Stepping:
-    source = RowSource(_per_sample, RepeatedRow)
+    source = RowSource(_per_sample, fills=RepeatedFills)
     table = rows_of(client, source)
     batch = Batch(
         client,
@@ -369,7 +370,7 @@ def test_refusals_that_only_submit_finds_are_tried_again_at_every_step(
         pair, **{k: {'offset': cell_of(r)} for k, r in offsets.items()}
     )
     batch = Batch(client, PLAIN, label='scan', table=rows(client).assign(offset=None))
-    loop = Stepping(batch, RowSource(with_offset, OffsetRow))
+    loop = Stepping(batch, replace(PAIRS, rows=with_offset, fills=OffsetFills))
     for run, name in [(2, 'sds'), (3, 'dmso'), (4, 'd2o')]:
         sample(run, name)
     refused = {
@@ -422,7 +423,8 @@ def test_a_refusal_that_names_no_row_refuses_every_row_of_the_step(
 def test_a_row_whose_cell_is_refused_waits_for_a_person_to_set_it(
     client: Client, sample: Measure
 ) -> None:
-    loop = _loop(client, _changed(pair, **{'2': {'thickness': -1.0}}), ThickRow)
+    thickness = {'1': {'thickness': 1.0}, '2': {'thickness': -1.0}}
+    loop = _loop(client, _changed(pair, **thickness), ThickFills)
     sample(1, 'water')
     sample(2, 'sds')
 
@@ -509,7 +511,7 @@ def test_a_row_reads_the_record_of_its_row_in_a_batch_stepped_before(
         offsets = {k: {'offset': cell_of(r.ref('offset'))} for k, r in found.items()}
         return _changed(pair, **offsets)(files)
 
-    source = RowSource(with_offset, OffsetRow)
+    source = replace(PAIRS, rows=with_offset, fills=OffsetFills)
     table = rows_of(client, source)
     reduce = Batch(
         client, PLAIN, label='reduce', table=table, source_columns=source.source_columns
@@ -719,13 +721,14 @@ def test_a_row_added_by_a_step_whose_submission_raised_stays_away_once_removed(
     assert seen_keys(definitions) == {'1'}
 
 
-def test_a_cell_of_the_source_that_the_batch_refuses_is_named_with_the_source(
+def test_a_cell_of_another_type_than_its_source_column_is_named_with_the_source(
     client: Client, definitions: FolderDefinitions, sample: Measure
 ) -> None:
-    class TextRow(PairRow):
-        thickness: str
-
-    thick = RowSource(_changed(pair, **{'1': {'thickness': 'thick'}}), TextRow)
+    thick = RowSource(
+        _changed(pair, **{'1': {'thickness': 'thick'}}),
+        fills=ThickFills,
+        notes=PairNotes,
+    )
     intake = Intake(
         BatchManager(client, definitions=definitions), sources={'pairs': thick}
     )

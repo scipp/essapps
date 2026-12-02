@@ -410,12 +410,15 @@ def pair(files):
     return pd.DataFrame.from_records(rows, columns=columns).set_index('key')
 
 
-class PairRow(BaseModel):
-    run: int
+class PairFills(BaseModel):
     sample: RunFile
 
 
-class FoundRow(PairRow):
+class PairNotes(BaseModel):
+    run: int
+
+
+class FoundFills(PairFills):
     offset: Referenced[Offset]
 
 
@@ -423,8 +426,14 @@ class FoundReads(BaseModel):
     offset: Referenced[Offset]
 
 
-PAIRS = RowSource(pair, PairRow, description='A row per sample run.')
-BROKEN = RowSource(lambda files: [f.metadata['nope'] for f in files], PairRow)
+PAIRS = RowSource(
+    pair, fills=PairFills, notes=PairNotes, description='A row per sample run.'
+)
+BROKEN = RowSource(
+    lambda files: [f.metadata['nope'] for f in files],
+    fills=PairFills,
+    notes=PairNotes,
+)
 SOURCES = {'pairs': PAIRS, 'broken': BROKEN}
 
 
@@ -436,7 +445,8 @@ def found(files, read):
 
 FOUND = RowSource(
     found,
-    FoundRow,
+    fills=FoundFills,
+    notes=PairNotes,
     reads=FoundReads,
     description='A row per sample run whose offset is found.',
 )
@@ -448,14 +458,21 @@ class Metadata(BaseModel):
 
 
 REFUSING = {
-    'refusing': RowSource(
-        lambda files: Metadata.model_validate({'run': 'water'}), PairRow
+    'refusing': replace(
+        PAIRS, rows=lambda files: Metadata.model_validate({'run': 'water'})
     )
 }
 
 APP = App(title='Toy', bindings=BINDINGS, sources=SOURCES)
 WRITING = replace(APP, writers=WRITERS)
 CHAINED_APP = replace(APP, sources=CHAINED)
+FIND_TWICE = replace(
+    CHAINED_APP,
+    bindings=[
+        *BINDINGS,
+        function_binding(FIND.model_copy(update={'version': 2}), _find),
+    ],
+)
 REFUSING_APP = replace(APP, sources=REFUSING)
 NO_SOURCES = replace(APP, sources={})
 UPGRADED_APP = replace(APP, bindings=UPGRADED)

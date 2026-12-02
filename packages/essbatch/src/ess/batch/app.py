@@ -20,7 +20,7 @@ from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
 from .intake import Intake
-from .source import RowSource, can_read, outputs_read
+from .source import RowSource, can_read
 
 if TYPE_CHECKING:
     from .plots import Draw
@@ -49,10 +49,11 @@ class App:
     """
     What a batch application gives the page and ``essbatch``.
 
-    Raises ``ValueError`` if a key of ``first`` is no kind of file source, a
-    first batch has no row source in ``sources`` or its source reads a batch
-    and can read none made before it, or a spec named in ``first``,
-    ``staged``, ``draw`` or ``writers`` is not bound in ``bindings``.
+    Raises ``ValueError`` if a source reads a batch and can read a batch of no
+    spec bound, a key of ``first`` is no kind of file source, a first batch
+    has no row source in ``sources`` or its source reads a batch and can read
+    none made before it, or a spec named in ``first``, ``staged``, ``draw`` or
+    ``writers`` is not bound in ``bindings``.
     """
 
     title: str
@@ -89,6 +90,14 @@ class App:
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):
                 raise ValueError(f'{given}: no binding of {", ".join(unbound)}')
+        for name, source in self.sources.items():
+            if source.reads is not None and not any(
+                can_read(source, binding.spec) for binding in self.bindings
+            ):
+                raise ValueError(
+                    f'sources: {name} reads a batch, and no spec bound has exactly '
+                    f'one output that fits each field of {source.reads.__name__}'
+                )
         for kind, batches in self.first.items():
             if kind not in FILE_SOURCE_KINDS:
                 raise ValueError(
@@ -102,7 +111,7 @@ class App:
                 if source.reads is not None and _last_read(source, made) is None:
                     raise ValueError(
                         f'first[{kind!r}]: {batch.source} reads a batch, and it can '
-                        f'read none made before it: {_unread(source, made)}'
+                        'read none made before it'
                     )
                 made.append(batch.spec)
 
@@ -113,17 +122,6 @@ def _last_read(
     """The position of the last of ``specs`` whose batch ``source`` can read."""
     readable = [i for i, spec in enumerate(specs) if can_read(source, spec)]
     return readable[-1] if readable else None
-
-
-def _unread(source: RowSource, specs: Sequence[WorkflowSpec[Any, Any]]) -> str:
-    """Why ``source`` can read a batch of none of ``specs``."""
-    why = []
-    for spec in specs:
-        try:
-            outputs_read(source, spec)
-        except ValueError as error:  # noqa: PERF203
-            why.append(str(error))
-    return '; '.join(why) or 'none is made before it'
 
 
 def create_first(intake: Intake, batches: Sequence[FirstBatch]) -> None:

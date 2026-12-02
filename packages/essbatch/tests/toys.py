@@ -221,19 +221,22 @@ class Refusing:
             raise DefinitionWriteError(f'{key}: refused')
 
 
-class PairRow(BaseModel):
+class PairFills(BaseModel):
+    sample: RunFile
+    transmission: RunFile
+
+
+class PairNotes(BaseModel):
     run: int
     name: str
-    sample: RunFile
-    transmission: RunFile | None
 
 
-class SampleRow(BaseModel):
+class SampleFills(BaseModel):
     sample: RunFile
 
 
-class OffsetRow(PairRow):
-    offset: Referenced[Offset] | None
+class OffsetFills(PairFills):
+    offset: Referenced[Offset]
 
 
 class OffsetReads(BaseModel):
@@ -288,9 +291,9 @@ def offset_by(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     return rows.assign(offset=[found.get(by[key]) for key in rows.index])
 
 
-PAIRS = RowSource(pair, PairRow)
-SAMPLES = RowSource(samples, SampleRow)
-OFFSET_BY = RowSource(offset_by, OffsetRow, reads=OffsetReads)
+PAIRS = RowSource(pair, fills=PairFills, notes=PairNotes)
+SAMPLES = RowSource(samples, fills=SampleFills)
+OFFSET_BY = RowSource(offset_by, fills=OffsetFills, notes=PairNotes, reads=OffsetReads)
 SOURCES = {'pairs': PAIRS}
 CHAINED = {'pairs': PAIRS, 'samples': SAMPLES, 'offset-by': OFFSET_BY}
 """A source of a batch of :data:`FIND`, and one that reads such a batch."""

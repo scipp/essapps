@@ -29,16 +29,19 @@ def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
     )
 
 
-class RunRow(BaseModel):
+class RunFills(BaseModel):
     sample: RunFile
 
 
-class SeriesRow(BaseModel):
-    sample: str
+class SeriesFills(BaseModel):
     runs: list[RunFile]
 
 
-PER_RUN = RowSource(per_run, RunRow)
+class SeriesNotes(BaseModel):
+    sample: str
+
+
+PER_RUN = RowSource(per_run, fills=RunFills)
 
 
 def iofq_batch(client: Client) -> Batch:
@@ -79,7 +82,7 @@ def test_e1_series_grows_reduction_follows(
     client: Client, connect: Callable[..., Client], measure: toys.Measure
 ) -> None:
     reference = measure(1, [1.0, 1.0], role='reference')
-    source = RowSource(angles, SeriesRow)
+    source = RowSource(angles, fills=SeriesFills, notes=SeriesNotes)
     batch = Batch(
         client,
         toys.STITCH,

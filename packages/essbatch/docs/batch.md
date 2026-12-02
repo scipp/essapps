@@ -201,16 +201,18 @@ Every row complete now is then seen, and none is reduced again.
 
 ## Writing a row source
 
-A row source is a function from files to rows, and a model of a row:
+A row source is a function from files to rows, a model of the parameters that a row fills, and a model of its notes:
 
 ```python
 from ess.batch import FileInfo, RowSource
 from ess.spec import RunFile, TransmissionRunFile
 
-class SampleRow(BaseModel):
-    name: str | None
+class SampleFills(BaseModel):
     run: RunFile
-    transmission: TransmissionRunFile | None   # None until a transmission run is listed
+    transmission: TransmissionRunFile
+
+class SampleNotes(BaseModel):
+    name: str | None
 
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     samples = [f for f in files if f.metadata.get('role') == 'sample']
@@ -223,46 +225,48 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     columns = ['key', 'name', 'run', 'transmission']
     return pd.DataFrame.from_records(records, columns=columns).set_index('key')
 
-SAMPLE_RUNS = RowSource(pair_by_sample, SampleRow)
+SAMPLE_RUNS = RowSource(pair_by_sample, fills=SampleFills, notes=SampleNotes)
 ```
 
+- Each field of `fills` is a source column: here `run` and `transmission`. A row is complete once it has a value in each, and Follow adds it only then.
+- A field of `fills` is not typed `| None`: a cell may be empty until its value exists, so `RowSource` rejects `| None` there.
+- Each field of `notes` is a note column, here `name`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in a published dataset.
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
 - A file is its name, `str(f.ref)`, such as `'run:60339'`.
-- The columns are the fields of the model. A field without a column is an empty column, and a column without a field is rejected.
-- Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number.
-- The note column `name`, if any, names the row on the page and in a published dataset.
+- The columns are the fields of `fills` and `notes`. A field without a column is an empty column, and a column without a field is rejected.
+- Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
-A field typed `Referenced[T]`, a file field, or a list of either, is a source column: here `run` and `transmission`.
-Any other field, here `name`, is a note.
-`| None` on a source column states that the row may be incomplete. Follow adds a row once each source column has a value.
+A source fits a spec if each field of `fills` is a parameter of the same name whose type it can fill, and no field of `notes` has the name of a parameter.
+`intake.create` names each column that does not fit, and whether its name or its type is the problem.
+`ess.batch.source.unfit(source, spec)` returns the same reasons.
 
-A source fits a spec if, for each source column, the spec has a parameter of the same name that a cell of the column fills:
-
-| Source column | Parameter | Fits |
+| Field of `fills` | Parameter | Fits |
 |---|---|---|
 | `Referenced[IofQ]` | `Referenced[IofQ]`, `IofQ \| Referenced[IofQ]` | yes: an output of `IofQ` fits |
-| `Referenced[IofQ]` | `float` | no |
+| `Referenced[IofQ]` | `Referenced[SubtractedIofQ]`, `float` | no |
 | `RunFile` | `TransmissionRunFile` | yes: a run without a role fits every role |
-| `TransmissionRunFile` | `RunFile`, `TransmissionRunFile` | yes |
-| `SampleRunFile` | `TransmissionRunFile` | no |
+| `SampleRunFile` | `TransmissionRunFile` | no: another role |
 | `MaskFile` | `RunFile` | no: another kind |
+| `float` | `float`, `float \| None`, `Annotated[float, Field(gt=0)]` | yes: the same type |
+| `float` | `int` | no |
 
 A file column fits a file parameter if a form offers a file with the column's metadata for the parameter (`ess.apps.files.offered`).
-`| None`, on either side, does not change whether a column fits.
+A column of any other type fits a parameter of the same type, with `| None` on the parameter left aside: a source may fill a thickness that it reads from the metadata of a file.
+A note named as a parameter does not fill it: rename the note.
 
 A row source with `reads` also receives the outputs of another batch ([Chains](#chains)).
-Each field of `reads` is typed `Referenced[T]`.
-The source can read a batch of any spec that has exactly one output whose type fits each field.
+Each field of `reads` is typed `Referenced[T]`, with no union and no `| None`.
+The source can read a batch of a spec that has exactly one whole output whose type fits each field.
+A spec with no such output, or with several, cannot be read, and `intake.create(..., upstream=...)` raises.
+If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
 The batch read is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
 LoKI's source of a batch of `loki-subtract`, shortened:
 
 ```python
-class SubtractedRow(BaseModel):
-    name: str | None
-    can: str | None
+class SubtractedFills(BaseModel):
     sample: Referenced[IofQ]
-    background: Referenced[IofQ] | None   # None until the can is done
+    background: Referenced[IofQ]
 
 class SubtractedReads(BaseModel):
     iofq: Referenced[IofQ]
@@ -277,18 +281,19 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     iofq = read['iofq'].to_dict()
     rows = [
         {'key': key, 'sample': iofq[key],
-         'background': iofq.get(str(f.metadata.get('can')))}
+         'background': iofq.get(str(f.metadata.get('can')))}   # None until the can is done
         for f in files
         if f.metadata.get('role') == 'sample' and (key := str(f.metadata['run'])) in iofq
     ]
     return pd.DataFrame.from_records(rows, columns=['key', 'sample', 'background']).set_index('key')
 
-SUBTRACTED = RowSource(subtracted, SubtractedRow, reads=SubtractedReads)
+SUBTRACTED = RowSource(subtracted, fills=SubtractedFills, reads=SubtractedReads)
 ```
 
 - `read` holds no notes of the batch read. Read the metadata, such as `role` and `can`, from the files.
 - A row whose row in the batch read is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
-- A spec with two outputs that fit one field of `reads` cannot be read, and `intake.create(..., upstream=...)` raises. Give one of the outputs a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
+- The function joins the rows read to its own rows by key. So the batch read must be keyed as the function expects: `subtracted` expects run numbers, as `measured-runs` keys its rows. A batch of `loki-iofq` with other keys gives no rows.
+- Without an `Intake`, `rows_of(client, SUBTRACTED, read_of(results, outputs_read(SUBTRACTED, IOFQ)))` lists the rows from `results`, a table that `frames.reduce_table` returns.
 
 ## Cells and their dtypes
 
@@ -596,8 +601,11 @@ sequenceDiagram
     timer->>intake: step()
     loop each batch that follows, in the order of intake.following
         intake->>definitions: read source.json: the source, seen_keys
-        intake->>source: rows_of(client, source)
-        Note over source: lists the files and the results of the batch read
+        opt the source reads a batch
+            Note over intake: read_of: the rows done of the batch read, a cell per field of reads
+        end
+        intake->>source: rows_of(client, source, read)
+        Note over source: lists the files
         source-->>intake: given: every row the source makes now
         intake->>auto: add(batch, given, seen_keys)
         auto->>batch: table()

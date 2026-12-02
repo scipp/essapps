@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, FileInfo, frames, rows_of
+from ess.batch import Batch, FileInfo, frames, read_of, rows_of
+from ess.batch.source import can_read, fits, outputs_read
 from ess.batch.table import dtypes
 from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
@@ -191,6 +192,13 @@ def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
     assert SUBTRACTED.rows([info(4, role='background')], read).empty
 
 
+def test_measured_runs_fill_iofq_whose_iofq_subtracted_reads_to_fill_subtract() -> None:
+    assert fits(MEASURED_RUNS, IOFQ)
+    assert fits(SUBTRACTED, SUBTRACT)
+    assert outputs_read(SUBTRACTED, IOFQ) == {'iofq': 'iofq'}
+    assert not can_read(SUBTRACTED, SUBTRACT)
+
+
 def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
     with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
         batch = Batch(client, IOFQ, label='iofq', table=rows_of(client, MEASURED_RUNS))
@@ -257,20 +265,19 @@ def test_a_batch_of_subtracted_reads_the_iofq_of_samples_and_cans_of_another(
     }
     # Run 1 is the transmission run of each row: the role of a raw file only
     # narrows what pairs and what a form offers.
-    iofq = Batch(
+    iofq = frames.reduce_table(
         client,
-        IOFQ,
+        Template(IOFQ, params=settings),
+        rows_of(client, MEASURED_RUNS).assign(transmission='run:1'),
         label='iofq',
-        settings=settings,
-        table=rows_of(client, MEASURED_RUNS).assign(transmission='run:1'),
         staged=True,
     )
-    client.wait(list(iofq.reduce(list(iofq.table().index)).values()))
-    table = rows_of(client, SUBTRACTED, read=iofq)
+    read = read_of(iofq, outputs_read(SUBTRACTED, IOFQ))
+    table = rows_of(client, SUBTRACTED, read)
 
     done = frames.reduce_table(client, Template(SUBTRACT), table, label='subtracted')
 
-    assert [s.status for s in iofq.state().values()] == ['done'] * 4
+    assert list(iofq['status']) == ['done'] * 4
     assert list(done['status']) == ['done'] * 2
     records = client.records(ids=list(done['record']))
     result = {

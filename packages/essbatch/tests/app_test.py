@@ -47,11 +47,16 @@ BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
         ),
         (
             {'first': {'local': [CHAIN_FIRST, FIND_FIRST]}},
-            'offset-by reads a batch, and it can read none made before it: none is',
+            'offset-by reads a batch, and it can read none made before it$',
         ),
         (
             {'first': {'local': [PAIRS_FIRST, CHAIN_FIRST]}},
-            'it can read none made before it: no output of the spec plain fits offset',
+            'offset-by reads a batch, and it can read none made before it$',
+        ),
+        (
+            {'bindings': [function_binding(PLAIN, unused)]},
+            'sources: offset-by reads a batch, and no spec bound has exactly one '
+            'output that fits each field of OffsetReads',
         ),
         (
             {'first': {'local': [FIND_FIRST]}, 'bindings': []},

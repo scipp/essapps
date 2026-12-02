@@ -353,9 +353,10 @@ class SourceChoice(BaseModel):
     ``source_columns`` are the parameters that it fills. ``specs`` are the
     specs that fit it.
 
-    A source that reads the results of a batch has ``reads``, the titles of
-    the specs whose batches it can read, joined by ``or``, and ``upstream``,
-    the batches it can read.
+    ``reads`` is ``None`` for a source that reads no batch. For a source that
+    reads the results of a batch, it holds the titles of the specs whose
+    batches it can read, joined by ``or``, and ``upstream`` the batches it can
+    read.
     """
 
     name: str | None

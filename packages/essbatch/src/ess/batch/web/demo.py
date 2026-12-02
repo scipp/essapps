@@ -229,18 +229,24 @@ def _subtract(params: SubtractParams) -> SubtractOutputs:
     )
 
 
-class MeasuredRow(BaseModel):
+class MeasuredFills(BaseModel):
+    run: RunFile
+    transmission: TransmissionRunFile
+
+
+class MeasuredNotes(BaseModel):
     name: str
     role: Literal['sample', 'background']
-    run: RunFile
-    transmission: TransmissionRunFile | None
 
 
-class SubtractedRow(BaseModel):
+class SubtractedFills(BaseModel):
+    sample: Referenced[IofQ]
+    background: Referenced[IofQ]
+
+
+class SubtractedNotes(BaseModel):
     name: str
     can: str | None
-    sample: Referenced[IofQ]
-    background: Referenced[IofQ] | None
 
 
 class SubtractedReads(BaseModel):
@@ -305,8 +311,15 @@ DEMO_APP = App(
     title=IOFQ.title,
     bindings=[StagedFunction(IOFQ, _reduce), function_binding(SUBTRACT, _subtract)],
     sources={
-        'measured-runs': RowSource(pair_by_sample, MeasuredRow),
-        'subtracted': RowSource(subtracted, SubtractedRow, reads=SubtractedReads),
+        'measured-runs': RowSource(
+            pair_by_sample, fills=MeasuredFills, notes=MeasuredNotes
+        ),
+        'subtracted': RowSource(
+            subtracted,
+            fills=SubtractedFills,
+            notes=SubtractedNotes,
+            reads=SubtractedReads,
+        ),
     },
     staged={IOFQ.name},
     first={

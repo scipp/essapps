@@ -19,6 +19,7 @@ from .source import (
     Range,
     RowFunction,
     RowSource,
+    read_of,
     rows_of,
 )
 from .state import (
@@ -67,6 +68,7 @@ __all__ = [
     'not_reduced',
     'open_workspace',
     'publishable',
+    'read_of',
     'read_workspace_header',
     'ready',
     'remove_workspace',

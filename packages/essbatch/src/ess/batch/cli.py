@@ -540,7 +540,7 @@ def _row_sources(given: _Context) -> pd.DataFrame:
         [
             name,
             _names(given, source.source_columns),
-            _names(given, [s.name for s in specs if can_read(source, s)]),
+            _names(given, dict.fromkeys(s.name for s in specs if can_read(source, s))),
             source.description,
         ]
         for name, source in given.app.sources.items()

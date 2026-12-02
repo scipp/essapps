@@ -22,24 +22,33 @@ from ess.spec import Referenced, RunFile, TransmissionRunFile
 from .specs import IOFQ, IofQ
 
 
-class MeasuredRow(BaseModel):
+class MeasuredFills(BaseModel):
+    run: RunFile
+    transmission: TransmissionRunFile
+
+
+class MeasuredNotes(BaseModel):
     name: str | None
     role: Literal['sample', 'background']
+
+
+class RawFills(BaseModel):
     run: RunFile
-    transmission: TransmissionRunFile | None
 
 
-class RawRow(BaseModel):
+class RawNotes(BaseModel):
     name: str | None
     sample: str | None
-    run: RunFile
 
 
-class SubtractedRow(BaseModel):
+class SubtractedFills(BaseModel):
+    sample: Referenced[IofQ]
+    background: Referenced[IofQ]
+
+
+class SubtractedNotes(BaseModel):
     name: str | None
     can: str | None
-    sample: Referenced[IofQ]
-    background: Referenced[IofQ] | None
 
 
 class SubtractedReads(BaseModel):
@@ -181,14 +190,16 @@ def _measured(f: FileInfo) -> tuple[int, str]:
 
 RAW_RUNS = RowSource(
     per_run,
-    RawRow,
+    fills=RawFills,
+    notes=RawNotes,
     description='A row per raw run, keyed by its run number, with no pairing '
     'and no role needed; for the bank histogram.',
 )
 """A row per raw run, made by :func:`per_run`."""
 MEASURED_RUNS = RowSource(
     pair_by_sample,
-    MeasuredRow,
+    fills=MeasuredFills,
+    notes=MeasuredNotes,
     description='A row per run of role sample or background in files.csv, keyed '
     'by its run number, with its role. Its transmission is the run of role '
     'transmission whose sample in files.csv is that of the run; of several, the '
@@ -199,7 +210,8 @@ MEASURED_RUNS = RowSource(
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 SUBTRACTED = RowSource(
     subtracted,
-    SubtractedRow,
+    fills=SubtractedFills,
+    notes=SubtractedNotes,
     reads=SubtractedReads,
     description='For a batch of loki-subtract: a row per run of role sample in '
     'files.csv whose I(Q) is done in the batch of loki-iofq that it reads, such '

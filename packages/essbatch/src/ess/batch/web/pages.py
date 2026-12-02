@@ -266,14 +266,13 @@ class Pages:
         """
         The choices of the form "New batch".
 
-        Each registered row source comes with the specs that fit it
+        Each registered row source comes with the specs that it can fill
         (:func:`~ess.batch.source.fits`). A row source that reads a batch
         comes with the batches it can read (:func:`~ess.batch.source.can_read`),
-        which may be none. A row source is left out if no spec fits it, or if
-        it reads a batch and can read a batch of no spec. The last choice is
-        no row source, with every spec. The parameters offered as columns are
-        the source columns, then each other parameter whose cell the page can
-        edit.
+        which may be none. A row source is left out if it can fill no spec.
+        The last choice is no row source, with every spec. The parameters
+        offered as columns are the source columns, then each other parameter
+        whose cell the page can edit.
         """
         with self.lock:
             manager = self.intake.manager
@@ -295,7 +294,7 @@ class Pages:
                     specs=[
                         _spec_choice(spec, source_columns, listing)
                         for spec in specs
-                        if fits(spec, source)
+                        if source is None or fits(source, spec)
                     ],
                     reads=None if read is None else ' or '.join(s.title for s in read),
                     upstream=[
@@ -306,10 +305,7 @@ class Pages:
                 )
 
             given = [choice(n, s) for n, s in self.intake.sources.items()]
-            # A source that reads and can read a batch of no spec has no use.
-            return [c for c in given if c.specs and c.reads != ''] + [
-                choice(None, None)
-            ]
+            return [c for c in given if c.specs] + [choice(None, None)]
 
     def _batches(self) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
         """Each batch with its spec, except those that cannot load."""

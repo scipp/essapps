@@ -2300,7 +2300,7 @@ def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
     class Odd(BaseModel):
         sample: Referenced[toys.Offset]  # a parameter sample accepts a file
 
-    odd = RowSource(pair, Odd)
+    odd = RowSource(pair, fills=Odd)
     manager = BatchManager(client, definitions=definitions)
 
     pages = Pages(Intake(manager, sources={'odd': odd}))

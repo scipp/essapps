@@ -183,7 +183,7 @@ def angles(files):
         runs.setdefault(f.metadata['sample'], []).append(str(f.ref))
     return pd.DataFrame({'runs': runs.values()}, index=list(runs))
 
-source = RowSource(angles, Angles, selector=Selector(role='sample'))
+source = RowSource(angles, fills=Angles, selector=Selector(role='sample'))
 intake = Intake(BatchManager(client, definitions=FolderDefinitions(folder)),
                 sources={'angles': source})
 intake.create('stitch', title='reflectivity', source='angles', follow=True,

@@ -34,12 +34,12 @@ import pandas as pd
 
 from ess.apps.errors import Stopped, error_text
 
-from . import auto
+from . import auto, frames
 from .auto import Step
 from .definition import SOURCE, DefinitionStore, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range, RowSource, complete, outputs_read, rows_of, unfilled
+from .source import Range, RowSource, complete, outputs_read, read_of, rows_of, unfit
 from .table import KEY, data_of, typed
 
 
@@ -197,20 +197,27 @@ class Intake:
         so, or ``upstream`` does not fit it (:meth:`_upstream`).
         """
         found = self._source(source)
-        read = self._upstream(source, found, upstream)
         client = self.manager.client
+        if (read := self._upstream(source, found, upstream)) is None:
+            return lambda: rows_of(client, found)
+        batch, outputs = read
         # Listed when called, not now: the files and the results change between steps.
-        return lambda: rows_of(client, found, read)
+        return lambda: rows_of(
+            client,
+            found,
+            read_of(frames.with_results(batch, batch.shown()[0]), outputs),
+        )
 
     def _upstream(
         self, source: str, found: RowSource, upstream: str | None
-    ) -> Batch | None:
+    ) -> tuple[Batch, dict[str, str]] | None:
         """
         The batch of ``upstream``, whose results the registered source
-        ``source`` reads; ``None`` for a source that reads none. Raises
-        ``ValueError`` if ``upstream`` is given for a source that reads none,
-        is missing for one that reads one, has no batch, or has a batch that
-        the source cannot read (:func:`~.source.outputs_read`).
+        ``source`` reads, and the output read for each field of its reads
+        (:func:`~.source.outputs_read`); ``None`` for a source that reads
+        none. Raises ``ValueError`` if ``upstream`` is given for a source that
+        reads none, is missing for one that reads one, has no batch, or has a
+        batch that the source cannot read.
         """
         if found.reads is None:
             if upstream is not None:
@@ -226,12 +233,11 @@ class Intake:
             raise ValueError(f'no batch has the label {upstream} to read')
         read = self.manager.batch(upstream)
         try:
-            outputs_read(found, read.spec)
+            return read, outputs_read(found, read.spec)
         except ValueError as error:
             raise ValueError(
                 f'the source {source} cannot read the batch {upstream}: {error}'
             ) from None
-        return read
 
     def rows_of(self, source: str, upstream: str | None = None) -> pd.DataFrame:
         """
@@ -317,7 +323,8 @@ class Intake:
         ValueError
             If ``follow`` is given with a ``last`` of a
             :class:`~.source.Range`; if no source ``source`` is registered;
-            if the spec does not fit the source (:func:`~.source.fits`); if
+            if the source cannot fill a batch of the spec
+            (:func:`~.source.unfit`); if
             ``choose`` returns a row that the source did not; if ``upstream``
             is given for a source that reads no batch, is missing for one that
             reads one, has no batch, or has a batch that the source cannot
@@ -334,10 +341,9 @@ class Intake:
         # Checked before the source is listed, which may be slow or raise.
         self.manager.check(spec, title=title, label=label)
         found = self._source(source)
-        if unfit := unfilled(self.manager.spec_named(spec), found):
+        if why := unfit(found, self.manager.spec_named(spec)):
             raise ValueError(
-                f'the spec {spec} has no parameter of the same name and a fitting type '
-                f'for {", ".join(unfit)}, which the source {source} fills'
+                f'the source {source} cannot fill a batch of {spec}: {"; ".join(why)}'
             )
         listing = self._listing(source, upstream)
         given = listing()

@@ -60,13 +60,16 @@ def first_transmission(files: Sequence[FileInfo]) -> pd.DataFrame:
     ).set_index(KEY)
 
 
-class FirstRow(BaseModel):
-    run: str
+class FirstFills(BaseModel):
     sample: RunFile
     transmission: RunFile
 
 
-FIRST_TRANSMISSION = RowSource(first_transmission, FirstRow)
+class FirstNotes(BaseModel):
+    run: str
+
+
+FIRST_TRANSMISSION = RowSource(first_transmission, fills=FirstFills, notes=FirstNotes)
 
 type Opened = Callable[[], AbstractContextManager[tuple[Intake, CorrectedFiles]]]
 

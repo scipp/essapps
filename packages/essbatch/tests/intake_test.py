@@ -4,7 +4,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Any
+from typing import Annotated, Any
 
 import pandas as pd
 import pytest
@@ -23,8 +23,8 @@ from ess.batch.definition import (
     SOURCE,
     Key,
 )
-from ess.batch.source import can_read, fits, outputs_read
-from pydantic import BaseModel, create_model
+from ess.batch.source import can_read, fits, outputs_read, unfit
+from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
@@ -48,6 +48,8 @@ from .toys import (
     Measure,
     Offset,
     Outputs,
+    PairFills,
+    PairNotes,
     Refusing,
     edit,
     from_pairs,
@@ -474,6 +476,10 @@ def test_a_batch_whose_source_is_refused_is_removed_again(
     assert intake.following == ()
 
 
+class NoFills(BaseModel):
+    """The fills of a source that fills no parameter."""
+
+
 def _broken(files: Any) -> pd.DataFrame:
     raise AssertionError('the source is listed')
 
@@ -489,7 +495,7 @@ def _broken(files: Any) -> pd.DataFrame:
 def test_a_spec_title_or_label_is_refused_before_the_source_is_looked_up(
     manager: BatchManager, spec: str, title: str, label: str | None, said: str
 ) -> None:
-    intake = Intake(manager, sources={'broken': RowSource(_broken, BaseModel)})
+    intake = Intake(manager, sources={'broken': RowSource(_broken, fills=NoFills)})
 
     for source in ('broken', 'nope'):
         with pytest.raises(ValueError, match=said):
@@ -498,15 +504,13 @@ def test_a_spec_title_or_label_is_refused_before_the_source_is_looked_up(
 
 @pytest.mark.parametrize(
     ('spec', 'lacked'),
-    [('find', 'transmission'), ('repeated', 'sample, transmission')],
+    [('find', ['transmission']), ('repeated', ['sample', 'transmission'])],
 )
 def test_a_spec_that_lacks_a_parameter_the_source_fills_is_refused(
-    intake: Intake, definitions: FolderDefinitions, spec: str, lacked: str
+    intake: Intake, definitions: FolderDefinitions, spec: str, lacked: list[str]
 ) -> None:
-    said = (
-        f'the spec {spec} has no parameter of the same name and a fitting type for '
-        f'{lacked}, which the source pairs fills'
-    )
+    why = '; '.join(f'{c}: {spec} has no parameter of that name' for c in lacked)
+    said = f'the source pairs cannot fill a batch of {spec}: {why}'
 
     with pytest.raises(ValueError, match=f'^{said}$'):
         intake.create(spec, title='A', source='pairs', label='a')
@@ -520,6 +524,7 @@ def test_a_spec_that_lacks_a_parameter_the_source_fills_is_refused(
 class RoledParams(BaseModel):
     sample: SampleRunFile
     offset: Offset | Referenced[Offset] | None = None
+    thickness: Annotated[float, Field(ge=0)] | None = None
 
 
 ROLED = WorkflowSpec(
@@ -537,21 +542,113 @@ ROLED = WorkflowSpec(
     [
         ('sample', SampleRunFile, True),
         ('sample', RunFile, True),  # a run without a role fits every role
-        ('sample', SampleRunFile | None, True),
         ('sample', BackgroundRunFile, False),
         ('sample', MaskFile, False),
         ('sample', Referenced[Offset], False),
-        ('offset', Referenced[Offset] | None, True),
+        ('offset', Referenced[Offset], True),
         ('offset', Referenced[Outputs], False),
+        ('offset', Offset, False),
+        ('thickness', float, True),
+        ('thickness', int, False),
         ('thickness', Referenced[Offset], False),
+        ('nope', RunFile, False),
     ],
 )
 def test_a_source_fits_a_spec_by_the_name_and_type_of_each_source_column(
     column: str, tp: Any, fit: bool
 ) -> None:
-    source = RowSource(pair, create_model('Row', **{column: tp}))
+    source = RowSource(pair, fills=create_model('Fills', **{column: tp}))
 
-    assert fits(ROLED, source) is fit
+    assert fits(source, ROLED) is fit
+
+
+def test_why_a_source_does_not_fit_names_each_column_and_its_problem() -> None:
+    class Fills(BaseModel):
+        sample: BackgroundRunFile
+        nope: RunFile
+
+    class Notes(BaseModel):
+        offset: str
+
+    source = RowSource(pair, fills=Fills, notes=Notes)
+
+    assert unfit(source, ROLED) == [
+        "sample: the parameter of roled accepts File(kind='raw', role='sample'), "
+        "not File(kind='raw', role='background')",
+        'nope: roled has no parameter of that name',
+        'offset: a note with the name of a parameter of roled; rename the note',
+    ]
+
+
+def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
+    intake: Intake, fake: FakeFiles, sample: Measure
+) -> None:
+    class ThickFills(PairFills):
+        thickness: float
+
+    def thick(files: Any) -> pd.DataFrame:
+        given = {str(f.metadata['run']): f.metadata.get('thickness') for f in files}
+        rows = pair(files)
+        return rows.assign(thickness=[given[k] for k in rows.index])
+
+    source = RowSource(thick, fills=ThickFills, notes=PairNotes)
+    filling = Intake(intake.manager, sources={'thick': source})
+    filling.create('plain', title='A', source='thick', label='a', follow=True)
+    fake.measure(1, 1.0, role='sample', sample='water', thickness=2.0)
+    fake.measure(1001, 1.0, role='transmission', sample='water')
+    sample(2, 'sds')
+
+    done = filling.step()['a']
+
+    assert isinstance(done, Step)
+    assert (done.added, done.incomplete) == (('1',), ('2',))
+    assert done.records['1'].request.params['thickness'] == 2.0
+
+
+@pytest.mark.parametrize(
+    ('fills', 'notes', 'reads', 'said'),
+    [
+        ({'sample': RunFile | None}, {}, None, r'Fills.sample: a cell may be empty'),
+        ({'sample': RunFile}, {'sample': str}, None, 'a column is a source column'),
+        ({}, {'note': Offset | Outputs}, None, 'Notes: a union of groups'),
+        ({}, {'note': str | Referenced[Offset]}, None, 'Notes: note: takes text'),
+        ({}, {}, {}, 'Reads has no field'),
+        ({}, {}, {'offset': Referenced[Offset] | None}, r'Reads.offset: a field'),
+        ({}, {}, {'offset': Offset | Referenced[Offset]}, r'Reads.offset: a field'),
+        (
+            {},
+            {},
+            {'offset': Referenced[Offset] | Referenced[Outputs]},
+            r'Reads.offset: a field',
+        ),
+    ],
+    ids=[
+        '| None on a source column',
+        'a column in both',
+        'a note that a column cannot type',
+        'a note of text or an output',
+        'reads nothing',
+        'reads | None',
+        'reads a value',
+        'reads a union',
+    ],
+)
+def test_a_source_whose_models_break_a_rule_is_refused_when_made(
+    fills: dict[str, Any],
+    notes: dict[str, Any],
+    reads: dict[str, Any] | None,
+    said: str,
+) -> None:
+    def model(name: str, fields: dict[str, Any]) -> type[BaseModel]:
+        return create_model(name, **{n: (tp, ...) for n, tp in fields.items()})
+
+    with pytest.raises(ValueError, match=said):
+        RowSource(
+            pair,
+            fills=model('Fills', fills),
+            notes=model('Notes', notes),
+            reads=None if reads is None else model('Reads', reads),
+        )
 
 
 class TwoOffsets(BaseModel):
@@ -582,15 +679,23 @@ def test_a_source_reads_a_batch_of_any_spec_with_one_output_that_fits() -> None:
 
 
 def test_a_source_cannot_read_a_spec_with_no_output_that_fits() -> None:
-    with pytest.raises(ValueError, match=r'^no output of the spec plain fits offset$'):
+    said = r'^no output of plain fits offset, which accepts Offset$'
+    with pytest.raises(ValueError, match=said):
         outputs_read(OFFSET_BY, PLAIN)
+
+
+def test_a_source_reads_whole_outputs_and_not_an_element() -> None:
+    class Offsets(BaseModel):
+        offsets: list[Offset]
+
+    assert not can_read(OFFSET_BY, _spec(Offsets))
 
 
 def test_a_source_cannot_read_a_spec_with_several_outputs_that_fit() -> None:
     spec = _spec(TwoOffsets)
 
     assert not can_read(OFFSET_BY, spec)
-    with pytest.raises(ValueError, match='the outputs offset, again of the spec toy'):
+    with pytest.raises(ValueError, match='the outputs offset, again of toy each fit'):
         outputs_read(OFFSET_BY, spec)
 
 
@@ -695,7 +800,7 @@ def test_a_step_that_raises_on_one_batch_leaves_the_others_their_step(
 
     flaky = Intake(
         intake.manager,
-        sources={**SOURCES, 'flaky': RowSource(listed, PAIRS.row)},
+        sources={**SOURCES, 'flaky': replace(PAIRS, rows=listed)},
     )
     flaky.create('plain', title='A', source='flaky', label='a', follow=True)
     flaky.create('plain', title='B', source='pairs', label='b', follow=True)

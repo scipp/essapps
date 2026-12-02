@@ -208,8 +208,8 @@ def test_the_batch_read_is_stored_and_read_after_a_restart(
         (
             'offset-by',
             'chain',
-            'the source offset-by cannot read the batch chain: no output of the '
-            'spec plain fits offset',
+            'the source offset-by cannot read the batch chain: no output of plain '
+            'fits offset',
         ),
     ],
     ids=['no label', 'label for a source of files', 'no batch', 'no output fits'],
@@ -238,15 +238,16 @@ def test_a_removed_batch_read_is_named_by_each_listing(chain: Intake) -> None:
 def test_rows_of_refuses_a_source_that_reads_a_batch_without_its_results(
     client: Client,
 ) -> None:
-    with pytest.raises(ValueError, match='exactly for a source that reads one'):
+    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
         rows_of(client, OFFSET_BY)
 
 
 def test_rows_of_refuses_results_for_a_source_that_reads_no_batch(
     client: Client, chain: Intake
 ) -> None:
-    with pytest.raises(ValueError, match='exactly for a source that reads one'):
-        rows_of(client, PAIRS, chain.manager.batch('find'))
+    read = pd.DataFrame({'offset': ['r1.offset']}, index=pd.Index(['1'], name=KEY))
+    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
+        rows_of(client, PAIRS, read)
 
 
 def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
@@ -497,10 +498,10 @@ def test_essbatch_follow_steps_both_batches_of_a_chain(
         assert sorted(r.member for r in records) == ['1', '2', '3', '5']
 
 
-def test_essbatch_sources_lists_the_spec_that_a_source_reads(
+def test_essbatch_sources_lists_the_spec_that_a_source_reads_once_for_its_versions(
     folder: Path, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    assert main([*with_app(folder, 'CHAINED_APP'), 'sources']) == 0
+    assert main([*with_app(folder, 'FIND_TWICE'), 'sources']) == 0
 
     assert capsys.readouterr().out.splitlines()[2] == (
         'found,sample offset,cli-find,A row per sample run whose offset is found.'
