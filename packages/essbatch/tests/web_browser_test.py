@@ -39,7 +39,14 @@ from ess.batch import (
 )
 from ess.batch.definition import TABLE
 from ess.batch.plots import Shown
-from ess.batch.web import Launcher, Pages, create_app, create_launch_app
+from ess.batch.web import (
+    Launcher,
+    Pages,
+    create_app,
+    create_launch_app,
+    demo,
+    pages_of,
+)
 from ess.batch.web.api import STATIC
 from ess.batch.writing import Writing
 from fastapi import FastAPI
@@ -1923,6 +1930,78 @@ def test_a_run_is_corrected_without_a_batch(no_batch: Any) -> None:
 
     no_batch.wait_for_selector('#toast:has-text("Role corrected on 1 run.")')
     no_batch.wait_for_selector('#runs .tabulator-cell.edited:has-text("background")')
+
+
+# The map of the workflows
+
+
+@pytest.fixture
+def demo_page(browser: Any, tmp_path: Path) -> Iterator[Any]:
+    """The landing page of the demo's workspace, with its two first batches."""
+    client, files, definitions, header = demo.open_demo(tmp_path, samples=2)
+    with client:
+        pages = pages_of(demo.DEMO_APP, client, files, definitions, header)
+        with serve(create_app(pages)) as url:
+            page = watched(browser)
+            page.goto(url)
+            page.wait_for_selector('#map .map-node')
+            yield page
+            page.close()
+    assert page.errors == []
+
+
+def node(page: Any, title: str) -> Any:
+    """The node of the map of the workflow ``title``."""
+    return page.locator('#map .map-node', has=page.locator(f'h3:text-is("{title}")'))
+
+
+def new_batch_of(page: Any, title: str) -> None:
+    """Open the form "New batch" by the button of the node of ``title``."""
+    node(page, title).locator('button:text-is("+ New batch")').click()
+    page.wait_for_selector('#new-batch:not([hidden])')
+
+
+def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
+    demo_page: Any,
+) -> None:
+    nodes = demo_page.locator('#map .map-node h3')
+
+    assert nodes.all_inner_texts() == ['I(Q) demo', 'Subtract the can']
+    iofq, subtract = node(demo_page, 'I(Q) demo'), node(demo_page, 'Subtract the can')
+    assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
+    assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
+    assert demo_page.locator('#map svg g.map-edge.filled').count() == 1
+
+
+def test_new_batch_on_a_node_opens_the_form_for_its_workflow_and_sources(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+
+    assert demo_page.inner_text('#new-spec option:checked') == 'Subtract the can'
+    assert demo_page.locator('#new-source option').all_inner_texts() == [
+        'from subtracted',
+        'from a table file',
+        'none: no rows',
+    ]
+
+
+def test_without_a_source_the_required_references_are_columns_of_the_batch(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+    demo_page.select_option('#new-source', label='none: no rows')
+    demo_page.fill('#new-title', 'By hand')
+
+    ticked = demo_page.locator('#new-columns input:checked')
+    assert ticked.evaluate_all('boxes => boxes.map(b => b.value)') == [
+        'sample',
+        'background',
+    ]
+    demo_page.click('#new-batch [type=submit]')
+    demo_page.wait_for_selector('#title:has-text("By hand")')
+    shown = demo_page.request.get(f'{demo_page.url}api/state').json()
+    assert [c['name'] for c in shown['columns']] == ['sample', 'background']
 
 
 def test_a_batch_that_cannot_be_shown_says_why_and_shows_the_list(

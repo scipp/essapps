@@ -57,6 +57,7 @@ from .models import (
     SourceRows,
     State,
     Value,
+    WorkflowMap,
 )
 from .page import Page
 from .pages import Pages
@@ -351,6 +352,11 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
     def counts() -> BatchCounts:
         """The number of rows of each batch by status."""
         return pages.counts()
+
+    @workspace.get('/api/map')
+    def workflows() -> WorkflowMap:
+        """The workflows, their batches, and how their outputs fill parameters."""
+        return pages.map()
 
     @workspace.post('/api/batches')
     def create(body: NewBatch) -> Made:

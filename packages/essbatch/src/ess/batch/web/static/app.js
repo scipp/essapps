@@ -10,6 +10,7 @@ import {h, get, post, query, save, toast} from './dom.js';
 import {Grid, capitalized, cellColumns, statusClass, statusColumn} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {fillList, headerFields, headerOf, listRow, onChoose} from './list.js';
+import {drawMap} from './map.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,6 +45,7 @@ const view = {
   runData: null, // the runs last loaded, with their columns
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted
+  map: null, // the map of the workflows, as last loaded
   files: {}, // the files that each batch refers to, from the last count
   columns: '', // the notes and the columns that the grid of the rows shows
   publishing: false, // whether a publish request is in flight
@@ -425,9 +427,10 @@ function showBatches(listed) {
 }
 
 // While the Batches or the Runs view is shown, counts the rows of each batch
-// and fetches the files that each refers to. The next count starts 2 s after
-// the response to the one before, since the server reads the state of every
-// batch for a count, and the pages and Follow wait meanwhile. The Runs view
+// and fetches the files that each refers to, and in the Batches view the map
+// of the workflows. The next count starts 2 s after the response to the one
+// before, since the server reads the state of every batch for a count, and
+// the pages and Follow wait meanwhile. The Runs view
 // counts too and does not wait for a change of the runs, since Follow adds
 // rows that refer to runs without changing them. A failed count shows no
 // counts, and the Runs view still shows the batches of the last count. A page that
@@ -443,15 +446,17 @@ async function countBatches() {
   if (listed) showBatches(listed);
   view.counts = await request('batches/counts');
   if (view.counts) view.files = view.counts.files;
+  if (view.page === 'batches') view.map = (await request('map')) ?? view.map;
   counting = false;
   drawBatches();
   if (view.page === 'runs') drawRuns();
   nextCount = setTimeout(countBatches, 2000);
 }
 
-// The list of batches, with their counts or why a count failed. The rows are
-// rebuilt only when the list changes. A count updates the cells in place, so
-// that the keyboard focus, a text selection and a click are not lost.
+// The list of batches and the map, with their counts or why a count failed.
+// The rows are rebuilt only when the list changes. A count updates the cells
+// in place, so that the keyboard focus, a text selection and a click are not
+// lost.
 function drawBatches() {
   if (!view.batchData) return;
   const rowOf = (batch) =>
@@ -475,12 +480,21 @@ function drawBatches() {
     const [, number, status] = row.cells;
     number.textContent = n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '';
     status.className = failed ? 'bad' : '';
-    status.replaceChildren(
-      failed ?? '',
-      ...(n ? CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`})) : []),
-    );
+    status.replaceChildren(failed ?? '', ...pills(n ?? {}));
+  }
+  if (view.map) {
+    drawMap($('map'), view.map, {
+      batch: {
+        href: batchUrl,
+        open: (label) => choose(label, true),
+        pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
+      },
+      create: openNewBatch,
+    });
   }
 }
+
+const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
 // A click on a batch in the list (see `onChoose` in list.js) shows that
 // batch: a click on its title in the Rows view, a click elsewhere in its row
@@ -537,29 +551,35 @@ async function show(url, page, how) {
 // server validates the batch, and an error shows at the form. Opened on the
 // page of a batch, the form starts with that batch's source, workflow,
 // columns and settings, so that the next batch needs only a range that starts
-// later. Follow is off unless ticked, since it reduces rows at once, and a
-// batch of the same source that follows reduces each new run a second time.
+// later. Opened for a workflow of the map, the form offers the sources that
+// fit it, and chooses it. Follow is off unless ticked, since it reduces rows
+// at once, and a batch of the same source that follows reduces each new run a
+// second time.
 let choices = []; // what a new batch can be made with, as last loaded
+let wanted = null; // the name of the workflow the form was opened for
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
 const FILE = 'file'; // the value of the choice "from a table file"
 
-async function openNewBatch() {
+async function openNewBatch(spec = null) {
   const form = $('new-batch');
   const loaded = await request('sources', {kind: 'sources'});
   if (!loaded) return;
   choices = loaded;
+  wanted = spec;
   none = choices.findIndex((c) => c.name === null);
+  const offered = (c) => c.name !== null && (spec === null || c.specs.some((s) => s.name === spec));
   form.reset();
   form.elements.source.replaceChildren(
-    ...choices.flatMap((c, i) => (c.name === null ? [] : [h('option', {value: i, text: `from ${c.name}`})])),
+    ...choices.flatMap((c, i) => (offered(c) ? [h('option', {value: i, text: `from ${c.name}`})] : [])),
     h('option', {value: FILE, text: 'from a table file'}),
     h('option', {value: none, text: 'none: no rows'}),
   );
-  if (view.state) {
-    const at = choices.findIndex((c) => c.name === view.state.follow.row_source);
-    form.elements.source.value = at >= 0 ? at : none;
-  }
+  // The source of the batch shown, else the first source offered, except
+  // that the form opened on the page of a batch without a source has none.
+  const at = choices.findIndex((c) => offered(c) && c.name === view.state?.follow.row_source);
+  if (at >= 0) form.elements.source.value = at;
+  else if ((view.state && spec === null) || !choices.some(offered)) form.elements.source.value = none;
   chooseSource();
   drawFollowChoice();
   $('new-problem').textContent = '';
@@ -591,7 +611,7 @@ function chooseSource() {
   const kind = way();
   const {elements} = $('new-batch');
   elements.spec.replaceChildren(...source.specs.map((s, i) => h('option', {value: i, text: s.title})));
-  const same = view.state ? source.specs.findIndex((s) => s.name === view.state.header.spec) : -1;
+  const same = source.specs.findIndex((s) => s.name === (wanted ?? view.state?.header.spec));
   if (same >= 0) elements.spec.value = same;
   $('new-rows').textContent = {
     none: 'The batch starts without rows: add them, or load a table.',
@@ -656,12 +676,14 @@ function chooseFollow() {
 }
 
 // The parameter boxes of the workflow chosen. A parameter that the source
-// fills is always a column.
+// fills is always a column. The others start as the columns of the batch
+// shown if it is of that workflow, else without a source as the default
+// columns of the workflow.
 function chooseSpec() {
   const {name, source_columns: sourceColumns} = chosenSource();
   const spec = chosenSpec();
   const batch = view.state;
-  const ticked = batch ? batch.columns.map((c) => c.name) : [];
+  const ticked = batch?.header.spec === spec?.name ? batch.columns.map((c) => c.name) : name === null ? (spec?.default_columns ?? []) : [];
   $('new-columns').replaceChildren(
     ...(spec?.params ?? []).map((p) => {
       const fixed = sourceColumns.includes(p.name);
@@ -1476,7 +1498,7 @@ function wire() {
   const newBatch = $('new-batch');
   newBatch.prepend(...headerFields('new'));
   $('batch-form').querySelector('h3').after(...headerFields('batch'));
-  $('new-batch-open').onclick = openNewBatch;
+  $('new-batch-open').onclick = () => openNewBatch();
   newBatch.onsubmit = makeBatch;
   newBatch.elements.source.onchange = chooseSource;
   newBatch.elements.spec.onchange = chooseSpec;

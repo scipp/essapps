@@ -103,15 +103,35 @@ def edges(specs: Iterable[WorkflowSpec[Any, Any]]) -> list[Edge]:
         {
             Edge(producer, output, consumer, param, element)
             for consumer, spec in named.items()
-            for param, tp in _referenced(spec.params, '')
+            for param, field in references(spec.params).items()
+            for tp in field.referenced
             for producer, other in named.items()
             for output, element in outputs_fitting(other, tp)
         }
     )
 
 
-def _referenced(model: type[BaseModel], at: str) -> Iterator[tuple[str, Any]]:
-    """Each ``T`` of ``Referenced[T]`` in the fields of ``model``, with its position."""
+def references(params: type[BaseModel]) -> dict[str, field_types.FieldShape]:
+    """
+    The fields of ``params`` that accept ``Referenced[T]``, at any depth, by
+    their position as in :class:`Edge`::
+
+        class Params(BaseModel):
+            centre: Centre | Referenced[Centre]
+            masks: list[Referenced[Masks]]
+
+        references(Params)
+        # {'centre': FieldShape(none=False, inline=Group(Centre),
+        #                       referenced=(Centre,), metadata=()),
+        #  'masks[]': FieldShape(none=False, inline=None,
+        #                        referenced=(Masks,), metadata=())}
+    """
+    return dict(_referenced(params, ''))
+
+
+def _referenced(
+    model: type[BaseModel], at: str
+) -> Iterator[tuple[str, field_types.FieldShape]]:
     for name, info in model.model_fields.items():
         yield from _in_field(
             info.annotation, field_types.field_metadata(info), f'{at}{name}'
@@ -120,10 +140,10 @@ def _referenced(model: type[BaseModel], at: str) -> Iterator[tuple[str, Any]]:
 
 def _in_field(
     annotation: Any, metadata: tuple[Any, ...], at: str
-) -> Iterator[tuple[str, Any]]:
+) -> Iterator[tuple[str, field_types.FieldShape]]:
     field = field_types.shape(annotation, metadata)
-    for tp in field.referenced:
-        yield at, tp
+    if field.referenced:
+        yield at, field
     match field.inline:
         case field_types.List(element):
             yield from _in_field(element, (), f'{at}[]')

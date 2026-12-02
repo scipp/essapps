@@ -110,7 +110,7 @@
           <div class="field" id="new-columns-field">
             <span>Columns</span>
             <div class="columns" id="new-columns"></div>
-            <small>The others are settings, shared by every row.</small>
+            <small>The others are settings, shared by every row. Without rows from a source, the references and files that the workflow requires start ticked.</small>
           </div>
           <p class="problem" id="new-problem"></p>
           <div class="buttons">
@@ -118,6 +118,10 @@
             <button type="button" class="quiet" data-cancel>Cancel</button>
           </div>
         </form>
+        <details class="map-box" open>
+          <summary>Workflows <small class="hint">An arrow: an output of one may fill a parameter of the other. Dashed: the parameter also accepts a value. Blue: a row source fills it in each row.</small></summary>
+          <div class="map" id="map"></div>
+        </details>
         <div class="list">
           <table id="batches">
             <thead><tr><th>Batch</th><th>Rows</th><th>Status</th><th>Follow</th></tr></thead>

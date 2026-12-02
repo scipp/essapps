@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel, Field, create_model
 
 from ess.spec import Referenced, WorkflowSpec, edges, outputs_fitting
-from ess.spec.graph import Edge, Fit
+from ess.spec.graph import Edge, Fit, references
 from ess.spec.testing import check_edges, write_edges
 
 
@@ -172,6 +172,20 @@ def test_two_versions_of_a_spec_are_two_nodes() -> None:
         'centre/v1:centre -> iofq/v1:centre',
         'centre/v2:centre -> iofq/v1:centre',
     ]
+
+
+def test_the_fields_that_accept_a_reference_are_given_with_their_shape() -> None:
+    row = create_model('Row', mask=(Referenced[Mask], ...))
+    params = create_model(
+        'Params',
+        centre=(Centre | Referenced[Centre] | None, None),
+        rows=(list[row], []),
+        bins=(int, 10),
+    )
+    found = references(params)
+    assert list(found) == ['centre', 'rows[].mask']
+    assert (found['centre'].none, found['centre'].inline is not None) == (True, True)
+    assert (found['rows[].mask'].none, found['rows[].mask'].inline) == (False, None)
 
 
 def test_two_specs_of_one_name_and_version_are_rejected() -> None:

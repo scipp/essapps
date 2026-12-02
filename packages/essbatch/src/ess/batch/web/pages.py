@@ -21,7 +21,7 @@ from ess.apps.client import Client
 from ess.apps.fields import Fields
 from ess.apps.listing import Listing
 from ess.apps.records import Status
-from ess.spec import WorkflowSpec
+from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
 from ..corrections import CorrectedFiles
@@ -52,10 +52,12 @@ from .models import (
     SourceChoice,
     SourceRows,
     SpecChoice,
+    WorkflowMap,
 )
 from .page import Page
 from .runs import Runs
 from .tempfiles import read_file
+from .workflow_map import workflow_map
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
@@ -275,9 +277,7 @@ class Pages:
         whose cell the page can edit.
         """
         with self.lock:
-            manager = self.intake.manager
-            names = dict.fromkeys(spec.name for spec in manager.client.specs())
-            specs = [manager.client.spec_named(name) for name in names]
+            specs = self._specs()
             listing = self.runs.listing
             batches = self._batches()
 
@@ -306,6 +306,20 @@ class Pages:
 
             given = [choice(n, s) for n, s in self.intake.sources.items()]
             return [c for c in given if c.specs] + [choice(None, None)]
+
+    def map(self) -> WorkflowMap:
+        """
+        The map of the specs bound, a node per name, with the row sources and
+        the batches of each (:func:`~.workflow_map.workflow_map`).
+        """
+        with self.lock:
+            return workflow_map(self._specs(), self.intake.sources, self._batches())
+
+    def _specs(self) -> list[WorkflowSpec[Any, Any]]:
+        """The spec of each name bound, in the version a new batch gets."""
+        client = self.intake.manager.client
+        names = dict.fromkeys(spec.name for spec in client.specs())
+        return [client.spec_named(name) for name in names]
 
     def _batches(self) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
         """Each batch with its spec, except those that cannot load."""
@@ -546,12 +560,17 @@ def _spec_choice(
     first, then each other parameter whose cell the page can edit.
     """
     form = Fields(spec.params, listing)
-    named = [
-        *source_columns,
-        *(n for n in forms.edited(form) if n not in source_columns),
-    ]
+    edited = forms.edited(form)
+    named = [*source_columns, *(n for n in edited if n not in source_columns)]
+    fields = spec.params.model_fields
     return SpecChoice(
         name=spec.name,
         title=spec.title,
         params=[Param(name=n, title=form.titles[n]) for n in named],
+        default_columns=[
+            n
+            for n in edited
+            if fields[n].is_required()
+            and field_types.holds_marker(fields[n].rebuild_annotation())
+        ],
     )
