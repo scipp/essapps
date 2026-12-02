@@ -79,7 +79,7 @@ The type decides what a request writes there and which widget a form shows ([ADR
 | `Referenced[T]` | `Referenced[ComputedTransmission]` | `record.ref(name)` | a picker of records whose output fits `T` |
 | union with `Referenced[...]` members | `BeamCentre \| Referenced[BeamCentre]` | what one member accepts | the inline members, plus "From a record" |
 | `X \| None` | `MaskFile \| None` | what `X` accepts, or `None` | what `X` shows, plus "None" |
-| `list[X]` | `banks: list[int]` | a list of elements, each as for `X` | a list of inputs, or a grid for groups |
+| `list[X]` | `banks: list[int]` | a list of elements, each as for `X` | a list of inputs if one input fills `X`, else a grid |
 
 A *group* is a pydantic model that is not a `RootModel`.
 The params model is a group too, so a rule for the fields of a group holds for the parameters.

@@ -54,9 +54,9 @@ function body(node, edit) {
     case 'choice':
       return [node.selector && alternatives(node, edit), node.child && body(node.child, edit)].flat();
     case 'input':
-      return [problem(node, control(node, edit))];
-    case 'scalars':
-      return [problem(node, scalars(node, edit))];
+      return [noted(node, control(node, edit))];
+    case 'inputs':
+      return [noted(node, inputs(node, edit))];
     case 'rows':
       return [h('p', {class: 'hint', text: `${rowCount(node)} rows. Edit them in the settings file.`})];
     default:
@@ -65,23 +65,26 @@ function body(node, edit) {
 }
 
 function field(node, edit) {
-  if (node.kind === 'input' || node.kind === 'scalars') {
-    const input = node.kind === 'input' ? control(node, edit) : scalars(node, edit);
+  if (node.kind === 'input' || node.kind === 'inputs') {
+    const input = node.kind === 'input' ? control(node, edit) : inputs(node, edit);
     const target = input.matches('input, select') ? input : input.querySelector('input, select');
     return h(
       'div',
       {class: `field${node.problem ? ' bad' : ''}`},
       h('label', {text: node.label, title: node.description, for: target?.id}),
       input,
-      node.problem && h('span', {class: 'problem', text: node.problem}),
+      ...notes(node),
     );
   }
   return h('fieldset', {}, h('legend', {text: node.label}), ...body(node, edit));
 }
 
-function problem(node, element) {
-  if (!node.problem) return element;
-  return h('div', {class: 'field bad'}, element, h('span', {class: 'problem', text: node.problem}));
+// The problem at a field and its hint, each under the input.
+const notes = (node) => [node.problem && h('span', {class: 'problem', text: node.problem}), node.hint && h('span', {class: 'hint', text: node.hint})];
+
+function noted(node, element) {
+  if (!node.problem && !node.hint) return element;
+  return h('div', {class: `field bare${node.problem ? ' bad' : ''}`}, element, ...notes(node));
 }
 
 function alternatives(node, edit) {
@@ -149,15 +152,36 @@ function control(node, edit) {
   return input;
 }
 
-function scalars(node, edit) {
-  const step = (op) => () => edit({path: node.path, op});
+// A list: each element's input with a button that removes it, then a button
+// that adds one. While the list is unset, "None" makes it the empty list.
+function inputs(node, edit) {
+  const button = (op, text, label, value = null) =>
+    h('button', {
+      type: 'button',
+      class: 'quiet small',
+      text,
+      'aria-label': label,
+      title: label,
+      'data-path': JSON.stringify([...node.path, `${op}:${value ?? ''}`]),
+      onclick: () => edit({path: node.path, op, value}),
+    });
+  const picks = node.elements.some((e) => e.input === 'pick');
   return h(
     'span',
-    {class: 'scalars', id: `f-${JSON.stringify(node.path)}`},
-    node.elements.map((element) => control(element, edit)),
-    h('button', {type: 'button', class: 'quiet small', title: 'Add one', onclick: step('add')}, '+'),
-    node.elements.length > 0 &&
-      h('button', {type: 'button', class: 'quiet small', title: 'Remove the last', onclick: step('remove')}, '−'),
+    {class: `inputs${picks ? ' picks' : ''}`, id: `f-${JSON.stringify(node.path)}`},
+    node.elements.map((element, i) => {
+      const name = `${node.label} ${element.label}`;
+      const input = control(element, edit);
+      (input.matches('input, select') ? input : input.querySelector('input, select')).setAttribute('aria-label', name);
+      return h('span', {class: 'element'}, input, button('remove', '×', `Remove ${name}`, i), element.problem && h('span', {class: 'problem', text: element.problem}));
+    }),
+    h(
+      'span',
+      {class: 'element'},
+      button('add', '+ Add', `Add to ${node.label}`),
+      node.unset && button('remove', 'None', `No ${node.label}`),
+      !node.unset && node.elements.length === 0 && h('span', {class: 'hint', text: 'None'}),
+    ),
   );
 }
 
@@ -196,7 +220,7 @@ function text(node) {
     }
     case 'input':
       return {True: 'yes', False: 'no'}[node.value] ?? String(node.value ?? '—');
-    case 'scalars':
+    case 'inputs':
       return node.elements.map(text).join(', ') || 'none';
     case 'rows':
       return `${rowCount(node)} rows`;

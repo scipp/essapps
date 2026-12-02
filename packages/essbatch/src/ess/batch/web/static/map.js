@@ -26,8 +26,9 @@ const fill = (f) => `${f.output}${f.element ? '[]' : ''} → ${f.param}`;
 
 // Draws `map` into `box`. The nodes are built again only when the map
 // changes, so that the keyboard focus stays. `batch` has `href(label)`,
-// `open(label)`, which shows a batch as the list does, and `pills(label)`,
-// its counts; `create(name)` opens "New batch" for a workflow.
+// `open(label)`, which shows a batch as the list does, `pills(label)`, its
+// counts, and `results(label)`, whether a row of it has a result, null before
+// it is counted; `create(name)` opens "New batch" for a workflow.
 export function drawMap(box, map, {batch, create}) {
   const drawn = JSON.stringify(map);
   if (drawn !== box.drawn) {
@@ -43,17 +44,69 @@ export function drawMap(box, map, {batch, create}) {
     new ResizeObserver(() => route(graph, map)).observe(graph);
   }
   for (const span of box.querySelectorAll('[data-pills]')) span.replaceChildren(...batch.pills(span.dataset.pills));
+  const named = Object.fromEntries(map.nodes.map((n) => [n.name, n]));
+  for (const list of box.querySelectorAll('[data-unmet]')) {
+    const needs = unmet(named[list.dataset.unmet], named, batch);
+    const drawn = JSON.stringify(needs);
+    if (drawn === list.drawn) continue;
+    list.drawn = drawn;
+    list.replaceChildren(...needs.map((need) => unmetItem(need, named, batch)));
+  }
   route(box.firstChild, map);
 }
+
+// The required parameters of `n` that no result of a batch can fill yet,
+// grouped by the workflows that give them, with the batches of these. None
+// while a batch of these is not counted yet.
+function unmet(n, named, batch) {
+  const groups = {};
+  for (const need of n.required) {
+    const batches = need.givers.flatMap((g) => named[g].batches);
+    if (batches.some((b) => batch.results(b.label) !== false)) continue;
+    groups[need.givers.join()] ??= {titles: [], givers: need.givers, batches};
+    groups[need.givers.join()].titles.push(need.title);
+  }
+  return Object.values(groups);
+}
+
+// A need as one line. A workflow that gives it links to its node, which the
+// click scrolls to and marks for a moment, without a change of the URL: a
+// change of the hash would be a step of the history that shows a page again.
+function unmetItem(need, named, batch) {
+  const link = (b) => h('a', {href: batch.href(b.label), text: b.title, onclick: onChoose(() => batch.open(b.label))});
+  const toNode = (g) =>
+    h('a', {
+      href: `#${nodeId(g)}`,
+      text: named[g].title,
+      onclick: (event) => {
+        event.preventDefault();
+        const target = document.getElementById(nodeId(g));
+        target.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'smooth'});
+        target.classList.remove('flash');
+        void target.offsetWidth; // so that a second click marks it again
+        target.classList.add('flash');
+      },
+    });
+  const either = (items) => items.map((item, i) => [i > 0 && ' or ', item]);
+  const said = (() => {
+    if (need.givers.length === 0) return 'no workflow here gives it.';
+    if (need.batches.length === 0) return ['needs a batch of ', either(need.givers.map(toNode)), '.'];
+    return ['no row of ', either(need.batches.map(link)), ' is done yet.'];
+  })();
+  return h('li', {}, h('span', {class: 'map-label', text: need.titles.join(', ')}), ': ', said);
+}
+
+const nodeId = (name) => `map-node-${name}`;
 
 function node(n, row, batch, create) {
   const words = (label, items) => items.length > 0 && h('p', {class: 'hint'}, h('span', {class: 'map-label', text: label}), ' ', items.join(', '));
   const own = `Its output may fill its own parameter: ${n.own.map(fill).join(', ')}`;
   return h(
     'li',
-    {class: 'map-node', 'data-name': n.name, style: `grid-area: ${row} / ${n.column + 1}`},
+    {class: 'map-node', id: nodeId(n.name), 'data-name': n.name, style: `grid-area: ${row} / ${n.column + 1}`},
     h('h3', {}, n.title, n.own.length > 0 && h('span', {class: 'map-own', role: 'img', title: own, 'aria-label': own, text: '↻'})),
     words('Needs', n.needs.map((p) => p.title)),
+    h('ul', {class: 'map-unmet', 'data-unmet': n.name}),
     words('Gives', n.gives.map((o) => o.title)),
     words('Rows from', n.sources),
     n.batches.length > 0 &&

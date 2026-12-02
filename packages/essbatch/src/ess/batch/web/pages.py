@@ -57,7 +57,7 @@ from .models import (
 from .page import Page
 from .runs import Runs
 from .tempfiles import read_file
-from .workflow_map import workflow_map
+from .workflow_map import givers, workflow_map
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
@@ -314,6 +314,20 @@ class Pages:
         """
         with self.lock:
             return workflow_map(self._specs(), self.intake.sources, self._batches())
+
+    def givers(self, name: str) -> dict[str, list[str]]:
+        """
+        The titles of the workflows whose outputs may fill each parameter of
+        the spec ``name``, by its position (:func:`~.workflow_map.givers`).
+        """
+        with self.lock:
+            specs = self._specs()
+            titles = {spec.name: spec.title for spec in specs}
+            return {
+                param: [titles[g] for g in given]
+                for (consumer, param), given in givers(specs).items()
+                if consumer == name
+            }
 
     def _specs(self) -> list[WorkflowSpec[Any, Any]]:
         """The spec of each name bound, in the version a new batch gets."""

@@ -27,14 +27,17 @@ class Node(BaseModel):
     ``path`` is the ``loc`` of a :class:`~ess.apps.FieldError` at this field.
     A choice and its ``child``, the field of the chosen alternative, have the
     same path. The ``value`` of a ``pick`` is the label of its option.
-    ``column`` is true for a setting whose parameter is a column. The setting
-    applies to each row whose cell is empty.
+    ``inputs`` is a list with an input per element. It is ``unset`` while it
+    has no value, not even the empty list. ``column`` is true for a setting
+    whose parameter is a column. The setting applies to each row whose cell is
+    empty.
     """
 
-    kind: Literal['input', 'scalars', 'group', 'choice', 'nothing', 'rows']
+    kind: Literal['input', 'inputs', 'group', 'choice', 'nothing', 'rows']
     path: list[str | int]
     label: str
     problem: str | None = None
+    hint: str | None = None
     description: str | None = None
     input: Literal['float', 'int', 'text', 'time', 'pick'] | None = None
     value: Any = None
@@ -46,6 +49,7 @@ class Node(BaseModel):
     selector: bool = False
     child: Node | None = None
     columns: Any = None
+    unset: bool = False
     column: bool = False
 
 
@@ -55,7 +59,9 @@ class Edit(BaseModel):
 
     - ``set``: set an input to ``value``, the label of an option for a picker
     - ``choose``: choose the alternative ``value`` of a choice
-    - ``add``, ``remove``: add or remove the last element of a list
+    - ``add``: add an element to a list
+    - ``remove``: remove the element ``value`` of a list, the last if ``None``;
+      an unset list becomes the empty list
     - ``reset``: reset a whole parameter to its default, or unset it if it has
       no default
     """
@@ -181,7 +187,7 @@ class Following(BaseModel):
     ``interval`` seconds.
 
     ``row_source`` is ``None`` for a batch made without a row source. The
-    page then hides "Add rows from the runs". While the batch follows,
+    page then hides "Add rows from the source". While the batch follows,
     ``failure`` is why the last step raised. ``incomplete`` counts the rows of
     the source that the last step left out as incomplete.
     """
@@ -410,12 +416,24 @@ class Fill(BaseModel):
     element: bool
 
 
+class Need(BaseModel):
+    """
+    A parameter that only a reference to a result fills, and that has no
+    default, with the workflows whose outputs may fill it, by spec name.
+    """
+
+    name: str
+    title: str
+    givers: list[str]
+
+
 class WorkflowNode(BaseModel):
     """
     A workflow of the map, by spec name, in its ``column``, counted from 0.
 
     ``needs`` are the parameters that hold a reference or a file, ``gives``
-    the outputs. ``sources`` are the row sources that fit it. ``own`` are the
+    the outputs. ``required`` are those of ``needs`` that only a result
+    fills. ``sources`` are the row sources that fit it. ``own`` are the
     outputs that may fill a parameter of the workflow itself.
     """
 
@@ -423,6 +441,7 @@ class WorkflowNode(BaseModel):
     title: str
     column: int
     needs: list[Param]
+    required: list[Need]
     gives: list[Output]
     sources: list[str]
     batches: list[BatchChoice]

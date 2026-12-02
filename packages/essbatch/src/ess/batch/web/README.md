@@ -179,6 +179,11 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 `static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
+
+The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
+While such a list is unset, **None** makes it the empty list.
+A list of groups is not edited on the page; the settings file holds it.
+A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`.
 
 The document loads once.
@@ -222,6 +227,20 @@ column[w] = 1 + max(every column)              # w is joined by no link
 An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
+
+A node also states in one line each parameter that it requires and that only a result fills (`WorkflowNode.required`), while no batch can give one:
+
+| Case | The node shows |
+|---|---|
+| no workflow gives it | "Masks: no workflow here gives it." |
+| no batch of a workflow that gives it | "Masks: needs a batch of Pixel masks or Create mask." |
+| no row of these batches holds a result | "Masks: no row of Masks is done yet." |
+
+A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
+
+The server lists the workflows that give each such parameter.
+The page decides the case from the counts, as it draws the pills, so the map is built without reading the state of a batch.
+A row holds a result if it is `done`, `settings changed` or `outdated`.
 The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.
 

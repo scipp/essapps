@@ -18,9 +18,9 @@ from ess.apps.fields import (
     FileField,
     GroupField,
     Input,
+    InputsField,
     RecordField,
     RowsField,
-    ScalarsField,
 )
 from ess.apps.testing import FakeFiles
 from ess.spec import File, FileRef, OutputRef, Referenced, RunFile, WorkflowSpec
@@ -117,7 +117,7 @@ def children(field: Fields | Any) -> list[Any]:
         return list(field.fields.values())
     if isinstance(field, ChoiceField):
         return list(field.alternatives.values())
-    if isinstance(field, ScalarsField):
+    if isinstance(field, InputsField):
         return list(field.elements)
     if isinstance(field, RowsField):
         return [field.editor]
@@ -219,7 +219,7 @@ def test_params_are_the_defaults_and_what_is_given(
 
 def test_an_input_without_a_default_starts_with_nothing_given(form: Fields) -> None:
     assert missing(form) == {
-        (('run',), 'choose a file'),
+        (('run',), 'choose a run'),
         (('sample', 'thickness'), 'give a value'),
     }
 
@@ -662,7 +662,7 @@ def test_a_file_at_a_field_of_a_group_is_a_picker_and_x_or_none_a_choice(
     ]
     assert choice(measured, 'Mask').offered == ['A file', 'None']
     assert list(picker(measured, 'Mask').options) == ['(choose a file)', 'run 202']
-    assert missing(measured) == {(('measured', 'run'), 'choose a file')}
+    assert missing(measured) == {(('measured', 'run'), 'choose a run')}
     widget(measured, 'Run').value = run
     assert measured.params == {'measured': {'run': run, 'thickness': 1.0, 'mask': None}}
 
@@ -682,11 +682,11 @@ def stack(client: Client, stack_spec: Spec, run: FileRef) -> Fields:
 
 def test_a_table_starts_unset_and_a_list_with_a_default_at_it(stack: Fields) -> None:
     assert missing(stack) == {
-        (('runs',), 'add a row, or remove for none'),
+        (('runs',), 'add an element, or remove for none'),
         (('shots',), 'add a row, or remove for none'),
     }
     assert rows(stack, 'Centres') == [{'X': '1.0', 'Y': '0.0', 'Record': ''}]
-    table(stack, 'Runs').remove_rows()
+    section(stack, 'Runs').remove()
     table(stack, 'Shots').remove_rows()
     assert stack.params == {
         'runs': [],
@@ -698,27 +698,57 @@ def test_a_table_starts_unset_and_a_list_with_a_default_at_it(stack: Fields) -> 
 def test_a_table_without_rows_is_refused_by_its_length(
     client: Client, stack: Fields, stack_spec: Spec
 ) -> None:
-    table(stack, 'Runs').remove_rows()
+    section(stack, 'Runs').remove()
     table(stack, 'Shots').remove_rows()
     with pytest.raises(SubmitError) as refused:
         client.submit(stack_spec, params=stack.params)
     assert [e.loc for e in refused.value.errors] == [('runs',)]
 
 
-def test_a_row_of_a_file_field_is_a_file_picked_in_the_editor(
+def test_a_list_of_files_is_a_picker_per_element(
     client: Client, stack: Fields, files: FakeFiles, run: FileRef
 ) -> None:
+    runs = section(stack, 'Runs')
+    runs.add()
     other = files.measure(102, {'counts': 4.0, 'x': 0.0}, role='sample')
     stack.refresh(Listing(client))
-    for picked in (run, other):
-        picker(stack, 'Runs').value = picked
-        table(stack, 'Runs').add_row()
+    runs.add()
+    runs.add()
+    for element, picked in zip(runs.elements, (run, run, other), strict=True):
+        element.value = picked
+    assert list(runs.elements[0].options) == [
+        '(choose a file)',
+        'run 101 (sample)',
+        'run 102 (sample)',
+    ]
+    runs.remove(0)
     table(stack, 'Shots').remove_rows()
     assert stack.params['runs'] == [run, other]
-    assert rows(stack, 'Runs') == [
-        {'File': 'run 101 (sample)'},
-        {'File': 'run 102 (sample)'},
-    ]
+
+
+def test_a_list_of_references_is_a_picker_per_element(
+    client: Client, find_spec: Spec, run: FileRef
+) -> None:
+    centre = find_spec.outputs.model_fields['centre'].annotation
+
+    class CentresParams(BaseModel):
+        centres: list[Referenced[centre]]  # type: ignore[valid-type]
+
+    spec: Spec = WorkflowSpec(
+        name='centres',
+        version=1,
+        title='Centres',
+        description='The centres of records.',
+        params=CentresParams,
+        outputs=Value,
+    )
+    found = client.compute(find_spec, params={'run': run})
+    form = form_of(spec, client)
+    form.set({'centres': [found.ref('centre')]}, Listing(client))
+    section(form, 'Centres').add()
+    assert missing(form) == {(('centres', 1), 'choose a record')}
+    section(form, 'Centres').elements[1].value = found.ref('centre')
+    assert form.params == {'centres': [found.ref('centre')] * 2}
 
 
 def test_a_row_is_added_from_the_editor_only_if_nothing_is_missing(
@@ -731,7 +761,7 @@ def test_a_row_is_added_from_the_editor_only_if_nothing_is_missing(
     table(stack, 'Shots').add_row()
     widget_in(stack, 'Shots', 'Thickness').value = 3.0
     table(stack, 'Shots').add_row()
-    table(stack, 'Runs').remove_rows()
+    section(stack, 'Runs').remove()
     assert stack.params['shots'] == [
         {'run': run, 'thickness': 2.0},
         {'run': run, 'thickness': 3.0},
@@ -955,7 +985,7 @@ def test_a_row_may_be_an_output_of_a_record_that_fits(
     choice(stack, 'Centres').chosen = 'From a record'
     picker(stack, 'Centres').value = found.ref('centre')
     table(stack, 'Centres').add_row()
-    table(stack, 'Runs').remove_rows()
+    section(stack, 'Runs').remove()
     table(stack, 'Shots').remove_rows()
     assert stack.params['centres'] == [{'x': 1.0, 'y': 0.0}, found.ref('centre')]
     label = f'BeamCentre ({found.created.astimezone():%H:%M})'
@@ -1067,7 +1097,7 @@ def test_fields_at_any_depth_start_at_their_default_or_with_nothing_given(
 ) -> None:
     assert missing(nested) == {
         (('bins',), 'give a value'),
-        (('specimen', 'run'), 'choose a file'),
+        (('specimen', 'run'), 'choose a run'),
         (('specimen', 'window', 'start'), 'give a value'),
         (('specimen', 'centre'), 'choose a record'),
     }

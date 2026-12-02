@@ -505,6 +505,36 @@ def test_a_setting_is_in_force_after_apply_and_discard_takes_a_change_back(
     assert batch.settings['binning'] == {'bins': 5}
 
 
+def test_files_added_to_a_list_setting_are_applied_and_one_is_removed(
+    browser: Any, pages: Pages, sample: Measure
+) -> None:
+    water, sds = sample(1, 'water'), sample(2, 'sds')
+    series = pages.intake.manager.create(toys.SERIES.name, title='Series')
+    picker = '#settings select[data-path=\'["runs",{}]\']'
+    with serve(create_app(pages)) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/{series.label}/')
+        page.click('[data-tab=settings]')
+        for i, run in enumerate(['run 1 (sample)', 'run 2 (sample)']):
+            page.get_by_role('button', name='Add to Runs').click()
+            page.select_option(picker.format(i), label=run)
+            checked = f'{picker.format(i)} option:checked:text-is("{run}")'
+            page.wait_for_selector(checked, state='attached')
+        page.click('#settings-apply')
+        page.wait_for_selector('#draft:not(.changed)')
+        both = series.settings['runs']
+        page.get_by_role('button', name='Remove Runs 1').click()
+        page.wait_for_selector(picker.format(1), state='detached')
+        page.click('#settings-apply')
+        page.wait_for_selector('#draft:not(.changed)')
+        left = page.input_value(picker.format(0))
+        page.close()
+
+    assert both == [water, sds]
+    assert (series.settings['runs'], left) == ([sds], 'run 2 (sample)')
+    assert page.errors == []
+
+
 @pytest.fixture
 def settings_changed(page: Any, url: str, client: Client) -> Any:
     """The page with rows ``1`` and ``2`` reduced, then the bins changed."""
@@ -784,7 +814,7 @@ def test_stop_following_asks_once_and_follow_asks_and_follows_again(
     assert following.is_hidden('#follow-status')
     assert intake.following == ()
     assert 'follows again' in asked[0]
-    assert 'Add rows from the runs' in asked[0]
+    assert 'Add rows from the source' in asked[0]
 
     following.click('#follow')
 
@@ -1971,6 +2001,39 @@ def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
     assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
     assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
     assert demo_page.locator('#map svg g.map-edge.filled').count() == 1
+
+
+def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
+    demo_page: Any,
+) -> None:
+    unmet = node(demo_page, 'Subtract the can').locator('.map-unmet li')
+    unmet.first.wait_for()
+    said = unmet.all_inner_texts()
+    iofq = unmet.first.locator('a').get_attribute('href')
+
+    reduce = demo_page.request.post(f'{iofq}api/reduce', data={})
+    unmet.first.wait_for(state='detached')
+
+    assert reduce.ok
+    assert said == ['Sample I(Q), Can I(Q): no row of I(Q) is done yet.']
+    assert node(demo_page, 'I(Q) demo').locator('.map-unmet li').count() == 0
+
+
+def test_a_need_of_no_batch_links_to_the_node_of_the_workflow_that_gives_it(
+    demo_page: Any,
+) -> None:
+    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
+    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
+    unmet = node(demo_page, 'Subtract the can').locator('.map-unmet li')
+    unmet.filter(has_text='needs a batch').wait_for()
+
+    unmet.locator('a').click()
+
+    assert unmet.all_inner_texts() == [
+        'Sample I(Q), Can I(Q): needs a batch of I(Q) demo.'
+    ]
+    demo_page.wait_for_selector('#map .map-node.flash h3:text-is("I(Q) demo")')
+    assert '#' not in demo_page.url
 
 
 def test_new_batch_on_a_node_opens_the_form_for_its_workflow_and_sources(
