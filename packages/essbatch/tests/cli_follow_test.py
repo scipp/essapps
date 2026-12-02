@@ -61,9 +61,7 @@ def test_a_step_that_raises_is_said_while_it_changes_and_the_steps_go_on(
             raise raising[0]
         return toys.pair(files)
 
-    intake = Intake(
-        manager, sources={'pairs': RowSource(rows, toys.PAIRS.source_columns)}
-    )
+    intake = Intake(manager, sources={'pairs': RowSource(rows, toys.PAIRS.row)})
     sample(1, 'water')
     label = toys.from_pairs(intake, 'plain', title='A', follow=True)
     after = [
@@ -100,7 +98,7 @@ def test_each_batch_that_follows_steps_and_one_that_raises_holds_back_no_other(
             raise raising[0]
         return toys.pair(files)
 
-    flaky = RowSource(rows, toys.PAIRS.source_columns)
+    flaky = RowSource(rows, toys.PAIRS.row)
     intake = Intake(manager, sources={'pairs': toys.PAIRS, 'flaky': flaky})
     for label, source in [('a', 'flaky'), ('b', 'pairs')]:
         intake.create('plain', title=label, source=source, label=label, follow=True)

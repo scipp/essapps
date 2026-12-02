@@ -23,16 +23,31 @@ from ess.batch.definition import (
     SOURCE,
     Key,
 )
+from ess.batch.source import can_read, fits, outputs_read
+from pydantic import BaseModel, create_model
 
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
+from ess.spec import (
+    BackgroundRunFile,
+    MaskFile,
+    Referenced,
+    RunFile,
+    SampleRunFile,
+    WorkflowSpec,
+)
 
 from .toys import (
+    FIND,
+    OFFSET_BY,
     PAIRS,
     PLAIN,
     SAMPLES,
     SOURCES,
+    FindParams,
     Measure,
+    Offset,
+    Outputs,
     Refusing,
     edit,
     from_pairs,
@@ -474,7 +489,7 @@ def _broken(files: Any) -> pd.DataFrame:
 def test_a_spec_title_or_label_is_refused_before_the_source_is_looked_up(
     manager: BatchManager, spec: str, title: str, label: str | None, said: str
 ) -> None:
-    intake = Intake(manager, sources={'broken': RowSource(_broken, source_columns=())})
+    intake = Intake(manager, sources={'broken': RowSource(_broken, BaseModel)})
 
     for source in ('broken', 'nope'):
         with pytest.raises(ValueError, match=said):
@@ -483,20 +498,100 @@ def test_a_spec_title_or_label_is_refused_before_the_source_is_looked_up(
 
 @pytest.mark.parametrize(
     ('spec', 'lacked'),
-    [
-        ('find', 'parameter transmission'),
-        ('repeated', 'parameters sample, transmission'),
-    ],
+    [('find', 'transmission'), ('repeated', 'sample, transmission')],
 )
 def test_a_spec_that_lacks_a_parameter_the_source_fills_is_refused(
     intake: Intake, definitions: FolderDefinitions, spec: str, lacked: str
 ) -> None:
-    said = f'the spec {spec} has no {lacked}, which the source pairs fills'
+    said = (
+        f'the spec {spec} has no parameter of the same name and a fitting type for '
+        f'{lacked}, which the source pairs fills'
+    )
 
     with pytest.raises(ValueError, match=f'^{said}$'):
         intake.create(spec, title='A', source='pairs', label='a')
 
     assert definitions.labels() == []
+
+
+# Which specs and batches a source fits
+
+
+class RoledParams(BaseModel):
+    sample: SampleRunFile
+    offset: Offset | Referenced[Offset] | None = None
+
+
+ROLED = WorkflowSpec(
+    name='roled',
+    version=1,
+    title='Roled',
+    description='A toy whose sample run has a role.',
+    params=RoledParams,
+    outputs=Outputs,
+)
+
+
+@pytest.mark.parametrize(
+    ('column', 'tp', 'fit'),
+    [
+        ('sample', SampleRunFile, True),
+        ('sample', RunFile, True),  # a run without a role fits every role
+        ('sample', SampleRunFile | None, True),
+        ('sample', BackgroundRunFile, False),
+        ('sample', MaskFile, False),
+        ('sample', Referenced[Offset], False),
+        ('offset', Referenced[Offset] | None, True),
+        ('offset', Referenced[Outputs], False),
+        ('thickness', Referenced[Offset], False),
+    ],
+)
+def test_a_source_fits_a_spec_by_the_name_and_type_of_each_source_column(
+    column: str, tp: Any, fit: bool
+) -> None:
+    source = RowSource(pair, create_model('Row', **{column: tp}))
+
+    assert fits(ROLED, source) is fit
+
+
+class TwoOffsets(BaseModel):
+    offset: Offset
+    again: Offset
+
+
+def _spec(outputs: type[BaseModel]) -> WorkflowSpec[Any, Any]:
+    return WorkflowSpec(
+        name='toy',
+        version=1,
+        title='Toy',
+        description='A toy.',
+        params=FindParams,
+        outputs=outputs,
+    )
+
+
+def test_a_source_reads_a_batch_of_any_spec_with_one_output_that_fits() -> None:
+    class Found(BaseModel):
+        found: Offset
+        total: float
+
+    assert outputs_read(OFFSET_BY, _spec(Found)) == {'offset': 'found'}
+    assert can_read(OFFSET_BY, FIND)
+    assert not can_read(OFFSET_BY, PLAIN)
+    assert not can_read(PAIRS, FIND)
+
+
+def test_a_source_cannot_read_a_spec_with_no_output_that_fits() -> None:
+    with pytest.raises(ValueError, match=r'^no output of the spec plain fits offset$'):
+        outputs_read(OFFSET_BY, PLAIN)
+
+
+def test_a_source_cannot_read_a_spec_with_several_outputs_that_fit() -> None:
+    spec = _spec(TwoOffsets)
+
+    assert not can_read(OFFSET_BY, spec)
+    with pytest.raises(ValueError, match='the outputs offset, again of the spec toy'):
+        outputs_read(OFFSET_BY, spec)
 
 
 # Which batch follows
@@ -600,7 +695,7 @@ def test_a_step_that_raises_on_one_batch_leaves_the_others_their_step(
 
     flaky = Intake(
         intake.manager,
-        sources={**SOURCES, 'flaky': RowSource(listed, PAIRS.source_columns)},
+        sources={**SOURCES, 'flaky': RowSource(listed, PAIRS.row)},
     )
     flaky.create('plain', title='A', source='flaky', label='a', follow=True)
     flaky.create('plain', title='B', source='pairs', label='b', follow=True)

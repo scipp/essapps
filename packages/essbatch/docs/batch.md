@@ -201,10 +201,16 @@ Every row complete now is then seen, and none is reduced again.
 
 ## Writing a row source
 
-A row source is a function from files to rows, and the columns that it fills:
+A row source is a function from files to rows, and a model of a row:
 
 ```python
 from ess.batch import FileInfo, RowSource
+from ess.spec import RunFile, TransmissionRunFile
+
+class SampleRow(BaseModel):
+    name: str | None
+    run: RunFile
+    transmission: TransmissionRunFile | None   # None until a transmission run is listed
 
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     samples = [f for f in files if f.metadata.get('role') == 'sample']
@@ -217,35 +223,72 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     columns = ['key', 'name', 'run', 'transmission']
     return pd.DataFrame.from_records(records, columns=columns).set_index('key')
 
-SAMPLE_RUNS = RowSource(pair_by_sample, source_columns=('run', 'transmission'))
+SAMPLE_RUNS = RowSource(pair_by_sample, SampleRow)
 ```
 
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
 - A file is its name, `str(f.ref)`, such as `'run:60339'`.
+- The columns are the fields of the model. A field without a column is an empty column, and a column without a field is rejected.
+- Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number.
 - The note column `name`, if any, names the row on the page and in a published dataset.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
-A row source with `reads`, the name of a spec, also receives the result table of a batch of that spec: its batch table with the columns `status` and `record` ([Chains](#chains)).
+A field typed `Referenced[T]`, a file field, or a list of either, is a source column: here `run` and `transmission`.
+Any other field, here `name`, is a note.
+`| None` on a source column states that the row may be incomplete. Follow adds a row once each source column has a value.
+
+A source fits a spec if, for each source column, the spec has a parameter of the same name that a cell of the column fills:
+
+| Source column | Parameter | Fits |
+|---|---|---|
+| `Referenced[IofQ]` | `Referenced[IofQ]`, `IofQ \| Referenced[IofQ]` | yes: an output of `IofQ` fits |
+| `Referenced[IofQ]` | `float` | no |
+| `RunFile` | `TransmissionRunFile` | yes: a run without a role fits every role |
+| `TransmissionRunFile` | `RunFile`, `TransmissionRunFile` | yes |
+| `SampleRunFile` | `TransmissionRunFile` | no |
+| `MaskFile` | `RunFile` | no: another kind |
+
+A file column fits a file parameter if a form offers a file with the column's metadata for the parameter (`ess.apps.files.offered`).
+`| None`, on either side, does not change whether a column fits.
+
+A row source with `reads` also receives the outputs of another batch ([Chains](#chains)).
+Each field of `reads` is typed `Referenced[T]`.
+The source can read a batch of any spec that has exactly one output whose type fits each field.
 The batch read is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
 LoKI's source of a batch of `loki-subtract`, shortened:
 
 ```python
+class SubtractedRow(BaseModel):
+    name: str | None
+    can: str | None
+    sample: Referenced[IofQ]
+    background: Referenced[IofQ] | None   # None until the can is done
+
+class SubtractedReads(BaseModel):
+    iofq: Referenced[IofQ]
+
 def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
-    done = read[read.status == 'done']
-    iofq = {key: f'{record}.iofq' for key, record in done.record.items()}
+    # read: a row per row of the batch read whose status is done, by key, and
+    # a cell per field of SubtractedReads that refers to the output that fits it
+    #        iofq
+    # key
+    # 70001  r1.iofq
+    # 70004  r4.iofq
+    iofq = read['iofq'].to_dict()
     rows = [
         {'key': key, 'sample': iofq[key],
-         'background': iofq.get(str(f.metadata.get('can')))}   # None until the can is done
+         'background': iofq.get(str(f.metadata.get('can')))}
         for f in files
         if f.metadata.get('role') == 'sample' and (key := str(f.metadata['run'])) in iofq
     ]
     return pd.DataFrame.from_records(rows, columns=['key', 'sample', 'background']).set_index('key')
 
-SUBTRACTED = RowSource(subtracted, source_columns=('sample', 'background'), reads='loki-iofq')
+SUBTRACTED = RowSource(subtracted, SubtractedRow, reads=SubtractedReads)
 ```
 
-- Read the metadata, such as `role` and `can`, from the files. A note of `read` holds the metadata of when its row was added.
-- A row whose row in `read` is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
+- `read` holds no notes of the batch read. Read the metadata, such as `role` and `can`, from the files.
+- A row whose row in the batch read is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
+- A spec with two outputs that fit one field of `reads` cannot be read, and `intake.create(..., upstream=...)` raises. Give one of the outputs a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
 
 ## Cells and their dtypes
 
@@ -619,7 +662,7 @@ for key, record in centres.items():
 iofq.set_table(table)
 ```
 
-Without such code, a row source with `reads='loki-beam-centre'` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
+Without such code, a row source whose `reads` has a field `Referenced[BeamCentre]` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
 Both batches can follow, and a step steps `find` before `iofq` ([Follow](#follow)).
 So a row of `find` whose reduction ended before the step of `iofq` comes into `iofq` in the same step, and one that still runs comes at a later step.
 A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it until a person replaces the row ([Follow](#follow)).
@@ -702,7 +745,7 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 ```
 
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
-The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it.
+The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it: the last first batch before it that the source can read.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
 What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.

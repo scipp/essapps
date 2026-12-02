@@ -532,7 +532,8 @@ def test_reduce_refuses_a_source_that_fills_a_parameter_the_spec_lacks(
     assert main([*command, 'reduce', *reduce]) == 2
 
     assert capsys.readouterr().err == (
-        'the spec cli-pair has no parameter sample, which the source pairs fills\n'
+        'the spec cli-pair has no parameter of the same name and a fitting type for '
+        'sample, which the source pairs fills\n'
     )
     assert FolderDefinitions(folder).labels() == []
 

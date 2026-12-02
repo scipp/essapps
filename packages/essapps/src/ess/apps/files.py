@@ -89,6 +89,20 @@ class Selector:
         return f'Selector({self.fields})'
 
 
+def offered(marker: File, metadata: Mapping[str, Any]) -> bool:
+    """
+    Whether a form offers a file with ``metadata`` for a field with ``marker``.
+
+    It offers the files that may fill the field (:meth:`Selector.of`), except a
+    run with another role than the field's. A run without a role is offered for
+    every role.
+    """
+    wanted = marker.metadata.get('role')
+    return Selector.of(marker).matches(dict(metadata)) and (
+        wanted is None or metadata.get('role', wanted) == wanted
+    )
+
+
 def catalogue_identifier(uuid: str) -> str:
     """
     The PID of the raw file with ``uuid`` in ``entry/entry_identifier_uuid``.

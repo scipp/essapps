@@ -26,9 +26,9 @@ from ess.spec import WorkflowSpec
 from ..app import App, create_first
 from ..corrections import CorrectedFiles
 from ..definition import FolderDefinitions
-from ..intake import Intake, fits
+from ..intake import Intake
 from ..manager import BatchManager
-from ..source import Range, RowSource
+from ..source import Range, RowSource, can_read, fits
 from ..table import read_table
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
@@ -267,11 +267,12 @@ class Pages:
         The choices of the form "New batch".
 
         Each registered row source comes with the specs that fit it
-        (:func:`~ess.batch.intake.fits`), and a row source that no spec fits is
-        left out. A row source that reads a batch comes with the batches of
-        the spec it reads, which may be none. The last choice is no row
-        source, with every spec. The parameters offered as columns are the
-        source columns, then each other parameter whose cell the page can
+        (:func:`~ess.batch.source.fits`). A row source that reads a batch
+        comes with the batches it can read (:func:`~ess.batch.source.can_read`),
+        which may be none. A row source is left out if no spec fits it, or if
+        it reads a batch and can read a batch of no spec. The last choice is
+        no row source, with every spec. The parameters offered as columns are
+        the source columns, then each other parameter whose cell the page can
         edit.
         """
         with self.lock:
@@ -279,12 +280,15 @@ class Pages:
             names = dict.fromkeys(spec.name for spec in manager.client.specs())
             specs = [manager.client.spec_named(name) for name in names]
             listing = self.runs.listing
-            titles = {spec.name: spec.title for spec in specs}
-            batches = self._batches_by_spec()
+            batches = self._batches()
 
             def choice(name: str | None, source: RowSource | None) -> SourceChoice:
                 source_columns = () if source is None else source.source_columns
-                reads = None if source is None else source.reads
+                read = (
+                    None
+                    if source is None or source.reads is None
+                    else [spec for spec in specs if can_read(source, spec)]
+                )
                 return SourceChoice(
                     name=name,
                     source_columns=list(source_columns),
@@ -293,25 +297,30 @@ class Pages:
                         for spec in specs
                         if fits(spec, source)
                     ],
-                    reads=None if reads is None else titles.get(reads, reads),
-                    upstream=[] if reads is None else batches.get(reads, []),
+                    reads=None if read is None else ' or '.join(s.title for s in read),
+                    upstream=[
+                        b
+                        for b, spec in batches
+                        if source is not None and can_read(source, spec)
+                    ],
                 )
 
             given = [choice(n, s) for n, s in self.intake.sources.items()]
-            return [c for c in given if c.specs] + [choice(None, None)]
+            # A source that reads and can read a batch of no spec has no use.
+            return [c for c in given if c.specs and c.reads != ''] + [
+                choice(None, None)
+            ]
 
-    def _batches_by_spec(self) -> dict[str, list[BatchChoice]]:
-        """The batches by the name of their spec, except those that cannot load."""
+    def _batches(self) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
+        """Each batch with its spec, except those that cannot load."""
         manager = self.intake.manager
-        found: dict[str, list[BatchChoice]] = {}
+        found = []
         for label, header in manager.headers().items():
             try:
-                spec = manager.batch(label).spec.name
+                spec = manager.batch(label).spec
             except (ValueError, OSError):
                 continue
-            found.setdefault(spec, []).append(
-                BatchChoice(label=label, title=header.title)
-            )
+            found.append((BatchChoice(label=label, title=header.title), spec))
         return found
 
     def rows_of(

@@ -217,7 +217,8 @@ def _cast(column: pd.Series, dtype: str) -> tuple[pd.Series, list[str]]:
 
 def typed(frame: pd.DataFrame, model: type[BaseModel]) -> pd.DataFrame:
     """
-    ``frame`` as a batch table for the params model ``model``.
+    ``frame`` as a batch table for ``model``, the params model of a spec or
+    the row model of a row source (:class:`~.source.RowSource`).
 
     The index is text, named :data:`KEY`. Each parameter column has the dtype
     of :func:`dtypes`. Each note column has the dtype of ``convert_dtypes()``.

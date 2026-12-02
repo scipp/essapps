@@ -10,9 +10,11 @@ import pandas as pd
 import pytest
 from ess.batch import Batch, FileInfo, RowSource, rows_of
 from ess.batch.auto import step
+from pydantic import BaseModel
 
 from ess.apps import Client, Record
 from ess.apps.testing import FakeFiles
+from ess.spec import RunFile
 
 from . import toys
 
@@ -27,7 +29,16 @@ def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
     )
 
 
-PER_RUN = RowSource(per_run, source_columns=('sample',))
+class RunRow(BaseModel):
+    sample: RunFile
+
+
+class SeriesRow(BaseModel):
+    sample: str
+    runs: list[RunFile]
+
+
+PER_RUN = RowSource(per_run, RunRow)
 
 
 def iofq_batch(client: Client) -> Batch:
@@ -68,7 +79,7 @@ def test_e1_series_grows_reduction_follows(
     client: Client, connect: Callable[..., Client], measure: toys.Measure
 ) -> None:
     reference = measure(1, [1.0, 1.0], role='reference')
-    source = RowSource(angles, source_columns=('runs',))
+    source = RowSource(angles, SeriesRow)
     batch = Batch(
         client,
         toys.STITCH,

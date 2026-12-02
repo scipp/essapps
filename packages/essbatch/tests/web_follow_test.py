@@ -687,7 +687,7 @@ def test_the_failure_of_the_step_of_one_batch_is_said_on_its_page_only(
             raise ValueError('the files cannot be listed')
         return toys.pair(files)
 
-    flaky = RowSource(listed, toys.PAIRS.source_columns)
+    flaky = RowSource(listed, toys.PAIRS.row)
     pages = Pages(Intake(intake.manager, sources={**SOURCES, 'flaky': flaky}))
     made = pages.intake.create(
         STAGED.name, title='Other', source='flaky', label='other', follow=True

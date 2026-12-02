@@ -221,6 +221,25 @@ class Refusing:
             raise DefinitionWriteError(f'{key}: refused')
 
 
+class PairRow(BaseModel):
+    run: int
+    name: str
+    sample: RunFile
+    transmission: RunFile | None
+
+
+class SampleRow(BaseModel):
+    sample: RunFile
+
+
+class OffsetRow(PairRow):
+    offset: Referenced[Offset] | None
+
+
+class OffsetReads(BaseModel):
+    offset: Referenced[Offset]
+
+
 def pair(files: Sequence[FileInfo]) -> pd.DataFrame:
     """
     A row per sample run, keyed by run, with the sample's transmission run;
@@ -258,23 +277,20 @@ def samples(files: Sequence[FileInfo]) -> pd.DataFrame:
 
 def offset_by(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     """
-    The rows of :func:`pair` whose key is done in ``read``, the result table of
-    a batch of :data:`FIND`, with the offset found for the run that the
+    The rows of :func:`pair` whose key is in ``read``, the offsets of the rows
+    done of a batch of :data:`FIND`, with the offset found for the run that the
     metadata ``by`` of the sample run names; empty if none is done.
     """
-    done = read[read['status'] == 'done']
-    found = {key: f'{record}.offset' for key, record in done['record'].items()}
+    found = read['offset'].to_dict()
     by = {str(f.metadata['run']): f.metadata.get('by') for f in files}
     rows = pair(files)
     rows = rows[rows.index.isin(list(found))]
     return rows.assign(offset=[found.get(by[key]) for key in rows.index])
 
 
-PAIRS = RowSource(pair, source_columns=('sample', 'transmission'))
-SAMPLES = RowSource(samples, source_columns=('sample',))
-OFFSET_BY = RowSource(
-    offset_by, source_columns=('sample', 'transmission', 'offset'), reads='find'
-)
+PAIRS = RowSource(pair, PairRow)
+SAMPLES = RowSource(samples, SampleRow)
+OFFSET_BY = RowSource(offset_by, OffsetRow, reads=OffsetReads)
 SOURCES = {'pairs': PAIRS}
 CHAINED = {'pairs': PAIRS, 'samples': SAMPLES, 'offset-by': OFFSET_BY}
 """A source of a batch of :data:`FIND`, and one that reads such a batch."""

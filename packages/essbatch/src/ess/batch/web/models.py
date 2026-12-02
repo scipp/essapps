@@ -351,10 +351,11 @@ class SourceChoice(BaseModel):
     """
     A row source offered for a new batch, ``name=None`` for none.
     ``source_columns`` are the parameters that it fills. ``specs`` are the
-    specs that have each of these parameters.
+    specs that fit it.
 
-    A source that reads the results of a batch has ``reads``, the title of
-    the spec of that batch, and ``upstream``, the batches of that spec.
+    A source that reads the results of a batch has ``reads``, the titles of
+    the specs whose batches it can read, joined by ``or``, and ``upstream``,
+    the batches it can read.
     """
 
     name: str | None

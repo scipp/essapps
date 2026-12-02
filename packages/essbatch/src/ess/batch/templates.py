@@ -26,7 +26,7 @@ from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
 
 from .definition import template_data, template_of
 from .reduction import Batch
-from .source import RowSource
+from .source import RowSource, fits
 from .table import as_request, not_outputs
 
 
@@ -139,12 +139,12 @@ def template_to_fill(
     A template loaded unchanged is rejected, naming each required parameter.
     A parameter left commented takes the spec's default: the template holds no
     copy of it. A parameter that accepts an output lists the outputs of
-    ``bound`` that fit. A parameter that a row source of ``sources`` fills
-    states so.
+    ``bound`` that fit. A parameter that a row source of ``sources`` that
+    fits ``spec`` fills states so.
     """
     filled: dict[str, list[str]] = {}
     for name, source in (sources or {}).items():
-        for parameter in source.source_columns:
+        for parameter in source.source_columns if fits(spec, source) else ():
             filled.setdefault(parameter, []).append(name)
     title = f'A template of {spec.name}, version {spec.version}: {spec.title}.'
     lines = [*_comment(f'{title} {spec.description}', 0), '#']

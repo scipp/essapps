@@ -38,7 +38,6 @@ from ess.apps import Client
 from ess.apps.folder import write_files_table
 from ess.apps.testing import StagedFunction, read_file
 from ess.spec import (
-    OutputRef,
     Referenced,
     RunFile,
     TransmissionRunFile,
@@ -230,6 +229,24 @@ def _subtract(params: SubtractParams) -> SubtractOutputs:
     )
 
 
+class MeasuredRow(BaseModel):
+    name: str
+    role: Literal['sample', 'background']
+    run: RunFile
+    transmission: TransmissionRunFile | None
+
+
+class SubtractedRow(BaseModel):
+    name: str
+    can: str | None
+    sample: Referenced[IofQ]
+    background: Referenced[IofQ] | None
+
+
+class SubtractedReads(BaseModel):
+    iofq: Referenced[IofQ]
+
+
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
     """
     A row per sample run and can run, keyed by its run number, with the
@@ -257,17 +274,14 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
 
 def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     """
-    A row per sample run that is done in ``read``, the result table of a batch
-    of I(Q), keyed by its run number, with its I(Q) and that of the can that
-    its column ``can`` names by run number. The name and the can are notes.
+    A row per sample run whose I(Q) is in ``read``, the I(Q) of the rows done
+    of a batch of I(Q), keyed by its run number, with its I(Q) and that of the
+    can that its column ``can`` names by run number. The name and the can are
+    notes.
 
-    ``background`` is empty while the can has no row done in ``read``.
+    ``background`` is empty while the can has no row in ``read``.
     """
-    done = read[read['status'] == 'done']
-    iofq = {
-        key: str(OutputRef(record=r, output='iofq'))
-        for key, r in done['record'].items()
-    }
+    iofq = read['iofq'].to_dict()
     rows = []
     for f in files:
         key = str(f.metadata['run'])
@@ -291,12 +305,8 @@ DEMO_APP = App(
     title=IOFQ.title,
     bindings=[StagedFunction(IOFQ, _reduce), function_binding(SUBTRACT, _subtract)],
     sources={
-        'measured-runs': RowSource(
-            pair_by_sample, source_columns=('run', 'transmission')
-        ),
-        'subtracted': RowSource(
-            subtracted, source_columns=('sample', 'background'), reads=IOFQ.name
-        ),
+        'measured-runs': RowSource(pair_by_sample, MeasuredRow),
+        'subtracted': RowSource(subtracted, SubtractedRow, reads=SubtractedReads),
     },
     staged={IOFQ.name},
     first={

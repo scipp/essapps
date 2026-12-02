@@ -174,13 +174,16 @@ app = App(client)` },
   { level: 11, caller: 'trigger', placement: 'service', planned: SERVICE, title: 'A loop instead of a person',
     body: `<p>Automatic reduction is one more controller. A batch made with <code>follow=True</code> is stepped every few seconds. Each step adds the rows of its source that are new and filled, and reduces the rows that have no result, persisted. The application's source says which files make a row.</p>
            <p>It runs on a server at DMSC, outside the workspace. The workspace never decides what to run.</p>`,
-    code: `def angles(files):
+    code: `class Angles(BaseModel):
+    runs: list[RunFile]
+
+def angles(files):
     runs = {}
     for f in sorted(files, key=lambda f: f.metadata['run']):
         runs.setdefault(f.metadata['sample'], []).append(str(f.ref))
     return pd.DataFrame({'runs': runs.values()}, index=list(runs))
 
-source = RowSource(angles, fills=('runs',), selector=Selector(role='sample'))
+source = RowSource(angles, Angles, selector=Selector(role='sample'))
 intake = Intake(BatchManager(client, definitions=FolderDefinitions(folder)),
                 sources={'angles': source})
 intake.create('stitch', title='reflectivity', source='angles', follow=True,
