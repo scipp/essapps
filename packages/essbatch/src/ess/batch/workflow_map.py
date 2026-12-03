@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import references
 
-from .source import RowSource, can_read, fits
+from .source import RowSource, can_fill, can_read
 
 if TYPE_CHECKING:
     from .manager import BatchManager
@@ -98,7 +98,7 @@ class WorkflowEdge(BaseModel):
     The outputs of the workflow ``producer`` that may fill parameters of the
     workflow ``consumer``.
 
-    ``filled`` is true if a row source fits ``consumer`` and can
+    ``filled`` is true if a row source can fill ``consumer`` and can
     read a batch of ``producer``, and so fills these parameters in each row.
     """
 
@@ -155,7 +155,7 @@ def workflow_map(
             consumer=consumer,
             fills=given,
             filled=any(
-                fits(source, named[consumer]) and can_read(source, named[producer])
+                can_fill(source, named[consumer]) and can_read(source, named[producer])
                 for source in sources.values()
             ),
         )
@@ -201,7 +201,7 @@ def workflow_map(
                 Output(name=n, title=field_types.title(n, info))
                 for n, info in spec.outputs.model_fields.items()
             ],
-            sources=[n for n, source in sources.items() if fits(source, spec)],
+            sources=[n for n, source in sources.items() if can_fill(source, spec)],
             batches=held[spec.name],
             own=fills.get((spec.name, spec.name), []),
         )

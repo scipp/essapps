@@ -237,7 +237,7 @@ SAMPLE_RUNS = RowSource(pair_by_sample, fills=SampleFills, notes=SampleNotes)
 - Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
-A source fits a spec if each field of `fills` is a parameter of the same name whose type it can fill, and no field of `notes` has the name of a parameter.
+A source can fill a spec if each field of `fills` is a parameter of the same name whose type it can fill, and no field of `notes` has the name of a parameter.
 `intake.create` names each column that does not fit, and whether its name or its type is the problem.
 `ess.batch.source.unfit(source, spec)` returns the same reasons.
 

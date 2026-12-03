@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from ess.batch import Batch, FileInfo, frames, read_of, rows_of
-from ess.batch.source import can_read, fits, outputs_read
+from ess.batch.source import can_fill, can_read, outputs_read
 from ess.batch.table import dtypes
 from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
@@ -193,8 +193,8 @@ def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
 
 
 def test_measured_runs_fill_iofq_whose_iofq_subtracted_reads_to_fill_subtract() -> None:
-    assert fits(MEASURED_RUNS, IOFQ)
-    assert fits(SUBTRACTED, SUBTRACT)
+    assert can_fill(MEASURED_RUNS, IOFQ)
+    assert can_fill(SUBTRACTED, SUBTRACT)
     assert outputs_read(SUBTRACTED, IOFQ) == {'iofq': 'iofq'}
     assert not can_read(SUBTRACTED, SUBTRACT)
 

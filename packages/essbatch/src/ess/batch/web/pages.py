@@ -28,7 +28,7 @@ from ..corrections import CorrectedFiles
 from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
-from ..source import Range, RowSource, can_read, fits
+from ..source import Range, RowSource, can_fill, can_read
 from ..table import read_table
 from ..workflow_map import (
     Param,
@@ -271,7 +271,7 @@ class Pages:
         The choices of the form "New batch".
 
         Each registered row source comes with the specs that it can fill
-        (:func:`~ess.batch.source.fits`). A row source that reads a batch
+        (:func:`~ess.batch.source.can_fill`). A row source that reads a batch
         comes with the batches it can read (:func:`~ess.batch.source.can_read`),
         which may be none. A row source is left out if it can fill no spec.
         The last choice is no row source, with every spec. The parameters
@@ -297,7 +297,7 @@ class Pages:
                     specs=[
                         _spec_choice(spec, source_columns, listing)
                         for spec in specs
-                        if source is None or fits(source, spec)
+                        if source is None or can_fill(source, spec)
                     ],
                     reads=None if read is None else ' or '.join(s.title for s in read),
                     upstream=[

@@ -4,9 +4,10 @@
 Row sources: code of an application that makes rows of a batch table from
 the files, and from the results of another batch.
 
-A source links to specs by the field types of its models alone, in two
-relations: its ``fills`` to the parameters of a spec (:func:`unfit`), and its
-``reads`` to the outputs of the spec of the batch read (:func:`outputs_read`).
+A source links to specs in two relations: each field of its ``fills`` to the
+parameter of a spec with the same name, if its cells fill that parameter
+(:func:`unfit`), and each field of its ``reads`` to the one output of the spec
+of the batch read whose type fits it (:func:`outputs_read`).
 :func:`rows_of` makes the rows, from the files and from what a chain row
 function receives of the batch read (:func:`read_of`).
 
@@ -82,7 +83,7 @@ class RowSource:
         :data:`RowFunction`.
     fills:
         The source columns: the parameters that a row fills, of the specs
-        that the source fits (:func:`unfit`). A row is complete once it has
+        that the source can fill (:func:`unfit`). A row is complete once it has
         a value in each.
     notes:
         The other columns of a row, such as a name; never part of a request.
@@ -210,7 +211,7 @@ def unfit(source: RowSource, spec: WorkflowSpec[Any, Any]) -> list[str]:
     Why ``source`` cannot fill a batch of ``spec``, a reason per column;
     empty if it can.
 
-    A source fits a spec if each field of :attr:`RowSource.fills` is a
+    A source can fill a spec if each field of :attr:`RowSource.fills` is a
     parameter of the same name that its cells fill, and no field of
     :attr:`RowSource.notes` has the name of a parameter.
     """
@@ -232,7 +233,7 @@ def unfit(source: RowSource, spec: WorkflowSpec[Any, Any]) -> list[str]:
     return why
 
 
-def fits(source: RowSource, spec: WorkflowSpec[Any, Any]) -> bool:
+def can_fill(source: RowSource, spec: WorkflowSpec[Any, Any]) -> bool:
     """Whether ``source`` can fill a batch of ``spec`` (:func:`unfit`)."""
     return not unfit(source, spec)
 

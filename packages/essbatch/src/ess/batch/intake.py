@@ -295,7 +295,7 @@ class Intake:
             rows = arrived if choose is None else choose(arrived)
             seen_keys = arrived.index       # the rows taken and those left out
 
-        The label, the spec, the source, whether the spec fits it, and
+        The label, the spec, the source, whether the source can fill the spec, and
         ``upstream`` are checked before the source is listed. Nothing is
         written if a check fails. The order of the writes: ``batch.md``,
         "What is stored on disk".
