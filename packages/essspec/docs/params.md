@@ -140,6 +140,21 @@ A field that accepts either of two groups is typed `Referenced[A] | Referenced[B
 `T` holds no `Path` and no `Referenced[...]` at any depth, since no output holds either ([Outputs](#outputs)).
 Apart from these and the rule on `NewType`s, a field of `T` may be of any type, such as `sc.DataArray`.
 
+The class of an output decides which fields it fits.
+So an output has class `T` only if it may fill every `Referenced[T]` field of every spec.
+Where the workflow computes the output at a key of its own, such as esssans' `BackgroundSubtractedIofQ` from `IntensityQ[SampleRun]`, the spec gives it a class of its own, not a subclass of the input's class.
+LoKI's subtraction of a can:
+
+```python
+sample: Referenced[IofQ]      # a parameter, as is background
+iofq: SubtractedIofQ          # the output; as an IofQ, it would fit sample
+```
+
+The class states which kind of result a field accepts, not which role a record plays.
+LoKI's `sample` and `background` both accept any `IofQ`, since esssans' run type labels a position in one computation, not a property of a run.
+Values that two records must share, such as Q bins, masks or a beam centre, are not expressed by types either.
+A binding checks what it needs: LoKI's subtraction checks that the sample and the background have the same Q and wavelength bins.
+
 `Referenced[T]` is `Annotated[T, REFERENCED]`, so pydantic, the binding and any direct use of the params model see `T`.
 A value that one user types in and another computes is a union of both, and the request picks one member:
 
@@ -407,3 +422,14 @@ The file holds the given specs and nothing else, so a test that finds no specs f
 A changed interface gets a new version.
 Update the file under the same version only for a change that is meant to keep the version.
 Records of the old models are then of an unbound spec.
+
+In the same way, a package keeps the edges between its specs in a file, so that a new edge is a line in a diff.
+An edge joins an output to a `Referenced[T]` field that it fits, such as `loki-iofq/v4:iofq -> loki-subtract/v2:sample`.
+Loops are allowed, such as an output that fits a parameter of its own spec, `loki-create-mask/v2:masks -> loki-create-mask/v2:base`:
+
+```python
+from ess.spec.testing import check_edges, write_edges
+
+check_edges(SPECS, Path(__file__).with_name('spec_edges.txt'))
+write_edges(SPECS, path)  # once, and after a change of the edges that is meant
+```

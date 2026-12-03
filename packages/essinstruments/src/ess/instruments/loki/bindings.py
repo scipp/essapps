@@ -15,7 +15,8 @@ masks and the direct beam reach each bank through providers that read
 ``NeXusDetectorName``, so that the masks may be a blank. This replaces esssans'
 providers that read them from files. The run of a request, a sample or a can, is
 esssans' ``SampleRun``. The subtraction of a can is a function binding of its
-own, of two records of I(Q).
+own, of two records of I(Q), that calls esssans' provider of
+``BackgroundSubtractedIofQ``.
 
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
@@ -34,7 +35,9 @@ import scippnexus as snx
 from ess import sans
 from ess.loki import LokiWorkflow
 from ess.reduce.nexus import open_nexus_file
+from ess.sans import i_of_q
 from ess.sans.types import (
+    BackgroundRun,
     BeamCenter,
     CorrectedDetector,
     CorrectForGravity,
@@ -91,6 +94,7 @@ from .specs import (
     MasksOutputs,
     MasksParams,
     PixelMasks,
+    SubtractedIofQ,
     SubtractOutputs,
     SubtractParams,
 )
@@ -305,8 +309,8 @@ _PARAM_OF_COORD = {'Q': 'q', 'wavelength': 'wavelength'}
 """The parameter of I(Q) that sets each coordinate of its intensity."""
 
 
-def _subtract(intensity: sc.DataArray, background: IofQ) -> sc.DataArray:
-    """``intensity`` minus ``background``; the variances add, as of independent runs."""
+def _check_bins(intensity: sc.DataArray, background: IofQ) -> None:
+    """Raises unless ``background`` has the coordinates of ``intensity``."""
     for name, coord in intensity.coords.items():
         other = background.intensity.coords[name]
         if not sc.identical(coord, other):
@@ -316,27 +320,13 @@ def _subtract(intensity: sc.DataArray, background: IofQ) -> sc.DataArray:
                 f'background, run {background.run}, with the same '
                 f'{_PARAM_OF_COORD.get(name, name)}'
             )
-    return intensity - background.intensity
-
-
-def _refuse_subtracted(iofq: IofQ, param: str, run: str) -> None:
-    """Raises if ``iofq``, the parameter ``param``, has a background subtracted."""
-    if iofq.background_run is not None:
-        raise ValueError(
-            f'{param}: the I(Q) of run {iofq.run} has the background of run '
-            f'{iofq.background_run} subtracted; refer to the I(Q) of the {run} '
-            'of loki-iofq'
-        )
 
 
 def _iofq(
     intensity: IntensityQ[SampleRun], measurement: Measurement[SampleRun]
 ) -> IofQ:
     return IofQ(
-        intensity=intensity,
-        title=measurement.title,
-        run=measurement.run_number,
-        background_run=None,
+        intensity=intensity, title=measurement.title, run=measurement.run_number
     )
 
 
@@ -378,16 +368,20 @@ def _iofq_over_banks(
     )
 
 
-def subtract_background(params: SubtractParams) -> SubtractOutputs:
+def subtract(params: SubtractParams) -> SubtractOutputs:
     sample, background = params.sample, params.background
-    _refuse_subtracted(sample, 'sample', 'sample')
-    _refuse_subtracted(background, 'background', 'can')
+    _check_bins(sample.intensity, background)
+    intensity = i_of_q.subtract_background(
+        IntensityQ[SampleRun](sample.intensity),
+        IntensityQ[BackgroundRun](background.intensity),
+        ReturnEvents(False),
+    )
     return SubtractOutputs(
-        iofq=sample.model_copy(
-            update={
-                'intensity': _subtract(sample.intensity, background),
-                'background_run': background.run,
-            }
+        iofq=SubtractedIofQ(
+            intensity=intensity,
+            title=sample.title,
+            run=sample.run,
+            background_run=background.run,
         )
     )
 
@@ -429,7 +423,7 @@ masks_binding = function_binding(MASKS, compute_masks)
 beam_centre_binding = function_binding(BEAM_CENTRE, find_beam_centre)
 create_mask_binding = function_binding(CREATE_MASK, create_mask)
 bank_histogram_binding = function_binding(BANK_HISTOGRAM, histogram_bank)
-subtract_binding = function_binding(SUBTRACT, subtract_background)
+subtract_binding = function_binding(SUBTRACT, subtract)
 iofq_binding = PipelineBinding(
     IOFQ,
     _iofq_pipeline,

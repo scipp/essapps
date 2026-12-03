@@ -31,7 +31,8 @@ I(Q) is that of one run, a sample or a can. The subtraction is a spec of its own
 of two records of I(Q), so the can is reduced once for all its samples. Its binding
 rejects a can whose Q bins or wavelength range differ from those of the sample. It
 does not compare the masks, the beam centre, the banks, or the number of wavelength
-bins. Neither I(Q) may have a background subtracted already.
+bins. Its output is a :class:`SubtractedIofQ`, not an :class:`IofQ`, so that it is
+not offered as the sample or the can of another subtraction.
 
 The detector, the masks, and I(Q) hold all banks of the detector, so a request has
 the same shape for one bank or nine. I(Q) is one curve over the banks that its
@@ -141,9 +142,19 @@ class IofQ(BaseModel, arbitrary_types_allowed=True):
     intensity: sc.DataArray
     title: str | None
     run: str | None
+
+
+class SubtractedIofQ(BaseModel, arbitrary_types_allowed=True):
+    """
+    I(Q) of a sample run minus that of its can, with the title and run number of
+    the sample's file and the run number of the can's.
+    """
+
+    intensity: sc.DataArray
+    title: str | None
+    run: str | None
     background_run: str | None = Field(
-        description='The run of the background that loki-subtract subtracted, or '
-        'None for the I(Q) of loki-iofq.'
+        description="The run number of the can, None if the can's file states none."
     )
 
 
@@ -309,7 +320,7 @@ class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
-    version=3,
+    version=4,
     title='I(Q)',
     description='I(Q) of one run, a sample or a can, over the banks given. '
     'loki-subtract subtracts the I(Q) of a can from that of a sample.',
@@ -328,13 +339,13 @@ class SubtractParams(BaseModel):
     )
 
 
-class SubtractOutputs(BaseModel, arbitrary_types_allowed=True):
-    iofq: IofQ
+class SubtractOutputs(BaseModel):
+    iofq: SubtractedIofQ
 
 
 SUBTRACT = WorkflowSpec(
     name='loki-subtract',
-    version=1,
+    version=2,
     title='Subtract background',
     description='The I(Q) of a sample minus the I(Q) of a can, two records of I(Q).',
     params=SubtractParams,

@@ -131,6 +131,18 @@ IOFQ = WorkflowSpec(
 )
 
 
+class SubtractedIofQ(BaseModel, arbitrary_types_allowed=True):
+    """I(Q) of a sample run minus that of its can, with the run numbers of both."""
+
+    intensity: sc.DataArray
+    run: str
+    background_run: str
+
+
+class SubtractOutputs(BaseModel):
+    iofq: SubtractedIofQ = Field(title='I(Q)')
+
+
 class SubtractParams(BaseModel):
     sample: Referenced[IofQ] = Field(
         title='Sample I(Q)', description='The I(Q) of the sample, of demo-iofq.'
@@ -144,12 +156,12 @@ class SubtractParams(BaseModel):
 
 SUBTRACT = WorkflowSpec(
     name='demo-subtract',
-    version=1,
+    version=2,
     title='Subtract the can',
     description='The I(Q) of a sample minus the I(Q) of its can, two records of '
     'demo-iofq.',
     params=SubtractParams,
-    outputs=IofQOutputs,
+    outputs=SubtractOutputs,
 )
 
 
@@ -207,10 +219,14 @@ def _reduce(params: IofQParams) -> IofQOutputs:
     return IofQOutputs(iofq=IofQ(intensity=intensity, run=str(run['run'])))
 
 
-def _subtract(params: SubtractParams) -> IofQOutputs:
+def _subtract(params: SubtractParams) -> SubtractOutputs:
     sample, can = params.sample, params.background
-    return IofQOutputs(
-        iofq=IofQ(intensity=sample.intensity - can.intensity, run=sample.run)
+    return SubtractOutputs(
+        iofq=SubtractedIofQ(
+            intensity=sample.intensity - can.intensity,
+            run=sample.run,
+            background_run=can.run,
+        )
     )
 
 

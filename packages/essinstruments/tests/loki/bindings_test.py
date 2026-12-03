@@ -4,12 +4,14 @@
 The bindings on a raw file of LoKI with nine banks, against plain esssans.
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
 import h5py
 import numpy as np
 import pytest
+import sciline
 import scipp as sc
 import scippnexus as snx
 from ess import loki
@@ -32,6 +34,7 @@ from ess.instruments.loki.specs import (
 from ess.loki.workflow import DETECTOR_BANK_SIZES
 from ess.reduce.masking import write_pixel_masks
 from ess.sans.types import (
+    BackgroundRun,
     BackgroundSubtractedIofQ,
     DirectBeam,
     Filename,
@@ -404,8 +407,79 @@ def test_iofq_is_that_of_the_sample_run_of_plain_esssans(
     assert_has_finite_non_zero_values(one_bank.iofq.intensity)
     assert one_bank.iofq.title == 'loki'
     assert one_bank.iofq.run == '29868'
-    assert one_bank.iofq.background_run is None
     assert one_bank.transmission_fraction.sizes == {'wavelength': 35}
+
+
+def computation_differences(
+    pipeline: sciline.Pipeline, key: Any, other: Any
+) -> list[str]:
+    """
+    Where the computation of ``other`` differs from that of ``key`` in
+    ``pipeline``: a key computed by another function, ``'X[Other] by f,
+    X[Key] by g'``; or set to another value, ``'X[Other] = 2.0, X[Key] = 1.0'``.
+    A key without a value and without a function is a value not set.
+
+    The two graphs are walked together, argument by argument, so that each key
+    of one is compared with the key in its place in the other.
+    """
+    first, second = (pipeline[k].to_networkx().nodes for k in (key, other))
+    differences = []
+    pairs, seen = [(key, other)], set()
+    while pairs:
+        if (pair := pairs.pop()) in seen:
+            continue
+        seen.add(pair)
+        a, b = pair
+        f, g = first[a].get('provider'), second[b].get('provider')
+        if f is not None and g is not None and f.func is g.func:
+            pairs.extend(zip(_inputs(f), _inputs(g), strict=True))
+        elif f is not None or g is not None:
+            differences.append(f'{_by(b, g)}, {_by(a, f)}')
+        elif not _same(first[a].get('value', _UNSET), second[b].get('value', _UNSET)):
+            differences.append(
+                f'{_name(b)} = {second[b].get("value", "unset")}, '
+                f'{_name(a)} = {first[a].get("value", "unset")}'
+            )
+    return sorted(differences)
+
+
+_UNSET = object()
+
+
+def _inputs(provider: sciline.Provider) -> list[Any]:
+    """The keys that ``provider`` reads, in the order of its arguments."""
+    return [*provider.arg_spec.args, *(k for _, k in provider.arg_spec.kwargs)]
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, sc.Variable | sc.DataArray | sc.Dataset | sc.DataGroup):
+        return isinstance(b, type(a)) and sc.identical(a, b)
+    return bool(a == b)
+
+
+def _name(key: Any) -> str:
+    """``key`` without the modules of its types: ``Filename[SampleRun]``."""
+    return re.sub(r'[\w.]+\.(\w+)', r'\1', str(key))
+
+
+def _by(key: Any, provider: sciline.Provider | None) -> str:
+    if provider is None:
+        return f'{_name(key)} as a value'
+    return f'{_name(key)} by {provider.func.__qualname__}'
+
+
+def test_the_iofq_binding_pipeline_computes_a_background_run_as_a_sample_run() -> None:
+    # loki-iofq reduces every run, a sample or a can, as esssans' SampleRun.
+    pipeline = bindings.iofq_binding.pipeline({'banks': BANKS, 'direct_beam': None})
+    differences = computation_differences(
+        pipeline, IntensityQ[SampleRun], IntensityQ[BackgroundRun]
+    )
+    assert not differences, (
+        "loki-iofq reduces a can as esssans' SampleRun, but its pipeline computes "
+        f'I(Q) of a BackgroundRun otherwise: {"; ".join(differences)}. So the role '
+        'of a run changes its I(Q): make the role a parameter of loki-iofq, and set '
+        'the run at the key of its role.'
+    )
 
 
 def test_subtract_of_iofq_and_a_can_is_that_of_one_workflow_of_plain_esssans(
@@ -437,7 +511,7 @@ def toy_iofq(values: list[float], run: str) -> IofQ:
             'wavelength': sc.array(dims=['wavelength'], values=[3.0, 10.0], unit='Å'),
         },
     )
-    return IofQ(intensity=intensity, title=f'run {run}', run=run, background_run=None)
+    return IofQ(intensity=intensity, title=f'run {run}', run=run)
 
 
 def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> None:
@@ -454,33 +528,6 @@ def test_subtract_gives_the_sample_minus_the_can_with_the_variances_added() -> N
     )
     assert (outputs.iofq.title, outputs.iofq.run) == ('run 1', '1')
     assert outputs.iofq.background_run == '2'
-
-
-@pytest.mark.parametrize(
-    ('param', 'match'),
-    [
-        (
-            'sample',
-            r'sample: the I\(Q\) of run 1 has the background of run 7 subtracted; '
-            r'refer to the I\(Q\) of the sample of loki-iofq',
-        ),
-        (
-            'background',
-            r'background: the I\(Q\) of run 2 has the background of run 7 '
-            r'subtracted; refer to the I\(Q\) of the can of loki-iofq',
-        ),
-    ],
-)
-def test_subtract_refuses_an_iofq_with_a_background_subtracted(
-    param: str, match: str
-) -> None:
-    given = {
-        'sample': toy_iofq([5.0, 6.0, 7.0], '1'),
-        'background': toy_iofq([1.0, 2.0, 3.0], '2'),
-    }
-    given[param] = given[param].model_copy(update={'background_run': '7'})
-    with pytest.raises(ValueError, match=match):
-        bindings.subtract_binding.compute(SubtractParams(**given))
 
 
 @pytest.mark.parametrize(
