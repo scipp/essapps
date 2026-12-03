@@ -72,7 +72,7 @@ function unmetItem(need, named, batch) {
     if (need.batches.length === 0) return ['needs a batch of ', either(need.givers.map(toNode)), '.'];
     return ['no row of ', either(need.batches.map(link)), ' is done yet.'];
   })();
-  return h('li', {}, h('span', {class: 'map-label', text: need.titles.join(', ')}), ': ', said);
+  return h('li', {}, h('span', {class: 'map-label', text: need.params.map((p) => p.title).join(', ')}), ': ', said);
 }
 
 const nodeId = (name) => `map-node-${name}`;
@@ -139,9 +139,10 @@ function route(graph, map) {
       const turn = TURN + (lanes[where].length - k) * 3;
       points = [[from.right, from.y], [from.right + turn, from.y], [from.right + turn, y], [to.left - turn, y], [to.left - turn, to.y], [to.left, to.y]];
     }
-    const kind = ['map-edge', e.optional && 'optional', e.filled && 'filled'].filter(Boolean).join(' ');
+    const optional = e.fills.every((f) => f.optional); // each parameter also accepts a value
+    const kind = ['map-edge', optional && 'optional', e.filled && 'filled'].filter(Boolean).join(' ');
     const said = [`${titles[e.producer]} → ${titles[e.consumer]}`, ...e.fills.map(fill)];
-    if (e.optional) said.push('Optional: the parameter also accepts a value.');
+    if (optional) said.push('Optional: the parameter also accepts a value.');
     if (e.filled) said.push('A row source fills it in each row.');
     const d = rounded(points);
     return s('g', {class: kind}, s('title', {}, said.join('\n')), s('path', {d, class: 'hit'}), s('path', {d, 'marker-end': `url(#arrow-${e.filled ? 'filled' : 'plain'})`}));

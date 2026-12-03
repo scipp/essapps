@@ -3377,7 +3377,7 @@ def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
         (FIND.name, STAGED.name, True),
     ]
     assert mapped['edges'][0]['fills'] == [
-        {'output': 'offset', 'param': 'offset', 'element': False}
+        {'output': 'offset', 'param': 'offset', 'element': False, 'optional': True}
     ]
 
 

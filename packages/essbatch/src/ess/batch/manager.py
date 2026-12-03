@@ -16,13 +16,14 @@ Guide: "The batches of a workspace". Decisions: ``docs/developer/adr/0011``,
 from __future__ import annotations
 
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from typing import Any
 
 import pandas as pd
 
 from ess.apps.client import Client
+from ess.apps.errors import error_text
 from ess.apps.records import Record
 from ess.spec import WorkflowSpec
 
@@ -189,6 +190,14 @@ class BatchManager:
         except KeyError as error:
             raise ValueError(error.args[0]) from None
 
+    def specs(self) -> list[WorkflowSpec[Any, Any]]:
+        """
+        The spec of each name that the workspace binds, in the version that a
+        new batch gets (:meth:`spec_named`).
+        """
+        names = dict.fromkeys(spec.name for spec in self.client.specs())
+        return [self.client.spec_named(name) for name in names]
+
     def _taken(self, label: str) -> bool:
         """Whether ``label`` has definitions or records."""
         return label in self.definitions.labels() or bool(
@@ -227,6 +236,25 @@ class BatchManager:
         batch = self._new_batch(label, spec, template.params, table, template.blanks)
         self._batches[label] = batch
         return batch
+
+    def read_each[T](
+        self, read: Callable[[Batch], T]
+    ) -> tuple[dict[str, T], dict[str, str]]:
+        """
+        ``read`` of each batch, by label, and why ``read`` or :meth:`batch`
+        raised ``ValueError`` or ``OSError`` for each other batch, such as one
+        whose batch table cannot be read.
+        """
+        found: dict[str, T] = {}
+        failed: dict[str, str] = {}
+        for label in self.headers():
+            try:
+                value = read(self.batch(label))
+            except (ValueError, OSError) as error:
+                failed[label] = error_text(error)
+                continue
+            found[label] = value
+        return found, failed
 
     def _new_batch(
         self,

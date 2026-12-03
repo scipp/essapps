@@ -295,9 +295,13 @@ def test_dot_escapes_what_is_special_in_a_record_label() -> None:
         ),
         outputs=create_model('O', n=(int, ...)),
     )
-    svg = _svg(dot([spec]))
-    for text in ('A {b} | &lt;c&gt; &quot;d&quot; \\e', 'rows[].c'):
-        assert text in svg
+    text = dot([spec])
+    assert (
+        r'  "odd/v1" [label="{{<i0> rows[].c}|A \{b\} \| \<c\> \"d\" \\e\nodd|' in text
+    )
+    svg = _svg(text)
+    for shown in ('A {b} | &lt;c&gt; &quot;d&quot; \\e', 'rows[].c'):
+        assert shown in svg
 
 
 @needs_dot

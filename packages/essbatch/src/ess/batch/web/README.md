@@ -239,7 +239,8 @@ Those that the same workflows give share one line:
 
 A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
 
-The server decides the case, from the state of each batch (`RowState.result_readable`).
+The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`).
+The page picks the line from whether `givers` and `batches` are empty.
 The page fetches the map with each count, so a line goes once a row of a batch has a result.
 The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.

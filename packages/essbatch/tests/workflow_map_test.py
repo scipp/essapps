@@ -124,10 +124,18 @@ def test_an_edge_joins_two_workflows_with_each_output_and_parameter_it_fills(
     ]
 
 
-def test_an_edge_is_optional_if_each_parameter_it_fills_also_accepts_a_value(
+def test_a_fill_is_optional_if_its_parameter_also_accepts_a_value(
     mapped: WorkflowMap,
 ) -> None:
-    assert edges(mapped, 'optional') == ['centre -> iofq', 'masks -> create']
+    fills = {
+        (e.producer, e.consumer): [(f.param, f.optional) for f in e.fills]
+        for e in mapped.edges
+    }
+
+    assert fills[('centre', 'iofq')] == [('centre', True)]
+    assert fills[('masks', 'create')] == [('base', True)]
+    assert fills[('masks', 'iofq')] == [('masks', False)]
+    assert fills[('detector', 'centre')] == [('detector', False)]
 
 
 def test_an_edge_is_filled_if_a_source_of_the_consumer_reads_the_producer(
@@ -199,15 +207,18 @@ def test_each_batch_is_listed_at_the_node_of_its_workflow() -> None:
 def unmet(
     mapped: WorkflowMap, name: str
 ) -> list[tuple[list[str], list[str], list[str]]]:
-    """The unmet needs of the node ``name``: titles, givers, labels of batches."""
+    """The unmet needs of the node ``name``: parameters, givers, labels of batches."""
     (node,) = (n for n in mapped.nodes if n.name == name)
-    return [(u.titles, u.givers, [b.label for b in u.batches]) for u in node.unmet]
+    return [
+        ([p.name for p in u.params], u.givers, [b.label for b in u.batches])
+        for u in node.unmet
+    ]
 
 
 def test_a_need_that_no_workflow_gives_is_unmet() -> None:
     mapped = workflow_map([MASKS], {}, [], set())
 
-    assert unmet(mapped, 'masks') == [(['Detector'], [], [])]
+    assert unmet(mapped, 'masks') == [(['detector'], [], [])]
 
 
 def test_a_need_without_a_batch_of_a_workflow_that_gives_it_is_unmet(
@@ -219,13 +230,13 @@ def test_a_need_without_a_batch_of_a_workflow_that_gives_it_is_unmet(
     # I(Q) or the base of create, is not required.
     assert unmet_needs == {
         'detector': [],
-        'masks': [(['Detector'], ['detector'], [])],
+        'masks': [(['detector'], ['detector'], [])],
         'centre': [
-            (['Detector'], ['detector'], []),
-            (['Masks'], ['create', 'masks'], []),
+            (['detector'], ['detector'], []),
+            (['masks'], ['masks', 'create'], []),
         ],
-        'create': [(['Centre'], ['centre'], [])],
-        'iofq': [(['Masks'], ['create', 'masks'], [])],
+        'create': [(['centre'], ['centre'], [])],
+        'iofq': [(['masks'], ['masks', 'create'], [])],
         'histogram': [],
     }
 
@@ -239,7 +250,7 @@ def test_needs_that_the_same_workflows_give_are_unmet_together() -> None:
 
     mapped = workflow_map([MASKS, both], {}, [], set())
 
-    assert unmet(mapped, 'both') == [(['A', 'B'], ['masks'], [])]
+    assert unmet(mapped, 'both') == [(['a', 'b'], ['masks'], [])]
 
 
 def test_a_need_is_unmet_until_a_batch_of_a_workflow_that_gives_it_has_a_result() -> (
@@ -252,5 +263,5 @@ def test_a_need_is_unmet_until_a_batch_of_a_workflow_that_gives_it_has_a_result(
     without = workflow_map(SPECS, {}, batches, set())
     met = workflow_map(SPECS, {}, batches, {'b'})
 
-    assert unmet(without, 'iofq') == [(['Masks'], ['create', 'masks'], ['b', 'a'])]
+    assert unmet(without, 'iofq') == [(['masks'], ['masks', 'create'], ['a', 'b'])]
     assert unmet(met, 'iofq') == []

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 The map of the workflows of a workspace, :func:`workflow_map`, as pydantic
-models that the page receives as JSON.
+models. The page receives them as JSON, and ``essbatch map`` writes them.
 
 Each workflow is placed in a column. The page (``web/static/map.js``) draws
 the edges between the nodes as they are laid out. An edge whose consumer is
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -21,6 +21,9 @@ from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import references
 
 from .source import RowSource, can_read, fits
+
+if TYPE_CHECKING:
+    from .manager import BatchManager
 
 
 class Param(BaseModel):
@@ -42,18 +45,20 @@ class Fill(BaseModel):
     """
     An output that may fill a parameter, at its position
     (:class:`ess.spec.graph.Edge`); with ``element``, one element of it.
+    ``optional`` is true if the parameter also accepts a value or ``None``.
     """
 
     output: str
     param: str
     element: bool
+    optional: bool
 
 
 class Unmet(BaseModel):
     """
     Required parameters of a workflow that no result of a batch can fill yet,
-    by their ``titles``, with the workflows that give them, by spec name, and
-    the batches of these.
+    with the workflows that give them, by spec name in the order of their
+    columns, and the batches of these.
 
     A parameter is required if only a reference to a result fills it and it
     has no default. The page shows one line per case::
@@ -63,7 +68,7 @@ class Unmet(BaseModel):
         otherwise      # Masks: no row of Morning is done yet.
     """
 
-    titles: list[str]
+    params: list[Param]
     givers: list[str]
     batches: list[BatchChoice]
 
@@ -93,15 +98,13 @@ class WorkflowEdge(BaseModel):
     The outputs of the workflow ``producer`` that may fill parameters of the
     workflow ``consumer``.
 
-    ``optional`` is true if each of these parameters also accepts a value
-    or ``None``. ``filled`` is true if a row source fits ``consumer`` and can
+    ``filled`` is true if a row source fits ``consumer`` and can
     read a batch of ``producer``, and so fills these parameters in each row.
     """
 
     producer: str
     consumer: str
     fills: list[Fill]
-    optional: bool
     filled: bool
 
 
@@ -136,24 +139,21 @@ def workflow_map(
     by_key = {f'{s.name}/v{s.version}': s for s in specs}
     if len({s.name for s in specs}) < len(specs):
         raise ValueError('two specs of the same name')
+    accepted = {spec.name: references(spec.params) for spec in specs}
     fills: dict[tuple[str, str], list[Fill]] = {}
     for e in edges(specs):
         pair = (by_key[e.producer].name, by_key[e.consumer].name)
-        fill = Fill(output=e.output, param=e.param, element=e.element)
+        optional = not accepted[pair[1]][e.param].reference_only
+        fill = Fill(
+            output=e.output, param=e.param, element=e.element, optional=optional
+        )
         fills.setdefault(pair, []).append(fill)
-    accepted = {spec.name: references(spec.params) for spec in specs}
-
-    def optional(consumer: str, param: str) -> bool:
-        field = accepted[consumer][param]
-        return field.none or field.inline is not None
-
     named = {s.name: s for s in specs}
     linked = [
         WorkflowEdge(
             producer=producer,
             consumer=consumer,
             fills=given,
-            optional=all(optional(consumer, f.param) for f in given),
             filled=any(
                 fits(source, named[consumer]) and can_read(source, named[producer])
                 for source in sources.values()
@@ -174,16 +174,16 @@ def workflow_map(
         for n in accepted[spec.name]:
             if n not in fields or not fields[n].is_required():
                 continue
-            if optional(spec.name, n):
+            if not accepted[spec.name][n].reference_only:
                 continue
-            by = given.get((spec.name, n), [])
+            by = sorted(given.get((spec.name, n), []), key=column.__getitem__)
             offered = [b for g in by for b in held[g]]
             if any(b.label in with_results for b in offered):
                 continue
             group = groups.setdefault(
-                tuple(by), Unmet(titles=[], givers=by, batches=offered)
+                tuple(by), Unmet(params=[], givers=by, batches=offered)
             )
-            group.titles.append(field_types.title(n, fields[n]))
+            group.params.append(Param(name=n, title=field_types.title(n, fields[n])))
         return list(groups.values())
 
     nodes = [
@@ -208,6 +208,46 @@ def workflow_map(
         for spec in specs
     ]
     return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column), edges=linked)
+
+
+def workspace_map(
+    manager: BatchManager, sources: Mapping[str, RowSource]
+) -> WorkflowMap:
+    """
+    The map of the specs that ``manager`` binds, a node per name in the
+    version that a new batch gets, with ``sources`` and the batches of each
+    (:func:`workflow_map`). A batch that cannot be loaded is left out.
+    """
+    read, _ = manager.read_each(
+        lambda batch: (
+            batch.spec,
+            any(s.result_readable for s in batch.state(compare=False).values()),
+        )
+    )
+    return workflow_map(
+        manager.specs(),
+        sources,
+        _choices(manager, {label: spec for label, (spec, _) in read.items()}),
+        {label for label, (_, readable) in read.items() if readable},
+    )
+
+
+def batch_choices(
+    manager: BatchManager,
+) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
+    """Each batch of ``manager`` with its spec, except those that cannot load."""
+    specs, _ = manager.read_each(lambda batch: batch.spec)
+    return _choices(manager, specs)
+
+
+def _choices(
+    manager: BatchManager, specs: Mapping[str, WorkflowSpec[Any, Any]]
+) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
+    headers = manager.headers()
+    return [
+        (BatchChoice(label=label, title=headers[label].title), spec)
+        for label, spec in specs.items()
+    ]
 
 
 def givers(specs: Sequence[WorkflowSpec[Any, Any]]) -> dict[tuple[str, str], list[str]]:
