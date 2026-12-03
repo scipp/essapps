@@ -11,8 +11,7 @@ from typing import Any
 import pandas as pd
 import pytest
 from ess.batch import RowSource
-from ess.batch.web.models import BatchChoice, WorkflowMap
-from ess.batch.web.workflow_map import workflow_map
+from ess.batch.workflow_map import BatchChoice, WorkflowMap, workflow_map
 from pydantic import BaseModel, create_model
 
 from ess.spec import Referenced, RunFile, WorkflowSpec
@@ -91,7 +90,7 @@ MASKED_RUNS = RowSource(
 
 @pytest.fixture
 def mapped() -> WorkflowMap:
-    return workflow_map(SPECS, {'masked-runs': MASKED_RUNS}, [])
+    return workflow_map(SPECS, {'masked-runs': MASKED_RUNS}, [], set())
 
 
 def edges(mapped: WorkflowMap, kind: str = '') -> list[str]:
@@ -125,10 +124,18 @@ def test_an_edge_joins_two_workflows_with_each_output_and_parameter_it_fills(
     ]
 
 
-def test_an_edge_is_optional_if_each_parameter_it_fills_also_accepts_a_value(
+def test_a_fill_is_optional_if_its_parameter_also_accepts_a_value(
     mapped: WorkflowMap,
 ) -> None:
-    assert edges(mapped, 'optional') == ['centre -> iofq', 'masks -> create']
+    fills = {
+        (e.producer, e.consumer): [(f.param, f.optional) for f in e.fills]
+        for e in mapped.edges
+    }
+
+    assert fills[('centre', 'iofq')] == [('centre', True)]
+    assert fills[('masks', 'create')] == [('base', True)]
+    assert fills[('masks', 'iofq')] == [('masks', False)]
+    assert fills[('detector', 'centre')] == [('detector', False)]
 
 
 def test_an_edge_is_filled_if_a_source_of_the_consumer_reads_the_producer(
@@ -150,7 +157,7 @@ def test_an_output_that_fills_its_own_workflow_is_on_its_node_not_an_edge(
 def test_the_column_is_the_depth_and_the_first_edge_of_a_cycle_stays(
     mapped: WorkflowMap,
 ) -> None:
-    reversed_specs = workflow_map(SPECS[::-1], {}, [])
+    reversed_specs = workflow_map(SPECS[::-1], {}, [], set())
     columns = {n.name: n.column for n in mapped.nodes}
 
     # create -> centre closes the cycle that centre -> create, listed first, opens.
@@ -167,7 +174,7 @@ def test_the_column_is_the_depth_and_the_first_edge_of_a_cycle_stays(
 
 
 def test_a_workflow_without_an_edge_is_in_the_last_column() -> None:
-    mapped = workflow_map([HISTOGRAM, IOFQ, CREATE], {}, [])
+    mapped = workflow_map([HISTOGRAM, IOFQ, CREATE], {}, [], set())
 
     assert {n.name: n.column for n in mapped.nodes} == {
         'create': 0,
@@ -191,24 +198,70 @@ def test_each_batch_is_listed_at_the_node_of_its_workflow() -> None:
     morning = BatchChoice(label='a', title='Morning')
     afternoon = BatchChoice(label='b', title='Afternoon')
 
-    mapped = workflow_map(SPECS, {}, [(morning, IOFQ), (afternoon, IOFQ)])
+    mapped = workflow_map(SPECS, {}, [(morning, IOFQ), (afternoon, IOFQ)], set())
 
     batches = {n.name: n.batches for n in mapped.nodes if n.batches}
     assert batches == {'iofq': [morning, afternoon]}
 
 
-def test_a_node_lists_each_reference_it_requires_with_the_workflows_that_give_it(
+def unmet(
+    mapped: WorkflowMap, name: str
+) -> list[tuple[list[str], list[str], list[str]]]:
+    """The unmet needs of the node ``name``: parameters, givers, labels of batches."""
+    (node,) = (n for n in mapped.nodes if n.name == name)
+    return [
+        ([p.name for p in u.params], u.givers, [b.label for b in u.batches])
+        for u in node.unmet
+    ]
+
+
+def test_a_need_that_no_workflow_gives_is_unmet() -> None:
+    mapped = workflow_map([MASKS], {}, [], set())
+
+    assert unmet(mapped, 'masks') == [(['detector'], [], [])]
+
+
+def test_a_need_without_a_batch_of_a_workflow_that_gives_it_is_unmet(
     mapped: WorkflowMap,
 ) -> None:
-    required = {n.name: [(r.name, r.givers) for r in n.required] for n in mapped.nodes}
+    unmet_needs = {n.name: unmet(mapped, n.name) for n in mapped.nodes}
 
     # A reference that also accepts a value or None, such as the centre of
     # I(Q) or the base of create, is not required.
-    assert required == {
+    assert unmet_needs == {
         'detector': [],
-        'masks': [('detector', ['detector'])],
-        'centre': [('detector', ['detector']), ('masks', ['create', 'masks'])],
-        'create': [('centre', ['centre'])],
-        'iofq': [('masks', ['create', 'masks'])],
+        'masks': [(['detector'], ['detector'], [])],
+        'centre': [
+            (['detector'], ['detector'], []),
+            (['masks'], ['masks', 'create'], []),
+        ],
+        'create': [(['centre'], ['centre'], [])],
+        'iofq': [(['masks'], ['masks', 'create'], [])],
         'histogram': [],
     }
+
+
+def test_needs_that_the_same_workflows_give_are_unmet_together() -> None:
+    both = _spec(
+        'both',
+        {'a': (Referenced[Masks], ...), 'b': (Referenced[Masks], ...)},
+        {'out': (float, ...)},
+    )
+
+    mapped = workflow_map([MASKS, both], {}, [], set())
+
+    assert unmet(mapped, 'both') == [(['a', 'b'], ['masks'], [])]
+
+
+def test_a_need_is_unmet_until_a_batch_of_a_workflow_that_gives_it_has_a_result() -> (
+    None
+):
+    morning = BatchChoice(label='a', title='Morning')
+    afternoon = BatchChoice(label='b', title='Afternoon')
+    batches = [(morning, MASKS), (afternoon, CREATE)]
+
+    without = workflow_map(SPECS, {}, batches, set())
+    met = workflow_map(SPECS, {}, batches, {'b'})
+
+    assert unmet(without, 'iofq') == [(['masks'], ['masks', 'create'], ['a', 'b'])]
+    assert unmet(met, 'iofq') == []

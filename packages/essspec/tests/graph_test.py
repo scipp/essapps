@@ -8,13 +8,15 @@ The toy specs are made by ``_spec``, from fields as ``create_model`` takes
 them. ``Centre`` and ``Mask`` are groups that an output may be.
 """
 
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field, create_model
 
-from ess.spec import Referenced, WorkflowSpec, edges, outputs_fitting
+from ess.spec import Referenced, WorkflowSpec, dot, edges, outputs_fitting
 from ess.spec.graph import Edge, Fit, references
 from ess.spec.testing import check_edges, write_edges
 
@@ -218,3 +220,106 @@ def test_check_edges_shows_each_edge_added_and_removed(
         '+ centre/v1:centre -> iofq/v1:start',
         '- centre/v1:centre -> iofq/v1:centre',
     ]
+
+
+def _svg(text: str) -> str:
+    return subprocess.run(  # noqa: S603
+        [shutil.which('dot') or 'dot', '-Tsvg'],
+        input=text,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+needs_dot = pytest.mark.skipif(shutil.which('dot') is None, reason='no Graphviz')
+
+
+def test_dot_draws_a_node_per_spec_and_an_edge_per_fit() -> None:
+    masking = _spec('masking', outputs={'mask': (Mask, ...)})
+    iofq = _spec(
+        'iofq',
+        {'centre': (Centre | Referenced[Centre], Centre()), 'bins': (int, 10)},
+        {'iofq': (int, ...), 'transmission': (float, ...)},
+    )
+    assert dot([CENTRE, masking, iofq]) == '\n'.join(
+        [
+            'digraph {',
+            '  rankdir=LR',
+            '  node [shape=record]',
+            '  "centre/v1" [label="{Centre\\ncentre|{<o0> centre}}"]',
+            '  "masking/v1" [label="{Masking\\nmasking|{<o0> mask}}"]',
+            '  "iofq/v1" [label="{{<i0> centre}|Iofq\\niofq'
+            '|{<o0> iofq|<o1> transmission}}"]',
+            '  "centre/v1":o0:e -> "iofq/v1":i0:w [style=dashed]',
+            '}',
+        ]
+    )
+
+
+def test_dot_draws_an_edge_solid_if_only_a_reference_fills_the_parameter() -> None:
+    iofq = _spec(
+        'iofq',
+        {
+            'centre': (Referenced[Centre] | None, None),
+            'mask': (Referenced[Mask], ...),
+        },
+    )
+    masking = _spec('masking', outputs={'mask': (Mask, ...)})
+    lines = dot([CENTRE, masking, iofq]).splitlines()
+    assert '  "centre/v1":o0:e -> "iofq/v1":i0:w [style=dashed]' in lines
+    assert '  "masking/v1":o0:e -> "iofq/v1":i1:w' in lines
+
+
+def test_dot_labels_an_edge_from_an_element_of_an_output() -> None:
+    scan = _spec('scan', outputs={'centres': (list[Centre], ...)})
+    iofq = _spec('iofq', {'centre': (Referenced[Centre], ...)})
+    assert '  "scan/v1":o0:e -> "iofq/v1":i0:w [label="[]"]' in dot([scan, iofq])
+
+
+def test_dot_rejects_two_specs_of_one_name_and_version() -> None:
+    with pytest.raises(ValueError, match='centre/v1: two specs'):
+        dot([CENTRE, CENTRE])
+
+
+@needs_dot
+def test_dot_escapes_what_is_special_in_a_record_label() -> None:
+    title = 'A {b} | <c> "d" \\e'
+    spec = WorkflowSpec(
+        name='odd',
+        version=1,
+        title=title,
+        description='A toy.',
+        params=create_model(
+            'P', rows=(list[create_model('R', c=(Referenced[Centre], ...))], [])
+        ),
+        outputs=create_model('O', n=(int, ...)),
+    )
+    text = dot([spec])
+    assert (
+        r'  "odd/v1" [label="{{<i0> rows[].c}|A \{b\} \| \<c\> \"d\" \\e\nodd|' in text
+    )
+    svg = _svg(text)
+    for shown in ('A {b} | &lt;c&gt; &quot;d&quot; \\e', 'rows[].c'):
+        assert shown in svg
+
+
+@needs_dot
+def test_dot_is_accepted_by_graphviz_for_a_self_edge_and_nested_positions() -> None:
+    settings = create_model('Settings', centre=(Referenced[Centre], ...))
+    row = create_model('Row', mask=(Referenced[Mask], ...))
+    refine = _spec(
+        'refine',
+        {
+            'start': (Centre | Referenced[Centre], Centre()),
+            'settings': (settings, ...),
+            'rows': (list[row], []),
+            'mask': (Annotated[Given | Find, Field(discriminator='kind')], Given()),
+        },
+        {'centre': (Centre, ...), 'found': (Mask, ...)},
+    )
+    text = dot([refine])
+    assert '"refine/v1":o0:e -> "refine/v1":i0:w' in text
+    svg = _svg(text)
+    for position in ('start', 'settings.centre', 'rows[].mask', 'mask.find.mask'):
+        assert position in svg

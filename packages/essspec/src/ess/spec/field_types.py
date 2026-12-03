@@ -605,6 +605,11 @@ class FieldShape:
     referenced: tuple[Any, ...]
     metadata: tuple[Any, ...]
 
+    @property
+    def reference_only(self) -> bool:
+        """Whether only a reference fills the field: no value written in, not none."""
+        return bool(self.referenced) and not self.none and self.inline is None
+
 
 def shape(annotation: Any, metadata: tuple[Any, ...] = ()) -> FieldShape:
     """

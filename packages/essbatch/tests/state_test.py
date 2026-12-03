@@ -116,6 +116,32 @@ def test_a_row_whose_result_is_cleared_is_shown_so_and_left_to_do() -> None:
     assert with_changed_settings(found) == []
 
 
+def test_a_reference_may_read_a_completed_result_that_is_not_cleared() -> None:
+    status = {
+        'done': Status.COMPLETED,
+        'incomplete': Status.COMPLETED,
+        'cleared': Status.COMPLETED,
+        'running': Status.PENDING,
+        'failed': Status.FAILED,
+    }
+    cells = {key: row(sample='x') for key in [*status, 'ready']}
+    cells['incomplete'] = row()
+
+    found = row_states(
+        cells,
+        COLUMNS,
+        {key: record(key, key) for key in status},
+        status,
+        cleared={'cleared': Cleared('iofq')},
+        overrides=OVERRIDES,
+    )
+
+    assert {key: s.status for key, s in found.items() if s.result_readable} == {
+        'done': 'done',
+        'incomplete': 'incomplete',
+    }
+
+
 @pytest.mark.parametrize(
     ('cleared', 'problem'),
     [

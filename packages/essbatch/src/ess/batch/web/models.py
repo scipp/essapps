@@ -13,6 +13,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, model_validator
 
 from ..definition import OutputOptions
+from ..workflow_map import BatchChoice, Output, Param
 
 
 class Alternative(BaseModel):
@@ -207,11 +208,6 @@ class HeaderShown(BaseModel):
     description: str
 
 
-class Output(BaseModel):
-    name: str
-    title: str
-
-
 class Format(BaseModel):
     """
     A format offered in the tab "Output". ``outputs`` are the outputs that its
@@ -332,11 +328,6 @@ class Batches(BaseModel):
     rows: list[BatchRow]
 
 
-class Param(BaseModel):
-    name: str
-    title: str
-
-
 class SpecChoice(BaseModel):
     """
     A spec offered for a new batch. ``params`` are those that may be columns:
@@ -349,11 +340,6 @@ class SpecChoice(BaseModel):
     title: str
     params: list[Param]
     default_columns: list[str] = []
-
-
-class BatchChoice(BaseModel):
-    label: str
-    title: str
 
 
 class SourceChoice(BaseModel):
@@ -403,73 +389,6 @@ class BatchCounts(BaseModel):
     rows: dict[str, dict[str, int]]
     files: dict[str, list[str]]
     failed: dict[str, str]
-
-
-class Fill(BaseModel):
-    """
-    An output that may fill a parameter, at its position
-    (:class:`ess.spec.graph.Edge`); with ``element``, one element of it.
-    """
-
-    output: str
-    param: str
-    element: bool
-
-
-class Need(BaseModel):
-    """
-    A parameter that only a reference to a result fills, and that has no
-    default, with the workflows whose outputs may fill it, by spec name.
-    """
-
-    name: str
-    title: str
-    givers: list[str]
-
-
-class WorkflowNode(BaseModel):
-    """
-    A workflow of the map, by spec name, in its ``column``, counted from 0.
-
-    ``needs`` are the parameters that hold a reference or a file, ``gives``
-    the outputs. ``required`` are those of ``needs`` that only a result
-    fills. ``sources`` are the row sources that fit it. ``own`` are the
-    outputs that may fill a parameter of the workflow itself.
-    """
-
-    name: str
-    title: str
-    column: int
-    needs: list[Param]
-    required: list[Need]
-    gives: list[Output]
-    sources: list[str]
-    batches: list[BatchChoice]
-    own: list[Fill]
-
-
-class WorkflowEdge(BaseModel):
-    """
-    The outputs of the workflow ``producer`` that may fill parameters of the
-    workflow ``consumer``.
-
-    ``optional`` is true if each of these parameters also accepts a value
-    or ``None``. ``filled`` is true if a row source fits ``consumer`` and can
-    read a batch of ``producer``, and so fills these parameters in each row.
-    """
-
-    producer: str
-    consumer: str
-    fills: list[Fill]
-    optional: bool
-    filled: bool
-
-
-class WorkflowMap(BaseModel):
-    """The workflows and how their outputs fill parameters, ``nodes`` by column."""
-
-    nodes: list[WorkflowNode]
-    edges: list[WorkflowEdge]
 
 
 class Plot(BaseModel):

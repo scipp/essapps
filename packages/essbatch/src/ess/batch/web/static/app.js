@@ -488,15 +488,11 @@ function drawBatches() {
         href: batchUrl,
         open: (label) => choose(label, true),
         pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
-        results: (label) => (view.counts ? RESULTS.some((s) => view.counts.rows[label]?.[s]) : null),
       },
       create: openNewBatch,
     });
   }
 }
-
-// The statuses of a row whose result a reference may read.
-const RESULTS = ['done', 'settings changed', 'outdated'];
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 

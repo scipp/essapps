@@ -47,7 +47,7 @@ from ess.apps.files import replace_at_once
 from ess.apps.folder import described, folder_files, scan_folder
 from ess.apps.log import Log, Opened, Submitted
 from ess.apps.records import Record, SpecId, Status, Template
-from ess.spec import WorkflowSpec
+from ess.spec import WorkflowSpec, dot
 
 from . import frames
 from .app import App, imported, imported_app
@@ -60,6 +60,7 @@ from .reduction import Batch
 from .source import Range, can_read
 from .table import KEY, SUFFIXES, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
+from .workflow_map import Fill, Unmet, WorkflowMap, workspace_map
 from .workspaces import (
     WORKSPACE_FILE,
     WorkspaceHeader,
@@ -99,6 +100,8 @@ A first session, in this order. Each command has its own --help:
                                   # or the raw files of proposal P in SciCat;
                                   # files writes workspace.json if missing
     $B specs                      # the reductions: name, version, title, outputs
+    $B map                        # the reductions in the order to run them: what
+                                  # fills each parameter, and what is missing
     $B template SPEC -o t.yaml    # a template of SPEC: what each parameter accepts
     $B sources                    # the row sources: what each fills, and how
     $B rows SOURCE                # the rows that SOURCE makes now; KEY is column 1
@@ -271,6 +274,43 @@ One process works on a folder at a time: a command fails on a folder that
 another process holds, such as a page or a follow. Messages go to stderr.
 """
 """The description of ``essbatch --help``."""
+
+
+_MAP_HELP = """Write the map of the specs of the folder: a block per spec bound, after
+the specs whose outputs it reads (except in a loop), with what fills its
+parameters, what it gives, and what the folder lacks to reduce it:
+
+    loki-masks: Pixel masks
+      needs    detector: detector of loki-calibrated-detector
+               mask_files
+      gives    masks
+      batches  masks
+      missing  detector: no row of detector is done yet
+
+needs    the parameters that hold a reference to a result or a file. A
+         parameter that outputs may fill has a line per position in it
+         that they fill, such as samples[].transmission, with those
+         outputs as OUTPUT of SPEC; OUTPUT[]: one element of OUTPUT.
+         "or a value": a value written in, or none, fills it too.
+gives    the outputs.
+sources  the row sources that make rows for it (see sources).
+batches  the labels of its batches.
+missing  required parameters that no result in the folder can fill yet,
+         with why: no spec here gives it, there is no batch of a spec that
+         gives it, or no row of such a batch is done.
+
+A line with nothing to list is left out. A batch that cannot be read is
+reported on stderr and left out. needs and missing cover only references to
+results and files: template SPEC explains every parameter of a spec, also
+those that need a value written in.
+
+--dot writes the specs and the edges between them as Graphviz DOT; a dashed
+edge is to a parameter that a value fills too. Draw it with Graphviz:
+
+    essbatch -w FOLDER -a MODULE:NAME map --dot | dot -Tsvg > map.svg
+
+essbatch --json map writes the map as the page receives it, with titles."""
+"""The description of ``essbatch map --help``."""
 
 
 class _UsageError(Exception):
@@ -530,6 +570,80 @@ def _template(given: _Context) -> str:
     return template_to_fill(spec, given.client.specs(), given.app.sources)
 
 
+def _report_failed(failed: Mapping[str, str]) -> None:
+    """Write a line ``LABEL: why`` to stderr for each batch that cannot be read."""
+    for label, why in failed.items():
+        sys.stderr.write(f'{label}: {why}\n')
+
+
+def _map(given: _Context) -> str:
+    """
+    The map of the workflows: as text, as DOT with ``--dot``, or as JSON. A
+    batch that cannot be read is reported on stderr, except with ``--dot``.
+    """
+    manager = given.manager
+    if given.args.dot:
+        return dot(manager.specs()) + '\n'
+    _report_failed(manager.read_each(lambda batch: batch.spec)[1])
+    mapped = workspace_map(manager, given.app.sources)
+    if given.args.json:
+        return mapped.model_dump_json(indent=2) + '\n'
+    return _map_text(mapped)
+
+
+def _map_text(mapped: WorkflowMap) -> str:
+    """``mapped`` as a block per workflow, as ``essbatch map --help`` shows."""
+    column = {node.name: node.column for node in mapped.nodes}
+    fills = {node.name: [(node.name, f) for f in node.own] for node in mapped.nodes}
+    for edge in mapped.edges:
+        fills[edge.consumer] += [(edge.producer, f) for f in edge.fills]
+    blocks = []
+    for node in mapped.nodes:
+        given = sorted(fills[node.name], key=lambda fill: column[fill[0]])
+        lines = {
+            'needs': [line for p in node.needs for line in _needs(p.name, given)],
+            'gives': [', '.join(o.name for o in node.gives)],
+            'sources': [', '.join(node.sources)],
+            'batches': [', '.join(b.label for b in node.batches)],
+            'missing': [_missing(unmet) for unmet in node.unmet],
+        }
+        block = [f'{node.name}: {node.title}']
+        for key, texts in lines.items():
+            for n, text in enumerate(t for t in texts if t):
+                block.append(f'  {key if n == 0 else "":9}{text}')
+        blocks.append('\n'.join(block))
+    return '\n\n'.join(blocks) + '\n'
+
+
+def _needs(name: str, given: list[tuple[str, Fill]]) -> list[str]:
+    """
+    The parameter ``name``, a line per position in it that ``given`` fills,
+    a fill as ``(producer, fill)``: ``'masks: masks of loki-masks, or a value'``.
+    """
+    at: dict[str, list[str]] = {}
+    optional: dict[str, bool] = {}
+    for producer, fill in given:
+        if fill.param == name or fill.param.startswith((f'{name}.', f'{name}[')):
+            output = f'{fill.output}[]' if fill.element else fill.output
+            at.setdefault(fill.param, []).append(f'{output} of {producer}')
+            optional[fill.param] = fill.optional
+    return [
+        f'{param}: {", ".join(by)}{", or a value" if optional[param] else ""}'
+        for param, by in at.items()
+    ] or [name]
+
+
+def _missing(unmet: Unmet) -> str:
+    """``unmet`` as a line: the parameters, and what would fill them."""
+    if not unmet.givers:
+        why = 'no spec here gives it'
+    elif not unmet.batches:
+        why = f'needs a batch of {" or ".join(unmet.givers)}'
+    else:
+        why = f'no row of {" or ".join(b.label for b in unmet.batches)} is done yet'
+    return f'{", ".join(p.name for p in unmet.params)}: {why}'
+
+
 def _row_sources(given: _Context) -> pd.DataFrame:
     """
     A row per row source: its name, what it fills, the specs bound whose
@@ -563,25 +677,24 @@ def _batches(given: _Context) -> pd.DataFrame:
     spec and no counts.
     """
     intake = given.intake()
-    following = intake.following
-    listed = []
-    for label, header in intake.manager.headers().items():
-        row: dict[str, Any] = {'label': label, 'title': header.title}
-        try:
-            batch = intake.manager.batch(label)
-            states = batch.state(compare=False).values()
-            row |= {
-                'spec': batch.spec.name,
-                'rows': len(states),
-                'reduced': sum(
-                    s.record_status is Status.COMPLETED and not s.cleared
-                    for s in states
-                ),
-                'row_source': intake.row_source(label),
-            }
-        except ValueError as error:
-            sys.stderr.write(f'{label}: {error}\n')
-        listed.append(row | {'follows': label in following})
+
+    def counted(batch: Batch) -> dict[str, Any]:
+        states = batch.state(compare=False).values()
+        return {
+            'spec': batch.spec.name,
+            'rows': len(states),
+            'reduced': sum(s.result_readable for s in states),
+            'row_source': intake.row_source(batch.label),
+        }
+
+    read, failed = intake.manager.read_each(counted)
+    _report_failed(failed)
+    listed = [
+        {'label': label, 'title': header.title}
+        | read.get(label, {})
+        | {'follows': label in intake.following}
+        for label, header in intake.manager.headers().items()
+    ]
     columns = ['label', 'title', 'spec', 'rows', 'reduced', 'row_source', 'follows']
     return pd.DataFrame(listed, columns=columns).astype(
         {'rows': 'Int64', 'reduced': 'Int64'}
@@ -1155,6 +1268,16 @@ def _template_arguments(command: argparse.ArgumentParser) -> None:
     _label(command, required=False, help='the label of a batch, in place of SPEC')
 
 
+def _map_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        '--dot', action='store_true', help='write the edges as Graphviz DOT'
+    )
+
+
+def _map_check(args: argparse.Namespace) -> str | None:
+    return 'give --json or --dot, not both' if args.json and args.dot else None
+
+
 def _rows_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'source', metavar='NAME', help='the name of a row source of -a/--app'
@@ -1446,12 +1569,14 @@ class _Command:
     """
     A command of ``essbatch``.
 
-    ``output`` is what ``run`` returns, to write to ``-o`` or stdout: a table,
-    as a table file or JSON, or text. With ``output=None``, the command writes
-    as it runs, and ``run`` returns its exit status. ``check`` returns what is
-    wrong with the arguments, before anything runs. ``status`` returns the
-    exit status of what was written. ``folder``: the command opens the
-    folder, so it needs the application.
+    ``output`` is what ``run`` returns, to write to ``-o`` or stdout: a
+    ``'table'``, as a table file or JSON, or ``'yaml'`` or ``'text'``, a text.
+    With ``output=None``, the command writes as it runs, and ``run`` returns
+    its exit status. ``check`` returns what is wrong with the arguments,
+    before anything runs. ``status`` returns the exit status of what was
+    written. ``folder``: the command opens the
+    folder, so it needs the application. ``laid_out``: the description is
+    shown with its line breaks, as written.
     """
 
     run: Callable[[_Context], _Result]
@@ -1459,8 +1584,9 @@ class _Command:
     arguments: Callable[[argparse.ArgumentParser], None] = lambda _: None
     check: Callable[[argparse.Namespace], str | None] = lambda _: None
     status: Callable[[Any], int] = lambda _: 0
-    output: Literal['table', 'text'] | None = 'table'
+    output: Literal['table', 'yaml', 'text'] | None = 'table'
     folder: bool = True
+    laid_out: bool = False
 
 
 _COMMANDS = {
@@ -1484,6 +1610,14 @@ _COMMANDS = {
         description='List the specs that the bindings bind, one per row: name, '
         'version, title and the names of its outputs.',
     ),
+    'map': _Command(
+        _map,
+        description=_MAP_HELP,
+        arguments=_map_arguments,
+        check=_map_check,
+        output='text',
+        laid_out=True,
+    ),
     'template': _Command(
         _template,
         description='Write a template of SPEC to fill in, with a comment on each '
@@ -1492,7 +1626,7 @@ _COMMANDS = {
         'template for reduce.',
         arguments=_template_arguments,
         check=_one_of('spec', 'label'),
-        output='text',
+        output='yaml',
     ),
     'sources': _Command(
         _row_sources,
@@ -1550,7 +1684,7 @@ _COMMANDS = {
         'gives for the spec, else scipp HDF5, and with -c the owner and contact '
         'are the principal investigator of the proposal, as the catalogue lists.',
         arguments=_output_options_arguments,
-        output='text',
+        output='yaml',
     ),
     'export': _Command(
         _export,
@@ -1681,7 +1815,8 @@ def _parser() -> argparse.ArgumentParser:
         '--json',
         action='store_true',
         help='write tables as JSON: a list of objects, one per row, with the '
-        'key as a field and null for an empty cell; follow: an object per line',
+        'key as a field and null for an empty cell; follow: an object per '
+        'line; map: the map as the page receives it',
     )
     commands = parser.add_subparsers(
         dest='command',
@@ -1690,7 +1825,13 @@ def _parser() -> argparse.ArgumentParser:
         help='a command above; COMMAND --help explains it',
     )
     for name, command in _COMMANDS.items():
-        sub = commands.add_parser(name, description=command.description)
+        sub = commands.add_parser(
+            name,
+            description=command.description,
+            formatter_class=argparse.RawDescriptionHelpFormatter
+            if command.laid_out
+            else argparse.HelpFormatter,
+        )
         command.arguments(sub)
         if command.output is None:
             continue
@@ -1698,10 +1839,12 @@ def _parser() -> argparse.ArgumentParser:
             '-o',
             '--output',
             type=Path,
-            help=f'the file to write, of {", ".join(SUFFIXES)}, or .json with '
-            '--json (default: stdout)'
-            if command.output == 'table'
-            else 'the YAML file to write (default: stdout)',
+            help={
+                'table': f'the file to write, of {", ".join(SUFFIXES)}, or .json '
+                'with --json (default: stdout)',
+                'yaml': 'the YAML file to write (default: stdout)',
+                'text': 'the file to write (default: stdout)',
+            }[command.output],
         )
     return parser
 
@@ -1718,7 +1861,7 @@ def _cell(value: Any) -> Any:
 
 
 def _write(result: pd.DataFrame | str, args: argparse.Namespace) -> None:
-    """Write a template's text, or a table as a table file or as JSON."""
+    """Write text (a template, a map), or a table as a table file or as JSON."""
     if isinstance(result, pd.DataFrame) and not args.json:
         write_table(result, sys.stdout if args.output is None else args.output)
         return

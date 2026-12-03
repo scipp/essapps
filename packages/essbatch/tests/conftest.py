@@ -364,6 +364,21 @@ def _pair(params: PairParams) -> Outputs:
     return Outputs(total=read_file(params.pair.sample))
 
 
+class ShiftParams(BaseModel):
+    sample: RunFile
+    offset: Referenced[Offset]
+
+
+SHIFT = WorkflowSpec(
+    name='cli-shift', version=1, title='Shift', description='Needs an offset.',
+    params=ShiftParams, outputs=Outputs,
+)
+
+
+def _shift(params: ShiftParams) -> Outputs:
+    return Outputs(total=read_file(params.sample) + params.offset.value)
+
+
 LOCKED = []  # folders that validating cli-lock makes read-only
 
 
@@ -474,6 +489,14 @@ FIND_TWICE = replace(
     ],
 )
 REFUSING_APP = replace(APP, sources=REFUSING)
+MAP_APP = replace(
+    CHAINED_APP,
+    bindings=[
+        function_binding(FIND, _find),
+        function_binding(SPEC, _reduce),
+        function_binding(SHIFT, _shift),
+    ],
+)
 NO_SOURCES = replace(APP, sources={})
 UPGRADED_APP = replace(APP, bindings=UPGRADED)
 STAGED_APP = replace(APP, bindings=STAGED_BINDINGS, staged={SPEC.name})

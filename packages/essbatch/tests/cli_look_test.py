@@ -3,20 +3,28 @@
 """The commands of ``essbatch`` that look at a folder, such as rows and show."""
 
 import json
+import shutil
+import subprocess
 from importlib import import_module
 from pathlib import Path
 
 import pytest
 from ess.batch import (
+    BatchManager,
     CorrectedFiles,
     FolderDefinitions,
+    Intake,
 )
 from ess.batch.cli import main
+from ess.batch.definition import TABLE
 from ess.batch.table import read_text
 from ess.batch.templates import load_template
+from ess.batch.web.pages import Pages
+from ess.batch.workflow_map import BatchChoice, WorkflowMap
 
 from ess.apps import Template, file
-from ess.apps.folder import folder_files
+from ess.apps.folder import folder_files, open_folder
+from ess.spec import edges
 
 from .conftest import (
     BAD,
@@ -323,3 +331,186 @@ def test_a_file_in_a_group_is_written_as_the_template_says(
 
     assert said in lines
     assert main([*command, 'reduce', str(path), '-l', 'x']) == 0
+
+
+# map, on the specs cli-find, cli-toy and cli-shift: cli-find gives the offset
+# that cli-toy may read and that only a reference fills in cli-shift.
+
+
+@pytest.fixture
+def mapping(command: list[str], folder: Path) -> list[str]:
+    return with_app(folder, 'MAP_APP')
+
+
+def find(given: list[str], folder: Path, *rows: str) -> int:
+    """
+    Reduce the batch ``find`` of cli-find with the batch table ``rows``, else
+    make it of no rows of the source pairs.
+    """
+    template = folder / 'find.yaml'
+    template.write_text('spec: {name: cli-find, version: 1}\nblanks: [sample]\n')
+    table = [str(write_rows(folder, list(rows)))] if rows else []
+    later = [] if rows else ['--source', 'pairs', '--later']
+    return main([*given, 'reduce', str(template), *table, *later, '-l', 'find'])
+
+
+def missing(given: list[str], capsys: pytest.CaptureFixture[str]) -> list[str]:
+    capsys.readouterr()
+    assert main([*given, 'map']) == 0
+    return [line for line in capsys.readouterr().out.splitlines() if 'missing' in line]
+
+
+def test_map_writes_a_block_per_workflow_after_those_it_reads(
+    mapping: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*mapping, 'map']) == 0
+
+    assert capsys.readouterr().out == (
+        'cli-find: Find\n'
+        '  needs    sample\n'
+        '  gives    offset\n'
+        '  sources  pairs\n'
+        '\n'
+        'cli-toy: Toy\n'
+        '  needs    sample\n'
+        '           offset: offset of cli-find, or a value\n'
+        '  gives    total\n'
+        '  sources  pairs, found\n'
+        '\n'
+        'cli-shift: Shift\n'
+        '  needs    sample\n'
+        '           offset: offset of cli-find\n'
+        '  gives    total\n'
+        '  sources  pairs, found\n'
+        '  missing  offset: needs a batch of cli-find\n'
+    )
+
+
+def test_map_says_a_need_is_missing_until_a_row_of_a_batch_that_gives_it_is_done(
+    mapping: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert find(mapping, folder) == 0
+    failed = missing(mapping, capsys)
+    assert find(mapping, folder, '1') == 0
+
+    assert failed == ['  missing  offset: no row of find is done yet']
+    assert missing(mapping, capsys) == []
+
+
+def test_map_as_json_is_the_map_of_the_page(mapping: list[str], folder: Path) -> None:
+    assert find(mapping, folder) == 0
+    out = folder / 'map.json'
+
+    assert main([*mapping, '--json', 'map', '-o', str(out)]) == 0
+
+    module = import_module('cli_toys_batch_files')
+    with open_folder(folder, module.MAP_APP.bindings) as client:
+        manager = BatchManager(client, definitions=FolderDefinitions(folder))
+        page = Pages(Intake(manager, sources=module.MAP_APP.sources)).map()
+    assert WorkflowMap.model_validate_json(out.read_text()) == page
+    assert [u.batches for n in page.nodes for u in n.unmet] == [
+        [BatchChoice(label='find', title='find')]
+    ]
+
+
+def test_map_names_a_batch_that_cannot_be_read_on_stderr_and_leaves_it_out(
+    mapping: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert find(mapping, folder) == 0
+    FolderDefinitions(folder).save(TABLE.key('find'), {'nonsense': 1})
+    capsys.readouterr()
+
+    assert main([*mapping, 'map']) == 0
+
+    shown = capsys.readouterr()
+    assert 'find: ' in shown.err
+    assert 'table.json: not a table' in shown.err
+    assert '  missing  offset: needs a batch of cli-find\n' in shown.out
+
+
+NEEDS_APP = """
+from ess.batch import App
+from ess.spec import Referenced, WorkflowSpec, function_binding
+from pydantic import BaseModel, create_model
+
+
+class Centre(BaseModel):
+    x: float = 0.0
+
+
+class Mask(BaseModel):
+    pixels: int = 0
+
+
+Settings = create_model('Settings', centre=(Referenced[Centre], ...))
+Row = create_model('Row', mask=(Referenced[Mask], ...))
+Params = create_model(
+    'Params',
+    start=(Centre | Referenced[Centre], Centre()),
+    settings=(Settings, ...),
+    rows=(list[Row], []),
+    mask=(Referenced[Mask], ...),
+    masks=(Referenced[Mask], ...),
+)
+Outputs = create_model(
+    'Outputs', found_centre=(Centre, ...), found_mask=(list[Mask], ...)
+)
+REFINE = WorkflowSpec(
+    name='refine', version=1, title='Refine', description='A toy.',
+    params=Params, outputs=Outputs,
+)
+APP = App(
+    title='Needs', bindings=[function_binding(REFINE, lambda params: None)],
+    sources={},
+)
+"""
+
+
+def test_map_needs_has_a_line_per_position_that_an_output_fills(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (folder / 'cli_needs_app.py').write_text(NEEDS_APP)
+    monkeypatch.syspath_prepend(folder)
+
+    assert main(['-w', str(folder), '-a', 'cli_needs_app:APP', 'map']) == 0
+
+    needs = capsys.readouterr().out.split('  gives')[0]
+    assert needs == (
+        'refine: Refine\n'
+        '  needs    start: found_centre of refine, or a value\n'
+        '           settings.centre: found_centre of refine\n'
+        '           rows[].mask: found_mask[] of refine\n'
+        '           mask: found_mask[] of refine\n'
+        '           masks: found_mask[] of refine\n'
+    )
+
+
+@pytest.mark.skipif(shutil.which('dot') is None, reason='needs Graphviz')
+def test_map_dot_is_a_graphviz_graph_with_an_edge_per_output_and_parameter(
+    mapping: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = import_module('cli_toys_batch_files')
+    specs = [binding.spec for binding in module.MAP_APP.bindings]
+
+    assert main([*mapping, 'map', '--dot']) == 0
+
+    text = capsys.readouterr().out
+    drawn = subprocess.run(  # noqa: S603
+        [str(shutil.which('dot')), '-Tsvg'],
+        input=text,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drawn.returncode == 0, drawn.stderr
+    assert sum(' -> ' in line for line in text.splitlines()) == len(edges(specs))
+
+
+def test_map_refuses_json_and_dot_together(
+    mapping: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main([*mapping, '--json', 'map', '--dot'])
+
+    assert exited.value.code == 2
+    assert capsys.readouterr().err.endswith('error: give --json or --dot, not both\n')

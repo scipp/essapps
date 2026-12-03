@@ -32,6 +32,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 
+from ..workflow_map import WorkflowMap
 from .errors import NotFound, Rejected
 from .models import (
     BatchCounts,
@@ -57,7 +58,6 @@ from .models import (
     SourceRows,
     State,
     Value,
-    WorkflowMap,
 )
 from .page import Page
 from .pages import Pages

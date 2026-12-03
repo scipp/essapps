@@ -111,6 +111,74 @@ def edges(specs: Iterable[WorkflowSpec[Any, Any]]) -> list[Edge]:
     )
 
 
+_IN_QUOTES = str.maketrans({c: f'\\{c}' for c in '\\"'})
+_IN_RECORD = str.maketrans({c: f'\\{c}' for c in '\\"{}|<>'})
+
+
+def _id(key: str) -> str:
+    """``key`` as a quoted DOT identifier."""
+    return f'"{key.translate(_IN_QUOTES)}"'
+
+
+def _cell(text: str) -> str:
+    """``text`` as the content of a cell of a record label."""
+    return text.translate(_IN_RECORD)
+
+
+def dot(specs: Iterable[WorkflowSpec[Any, Any]]) -> str:
+    """
+    The edges between ``specs`` as a Graphviz DOT graph, one statement per line.
+
+    A spec is a node: its reference parameters on the left, its title above
+    its name in the middle, its outputs on the right. An edge runs from an
+    output to a parameter. It is dashed if the parameter also accepts a value
+    written in, or none, and labelled ``[]`` if one element of the output
+    fits::
+
+        digraph {
+          rankdir=LR
+          node [shape=record]
+          "centre/v1" [label="{Centre\\ncentre|{<o0> centre}}"]
+          "iofq/v1" [label="{{<i0> centre}|Iofq\\niofq|{<o0> n}}"]
+          "centre/v1":o0:e -> "iofq/v1":i0:w [style=dashed]
+        }
+
+    Raises
+    ------
+    ValueError
+        If two specs have the same name and version.
+    """
+    specs = list(specs)
+    found = edges(specs)
+    lines = ['digraph {', '  rankdir=LR', '  node [shape=record]']
+    positions: dict[str, list[str]] = {}
+    outputs: dict[str, list[str]] = {}
+    shapes: dict[str, dict[str, field_types.FieldShape]] = {}
+    for spec in specs:
+        key = f'{spec.name}/v{spec.version}'
+        shapes[key] = references(spec.params)
+        positions[key] = list(shapes[key])
+        outputs[key] = list(spec.outputs.model_fields)
+        left = '|'.join(f'<i{n}> {_cell(p)}' for n, p in enumerate(positions[key]))
+        right = '|'.join(f'<o{n}> {_cell(o)}' for n, o in enumerate(outputs[key]))
+        middle = f'{_cell(spec.title)}\\n{_cell(spec.name)}'
+        parts = ([f'{{{left}}}'] if left else []) + [middle, f'{{{right}}}']
+        lines.append(f'  {_id(key)} [label="{{{"|".join(parts)}}}"]')
+    for e in found:
+        attributes = []
+        if not shapes[e.consumer][e.param].reference_only:
+            attributes.append('style=dashed')
+        if e.element:
+            attributes.append('label="[]"')
+        suffix = f' [{", ".join(attributes)}]' if attributes else ''
+        lines.append(
+            f'  {_id(e.producer)}:o{outputs[e.producer].index(e.output)}:e -> '
+            f'{_id(e.consumer)}:i{positions[e.consumer].index(e.param)}:w{suffix}'
+        )
+    lines.append('}')
+    return '\n'.join(lines)
+
+
 def references(params: type[BaseModel]) -> dict[str, field_types.FieldShape]:
     """
     The fields of ``params`` that accept ``Referenced[T]``, at any depth, by
