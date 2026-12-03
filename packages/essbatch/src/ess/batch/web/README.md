@@ -149,7 +149,7 @@ sequenceDiagram
         page->>server: GET api/batches/counts
         server-->>page: the rows of each batch by status, the files of each batch
         page->>server: GET api/map, in the Batches view only
-        server-->>page: the workflows, their batches, and the edges between them
+        server-->>page: the workflows, their batches, unmet needs, and the edges
     end
     Note over page: a change of batch: pushState(batches/other/), the state dropped
     page->>server: GET batches/other/api/state, at once
@@ -213,7 +213,7 @@ The form then offers the row sources that fit the workflow.
 An arrow joins two workflows if an output of one may fill a parameter of the other (`ess.spec.edges`).
 It is dashed if each parameter it fills also accepts a value or `None`, and blue if a row source of the consumer can read a batch of the producer.
 
-`workflow_map.py` computes the map from the specs, the row sources and the batches, and places each node in a column:
+`ess.batch.workflow_map` computes the map from the specs, the row sources and the batches, and places each node in a column:
 
 ```python
 # a link that would close a cycle with the links before it, in the sorted
@@ -228,7 +228,8 @@ An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
 
-A node also states in one line each parameter that it requires and that only a result fills (`WorkflowNode.required`), while no batch can give one:
+A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
+Those that the same workflows give share one line:
 
 | Case | The node shows |
 |---|---|
@@ -238,9 +239,8 @@ A node also states in one line each parameter that it requires and that only a r
 
 A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
 
-The server lists the workflows that give each such parameter.
-The page decides the case from the counts, as it draws the pills, so the map is built without reading the state of a batch.
-A row holds a result if it is `done`, `settings changed` or `outdated`.
+The server decides the case, from the state of each batch (`RowState.result_readable`).
+The page fetches the map with each count, so a line goes once a row of a batch has a result.
 The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.
 

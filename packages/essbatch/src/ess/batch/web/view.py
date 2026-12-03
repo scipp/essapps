@@ -28,6 +28,7 @@ from ess.spec.refs import iter_refs
 from ..definition import OutputOptions
 from ..state import RowState, left_to_reduce, ready
 from ..table import NAME, as_request, row_names
+from ..workflow_map import Output
 from . import forms
 from .errors import Rejected, request_error_text, titled_field_error
 from .models import (
@@ -35,7 +36,6 @@ from .models import (
     CellEdit,
     Column,
     Format,
-    Output,
     OutputShown,
     SourceRow,
     SourceRows,

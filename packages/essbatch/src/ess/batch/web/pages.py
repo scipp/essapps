@@ -28,8 +28,16 @@ from ..corrections import CorrectedFiles
 from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
+from ..reduction import Batch
 from ..source import Range, RowSource, can_read, fits
 from ..table import read_table
+from ..workflow_map import (
+    BatchChoice,
+    Param,
+    WorkflowMap,
+    givers,
+    workflow_map,
+)
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
@@ -41,23 +49,19 @@ from .errors import (
 )
 from .last_step import LastStep
 from .models import (
-    BatchChoice,
     BatchCounts,
     Batches,
     BatchRow,
     Made,
     NewBatch,
     Notice,
-    Param,
     SourceChoice,
     SourceRows,
     SpecChoice,
-    WorkflowMap,
 )
 from .page import Page
 from .runs import Runs
 from .tempfiles import read_file
-from .workflow_map import givers, workflow_map
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
@@ -310,15 +314,28 @@ class Pages:
     def map(self) -> WorkflowMap:
         """
         The map of the specs bound, a node per name, with the row sources and
-        the batches of each (:func:`~.workflow_map.workflow_map`).
+        the batches of each (:func:`~ess.batch.workflow_map.workflow_map`).
+
+        A batch that cannot be loaded is left out.
         """
         with self.lock:
-            return workflow_map(self._specs(), self.intake.sources, self._batches())
+            read, _ = self._read_each(
+                lambda batch: any(
+                    s.result_readable for s in batch.state(compare=False).values()
+                )
+            )
+            return workflow_map(
+                self._specs(),
+                self.intake.sources,
+                self._batches(),
+                {label for label, readable in read.items() if readable},
+            )
 
     def givers(self, name: str) -> dict[str, list[str]]:
         """
         The titles of the workflows whose outputs may fill each parameter of
-        the spec ``name``, by its position (:func:`~.workflow_map.givers`).
+        the spec ``name``, by its position
+        (:func:`~ess.batch.workflow_map.givers`).
         """
         with self.lock:
             specs = self._specs()
@@ -337,15 +354,31 @@ class Pages:
 
     def _batches(self) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
         """Each batch with its spec, except those that cannot load."""
+        headers = self.intake.manager.headers()
+        specs, _ = self._read_each(lambda batch: batch.spec)
+        return [
+            (BatchChoice(label=label, title=headers[label].title), spec)
+            for label, spec in specs.items()
+        ]
+
+    def _read_each[T](
+        self, read: Callable[[Batch], T]
+    ) -> tuple[dict[str, T], dict[str, str]]:
+        """
+        ``read`` of each batch, by label, and why each batch failed that could
+        not be loaded or read, such as one whose batch table cannot be read.
+        """
         manager = self.intake.manager
-        found = []
-        for label, header in manager.headers().items():
+        found: dict[str, T] = {}
+        failed: dict[str, str] = {}
+        for label in manager.headers():
             try:
-                spec = manager.batch(label).spec
-            except (ValueError, OSError):
+                value = read(manager.batch(label))
+            except (ValueError, OSError) as error:
+                failed[label] = request_error_text(error)
                 continue
-            found.append((BatchChoice(label=label, title=header.title), spec))
-        return found
+            found[label] = value
+        return found, failed
 
     def rows_of(
         self,
@@ -501,21 +534,20 @@ class Pages:
         read, has its reason in ``failed`` and no files.
         """
         with self.lock:
-            manager = self.intake.manager
-            rows: dict[str, dict[str, int]] = {}
-            files: dict[str, list[str]] = {}
-            failed: dict[str, str] = {}
-            for label in manager.headers():
-                try:
-                    batch = manager.batch(label)
-                    states, _ = batch.shown()
-                    named = batch.files()
-                except (ValueError, OSError) as error:
-                    failed[label] = request_error_text(error)
-                    continue
-                rows[label] = dict(Counter(s.status for s in states.values()))
-                files[label] = sorted(ref.file for ref in named)
-            return BatchCounts(rows=rows, files=files, failed=failed)
+            read, failed = self._read_each(
+                lambda batch: (batch.shown()[0], batch.files())
+            )
+            return BatchCounts(
+                rows={
+                    label: dict(Counter(s.status for s in states.values()))
+                    for label, (states, _) in read.items()
+                },
+                files={
+                    label: sorted(ref.file for ref in named)
+                    for label, (_, named) in read.items()
+                },
+                failed=failed,
+            )
 
 
 def pages_of(

@@ -135,6 +135,15 @@ class RowState:
             return 'settings changed'
         return 'done' if self.outdated is False else 'outdated'
 
+    @property
+    def result_readable(self) -> bool:
+        """
+        Whether a reference may read the result of the row: it is completed
+        and its outputs are not cleared. A row of status ``incomplete`` may
+        have such a result.
+        """
+        return self.record_status is Status.COMPLETED and not self.cleared
+
 
 class Cleared(NamedTuple):
     """
