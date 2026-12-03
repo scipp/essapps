@@ -310,6 +310,22 @@ def test_an_empty_run_cell_left_writes_nothing_and_tab_goes_on(
     assert batch.table().loc['blank'].isna().all()
 
 
+def test_an_option_clicked_in_an_empty_run_cell_is_written(
+    page: Any, batch: Batch
+) -> None:
+    page.click('#add-row')
+    page.keyboard.type('blank')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
+
+    cell(page, 'blank', 'transmission').click()
+    page.locator('.choices [role=option]', has_text='run 1002').click()
+
+    cell(page, 'blank', 'transmission').filter(has_text='run 1002').wait_for()
+    table = batch.table()
+    assert table.at['blank', 'transmission'] == table.at['2', 'transmission']
+
+
 def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) -> None:
     page.click('#reduce')
     client.wait(client.records())

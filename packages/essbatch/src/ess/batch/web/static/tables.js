@@ -113,6 +113,8 @@ function cellEditor(column, options, say) {
       const value = picked ?? choices?.value;
       choices?.remove();
       if (!write) return cancel();
+      // An option clicked while nothing is typed is a choice, not an empty cell.
+      if (picked !== undefined) return picked === held.value ? cancel() : success(picked);
       if (text === '') return held.value == null ? cancel() : success(null);
       if (type === 'select') {
         if (value !== undefined) return value === held.value ? cancel() : success(value);
