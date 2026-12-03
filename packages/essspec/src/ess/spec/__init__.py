@@ -20,7 +20,7 @@ from .binding import (
     StageCall,
     function_binding,
 )
-from .graph import edges, outputs_fitting
+from .graph import dot, edges, outputs_fitting
 from .parameters import (
     BackgroundRunFile,
     EmptyBeamRunFile,
@@ -56,6 +56,7 @@ __all__ = [
     'TransmissionRunFile',
     'VanadiumRunFile',
     'WorkflowSpec',
+    'dot',
     'edges',
     'function_binding',
     'outputs_fitting',
