@@ -195,3 +195,20 @@ def test_each_batch_is_listed_at_the_node_of_its_workflow() -> None:
 
     batches = {n.name: n.batches for n in mapped.nodes if n.batches}
     assert batches == {'iofq': [morning, afternoon]}
+
+
+def test_a_node_lists_each_reference_it_requires_with_the_workflows_that_give_it(
+    mapped: WorkflowMap,
+) -> None:
+    required = {n.name: [(r.name, r.givers) for r in n.required] for n in mapped.nodes}
+
+    # A reference that also accepts a value or None, such as the centre of
+    # I(Q) or the base of create, is not required.
+    assert required == {
+        'detector': [],
+        'masks': [('detector', ['detector'])],
+        'centre': [('detector', ['detector']), ('masks', ['create', 'masks'])],
+        'create': [('centre', ['centre'])],
+        'iofq': [('masks', ['create', 'masks'])],
+        'histogram': [],
+    }

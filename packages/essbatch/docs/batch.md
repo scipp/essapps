@@ -758,6 +758,7 @@ A demo or a test changes a field with `dataclasses.replace`, such as whether a f
 What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
 The page draws the specs bound as a map of workflows ([`web/README.md`](../src/ess/batch/web/README.md), "The map of the workflows"), with an arrow where an output of one may fill a parameter of another, and the row sources that fit each.
+A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
 It shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
 
 ## What is stored on disk

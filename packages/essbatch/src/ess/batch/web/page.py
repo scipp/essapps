@@ -293,13 +293,18 @@ class Page:
             for key, cells in table.to_dict('index').items()
         ]
         missing = self.draft.params_and_missing()[1]
+        # What the form asks for at or inside a field says more than an error
+        # there, such as "a required parameter, not given".
+        asked = {e.loc[:n] for e in missing for n in range(1, len(e.loc) + 1)}
         # An error of the batch's settings is marked at its field only while
         # the form shows the invalid value.
-        errors = [*missing, *self.draft.at_applied(unusable)]
-        problem = view.settings_problem(errors, self.draft.unfit, titles)
+        applied = self.draft.at_applied(e for e in unusable if e.loc not in asked)
+        problem = view.settings_problem([*missing, *applied], self.draft.unfit, titles)
         unapplied = self.draft.unapplied()
         marks = self.draft.at_applied(
-            e for e in (*unusable, *self._submit_errors) if not e.request_key
+            e
+            for e in (*unusable, *self._submit_errors)
+            if not e.request_key and e.loc not in asked
         )
         empty = batch.empty()
         header = self.pages.intake.manager.headers()[self.label]
@@ -332,7 +337,12 @@ class Page:
             rows=rows,
             counts=view.counts(states),
             action=view.action(states, unapplied or problem, unapplied),
-            settings=forms.tree(self.draft.fields, marks, columns),
+            settings=forms.tree(
+                self.draft.fields,
+                marks,
+                columns,
+                self.pages.givers(batch.spec.name),
+            ),
             settings_problem=problem,
             settings_unapplied=unapplied is not None,
             may_be_columns=[
@@ -897,12 +907,13 @@ class Page:
 
     @_locked
     def settings_file(self) -> bytes:
-        """The batch's settings as a YAML template, those at the columns included."""
+        """
+        The batch's settings as a YAML template, those at the columns included
+        (:func:`~ess.batch.templates.settings_text`).
+        """
         if unapplied := self.draft.unapplied():
             raise Rejected(f'{unapplied} first.')
-        if missing := self.draft.params_and_missing()[1]:
-            raise Rejected(f'Fill in the settings first: {SubmitError(missing)}')
-        return settings_text(self.batch).encode()
+        return settings_text(self.batch, self.batch.client.specs()).encode()
 
     @_action
     def load_settings(self, name: str, content: bytes) -> str:

@@ -84,16 +84,28 @@ _NOT_AN_OUTPUT = (
 """Error text for a value that refers to no output where one is expected."""
 
 
-def settings_text(batch: Batch) -> str:
+def settings_text(batch: Batch, bound: Sequence[WorkflowSpec[Any, Any]]) -> str:
     """
     The settings of ``batch`` as the YAML of a template, those at its parameter
     columns included.
 
     Each file and reference is in its JSON form, so :func:`load_template`
-    reads it back unchanged.
+    reads it back unchanged. A required parameter that the settings lack, and
+    that no column gives, is commented out with what it accepts, as in
+    :func:`template_to_fill`, so that a person can fill it in.
     """
-    template = Template(batch.spec, params=batch.settings)
-    return yaml.safe_dump(template_data(template), sort_keys=False)
+    data = template_data(Template(batch.spec, params=batch.settings))
+    # The parameters last, so that the lines of those lacking are among them.
+    params = data.pop('params')
+    lines = [
+        yaml.safe_dump(data, sort_keys=False),
+        yaml.safe_dump({'params': params}, sort_keys=False) if params else 'params:',
+    ]
+    columns = {*batch.parameter_columns, *batch.source_columns}
+    for name, info in batch.spec.params.model_fields.items():
+        if info.is_required() and name not in params and name not in columns:
+            lines += _commented(name, info, bound)
+    return '\n'.join(line.rstrip('\n') for line in lines) + '\n'
 
 
 _WIDTH = 88
@@ -155,10 +167,17 @@ def template_to_fill(
         note = ''
         if name in filled:
             note = f' The row source {" and ".join(filled[name])} gives it per row.'
-        lines += [f'  {line}' for line in _described(name, info, bound, 0, note)]
-        default = '' if info.is_required() else f' {_flow(_default(info))}'
-        lines.append(f'  #{name}:{default}')
+        lines += _commented(name, info, bound, note)
     return '\n'.join(lines) + '\n'
+
+
+def _commented(
+    name: str, info: FieldInfo, bound: Sequence[WorkflowSpec[Any, Any]], note: str = ''
+) -> list[str]:
+    """The lines of the parameter ``name`` of a template, commented out."""
+    lines = [f'  {line}' for line in _described(name, info, bound, 0, note)]
+    default = '' if info.is_required() else f' {_flow(_default(info))}'
+    return [*lines, f'  #{name}:{default}']
 
 
 def _comment(text: str, depth: int) -> list[str]:

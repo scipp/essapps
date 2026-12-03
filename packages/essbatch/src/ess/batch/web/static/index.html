@@ -71,12 +71,13 @@
         <div class="grid" id="rows"></div>
         <div class="table-foot">
           <button type="button" class="quiet" id="add-row">+ Add row</button>
-          <button type="button" class="quiet" id="add-rows-open" hidden>+ Add rows from the runs</button>
+          <button type="button" class="quiet" id="add-rows-open" hidden>+ Add rows from the source</button>
           <button type="button" class="quiet" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now" hidden>↻ Replace rows</button>
           <form class="add-form" id="add-form" hidden>
-            <input type="text" name="key" placeholder="Key" aria-label="Key of the new row" required>
+            <input type="text" name="key" placeholder="Key" aria-label="Key of the new row" aria-describedby="add-key-hint" required>
             <button type="submit">Add</button>
             <button type="button" class="quiet" data-cancel>Cancel</button>
+            <small class="hint" id="add-key-hint">A key names the row, such as a run number. Each row has its own.</small>
           </form>
           <span class="spacer"></span>
           <span id="selection"></span>
@@ -227,7 +228,7 @@
 
   <dialog class="dialog" id="add-rows">
     <form method="dialog">
-      <h3>Add rows from the runs</h3>
+      <h3>Add rows from the source</h3>
       <p class="hint">The rows of the source that the batch lacks: those left out when it was made, those removed, those incomplete (marked), and, if the batch does not follow, those that arrived since. A row added here is not added by Follow again once removed.</p>
       <div class="source-rows" id="add-rows-list"></div>
       <div class="buttons">
@@ -238,7 +239,7 @@
   </dialog>
   <dialog class="dialog" id="replace-rows">
     <form method="dialog">
-      <h3>Replace rows from the runs</h3>
+      <h3>Replace rows from the source</h3>
       <p class="hint">The rows of the batch that the source now makes with other cells, such as after a run is corrected, or after a result that a row reads is reduced again. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
       <div class="source-rows" id="replace-rows-list"></div>
       <div class="buttons">

@@ -488,11 +488,15 @@ function drawBatches() {
         href: batchUrl,
         open: (label) => choose(label, true),
         pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
+        results: (label) => (view.counts ? RESULTS.some((s) => view.counts.rows[label]?.[s]) : null),
       },
       create: openNewBatch,
     });
   }
 }
+
+// The statuses of a row whose result a reference may read.
+const RESULTS = ['done', 'settings changed', 'outdated'];
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
@@ -840,12 +844,12 @@ async function openSourceRows(id, listed, url, verb, none) {
   dialog.showModal();
 }
 
-// The dialog "Add rows from the runs": the rows of the source that the batch
+// The dialog "Add rows from the source": the rows of the source that the batch
 // lacks.
 const openAddRows = () =>
   openSourceRows('add-rows', 'rows/available', 'rows/add', 'Add', 'Every row of the source is in the batch.');
 
-// The dialog "Replace rows from the runs": the rows of the batch that the
+// The dialog "Replace rows from the source": the rows of the batch that the
 // source now makes otherwise, with the columns changed.
 const openReplaceRows = () =>
   openSourceRows('replace-rows', 'rows/changed', 'rows/replace', 'Replace', 'The source makes each row of the batch as it is.');
@@ -976,7 +980,7 @@ function startFollowing() {
 }
 
 function stopFollowing() {
-  const question = `Stop following? Rows that arrive later are then added to "${view.state.title}" only when it follows again, or with "Add rows from the runs".`;
+  const question = `Stop following? Rows that arrive later are then added to "${view.state.title}" only when it follows again, or with "Add rows from the source".`;
   if (confirm(question)) act('follow/stop');
 }
 

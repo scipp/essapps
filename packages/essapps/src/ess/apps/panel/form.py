@@ -35,10 +35,10 @@ from ess.apps.fields import (
     FileField,
     GroupField,
     Input,
+    InputsField,
     NothingField,
     RowsField,
     ScalarField,
-    ScalarsField,
 )
 
 
@@ -110,9 +110,9 @@ def _input(field: Input) -> Any:
     return widget
 
 
-def _scalars(field: ScalarsField) -> Any:
+def _inputs(field: InputsField) -> Any:
     column = pn.Column(sizing_mode='stretch_width')
-    shown: dict[ScalarField, Any] = {}
+    shown: dict[Input, Any] = {}
 
     def show() -> None:
         nonlocal shown
@@ -134,7 +134,7 @@ def _group(field: GroupField) -> Any:
     return pn.Column(
         *(
             _view(f)
-            if isinstance(f, ScalarField | ScalarsField | FileField)
+            if isinstance(f, ScalarField | InputsField | FileField)
             else pn.Card(
                 _view(f),
                 title=field.titles[name],
@@ -209,8 +209,8 @@ def _view(field: Field) -> Any:
     """The widgets of ``field``, kept up to date with it."""
     if isinstance(field, Input):
         return _input(field)
-    if isinstance(field, ScalarsField):
-        return _scalars(field)
+    if isinstance(field, InputsField):
+        return _inputs(field)
     if isinstance(field, GroupField):
         return _group(field)
     if isinstance(field, ChoiceField):

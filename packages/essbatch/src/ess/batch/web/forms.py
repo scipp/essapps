@@ -25,7 +25,7 @@ file reference. A cell of a batch table is edited with the field of its column
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -37,10 +37,11 @@ from ess.apps.fields import (
     Fields,
     GroupField,
     Input,
+    InputsField,
     NothingField,
+    RecordField,
     RowsField,
     ScalarField,
-    ScalarsField,
 )
 from ess.spec.refs import Loc
 
@@ -64,35 +65,53 @@ def tree(
     fields: Fields,
     errors: Iterable[FieldError] = (),
     parameter_columns: Collection[str] = (),
+    givers: Mapping[str, Sequence[str]] | None = None,
 ) -> list[Node]:
     """
     The nodes of ``fields``, each with what is missing or the ``errors`` at it,
     and those of ``parameter_columns`` marked as columns.
+
+    ``givers`` are the titles of the workflows whose outputs may fill each
+    parameter, by its position (:attr:`ess.spec.graph.Edge.param`). A picker
+    of results that has none to offer names them in its ``hint``; without
+    ``givers``, it has no hint.
     """
     _, missing = params_and_missing(fields, parameter_columns)
     texts = {e.loc: message(e.msg) for e in (*missing, *errors) if e.loc}
     problems = {loc: m[:1].upper() + m[1:] for loc, m in texts.items()}
     return [
-        _node(field, (name,), fields.titles[name], problems).model_copy(
+        _node(field, (name,), fields.titles[name], problems, givers).model_copy(
             update={'column': name in parameter_columns}
         )
         for name, field in fields.fields.items()
     ]
 
 
-def _node(field: Field, loc: Loc, label: str, problems: Mapping[Loc, str]) -> Node:
+def _node(
+    field: Field,
+    loc: Loc,
+    label: str,
+    problems: Mapping[Loc, str],
+    givers: Mapping[str, Sequence[str]] | None,
+) -> Node:
     node = Node(kind='nothing', path=list(loc), label=label, problem=problems.get(loc))
     if isinstance(field, Input):
-        return node.model_copy(update=_input(field))
-    if isinstance(field, ScalarsField):
+        node = node.model_copy(update=_input(field))
+        if isinstance(field, RecordField) and not node.options and givers is not None:
+            hint = _no_result(givers.get(_position(loc), ()))
+            return node.model_copy(update={'hint': hint})
+        return node
+    if isinstance(field, InputsField):
         elements = [
-            _node(e, (*loc, i), str(i + 1), problems)
+            _node(e, (*loc, i), str(i + 1), problems, givers)
             for i, e in enumerate(field.elements)
         ]
-        return node.model_copy(update={'kind': 'scalars', 'elements': elements})
+        return node.model_copy(
+            update={'kind': 'inputs', 'elements': elements, 'unset': field.unset}
+        )
     if isinstance(field, GroupField):
         children = [
-            _node(f, (*loc, n), field.titles[n], problems)
+            _node(f, (*loc, n), field.titles[n], problems, givers)
             for n, f in field.fields.items()
         ]
         return node.model_copy(update={'kind': 'group', 'children': children})
@@ -101,7 +120,7 @@ def _node(field: Field, loc: Loc, label: str, problems: Mapping[Loc, str]) -> No
         child = (
             None
             if chosen is None
-            else _node(field.alternatives[chosen], loc, label, problems)
+            else _node(field.alternatives[chosen], loc, label, problems, givers)
         )
         return node.model_copy(
             update={
@@ -131,7 +150,29 @@ _ALTERNATIVES = {
 }
 """The labels of the alternatives of a choice."""
 
-_MESSAGES = {'choose a file': 'choose a run', 'choose a record': 'choose a result'}
+
+def _position(loc: Loc) -> str:
+    """
+    ``loc`` as a position of :class:`ess.spec.graph.Edge`, such as ``'masks[]'``
+    for ``('masks', 0)``.
+    """
+    text = ''
+    for part in loc:
+        text += '[]' if isinstance(part, int) else f'.{part}' if text else str(part)
+    return text
+
+
+def _no_result(givers: Sequence[str]) -> str:
+    """What a picker of results with nothing to offer shows under it."""
+    if not givers:
+        return 'No result to choose, and no workflow here gives one.'
+    return f'No result to choose yet. A batch of {" or ".join(givers)} gives one.'
+
+
+_MESSAGES = {
+    'choose a record': 'choose a result',
+    'add an element, or remove for none': 'add one, or choose None',
+}
 
 
 def message(text: str) -> str:
@@ -185,7 +226,7 @@ def _at(fields: Fields, path: list[str | int], *, choice: bool = False) -> Field
         field = _chosen(field)
         if isinstance(field, GroupField) and str(step) in field.fields:
             field = field.fields[str(step)]
-        elif isinstance(field, ScalarsField) and 0 <= int(step) < len(field.elements):
+        elif isinstance(field, InputsField) and 0 <= int(step) < len(field.elements):
             field = field.elements[int(step)]
         else:
             raise KeyError(f'no setting at {path}')
@@ -204,8 +245,13 @@ def apply(fields: Fields, edit: Edit) -> None:
         if edit.value not in (*field.offered, None):
             raise KeyError(f'{edit.value} is not one of {", ".join(field.offered)}')
         field.chosen = edit.value
-    elif edit.op in ('add', 'remove') and isinstance(field, ScalarsField):
-        getattr(field, edit.op)()
+    elif edit.op == 'add' and isinstance(field, InputsField):
+        field.add()
+    elif edit.op == 'remove' and isinstance(field, InputsField):
+        i = edit.value
+        if i is not None and not (isinstance(i, int) and 0 <= i < len(field.elements)):
+            raise KeyError(f'no element {i} of the setting at {edit.path}')
+        field.remove(i)
     elif edit.op == 'reset' and len(edit.path) == 1:
         fields.fields[str(edit.path[0])].set(UNSET)
     else:

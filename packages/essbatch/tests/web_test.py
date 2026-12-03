@@ -50,6 +50,7 @@ from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
     FileRef,
+    MaskFile,
     Referenced,
     SampleRunFile,
     WorkflowSpec,
@@ -1290,7 +1291,7 @@ def test_a_settings_file_that_cannot_be_loaded_says_why_in_a_sentence(
 ) -> None:
     if content is None:  # a settings file with a value of the wrong kind
         template = yaml.safe_load(http.get('/api/settings.yaml').content)
-        template['params']['binning'] = {'bins': 'two'}
+        template['params'] = {'binning': {'bins': 'two'}}
         content = yaml.safe_dump(template).encode()
 
     response = http.post('/api/settings.yaml', params={'name': 'f'}, content=content)
@@ -1460,7 +1461,7 @@ def test_a_row_added_on_the_page_is_empty_and_rows_removed_are_gone(
 
 
 def available(http: TestClient) -> dict[str, str]:
-    """The rows that "Add rows from the runs" lists, by key: the mark of each."""
+    """The rows that "Add rows from the source" lists, by key: the mark of each."""
     return {r['key']: r['mark'] for r in http.get('/api/rows/available').json()['rows']}
 
 
@@ -1784,6 +1785,7 @@ class Settings(BaseModel):
     range: Range = Field(default_factory=Range)
     offset: Range | None = None
     sample: SampleRunFile
+    masks: list[MaskFile] = Field(description='Without any, no pixel is left out.')
 
 
 FORMS = WorkflowSpec(
@@ -1797,7 +1799,12 @@ FORMS = WorkflowSpec(
 
 
 @pytest.fixture
-def form(files: CorrectedFiles, definitions: DefinitionStore) -> Iterator[TestClient]:
+def form(
+    fake: FakeFiles, files: CorrectedFiles, definitions: DefinitionStore
+) -> Iterator[TestClient]:
+    """The page of a batch of ``FORMS``, with the mask files run 7 and run 8."""
+    for run in (7, 8):
+        fake.measure(run, {'pixels': [run]}, kind='mask')
     bind = [function_binding(FORMS, lambda _: BaseModel())]
     with local(proposal='p1', files=files, bind=bind) as client:
         pages = started(client, definitions)
@@ -1853,6 +1860,73 @@ def test_a_form_adds_and_removes_elements_of_a_list(
 
     (_, elements) = nodes['range',]['child']['children']
     assert [e['value'] for e in elements['elements']] == banks
+
+
+def test_a_list_of_files_has_a_picker_per_element_added_and_removed(
+    form: TestClient,
+) -> None:
+    for _ in range(2):
+        settings(form, {'path': ['masks'], 'op': 'add'})
+    added = settings(form, {'path': ['masks', 0], 'op': 'set', 'value': 'run 7'})
+    settings(form, {'path': ['masks', 1], 'op': 'set', 'value': 'run 8'})
+    settings(form, {'path': ['masks'], 'op': 'remove', 'value': 0})
+    form.post('/api/settings/apply')
+
+    shown = {tuple(n['path']): n for n in state(form)['settings']}
+    (picker,) = shown['masks',]['elements']
+    assert added['masks',]['elements'][1]['problem'] == 'Choose a file'
+    assert (picker['value'], picker['options']) == ('run 8', ['run 7', 'run 8'])
+    assert state(form)['settings_unapplied'] is False
+
+
+def test_a_list_without_a_default_asks_for_one_element_or_none(
+    form: TestClient,
+) -> None:
+    before = {tuple(n['path']): n for n in state(form)['settings']}['masks',]
+
+    after = settings(form, {'path': ['masks'], 'op': 'remove'})['masks',]
+
+    assert (before['problem'], before['unset']) == ('Add one, or choose None', True)
+    assert (after['problem'], after['unset'], after['elements']) == (None, False, [])
+
+
+def test_a_removal_of_an_element_that_a_list_lacks_is_refused(form: TestClient) -> None:
+    edit = {'path': ['masks'], 'op': 'remove', 'value': 0}
+
+    response = form.post('/api/settings', json=edit)
+
+    assert response.status_code == 422
+    assert response.json() == {'message': "no element 0 of the setting at ['masks']"}
+
+
+def test_settings_that_lack_a_value_download_with_it_commented_out(
+    form: TestClient,
+) -> None:
+    content = form.get('/api/settings.yaml').content
+
+    loaded = form.post('/api/settings.yaml', params={'name': 's'}, content=content)
+
+    assert content.decode().endswith(
+        'params:\n'
+        '  # masks (required): a list, each a file of kind mask. '
+        'Without any, no pixel is left\n'
+        '  #     out.\n'
+        '  #masks:\n'
+    )
+    shown = {tuple(n['path']): n for n in loaded.json()['settings']}
+    assert shown['masks',]['problem'] == 'Add one, or choose None'
+
+
+def test_a_picker_of_results_without_any_names_the_workflows_that_give_one(
+    http: TestClient,
+) -> None:
+    nodes = settings(
+        http, {'path': ['offset'], 'op': 'choose', 'value': 'From a record'}
+    )
+
+    assert nodes['offset',]['child']['hint'] == (
+        'No result to choose yet. A batch of Find gives one.'
+    )
 
 
 def test_a_form_edit_at_no_field_is_refused(form: TestClient) -> None:
@@ -2718,9 +2792,7 @@ def test_a_misspelt_column_of_a_table_file_is_a_note_and_its_setting_is_asked_fo
     assert [c['name'] for c in shown['columns']] == ['transmission']
     # The form asks for the setting; the row reads ready, and nothing is
     # reduced until the setting is given.
-    assert shown['settings_problem'] == (
-        'Sample: choose a run; Sample: a required parameter, not given'
-    )
+    assert shown['settings_problem'] == 'Sample: choose a run'
     assert shown['action']['label'] == 'Check the settings'
     assert [r['status'] for r in shown['rows']] == ['ready']
 

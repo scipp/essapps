@@ -163,8 +163,8 @@ def _make(
     """
     inline, referenced = field.inline, field.referenced
     match inline:
-        case List(element) if field_types.is_scalar(item := field_types.plain(element)):
-            return ScalarsField(label, item, default, description)
+        case List(element) if (make := _element(element, description)) is not None:
+            return InputsField(label, make, default, listing)
         case List(element):
             return RowsField(element, default, listing)
     if not (field.none or referenced):
@@ -193,6 +193,31 @@ def _make(
     return ChoiceField(alternatives, tag, default)
 
 
+type MakeInput = Callable[[str, Listing], Input]
+"""Makes the field of a new element of a list, with its label."""
+
+
+def _element(element: Any, description: str | None) -> MakeInput | None:
+    """
+    How to make the field of an element of a list whose elements one input
+    fills: a scalar, a file, or a reference to an output. ``None`` otherwise.
+    """
+    if field_types.is_scalar(item := field_types.plain(element)):
+        # A new text is '', as an empty input shows it.
+        start = '' if item is str else UNSET
+        return lambda label, _: ScalarField(label, item, start, description)
+    shape = field_types.shape(element)
+    if shape.none:
+        return None
+    match shape.inline, shape.referenced:
+        case FileKind(marker), ():
+            return lambda label, listing: FileField(marker, listing, label)
+        case None, (_, *_) as referenced:
+            tp = Union[referenced]  # noqa: UP007
+            return lambda label, listing: RecordField(tp, listing, label)
+    return None
+
+
 class FileField(Input):
     """
     A picker of the files that :meth:`~ess.apps.Listing.files` lists for
@@ -216,7 +241,8 @@ class FileField(Input):
     def collect(self, loc: Loc, missing: Missing) -> Any:
         if self.value is not UNSET:
             return self.value
-        missing.append(FieldError(None, loc, 'choose a file'))
+        raw = self._marker.metadata['kind'] == 'raw'
+        missing.append(FieldError(None, loc, f'choose a {"run" if raw else "file"}'))
         return UNSET
 
     def set(self, value: Any) -> None:
@@ -321,50 +347,57 @@ class ScalarField(Input):
         return None if value is None else value.replace(tzinfo=None)
 
 
-class ScalarsField(Field):
+class InputsField(Field):
     """
-    A list of scalars, with a :class:`ScalarField` per element.
+    A list whose every element one input fills, such as a list of scalars,
+    of files, or of references to outputs.
 
-    :meth:`add` appends an element, and :meth:`remove` removes the last. Unset,
-    the list has no elements until one is added or removed. A removal from an
+    :meth:`add` appends an element, and :meth:`remove` removes one. Unset, the
+    list has no elements until one is added or removed. A removal from an
     unset list makes it the empty list.
     """
 
     def __init__(
-        self, label: str, tp: Any, default: Any, description: str | None = None
+        self, label: str, make: MakeInput, default: Any, listing: Listing
     ) -> None:
         super().__init__()
         self.label = label
-        self._type = tp
+        self._make = make
         self._default = default
-        self._description = description
-        self._elements: list[ScalarField] | None = None  # unset
+        self._listing = listing
+        self._elements: list[Input] | None = None  # unset
         self.set(UNSET)
 
     @property
-    def elements(self) -> list[ScalarField]:
+    def elements(self) -> list[Input]:
         return self._elements or []
+
+    @property
+    def unset(self) -> bool:
+        """Whether the list has no value, not even the empty list."""
+        return self._elements is None
 
     def add(self) -> None:
         self._resize(len(self.elements) + 1)
         self._notify()
 
-    def remove(self) -> None:
-        self._resize(len(self.elements) - 1)
+    def remove(self, i: int | None = None) -> None:
+        """
+        Removes the element ``i``, or the last. Raises ``IndexError`` if there
+        is no element ``i``.
+        """
+        elements = self.elements
+        if i is not None or elements:
+            del elements[-1 if i is None else i]
+        self._elements = elements
         self._notify()
 
     def _resize(self, n: int) -> None:
-        """
-        Keeps the first ``n`` elements, or appends new ones up to ``n``. A new
-        element has nothing given, except a text, which is ``''``.
-        """
-        elements = self._elements or []
+        """Keeps the first ``n`` elements, or appends new ones up to ``n``."""
+        elements = self.elements
         del elements[n:]
-        default = '' if self._type is str else UNSET
         for i in range(len(elements), n):
-            element = ScalarField(
-                f'{self.label} [{i}]', self._type, default, self._description
-            )
+            element = self._make(f'{self.label} [{i}]', self._listing)
             element.subscribe(self._notify)
             elements.append(element)
         self._elements = elements
@@ -387,6 +420,11 @@ class ScalarsField(Field):
             for element, item in zip(self.elements, value, strict=True):
                 element.set(item)
         self._notify()
+
+    def refresh(self, listing: Listing) -> None:
+        self._listing = listing
+        for element in self.elements:
+            element.refresh(listing)
 
 
 class GroupField(Field):
@@ -431,8 +469,8 @@ class RecordField(Input):
     groups. The option of nothing has the value :data:`UNSET`.
     """
 
-    def __init__(self, tp: Any, listing: Listing) -> None:
-        super().__init__()
+    def __init__(self, tp: Any, listing: Listing, label: str = '') -> None:
+        super().__init__(label)
         self._tp = tp
         self.refresh(listing)
 
@@ -562,8 +600,8 @@ class ChoiceField(Field):
 
 class RowsField(Field):
     """
-    A list of anything except scalars: a table with a row per element, and an
-    editor of one row.
+    A list whose elements one input cannot fill, such as groups: a table with a
+    row per element, and an editor of one row.
 
     The table has a column per field of every alternative of the element, and a
     ``File`` or ``Record`` column for a row given by reference. A cell shows a

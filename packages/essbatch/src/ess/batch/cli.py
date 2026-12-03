@@ -522,7 +522,7 @@ def _template(given: _Context) -> str:
     """A template of a spec to fill in, or the settings of a batch."""
     args = given.args
     if args.label is not None:
-        return settings_text(given.batch(args.label))
+        return settings_text(given.batch(args.label), given.client.specs())
     try:
         spec = given.client.spec_named(args.spec)
     except KeyError as error:

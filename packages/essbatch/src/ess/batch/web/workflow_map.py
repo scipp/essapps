@@ -20,6 +20,7 @@ from ..source import RowSource, can_read, fits
 from .models import (
     BatchChoice,
     Fill,
+    Need,
     Output,
     Param,
     WorkflowEdge,
@@ -53,8 +54,8 @@ def workflow_map(
         fills.setdefault(pair, []).append(fill)
     accepted = {spec.name: references(spec.params) for spec in specs}
 
-    def optional(consumer: str, fill: Fill) -> bool:
-        field = accepted[consumer][fill.param]
+    def optional(consumer: str, param: str) -> bool:
+        field = accepted[consumer][param]
         return field.none or field.inline is not None
 
     named = {s.name: s for s in specs}
@@ -63,7 +64,7 @@ def workflow_map(
             producer=producer,
             consumer=consumer,
             fills=given,
-            optional=all(optional(consumer, f) for f in given),
+            optional=all(optional(consumer, f.param) for f in given),
             filled=any(
                 fits(source, named[consumer]) and can_read(source, named[producer])
                 for source in sources.values()
@@ -74,6 +75,20 @@ def workflow_map(
     ]
     column = _columns(list(named), [(e.producer, e.consumer) for e in linked])
     listed = list(batches)
+    given = givers(specs)
+
+    def required(spec: WorkflowSpec[Any, Any]) -> list[Need]:
+        fields = spec.params.model_fields
+        return [
+            Need(
+                name=n,
+                title=field_types.title(n, fields[n]),
+                givers=given.get((spec.name, n), []),
+            )
+            for n, field in accepted[spec.name].items()
+            if n in fields and fields[n].is_required() and not optional(spec.name, n)
+        ]
+
     nodes = [
         WorkflowNode(
             name=spec.name,
@@ -84,6 +99,7 @@ def workflow_map(
                 for n, info in spec.params.model_fields.items()
                 if field_types.holds_marker(info.rebuild_annotation())
             ],
+            required=required(spec),
             gives=[
                 Output(name=n, title=field_types.title(n, info))
                 for n, info in spec.outputs.model_fields.items()
@@ -95,6 +111,23 @@ def workflow_map(
         for spec in specs
     ]
     return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column), edges=linked)
+
+
+def givers(specs: Sequence[WorkflowSpec[Any, Any]]) -> dict[tuple[str, str], list[str]]:
+    """
+    The names of ``specs`` whose outputs may fill each parameter, by the name
+    of its spec and its position (:attr:`ess.spec.graph.Edge.param`)::
+
+        givers(specs)[('iofq', 'masks')]
+        # ['masks', 'create']
+    """
+    by_key = {f'{s.name}/v{s.version}': s.name for s in specs}
+    found: dict[tuple[str, str], list[str]] = {}
+    for e in edges(specs):
+        names = found.setdefault((by_key[e.consumer], e.param), [])
+        if by_key[e.producer] not in names:
+            names.append(by_key[e.producer])
+    return found
 
 
 def _columns(names: Sequence[str], links: Sequence[tuple[str, str]]) -> dict[str, int]:

@@ -25,7 +25,7 @@ To add rows without a memory, a step brings back a row that a person removed.
 
 **A batch made from a source stores the name of the source and the keys it has seen. A step of Follow adds the rows of the source whose keys are not seen, once they are complete, and never changes a row that the table has.**
 
-- **A removed row stays away.** Its key is seen, so no step adds it again, and the table holds no mark for it. "Add rows from the runs" brings it back.
+- **A removed row stays away.** Its key is seen, so no step adds it again, and the table holds no mark for it. "Add rows from the source" brings it back.
 - **A row is added once it is complete**, with a value in each of `batch.source_columns`. A sample run measured before its transmission run is added when the transmission run is listed.
 - **A step sets no cell and removes no row.** A transmission run measured again changes no earlier row, and a person sets the cell. A correction of a run, which the source reads, removes a bad run from later rows. A source whose row grows, such as the runs of a sample so far, gives the grown list a new key.
 - **The choice of rows at making replaces a scope.** "From run 60339 on" is the choice of rows when the batch is made, and Follow adds the rows that arrive later.
@@ -49,7 +49,7 @@ To add rows without a memory, a step brings back a row that a person removed.
 
 - An incomplete row of the source is not in the batch table. The page shows how many there are, and a person can add them.
 - A batch that follows again adds at its next step every complete row it has not seen, also rows that another batch added meanwhile.
-- A stop by mistake is undone with `intake.follow(label)` or `essbatch follow -l LABEL`. On the page, a person adds the later rows with "Add rows from the runs", or makes a new batch with Follow.
+- A stop by mistake is undone with `intake.follow(label)` or `essbatch follow -l LABEL`. On the page, a person adds the later rows with "Add rows from the source", or makes a new batch with Follow.
 - To try settings on a few rows first, a person makes a batch without Follow, then the batch that follows with "Start with the settings of" the first. The rows tried are reduced again in the second batch.
 - A batch made with Follow is stepped within seconds, so the rows chosen at making are reduced with the settings it was made with.
 - `seen_keys` grows by one key for each row that the source ever made.

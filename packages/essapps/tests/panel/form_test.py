@@ -252,7 +252,7 @@ def test_the_buttons_of_a_table_change_its_field(
 ) -> None:
     stack.set({'runs': [run]}, Listing(client))
     click(stack, 'Shots', 'Add as new row')
-    assert 'choose a file' in message(stack, 'Shots').object
+    assert 'choose a run' in message(stack, 'Shots').object
     assert widget_in(stack, 'Shots', 'Update row').disabled is True
 
     widget_in(stack, 'Shots', 'Run').value = run

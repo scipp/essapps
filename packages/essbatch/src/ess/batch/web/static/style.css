@@ -420,7 +420,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border-top: 1px solid var(--line);
   color: var(--muted);
 }
-.add-form { display: flex; gap: 4px; }
+.add-form { display: flex; align-items: center; gap: 4px; }
 .add-form input { width: 220px; }
 
 /* The lists of batches and of workspaces: plain tables, styled as the grids */
@@ -489,6 +489,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .map-pills .pill { min-width: 0; }
 .map-pills .bad { color: var(--bad); }
 .map-node > button { align-self: flex-start; margin: 2px 0 0 -6px; }
+.map-unmet { display: flex; flex-direction: column; gap: 2px; margin: 2px 0; padding: 0; list-style: none; color: var(--incomplete); font-size: 12px; }
+.map-unmet:empty { display: none; }
+.map-unmet .map-label { white-space: normal; }
+.map-unmet a { color: var(--accent); font-weight: 600; }
+.map-node.flash { animation: map-flash 1.5s ease-out; }
+@keyframes map-flash { from { box-shadow: 0 0 0 3px var(--accent); } to { box-shadow: 0 0 0 3px transparent; } }
 .map-edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .map-edge.optional path { stroke-dasharray: 5 4; }
 .map-edge.filled path { stroke: var(--accent); stroke-width: 2; }
@@ -518,7 +524,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .range select { max-width: 200px; }
 #new-range .source-rows { grid-column: 2; }
 
-/* The rows of a source, in "New batch" and "Add rows from the runs" */
+/* The rows of a source, in "New batch" and "Add rows from the source" */
 
 .source-rows { max-height: 240px; overflow: auto; border: 1px solid var(--line); background: var(--panel); }
 .source-rows table { width: 100%; border-collapse: collapse; }
@@ -714,9 +720,11 @@ main.wide .right { display: none; }
 }
 .field > label { color: var(--muted); }
 .field > input, .field > select, .field > textarea { width: 100%; max-width: 260px; }
-.field .problem, .param > .field.bad .problem { grid-column: 2; color: var(--bad); font-size: 12px; }
-.param > .field.bad { grid-template-columns: minmax(0, 1fr); }
-.param > .field.bad .problem { grid-column: 1; }
+.field .problem { grid-column: 2; color: var(--bad); font-size: 12px; }
+.form .field > .hint { grid-column: 2; font-size: 12px; }
+/* An input with its problem or hint under it, without a label */
+.field.bare { grid-template-columns: minmax(0, 1fr); }
+.form .field.bare > * { grid-column: 1; }
 fieldset {
   display: flex;
   flex-direction: column;
@@ -739,8 +747,12 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
   font-weight: 600;
 }
 .param > select, .param > input { max-width: 260px; }
-.scalars { display: flex; flex-wrap: wrap; gap: 4px; }
-.scalars input { width: 56px; }
+.inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.inputs.picks { flex-direction: column; align-items: flex-start; }
+.inputs input { width: 56px; }
+.inputs select { max-width: 260px; }
+.inputs .element { display: inline-flex; align-items: center; gap: 2px; }
+.inputs .problem { margin-left: 4px; color: var(--bad); font-size: 12px; }
 .switch input { width: 16px; height: 16px; margin: 0; }
 
 /* One sample */
