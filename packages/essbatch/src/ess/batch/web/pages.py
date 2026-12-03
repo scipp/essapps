@@ -28,13 +28,13 @@ from ..corrections import CorrectedFiles
 from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
-from ..source import Range, RowSource, can_read, fits
+from ..source import Range, RowSource, can_fill, can_read
 from ..table import read_table
 from ..workflow_map import (
     Param,
     WorkflowMap,
     batch_choices,
-    givers,
+    workflow_map,
     workspace_map,
 )
 from ..workspaces import WorkspaceHeader
@@ -271,7 +271,7 @@ class Pages:
         The choices of the form "New batch".
 
         Each registered row source comes with the specs that it can fill
-        (:func:`~ess.batch.source.fits`). A row source that reads a batch
+        (:func:`~ess.batch.source.can_fill`). A row source that reads a batch
         comes with the batches it can read (:func:`~ess.batch.source.can_read`),
         which may be none. A row source is left out if it can fill no spec.
         The last choice is no row source, with every spec. The parameters
@@ -297,7 +297,7 @@ class Pages:
                     specs=[
                         _spec_choice(spec, source_columns, listing)
                         for spec in specs
-                        if source is None or fits(source, spec)
+                        if source is None or can_fill(source, spec)
                     ],
                     reads=None if read is None else ' or '.join(s.title for s in read),
                     upstream=[
@@ -320,18 +320,21 @@ class Pages:
 
     def givers(self, name: str) -> dict[str, list[str]]:
         """
-        The titles of the workflows whose outputs may fill each parameter of
-        the spec ``name``, by its position
-        (:func:`~ess.batch.workflow_map.givers`).
+        The titles of the workflows whose outputs may fill each position in
+        the parameters of the spec ``name``, by position
+        (:attr:`~ess.batch.workflow_map.Position.givers`).
         """
         with self.lock:
             specs = self.intake.manager.specs()
-            titles = {spec.name: spec.title for spec in specs}
-            return {
-                param: [titles[g] for g in given]
-                for (consumer, param), given in givers(specs).items()
-                if consumer == name
-            }
+            mapped = workflow_map(specs, self.intake.sources, [], set())
+        titles = {spec.name: spec.title for spec in specs}
+        return {
+            p.position: list(dict.fromkeys(titles[g.spec] for g in p.givers))
+            for node in mapped.nodes
+            if node.name == name
+            for need in node.needs
+            for p in need.positions
+        }
 
     def rows_of(
         self,

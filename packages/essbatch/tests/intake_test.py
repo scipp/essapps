@@ -23,7 +23,7 @@ from ess.batch.definition import (
     SOURCE,
     Key,
 )
-from ess.batch.source import can_read, fits, outputs_read, unfit
+from ess.batch.source import can_fill, can_read, outputs_read, unfit
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client
@@ -518,7 +518,7 @@ def test_a_spec_that_lacks_a_parameter_the_source_fills_is_refused(
     assert definitions.labels() == []
 
 
-# Which specs and batches a source fits
+# Which specs and batches a source can fill
 
 
 class RoledParams(BaseModel):
@@ -559,7 +559,7 @@ def test_a_source_fits_a_spec_by_the_name_and_type_of_each_source_column(
 ) -> None:
     source = RowSource(pair, fills=create_model('Fills', **{column: tp}))
 
-    assert fits(source, ROLED) is fit
+    assert can_fill(source, ROLED) is fit
 
 
 def test_why_a_source_does_not_fit_names_each_column_and_its_problem() -> None:

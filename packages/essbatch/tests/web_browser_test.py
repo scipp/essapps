@@ -2015,7 +2015,7 @@ def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
     unmet.first.wait_for(state='detached')
 
     assert reduce.ok
-    assert said == ['Sample I(Q), Can I(Q): no row of I(Q) is done yet.']
+    assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
     assert node(demo_page, 'I(Q) demo').locator('.map-unmet li').count() == 0
 
 

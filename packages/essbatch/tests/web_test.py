@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote, urljoin
 
 import numpy as np
@@ -43,7 +43,7 @@ from ess.batch.web.models import NewBatch
 from ess.batch.writing import Writing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
 from ess.apps.testing import CountingClient, FakeFiles
@@ -1929,6 +1929,62 @@ def test_a_picker_of_results_without_any_names_the_workflows_that_give_one(
     )
 
 
+class Mask(BaseModel):
+    pixels: list[int] = []
+
+
+class GivenCentre(BaseModel):
+    kind: Literal['given'] = 'given'
+
+
+class FoundCentre(BaseModel):
+    kind: Literal['found'] = 'found'
+    mask: Referenced[Mask]
+
+
+MASKING = WorkflowSpec(
+    name='masking',
+    version=1,
+    title='Masking',
+    description='A toy that gives a mask.',
+    params=BaseModel,
+    outputs=create_model('MaskingOutputs', mask=(Mask, ...)),
+)
+CENTRED = WorkflowSpec(
+    name='centred',
+    version=1,
+    title='Centred',
+    description='A toy with a reference in an alternative of a union of groups.',
+    params=create_model(
+        'CentredParams',
+        centre=(
+            Annotated[GivenCentre | FoundCentre, Field(discriminator='kind')],
+            GivenCentre(),
+        ),
+    ),
+    outputs=BaseModel,
+)
+
+
+def test_a_picker_of_results_in_an_alternative_names_the_workflows_that_give_one(
+    files: CorrectedFiles, definitions: DefinitionStore
+) -> None:
+    bind = [
+        function_binding(spec, lambda _: BaseModel()) for spec in (MASKING, CENTRED)
+    ]
+    with local(proposal='p1', files=files, bind=bind) as client:
+        pages = started(client, definitions)
+        made = pages.intake.manager.create(CENTRED.name, title='Centred')
+        edit = {'path': ['centre'], 'op': 'choose', 'value': 'Found'}
+
+        nodes = settings(opened(pages, made.label), edit)
+
+    (mask,) = nodes['centre',]['child']['children']
+    assert mask['child']['hint'] == (
+        'No result to choose yet. A batch of Masking gives one.'
+    )
+
+
 def test_a_form_edit_at_no_field_is_refused(form: TestClient) -> None:
     edit = {'path': ['range', 'nothing'], 'op': 'set', 'value': 1}
 
@@ -3372,13 +3428,26 @@ def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
     nodes = {n['name']: (n['column'], n['batches']) for n in mapped['nodes']}
     assert nodes[FIND.name] == (0, [{'label': 'find', 'title': 'Find'}])
     assert nodes[STAGED.name][0] == nodes[PLAIN.name][0] == 1
-    assert [(e['producer'], e['consumer'], e['filled']) for e in mapped['edges']] == [
-        (FIND.name, PLAIN.name, True),
-        (FIND.name, STAGED.name, True),
-    ]
-    assert mapped['edges'][0]['fills'] == [
-        {'output': 'offset', 'param': 'offset', 'element': False, 'optional': True}
-    ]
+    needs = {n['name']: {p['name']: p for p in n['needs']} for n in mapped['nodes']}
+    assert needs[PLAIN.name] == needs[STAGED.name]
+    assert needs[PLAIN.name]['offset'] == {
+        'name': 'offset',
+        'title': 'Offset',
+        'positions': [
+            {
+                'position': 'offset',
+                'optional': True,
+                'givers': [
+                    {
+                        'spec': FIND.name,
+                        'output': 'offset',
+                        'element': False,
+                        'filled': True,
+                    }
+                ],
+            }
+        ],
+    }
 
 
 def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
