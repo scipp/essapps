@@ -334,12 +334,15 @@ class Param(BaseModel):
 class SpecChoice(BaseModel):
     """
     A spec offered for a new batch. ``params`` are those that may be columns:
-    the ones that the row source fills first.
+    the ones that the row source fills first. ``default_columns`` are the
+    columns of a new batch without a row source unless a person unticks
+    them: each required parameter that holds a reference or a file.
     """
 
     name: str
     title: str
     params: list[Param]
+    default_columns: list[str] = []
 
 
 class BatchChoice(BaseModel):
@@ -394,6 +397,60 @@ class BatchCounts(BaseModel):
     rows: dict[str, dict[str, int]]
     files: dict[str, list[str]]
     failed: dict[str, str]
+
+
+class Fill(BaseModel):
+    """
+    An output that may fill a parameter, at its position
+    (:class:`ess.spec.graph.Edge`); with ``element``, one element of it.
+    """
+
+    output: str
+    param: str
+    element: bool
+
+
+class WorkflowNode(BaseModel):
+    """
+    A workflow of the map, by spec name, in its ``column``, counted from 0.
+
+    ``needs`` are the parameters that hold a reference or a file, ``gives``
+    the outputs. ``sources`` are the row sources that fit it. ``own`` are the
+    outputs that may fill a parameter of the workflow itself.
+    """
+
+    name: str
+    title: str
+    column: int
+    needs: list[Param]
+    gives: list[Output]
+    sources: list[str]
+    batches: list[BatchChoice]
+    own: list[Fill]
+
+
+class WorkflowEdge(BaseModel):
+    """
+    The outputs of the workflow ``producer`` that may fill parameters of the
+    workflow ``consumer``.
+
+    ``optional`` is true if each of these parameters also accepts a value
+    or ``None``. ``filled`` is true if a row source fits ``consumer`` and can
+    read a batch of ``producer``, and so fills these parameters in each row.
+    """
+
+    producer: str
+    consumer: str
+    fills: list[Fill]
+    optional: bool
+    filled: bool
+
+
+class WorkflowMap(BaseModel):
+    """The workflows and how their outputs fill parameters, ``nodes`` by column."""
+
+    nodes: list[WorkflowNode]
+    edges: list[WorkflowEdge]
 
 
 class Plot(BaseModel):

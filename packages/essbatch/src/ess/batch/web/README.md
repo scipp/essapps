@@ -148,6 +148,8 @@ sequenceDiagram
     loop 2 s after each answer, while the Batches or Runs view is shown and the browser tab is visible
         page->>server: GET api/batches/counts
         server-->>page: the rows of each batch by status, the files of each batch
+        page->>server: GET api/map, in the Batches view only
+        server-->>page: the workflows, their batches, and the edges between them
     end
     Note over page: a change of batch: pushState(batches/other/), the state dropped
     page->>server: GET batches/other/api/state, at once
@@ -175,7 +177,7 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 ## The browser
 
-`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `dom.js` (the element helper, the calls of the API and the toast).
+`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`.
 
@@ -197,6 +199,31 @@ An action is sent to the batch that was shown when the person made it, also if a
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
 The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and the plot axes (`WORKSPACE` in `app.js`), per batch the filter, the selection and the sort (`BATCH`).
+
+## The map of the workflows
+
+The Batches view shows a map of the workflows above the list of batches.
+A node is a spec bound, by name, with its batches and their counts, and a button "+ New batch" that opens the form "New batch" for that workflow.
+The form then offers the row sources that fit the workflow.
+An arrow joins two workflows if an output of one may fill a parameter of the other (`ess.spec.edges`).
+It is dashed if each parameter it fills also accepts a value or `None`, and blue if a row source of the consumer can read a batch of the producer.
+
+`workflow_map.py` computes the map from the specs, the row sources and the batches, and places each node in a column:
+
+```python
+# a link that would close a cycle with the links before it, in the sorted
+# order of ess.spec.edges, is left out
+column[w] = 0                                  # if no link reaches w
+column[w] = max(column[p] + 1 for p -> w)      # otherwise
+column[w] = 1 + max(every column)              # w is joined by no link
+```
+
+`map.js` stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
+An arrow to the next column turns in the gap between them.
+Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
+An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
+The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
+The map has a bounded height and scrolls; a person can fold it.
 
 ## Mounting under a prefix
 

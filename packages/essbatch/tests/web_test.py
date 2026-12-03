@@ -2273,8 +2273,18 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
         'name': 'pairs',
         'source_columns': ['sample', 'transmission'],
         'specs': [
-            {'name': 'staged', 'title': 'Staged', 'params': STAGED_PARAMS},
-            {'name': 'plain', 'title': 'Plain', 'params': STAGED_PARAMS},
+            {
+                'name': 'staged',
+                'title': 'Staged',
+                'params': STAGED_PARAMS,
+                'default_columns': ['sample', 'transmission'],
+            },
+            {
+                'name': 'plain',
+                'title': 'Plain',
+                'params': STAGED_PARAMS,
+                'default_columns': ['sample', 'transmission'],
+            },
         ],
         'reads': None,
         'upstream': [],
@@ -2292,6 +2302,34 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
         'transmission',
         'thickness',
     ]
+
+
+def test_a_batch_without_a_source_has_a_column_per_required_reference_or_file(
+    files: CorrectedFiles, definitions: DefinitionStore
+) -> None:
+    class Params(BaseModel):
+        sample: SampleRunFile
+        offset: Referenced[toys.Offset]
+        start: Referenced[toys.Offset] | None = None
+        thickness: float
+
+    spec = WorkflowSpec(
+        name='mixed',
+        version=1,
+        title='Mixed',
+        description='A toy.',
+        params=Params,
+        outputs=Outputs,
+    )
+    bind = [function_binding(spec, lambda _: Outputs(total=0.0))]
+    with local(proposal='p1', files=files, bind=bind) as client:
+        pages = started(client, definitions)
+        offered = TestClient(create_app(pages)).get('/api/sources').json()
+
+    [(none, mixed)] = [(c['name'], s) for c in offered for s in c['specs']]
+    assert none is None
+
+    assert mixed['default_columns'] == ['sample', 'offset']
 
 
 def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
@@ -3249,6 +3287,26 @@ def test_a_source_that_reads_a_batch_is_offered_with_the_batches_it_can_read(
 
     assert (before['reads'], before['upstream']) == ('Find', [])
     assert offered()['upstream'] == [{'label': 'find', 'title': 'Find'}]
+
+
+def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
+    manager: BatchManager,
+) -> None:
+    pages = Pages(Intake(manager, sources=CHAINED))
+    pages.intake.create(FIND.name, title='Find', source='samples', label='find')
+
+    mapped = TestClient(create_app(pages)).get('/api/map').json()
+
+    nodes = {n['name']: (n['column'], n['batches']) for n in mapped['nodes']}
+    assert nodes[FIND.name] == (0, [{'label': 'find', 'title': 'Find'}])
+    assert nodes[STAGED.name][0] == nodes[PLAIN.name][0] == 1
+    assert [(e['producer'], e['consumer'], e['filled']) for e in mapped['edges']] == [
+        (FIND.name, PLAIN.name, True),
+        (FIND.name, STAGED.name, True),
+    ]
+    assert mapped['edges'][0]['fills'] == [
+        {'output': 'offset', 'param': 'offset', 'element': False}
+    ]
 
 
 def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
