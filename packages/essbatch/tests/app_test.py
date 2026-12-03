@@ -14,10 +14,11 @@ from ess.spec import function_binding
 from .toys import CHAINED, FIND, PLAIN
 
 FIND_FIRST = FirstBatch(source='samples', spec=FIND, title='Find')
+PAIRS_FIRST = FirstBatch(source='pairs', spec=PLAIN, title='Pairs')
 CHAIN_FIRST = FirstBatch(source='offset-by', spec=PLAIN, title='Chain', follow=True)
 
 
-def test_a_first_batch_reads_the_one_made_before_it_of_the_spec_it_reads(
+def test_a_first_batch_reads_the_last_one_made_before_it_that_its_source_can_read(
     manager: BatchManager,
 ) -> None:
     intake = Intake(manager, sources=CHAINED)
@@ -46,7 +47,16 @@ BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
         ),
         (
             {'first': {'local': [CHAIN_FIRST, FIND_FIRST]}},
-            'offset-by reads find, of which no batch is made before it',
+            'offset-by reads a batch, and it can read none made before it$',
+        ),
+        (
+            {'first': {'local': [PAIRS_FIRST, CHAIN_FIRST]}},
+            'offset-by reads a batch, and it can read none made before it$',
+        ),
+        (
+            {'bindings': [function_binding(PLAIN, unused)]},
+            'sources: offset-by reads a batch, and no spec bound has exactly one '
+            'output that fits each field of OffsetReads',
         ),
         (
             {'first': {'local': [FIND_FIRST]}, 'bindings': []},

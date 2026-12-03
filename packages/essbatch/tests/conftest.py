@@ -410,24 +410,44 @@ def pair(files):
     return pd.DataFrame.from_records(rows, columns=columns).set_index('key')
 
 
-PAIRS = RowSource(pair, source_columns=('sample',), description='A row per sample run.')
+class PairFills(BaseModel):
+    sample: RunFile
+
+
+class PairNotes(BaseModel):
+    run: int
+
+
+class FoundFills(PairFills):
+    offset: Referenced[Offset]
+
+
+class FoundReads(BaseModel):
+    offset: Referenced[Offset]
+
+
+PAIRS = RowSource(
+    pair, fills=PairFills, notes=PairNotes, description='A row per sample run.'
+)
 BROKEN = RowSource(
-    lambda files: [f.metadata['nope'] for f in files], source_columns=('sample',)
+    lambda files: [f.metadata['nope'] for f in files],
+    fills=PairFills,
+    notes=PairNotes,
 )
 SOURCES = {'pairs': PAIRS, 'broken': BROKEN}
 
 
 def found(files, read):
-    done = read[read['status'] == 'done']
     rows = pair(files)
-    rows = rows[rows.index.isin(list(done.index))]
-    return rows.assign(offset=[f'{done.at[k, "record"]}.offset' for k in rows.index])
+    rows = rows[rows.index.isin(list(read.index))]
+    return rows.assign(offset=[read.at[k, 'offset'] for k in rows.index])
 
 
 FOUND = RowSource(
     found,
-    source_columns=('sample', 'offset'),
-    reads='cli-find',
+    fills=FoundFills,
+    notes=PairNotes,
+    reads=FoundReads,
     description='A row per sample run whose offset is found.',
 )
 CHAINED = {'pairs': PAIRS, 'found': FOUND}
@@ -438,15 +458,21 @@ class Metadata(BaseModel):
 
 
 REFUSING = {
-    'refusing': RowSource(
-        lambda files: Metadata.model_validate({'run': 'water'}),
-        source_columns=('sample',),
+    'refusing': replace(
+        PAIRS, rows=lambda files: Metadata.model_validate({'run': 'water'})
     )
 }
 
 APP = App(title='Toy', bindings=BINDINGS, sources=SOURCES)
 WRITING = replace(APP, writers=WRITERS)
 CHAINED_APP = replace(APP, sources=CHAINED)
+FIND_TWICE = replace(
+    CHAINED_APP,
+    bindings=[
+        *BINDINGS,
+        function_binding(FIND.model_copy(update={'version': 2}), _find),
+    ],
+)
 REFUSING_APP = replace(APP, sources=REFUSING)
 NO_SOURCES = replace(APP, sources={})
 UPGRADED_APP = replace(APP, bindings=UPGRADED)

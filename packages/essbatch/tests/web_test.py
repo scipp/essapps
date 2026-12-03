@@ -48,7 +48,13 @@ from pydantic import BaseModel, Field
 from ess.apps import Client, Record, local
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
-from ess.spec import FileRef, SampleRunFile, WorkflowSpec, function_binding
+from ess.spec import (
+    FileRef,
+    Referenced,
+    SampleRunFile,
+    WorkflowSpec,
+    function_binding,
+)
 
 from . import toys
 from .toys import (
@@ -2291,7 +2297,10 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
 def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
     client: Client, definitions: DefinitionStore
 ) -> None:
-    odd = RowSource(pair, source_columns=('sample', 'background'))
+    class Odd(BaseModel):
+        sample: Referenced[toys.Offset]  # a parameter sample accepts a file
+
+    odd = RowSource(pair, fills=Odd)
     manager = BatchManager(client, definitions=definitions)
 
     pages = Pages(Intake(manager, sources={'odd': odd}))

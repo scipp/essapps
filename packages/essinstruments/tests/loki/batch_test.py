@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, FileInfo, frames, rows_of
+from ess.batch import Batch, FileInfo, frames, read_of, rows_of
+from ess.batch.source import can_read, fits, outputs_read
 from ess.batch.table import dtypes
 from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
@@ -139,12 +140,10 @@ def test_other_runs_make_no_row() -> None:
     assert pair_by_sample([info(1, role='transmission'), info(2)]).empty
 
 
-def iofq_results(**status: str) -> pd.DataFrame:
-    """A result table of a batch of I(Q): a row per key, its record ``r<key>``."""
-    keys = list(status)
+def iofq_read(*done: str) -> pd.DataFrame:
+    """The I(Q) read of the rows ``done`` of a batch of I(Q), of records ``r<key>``."""
     return pd.DataFrame(
-        {'status': list(status.values()), 'record': [f'r{k}' for k in keys]},
-        index=pd.Index(keys, name='key'),
+        {'iofq': [f'r{k}.iofq' for k in done]}, index=pd.Index(done, name='key')
     )
 
 
@@ -155,9 +154,7 @@ def test_subtracted_pairs_each_sample_done_with_the_iofq_of_its_can() -> None:
         info(5, role='sample', sample='sds', can='1'),
         info(7, role='sample', sample='dmso', can='1'),
     ]
-    read = iofq_results(**{'1': 'done', '4': 'done', '5': 'done', '7': 'running'})
-
-    rows = SUBTRACTED.rows(files, read)
+    rows = SUBTRACTED.rows(files, iofq_read('1', '4', '5'))
 
     assert rows.to_dict('index') == {
         '4': {
@@ -171,28 +168,35 @@ def test_subtracted_pairs_each_sample_done_with_the_iofq_of_its_can() -> None:
 
 
 @pytest.mark.parametrize(
-    ('can', 'status'),
-    [(None, 'done'), ('1', 'failed'), ('1', 'running'), ('2', 'done')],
-    ids=['no can', 'can failed', 'can running', 'can not in the batch read'],
+    ('can', 'done'),
+    [(None, ('1', '4')), ('1', ('4',)), ('2', ('1', '4'))],
+    ids=['no can', 'can not done', 'can not in the batch read'],
 )
 def test_subtracted_leaves_the_background_empty_until_the_can_is_done(
-    can: str | None, status: str
+    can: str | None, done: tuple[str, ...]
 ) -> None:
     sample = {} if can is None else {'can': can}
     files = [info(1, role='background'), info(4, role='sample', **sample)]
 
-    rows = SUBTRACTED.rows(files, iofq_results(**{'1': status, '4': 'done'}))
+    rows = SUBTRACTED.rows(files, iofq_read(*done))
 
     assert rows.at['4', 'sample'] == 'r4.iofq'
     assert pd.isna(rows.at['4', 'background'])
 
 
 def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
-    read = iofq_results(**{'1': 'done', '2': 'done', '4': 'done'})
+    read = iofq_read('1', '2', '4')
     files = [info(1), info(2), info(4, role='sample', can='2')]
 
     assert SUBTRACTED.rows(files, read).at['4', 'background'] == 'r2.iofq'
     assert SUBTRACTED.rows([info(4, role='background')], read).empty
+
+
+def test_measured_runs_fill_iofq_whose_iofq_subtracted_reads_to_fill_subtract() -> None:
+    assert fits(MEASURED_RUNS, IOFQ)
+    assert fits(SUBTRACTED, SUBTRACT)
+    assert outputs_read(SUBTRACTED, IOFQ) == {'iofq': 'iofq'}
+    assert not can_read(SUBTRACTED, SUBTRACT)
 
 
 def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
@@ -268,7 +272,8 @@ def test_a_batch_of_subtracted_reads_the_iofq_of_samples_and_cans_of_another(
         label='iofq',
         staged=True,
     )
-    table = rows_of(client, SUBTRACTED, read=iofq)
+    read = read_of(iofq, outputs_read(SUBTRACTED, IOFQ))
+    table = rows_of(client, SUBTRACTED, read)
 
     done = frames.reduce_table(client, Template(SUBTRACT), table, label='subtracted')
 

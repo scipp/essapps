@@ -33,30 +33,14 @@ from typing import Any
 import pandas as pd
 
 from ess.apps.errors import Stopped, error_text
-from ess.spec import WorkflowSpec
 
 from . import auto, frames
 from .auto import Step
 from .definition import SOURCE, DefinitionStore, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range, RowSource, complete, rows_of
+from .source import Range, RowSource, complete, outputs_read, read_of, rows_of, unfit
 from .table import KEY, data_of, typed
-
-
-def fits(spec: WorkflowSpec[Any, Any], source: RowSource | None) -> bool:
-    """
-    Whether a batch of ``spec`` can be made with ``source``: whether each
-    parameter that the source fills is a parameter of the spec. With no
-    source, every spec fits.
-    """
-    return not _lacked(spec, source)
-
-
-def _lacked(spec: WorkflowSpec[Any, Any], source: RowSource | None) -> list[str]:
-    """The parameters that ``source`` fills and ``spec`` lacks."""
-    source_columns = () if source is None else source.source_columns
-    return [f for f in source_columns if f not in spec.params.model_fields]
 
 
 def not_registered(name: str, registered: Iterable[str]) -> str:
@@ -213,27 +197,29 @@ class Intake:
         so, or ``upstream`` does not fit it (:meth:`_upstream`).
         """
         found = self._source(source)
-        read = self._upstream(source, found, upstream)
         client = self.manager.client
-        if read is None:
+        if (read := self._upstream(source, found, upstream)) is None:
             return lambda: rows_of(client, found)
-        # Read when the files are listed, not now: both change between steps.
+        batch, outputs = read
+        # Listed when called, not now: the files and the results change between steps.
         return lambda: rows_of(
-            client, found, frames.with_results(read, read.shown()[0])
+            client,
+            found,
+            read_of(frames.with_results(batch, batch.shown()[0]), outputs),
         )
 
     def _upstream(
         self, source: str, found: RowSource, upstream: str | None
-    ) -> Batch | None:
+    ) -> tuple[Batch, dict[str, str]] | None:
         """
         The batch of ``upstream``, whose results the registered source
-        ``source`` reads; ``None`` for a source that reads none. Raises
-        ``ValueError`` if ``upstream`` is given for a source that reads none,
-        is missing for one that reads one, has no batch, or has a batch of
-        another spec than the source reads.
+        ``source`` reads, and the output read for each field of its reads
+        (:func:`~.source.outputs_read`); ``None`` for a source that reads
+        none. Raises ``ValueError`` if ``upstream`` is given for a source that
+        reads none, is missing for one that reads one, has no batch, or has a
+        batch that the source cannot read.
         """
-        reads = found.reads
-        if reads is None:
+        if found.reads is None:
             if upstream is not None:
                 raise ValueError(
                     f'the source {source} reads no batch, so it cannot read {upstream}'
@@ -241,18 +227,17 @@ class Intake:
             return None
         if upstream is None:
             raise ValueError(
-                f'the source {source} reads the results of a batch of the spec '
-                f'{reads}: give its label'
+                f'the source {source} reads the results of a batch: give its label'
             )
         if upstream not in self.manager.headers():
             raise ValueError(f'no batch has the label {upstream} to read')
         read = self.manager.batch(upstream)
-        if read.spec.name != reads:
+        try:
+            return read, outputs_read(found, read.spec)
+        except ValueError as error:
             raise ValueError(
-                f'the batch {upstream} is of the spec {read.spec.name}; the '
-                f'source {source} reads a batch of {reads}'
-            )
-        return read
+                f'the source {source} cannot read the batch {upstream}: {error}'
+            ) from None
 
     def rows_of(self, source: str, upstream: str | None = None) -> pd.DataFrame:
         """
@@ -338,11 +323,12 @@ class Intake:
         ValueError
             If ``follow`` is given with a ``last`` of a
             :class:`~.source.Range`; if no source ``source`` is registered;
-            if the source fills a parameter that the spec lacks
-            (:func:`fits`); if ``choose`` returns a row that the source did
-            not; if ``upstream`` is given for a source that reads no batch,
-            is missing for one that reads one, has no batch, or has a batch of
-            another spec than the source reads; and as
+            if the source cannot fill a batch of the spec
+            (:func:`~.source.unfit`); if
+            ``choose`` returns a row that the source did not; if ``upstream``
+            is given for a source that reads no batch, is missing for one that
+            reads one, has no batch, or has a batch that the source cannot
+            read (:func:`~.source.outputs_read`); and as
             :meth:`~.manager.BatchManager.create` raises.
         DefinitionWriteError
             If the definitions reject a write. The batch is removed again.
@@ -355,12 +341,9 @@ class Intake:
         # Checked before the source is listed, which may be slow or raise.
         self.manager.check(spec, title=title, label=label)
         found = self._source(source)
-        if not fits(bound := self.manager.spec_named(spec), found):
-            lacked = _lacked(bound, found)
-            named = f'{"parameter" if len(lacked) == 1 else "parameters"} '
+        if why := unfit(found, self.manager.spec_named(spec)):
             raise ValueError(
-                f'the spec {spec} has no {named}{", ".join(lacked)}, which the '
-                f'source {source} fills'
+                f'the source {source} cannot fill a batch of {spec}: {"; ".join(why)}'
             )
         listing = self._listing(source, upstream)
         given = listing()

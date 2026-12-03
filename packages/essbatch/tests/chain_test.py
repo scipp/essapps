@@ -2,12 +2,21 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """A batch whose rows come from the results of another batch: a chain."""
 
+from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import pytest
-from ess.batch import BatchManager, FolderDefinitions, Intake, Range, rows_of
+from ess.batch import (
+    BatchManager,
+    FileInfo,
+    FolderDefinitions,
+    Intake,
+    Range,
+    rows_of,
+)
 from ess.batch.auto import Step
 from ess.batch.cli import main
 from ess.batch.definition import SOURCE
@@ -20,7 +29,17 @@ from ess.apps.testing import FakeFiles
 from ess.spec import FileRef
 
 from .conftest import arrive, intake_on, with_app
-from .toys import CHAINED, FIND, OFFSET_BY, PAIRS, PLAIN, Measure, edit, step_on
+from .toys import (
+    CHAINED,
+    FIND,
+    OFFSET_BY,
+    PAIRS,
+    PLAIN,
+    Measure,
+    edit,
+    offset_by,
+    step_on,
+)
 
 
 def _reduce(intake: Intake, label: str) -> None:
@@ -102,6 +121,30 @@ def test_a_row_arrives_only_once_its_row_of_the_batch_read_is_done(
     assert '3' in chain.rows_of('offset-by', upstream='find').index
 
 
+def test_a_source_receives_a_cell_per_output_read_of_each_row_done(
+    chain: Intake, sample: Measure
+) -> None:
+    sample(3, 'oil')
+    chain.add_rows('find', ['3'])  # not reduced
+    received = []
+
+    def recording(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+        received.append(read)
+        return offset_by(files, read)
+
+    source = replace(OFFSET_BY, rows=recording)
+    Intake(chain.manager, sources={'recording': source}).rows_of('recording', 'find')
+
+    offsets = [f'{_record(chain, "find", key)}.offset' for key in ('1', '2')]
+    pd.testing.assert_frame_equal(
+        received[0],
+        pd.DataFrame(
+            {'offset': pd.array(offsets, dtype='string')},
+            index=pd.Index(['1', '2'], name=KEY, dtype='string'),
+        ),
+    )
+
+
 class _Finishing:
     """A client whose submissions return once their reductions ended."""
 
@@ -159,12 +202,17 @@ def test_the_batch_read_is_stored_and_read_after_a_restart(
 @pytest.mark.parametrize(
     ('source', 'upstream', 'said'),
     [
-        ('offset-by', None, 'reads the results of a batch of the spec find: give'),
+        ('offset-by', None, 'reads the results of a batch: give its label'),
         ('pairs', 'find', 'the source pairs reads no batch'),
         ('offset-by', 'nowhere', 'no batch has the label nowhere to read'),
-        ('offset-by', 'chain', 'the batch chain is of the spec plain; the source'),
+        (
+            'offset-by',
+            'chain',
+            'the source offset-by cannot read the batch chain: no output of plain '
+            'fits offset',
+        ),
     ],
-    ids=['no label', 'label for a source of files', 'no batch', 'another spec'],
+    ids=['no label', 'label for a source of files', 'no batch', 'no output fits'],
 )
 def test_a_batch_read_that_does_not_fit_the_source_is_refused_and_nothing_made(
     chain: Intake, source: str, upstream: str | None, said: str
@@ -190,17 +238,16 @@ def test_a_removed_batch_read_is_named_by_each_listing(chain: Intake) -> None:
 def test_rows_of_refuses_a_source_that_reads_a_batch_without_its_results(
     client: Client,
 ) -> None:
-    with pytest.raises(ValueError, match='exactly for a source that reads one'):
+    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
         rows_of(client, OFFSET_BY)
 
 
 def test_rows_of_refuses_results_for_a_source_that_reads_no_batch(
     client: Client, chain: Intake
 ) -> None:
-    results = chain.manager.batch('find').shown()[0]
-
-    with pytest.raises(ValueError, match='exactly for a source that reads one'):
-        rows_of(client, PAIRS, results)
+    read = pd.DataFrame({'offset': ['r1.offset']}, index=pd.Index(['1'], name=KEY))
+    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
+        rows_of(client, PAIRS, read)
 
 
 def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
@@ -451,10 +498,10 @@ def test_essbatch_follow_steps_both_batches_of_a_chain(
         assert sorted(r.member for r in records) == ['1', '2', '3', '5']
 
 
-def test_essbatch_sources_lists_the_spec_that_a_source_reads(
+def test_essbatch_sources_lists_the_spec_that_a_source_reads_once_for_its_versions(
     folder: Path, capsys: pytest.CaptureFixture[str], command: list[str]
 ) -> None:
-    assert main([*with_app(folder, 'CHAINED_APP'), 'sources']) == 0
+    assert main([*with_app(folder, 'FIND_TWICE'), 'sources']) == 0
 
     assert capsys.readouterr().out.splitlines()[2] == (
         'found,sample offset,cli-find,A row per sample run whose offset is found.'
@@ -485,7 +532,7 @@ def test_essbatch_refuses_a_source_that_reads_a_batch_without_upstream(
 
     assert main([*found, 'reduce', *reduce]) == 2
 
-    assert 'reads the results of a batch of the spec cli-find' in (
+    assert 'the source found reads the results of a batch: give its label' in (
         capsys.readouterr().err
     )
     assert FolderDefinitions(folder).labels() == ['find']

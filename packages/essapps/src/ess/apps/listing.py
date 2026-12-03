@@ -19,7 +19,7 @@ from ess.spec import File, FileRef, OutputRef, field_types
 from ess.spec.refs import as_ref, iter_refs
 
 from .client import Client
-from .files import Selector
+from .files import Selector, offered
 from .records import Record, SpecId, Status
 
 
@@ -155,16 +155,13 @@ class Listing:
         The files to offer for a file field with ``marker``, by label, in the
         order measured.
 
-        These are the files that may fill the field (:meth:`Selector.of`),
-        except a run with another role than the field's. A run without a role is
-        offered for every role.
+        These are the files that :func:`~ess.apps.files.offered` accepts.
         """
         if marker not in self._files:
-            wanted = marker.metadata.get('role')
             self._files[marker] = {}
             for ref in self._list(Selector.of(marker)):
                 fields = self._known(ref)
-                if wanted is None or fields.get('role', wanted) == wanted:
+                if offered(marker, fields):
                     role = f' ({fields["role"]})' if 'role' in fields else ''
                     self._files[marker][_file_label(ref, fields) + role] = ref
         return self._files[marker]

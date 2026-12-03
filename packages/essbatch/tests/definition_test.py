@@ -34,10 +34,11 @@ from ess.batch.definition import (
 )
 from ess.batch.table import KEY, table_of
 from ess.batch.templates import load_template
+from pydantic import BaseModel
 
 from ess.apps import Client, Selector, SubmitError, Template
 from ess.apps.folder import folder_files, open_folder
-from ess.spec import Binding
+from ess.spec import Binding, RunFile
 
 from .toys import PLAIN, Measure, edit, rows
 
@@ -49,7 +50,7 @@ def first_transmission(files: Sequence[FileInfo]) -> pd.DataFrame:
         [
             {
                 KEY: str(f.metadata['run']),
-                'run': f.metadata['run'],
+                'run': str(f.metadata['run']),
                 'sample': str(f.ref),
                 'transmission': transmissions[0],
             }
@@ -59,9 +60,16 @@ def first_transmission(files: Sequence[FileInfo]) -> pd.DataFrame:
     ).set_index(KEY)
 
 
-FIRST_TRANSMISSION = RowSource(
-    first_transmission, source_columns=('sample', 'transmission')
-)
+class FirstFills(BaseModel):
+    sample: RunFile
+    transmission: RunFile
+
+
+class FirstNotes(BaseModel):
+    run: str
+
+
+FIRST_TRANSMISSION = RowSource(first_transmission, fills=FirstFills, notes=FirstNotes)
 
 type Opened = Callable[[], AbstractContextManager[tuple[Intake, CorrectedFiles]]]
 

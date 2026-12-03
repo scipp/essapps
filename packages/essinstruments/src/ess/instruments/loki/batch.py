@@ -10,14 +10,49 @@ and one source by its name, such as ``essbatch -a ... rows measured-runs``.
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from typing import Literal
 
 import pandas as pd
 from ess.batch import FileInfo, RowSource
 from ess.batch.table import KEY, NAME, cell_of
+from pydantic import BaseModel
 
-from ess.spec import OutputRef
+from ess.spec import Referenced, RunFile, TransmissionRunFile
 
-from .specs import IOFQ
+from .specs import IOFQ, IofQ
+
+
+class MeasuredFills(BaseModel):
+    run: RunFile
+    transmission: TransmissionRunFile
+
+
+class MeasuredNotes(BaseModel):
+    name: str | None
+    role: Literal['sample', 'background']
+
+
+class RawFills(BaseModel):
+    run: RunFile
+
+
+class RawNotes(BaseModel):
+    name: str | None
+    sample: str | None
+
+
+class SubtractedFills(BaseModel):
+    sample: Referenced[IofQ]
+    background: Referenced[IofQ]
+
+
+class SubtractedNotes(BaseModel):
+    name: str | None
+    can: str | None
+
+
+class SubtractedReads(BaseModel):
+    iofq: Referenced[IofQ]
 
 
 def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
@@ -53,15 +88,14 @@ def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
         rows.append(
             {
                 KEY: _key(f),
-                'name': None if name is None else str(name),
+                'name': _text(name),
                 'role': role,
                 'run': cell_of(f.ref),
                 'transmission': transmissions.get(name),
             }
         )
     columns = [KEY, 'name', 'role', 'run', 'transmission']
-    frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({'name': 'string', 'role': 'string'})
+    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
 
 
 def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
@@ -81,42 +115,37 @@ def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
     rows = [
         {
             KEY: key(f),
-            NAME: f.metadata.get('title'),
-            'sample': f.metadata.get('sample'),
+            NAME: _text(f.metadata.get('title')),
+            'sample': _text(f.metadata.get('sample')),
             'run': cell_of(f.ref),
         }
         for f in sorted(files, key=_measured)
     ]
     columns = [KEY, NAME, 'sample', 'run']
-    frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({NAME: 'string', 'sample': 'string'})
+    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
 
 
 def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per sample run that is done in ``read``, the result table of
-    a batch of I(Q), with its I(Q) and that of its can, for a batch of
-    ``loki-subtract``.
+    Returns a row per sample run whose I(Q) is in ``read``, the I(Q) of the
+    rows done of a batch of I(Q) (:data:`~ess.batch.ChainRowFunction`), with
+    its I(Q) and that of its can, for a batch of ``loki-subtract``.
 
     The role, the sample and the can of a run are read from the files now. A
     file of role sample names its can by the can's run number::
 
         {'run': 70004, 'role': 'sample', 'sample': 'water', 'can': '70001'}
 
-    with the rows ``70004`` and ``70001`` of ``read`` done, as records ``r4`` and
-    ``r1``, make one row, keyed by the run::
+    with ``read`` holding ``'r4.iofq'`` at ``70004`` and ``'r1.iofq'`` at
+    ``70001``, make one row, keyed by the run::
 
         {'70004': {'name': 'water', 'can': '70001',
                    'sample': 'r4.iofq', 'background': 'r1.iofq'}}
 
-    ``background`` is empty while the can has no row done in ``read``, and if
-    the sample run names no can.
+    ``background`` is empty while the can has no row in ``read``, and if the
+    sample run names no can.
     """
-    done = read[read['status'] == 'done']
-    iofq = {
-        key: str(OutputRef(record=r, output='iofq'))
-        for key, r in done['record'].items()
-    }
+    iofq = read['iofq'].to_dict()
     rows = []
     for f in sorted(files, key=_measured):
         key = _key(f)
@@ -124,19 +153,22 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
             continue
         can = f.metadata.get('can')
         can = None if can in (None, '') else str(can)
-        name = f.metadata.get('sample')
         rows.append(
             {
                 KEY: key,
-                'name': None if name is None else str(name),
+                'name': _text(f.metadata.get('sample')),
                 'can': can,
                 'sample': iofq[key],
                 'background': iofq.get(can),
             }
         )
     columns = [KEY, 'name', 'can', 'sample', 'background']
-    frame = pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
-    return frame.astype({'name': 'string', 'can': 'string'})
+    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+
+
+def _text(value: object) -> str | None:
+    """``value`` as text, ``None`` if it is ``None``."""
+    return None if value is None else str(value)
 
 
 def _key(f: FileInfo) -> str:
@@ -158,14 +190,16 @@ def _measured(f: FileInfo) -> tuple[int, str]:
 
 RAW_RUNS = RowSource(
     per_run,
-    source_columns=('run',),
+    fills=RawFills,
+    notes=RawNotes,
     description='A row per raw run, keyed by its run number, with no pairing '
     'and no role needed; for the bank histogram.',
 )
 """A row per raw run, made by :func:`per_run`."""
 MEASURED_RUNS = RowSource(
     pair_by_sample,
-    source_columns=('run', 'transmission'),
+    fills=MeasuredFills,
+    notes=MeasuredNotes,
     description='A row per run of role sample or background in files.csv, keyed '
     'by its run number, with its role. Its transmission is the run of role '
     'transmission whose sample in files.csv is that of the run; of several, the '
@@ -176,8 +210,9 @@ MEASURED_RUNS = RowSource(
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 SUBTRACTED = RowSource(
     subtracted,
-    source_columns=('sample', 'background'),
-    reads=IOFQ.name,
+    fills=SubtractedFills,
+    notes=SubtractedNotes,
+    reads=SubtractedReads,
     description='For a batch of loki-subtract: a row per run of role sample in '
     'files.csv whose I(Q) is done in the batch of loki-iofq that it reads, such '
     'as one of measured-runs, keyed by its run number. sample is that I(Q). '

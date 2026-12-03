@@ -57,7 +57,7 @@ from .export import by_writer, export_table
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range
+from .source import Range, can_read
 from .table import KEY, SUFFIXES, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
 from .workspaces import (
@@ -166,8 +166,8 @@ After a new result of the detector, NEW, pass it to the masks:
 
 A row may read a result of another batch, such as the I(Q) of a sample run
 and of its can. A row source with a value in the column reads of sources makes
-its rows from the results of a batch of that spec, which --upstream names when
-the batch is made. Its description states when a row is complete, such as
+its rows from the results of a batch of one of those specs, which --upstream
+names when the batch is made. Its description states when a row is complete, such as
 once the I(Q) of the sample run and of its can are done:
 
     $B reduce iofq.yaml --source measured-runs -l iofq
@@ -532,14 +532,15 @@ def _template(given: _Context) -> str:
 
 def _row_sources(given: _Context) -> pd.DataFrame:
     """
-    A row per row source: its name, what it fills, the spec of the batch it
-    reads, and its description.
+    A row per row source: its name, what it fills, the specs bound whose
+    batches it can read, and its description.
     """
+    specs = [binding.spec for binding in given.app.bindings]
     sources = [
         [
             name,
             _names(given, source.source_columns),
-            source.reads,
+            _names(given, dict.fromkeys(s.name for s in specs if can_read(source, s))),
             source.description,
         ]
         for name, source in given.app.sources.items()
@@ -1165,8 +1166,8 @@ def _upstream_argument(command: argparse.ArgumentParser, source: str) -> None:
     command.add_argument(
         '--upstream',
         metavar='LABEL',
-        help=f'the batch whose results {source} reads, for a row source with a '
-        'spec in the column reads of sources',
+        help=f'the batch whose results {source} reads, for a row source with '
+        'specs in the column reads of sources',
     )
 
 
@@ -1496,8 +1497,8 @@ _COMMANDS = {
     'sources': _Command(
         _row_sources,
         description='List the row sources of -a/--app by name, with the '
-        'parameters that each fills for each row, the spec of the batch whose '
-        'results it reads, if any, and what a row is.',
+        'parameters that each fills for each row, the specs whose batches it '
+        'can read, if it reads one, and what a row is.',
         check=_with_app('sources'),
         folder=False,
     ),
