@@ -210,37 +210,52 @@ The browser stores in `sessionStorage`, so that a reload or a return to a batch 
 The Batches view shows a map of the workflows above the list of batches.
 A node is a spec bound, by name, with its batches and their counts, and a button "+ New batch" that opens the form "New batch" for that workflow.
 The form then offers the row sources that fit the workflow.
-An arrow joins two workflows if an output of one may fill a parameter of the other (`ess.spec.edges`).
-It is dashed if each parameter it fills also accepts a value or `None`, and blue if a row source of the consumer can read a batch of the producer.
-
-`ess.batch.workflow_map` computes the map from the specs, the row sources and the batches, and places each node in a column:
+`ess.batch.workflow_map` computes the map from the specs, the row sources and the batches.
+It holds, per parameter of each workflow, the positions in it that accept a reference and the outputs that may fill each (`ess.spec.edges`):
 
 ```python
-# a link that would close a cycle with the links before it, in the sorted
-# order of ess.spec.edges, is left out
+WorkflowNode(name='iofq', needs=[
+    Need(name='run', title='Run', positions=[]),  # files only
+    Need(name='masks', title='Masks', positions=[
+        Position(position='masks', optional=False, givers=[
+            Giver(spec='masks', output='masks', element=False, filled=False),
+            Giver(spec='create', output='masks', element=False, filled=False)])]),
+    ...])
+```
+
+A giver is `filled` if a row source that can fill the workflow fills the parameter, and reads this output as a whole from a batch of the giver's workflow.
+The server places each node in a column:
+
+```python
+# links: a pair (producer, consumer) per edge between two workflows, in the
+# order of ess.spec.edges; a link that would close a cycle with the links
+# before it is left out
 column[w] = 0                                  # if no link reaches w
 column[w] = max(column[p] + 1 for p -> w)      # otherwise
 column[w] = 1 + max(every column)              # w is joined by no link
 ```
 
-`map.js` stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
+`map.js` derives an arrow per pair of workflows that a giver joins.
+It stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
 An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
+An arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
 
 A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
+A position inside a parameter, such as `samples[].transmission`, is not checked.
 Those that the same workflows give share one line:
 
 | Case | The node shows |
 |---|---|
 | no workflow gives it | "Masks: no workflow here gives it." |
 | no batch of a workflow that gives it | "Masks: needs a batch of Pixel masks or Create mask." |
-| no row of these batches holds a result | "Masks: no row of Masks is done yet." |
+| no row of these batches has a result | "Masks: no row of Masks has a result yet." |
 
 A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
 
-The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`).
-The page picks the line from whether `givers` and `batches` are empty.
+The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), and which givers are filled.
+The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs.
 The page fetches the map with each count, so a line goes once a row of a batch has a result.
 The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.

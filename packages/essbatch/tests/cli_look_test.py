@@ -393,7 +393,7 @@ def test_map_says_a_need_is_missing_until_a_row_of_a_batch_that_gives_it_is_done
     failed = missing(mapping, capsys)
     assert find(mapping, folder, '1') == 0
 
-    assert failed == ['  missing  offset: no row of find is done yet']
+    assert failed == ['  missing  offset: no row of find has a result yet']
     assert missing(mapping, capsys) == []
 
 

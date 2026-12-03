@@ -11,7 +11,12 @@ from typing import Any
 import pandas as pd
 import pytest
 from ess.batch import RowSource
-from ess.batch.workflow_map import BatchChoice, WorkflowMap, workflow_map
+from ess.batch.workflow_map import (
+    BatchChoice,
+    WorkflowMap,
+    WorkflowNode,
+    workflow_map,
+)
 from pydantic import BaseModel, create_model
 
 from ess.spec import Referenced, RunFile, WorkflowSpec
@@ -78,6 +83,10 @@ class MaskedRuns(BaseModel):
     masks: Referenced[Masks]
 
 
+class Runs(BaseModel):
+    run: RunFile
+
+
 class ReadMasks(BaseModel):
     masks: Referenced[Masks]
 
@@ -85,7 +94,7 @@ class ReadMasks(BaseModel):
 MASKED_RUNS = RowSource(
     lambda files, read: pd.DataFrame(), fills=MaskedRuns, reads=ReadMasks
 )
-"""A source of I(Q) that reads the masks of a batch, of either workflow."""
+"""A source of I(Q) that fills its masks from a batch of masks, of either workflow."""
 
 
 @pytest.fixture
@@ -93,65 +102,157 @@ def mapped() -> WorkflowMap:
     return workflow_map(SPECS, {'masked-runs': MASKED_RUNS}, [], set())
 
 
-def edges(mapped: WorkflowMap, kind: str = '') -> list[str]:
-    return [
-        f'{e.producer} -> {e.consumer}'
-        for e in mapped.edges
-        if not kind or getattr(e, kind)
-    ]
+def node(mapped: WorkflowMap, name: str) -> WorkflowNode:
+    (found,) = (n for n in mapped.nodes if n.name == name)
+    return found
 
 
-def test_an_edge_joins_two_workflows_with_each_output_and_parameter_it_fills(
-    mapped: WorkflowMap,
-) -> None:
-    (detector_to_centre,) = (
-        e for e in mapped.edges if (e.producer, e.consumer) == ('detector', 'centre')
-    )
-
-    assert edges(mapped) == [
-        'centre -> create',
-        'centre -> iofq',
-        'create -> centre',
-        'create -> iofq',
-        'detector -> centre',
-        'detector -> masks',
-        'masks -> centre',
-        'masks -> create',
-        'masks -> iofq',
-    ]
-    assert [(f.output, f.param) for f in detector_to_centre.fills] == [
-        ('detector', 'detector')
-    ]
-
-
-def test_a_fill_is_optional_if_its_parameter_also_accepts_a_value(
-    mapped: WorkflowMap,
-) -> None:
-    fills = {
-        (e.producer, e.consumer): [(f.param, f.optional) for f in e.fills]
-        for e in mapped.edges
+def givers(mapped: WorkflowMap, name: str) -> dict[str, dict[str, list[str]]]:
+    """The givers of each position of the node ``name``, by parameter."""
+    return {
+        need.name: {
+            p.position: [f'{g.output} of {g.spec}' for g in p.givers]
+            for p in need.positions
+        }
+        for need in node(mapped, name).needs
     }
 
-    assert fills[('centre', 'iofq')] == [('centre', True)]
-    assert fills[('masks', 'create')] == [('base', True)]
-    assert fills[('masks', 'iofq')] == [('masks', False)]
-    assert fills[('detector', 'centre')] == [('detector', False)]
 
-
-def test_an_edge_is_filled_if_a_source_of_the_consumer_reads_the_producer(
+def test_a_need_has_its_positions_with_the_outputs_that_may_fill_them_by_column(
     mapped: WorkflowMap,
 ) -> None:
-    assert edges(mapped, 'filled') == ['create -> iofq', 'masks -> iofq']
+    assert givers(mapped, 'centre') == {
+        'detector': {'detector': ['detector of detector']},
+        'masks': {'masks': ['masks of masks', 'masks of create']},
+    }
 
 
-def test_an_output_that_fills_its_own_workflow_is_on_its_node_not_an_edge(
+def test_a_parameter_that_holds_files_only_is_a_need_without_a_position(
     mapped: WorkflowMap,
 ) -> None:
-    own = {n.name: [(f.output, f.param) for f in n.own] for n in mapped.nodes}
+    assert givers(mapped, 'iofq')['run'] == {}
+    assert givers(mapped, 'histogram') == {'run': {}}
 
-    assert own['create'] == [('masks', 'base')]
-    assert 'create -> create' not in edges(mapped)
-    assert sum(bool(o) for o in own.values()) == 1
+
+def test_a_position_inside_a_parameter_belongs_to_the_need_of_that_parameter() -> None:
+    row = create_model('Row', mask=(Referenced[Masks], ...))
+    settings = create_model('Settings', base=(Masks | Referenced[Masks] | None, None))
+    nested = _spec(
+        'nested',
+        {'rows': (list[row], []), 'settings': (settings, ...)},
+        {'n': (int, ...)},
+    )
+
+    mapped = workflow_map([MASKS, nested], {}, [], set())
+
+    assert givers(mapped, 'nested') == {
+        'rows': {'rows[].mask': ['masks of masks']},
+        'settings': {'settings.base': ['masks of masks']},
+    }
+
+
+def test_an_output_that_fills_its_own_workflow_is_a_giver_of_its_node(
+    mapped: WorkflowMap,
+) -> None:
+    assert givers(mapped, 'create')['base'] == {
+        'base': ['masks of masks', 'masks of create']
+    }
+
+
+def test_a_position_is_optional_if_it_also_accepts_a_value_or_none(
+    mapped: WorkflowMap,
+) -> None:
+    optional = {
+        (n.name, p.position): p.optional
+        for n in mapped.nodes
+        for need in n.needs
+        for p in need.positions
+    }
+
+    assert optional[('iofq', 'centre')] is True
+    assert optional[('create', 'base')] is True
+    assert optional[('iofq', 'masks')] is False
+    assert optional[('centre', 'detector')] is False
+
+
+def filled(mapped: WorkflowMap) -> list[str]:
+    """The givers that a row source fills, as ``'output of spec -> node:position'``."""
+    return [
+        f'{g.output} of {g.spec} -> {n.name}:{p.position}'
+        for n in mapped.nodes
+        for need in n.needs
+        for p in need.positions
+        for g in p.givers
+        if g.filled
+    ]
+
+
+def test_a_giver_is_filled_by_a_source_that_fills_its_parameter_from_its_batch(
+    mapped: WorkflowMap,
+) -> None:
+    assert filled(mapped) == [
+        'masks of masks -> iofq:masks',
+        'masks of create -> iofq:masks',
+    ]
+
+
+def test_a_source_that_reads_a_batch_but_fills_another_parameter_fills_no_giver() -> (
+    None
+):
+    runs = RowSource(lambda files, read: pd.DataFrame(), fills=Runs, reads=ReadMasks)
+
+    mapped = workflow_map(SPECS, {'runs': runs}, [], set())
+
+    assert node(mapped, 'iofq').sources == ['runs']
+    assert filled(mapped) == []
+
+
+class A(BaseModel):
+    a: int = 0
+
+
+class B(BaseModel):
+    b: int = 0
+
+
+def test_a_giver_is_filled_only_if_the_source_reads_its_output() -> None:
+    producer = _spec('producer', {}, {'a': (A, ...), 'b': (B, ...)})
+    consumer = _spec(
+        'consumer',
+        {'x': (Referenced[A], ...), 'y': (Referenced[B], ...)},
+        {'n': (int, ...)},
+    )
+
+    class Fills(BaseModel):
+        x: Referenced[A]
+        y: Referenced[B]
+
+    class Reads(BaseModel):
+        a: Referenced[A]
+
+    source = RowSource(lambda files, read: pd.DataFrame(), fills=Fills, reads=Reads)
+
+    mapped = workflow_map([producer, consumer], {'s': source}, [], set())
+
+    assert filled(mapped) == ['a of producer -> consumer:x']
+
+
+def test_a_giver_that_is_one_element_of_an_output_is_not_filled() -> None:
+    producer = _spec('producer', {}, {'many': (list[A], ...)})
+    consumer = _spec('consumer', {'x': (Referenced[A], ...)}, {'n': (int, ...)})
+
+    class Fills(BaseModel):
+        x: Referenced[A]
+
+    class Reads(BaseModel):
+        many: Referenced[list[A]]
+
+    source = RowSource(lambda files, read: pd.DataFrame(), fills=Fills, reads=Reads)
+
+    mapped = workflow_map([producer, consumer], {'s': source}, [], set())
+
+    (giver,) = node(mapped, 'consumer').needs[0].positions[0].givers
+    assert (giver.element, giver.filled) == (True, False)
 
 
 def test_the_column_is_the_depth_and_the_first_edge_of_a_cycle_stays(
@@ -186,8 +287,7 @@ def test_a_workflow_without_an_edge_is_in_the_last_column() -> None:
 def test_a_node_states_what_it_needs_gives_and_the_sources_that_fill_it(
     mapped: WorkflowMap,
 ) -> None:
-    (create,) = (n for n in mapped.nodes if n.name == 'create')
-    (iofq,) = (n for n in mapped.nodes if n.name == 'iofq')
+    create, iofq = node(mapped, 'create'), node(mapped, 'iofq')
 
     assert [p.name for p in create.needs] == ['centre', 'base']
     assert [o.title for o in create.gives] == ['Masks']
@@ -208,10 +308,9 @@ def unmet(
     mapped: WorkflowMap, name: str
 ) -> list[tuple[list[str], list[str], list[str]]]:
     """The unmet needs of the node ``name``: parameters, givers, labels of batches."""
-    (node,) = (n for n in mapped.nodes if n.name == name)
     return [
         ([p.name for p in u.params], u.givers, [b.label for b in u.batches])
-        for u in node.unmet
+        for u in node(mapped, name).unmet
     ]
 
 

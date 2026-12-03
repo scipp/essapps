@@ -1,8 +1,9 @@
 // The map of the workflows above the list of batches, as api/map returns it:
 // a node per workflow in the column that the server gives it, and an edge
-// from the right of a producer to the left of a consumer. The nodes are an
-// ordered list in column order, and each states in words what it needs and
-// gives, so the edges are decoration, hidden from screen readers.
+// from the right of a producer to the left of a consumer, for each pair of
+// workflows that a giver of a position joins. The nodes are an ordered list in
+// column order, and each states in words what it needs and gives, so the edges
+// are decoration, hidden from screen readers.
 //
 // An edge to the next column turns in the gap between the two. Any other edge
 // runs in a lane of its own: above the nodes if it goes right, below them if
@@ -22,7 +23,26 @@ function s(tag, attributes = {}, ...children) {
   return el;
 }
 
-const fill = (f) => `${f.output}${f.element ? '[]' : ''} → ${f.param}`;
+const fill = (f) => `${f.output}${f.element ? '[]' : ''} → ${f.position}`;
+
+// Each output that may fill a position of the workflow `n`: its giver with
+// the position and whether that is optional.
+const fillsOf = (n) => n.needs.flatMap((need) => need.positions.flatMap((p) => p.givers.map((g) => ({...g, position: p.position, optional: p.optional}))));
+
+// An edge per pair of workflows that a giver joins, with what it fills, by
+// producer and then consumer.
+function edgesOf(map) {
+  const found = new Map();
+  for (const n of map.nodes) {
+    for (const f of fillsOf(n).filter((f) => f.spec !== n.name)) {
+      const key = `${f.spec}\n${n.name}`;
+      if (!found.has(key)) found.set(key, {producer: f.spec, consumer: n.name, fills: []});
+      found.get(key).fills.push(f);
+    }
+  }
+  const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...found.values()].sort((a, b) => order(a.producer, b.producer) || order(a.consumer, b.consumer));
+}
 
 // Draws `map` into `box`. The nodes are built again only when the map
 // changes, so that the keyboard focus stays. `batch` has `href(label)`,
@@ -70,7 +90,7 @@ function unmetItem(need, named, batch) {
   const said = (() => {
     if (need.givers.length === 0) return 'no workflow here gives it.';
     if (need.batches.length === 0) return ['needs a batch of ', either(need.givers.map(toNode)), '.'];
-    return ['no row of ', either(need.batches.map(link)), ' is done yet.'];
+    return ['no row of ', either(need.batches.map(link)), ' has a result yet.'];
   })();
   return h('li', {}, h('span', {class: 'map-label', text: need.params.map((p) => p.title).join(', ')}), ': ', said);
 }
@@ -79,11 +99,12 @@ const nodeId = (name) => `map-node-${name}`;
 
 function node(n, row, named, batch, create) {
   const words = (label, items) => items.length > 0 && h('p', {class: 'hint'}, h('span', {class: 'map-label', text: label}), ' ', items.join(', '));
-  const own = `Its output may fill its own parameter: ${n.own.map(fill).join(', ')}`;
+  const own = fillsOf(n).filter((f) => f.spec === n.name);
+  const ownSaid = `Its output may fill its own parameter: ${own.map(fill).join(', ')}`;
   return h(
     'li',
     {class: 'map-node', id: nodeId(n.name), 'data-name': n.name, style: `grid-area: ${row} / ${n.column + 1}`},
-    h('h3', {}, n.title, n.own.length > 0 && h('span', {class: 'map-own', role: 'img', title: own, 'aria-label': own, text: '↻'})),
+    h('h3', {}, n.title, own.length > 0 && h('span', {class: 'map-own', role: 'img', title: ownSaid, 'aria-label': ownSaid, text: '↻'})),
     words('Needs', n.needs.map((p) => p.title)),
     h('ul', {class: 'map-unmet'}, n.unmet.map((need) => unmetItem(need, named, batch))),
     words('Gives', n.gives.map((o) => o.title)),
@@ -104,12 +125,13 @@ function node(n, row, named, batch, create) {
 function route(graph, map) {
   if (!graph.offsetParent) return;
   const column = Object.fromEntries(map.nodes.map((n) => [n.name, n.column]));
+  const links = edgesOf(map);
   const lane = (e) => (column[e.consumer] === column[e.producer] + 1 ? null : column[e.consumer] > column[e.producer] ? 'above' : 'below');
   // The shorter an edge, the nearer to the nodes its lane, and the later it
   // turns into it, so that two edges from one node do not cross.
   const span = (e) => Math.abs(column[e.consumer] - column[e.producer]);
   const lanes = {above: [], below: []};
-  for (const e of map.edges) if (lane(e)) lanes[lane(e)].push(e);
+  for (const e of links) if (lane(e)) lanes[lane(e)].push(e);
   for (const side of Object.values(lanes)) side.sort((a, b) => span(a) - span(b));
   graph.style.padding = `${8 + lanes.above.length * LANE}px 8px ${8 + lanes.below.length * LANE}px`;
 
@@ -126,7 +148,7 @@ function route(graph, map) {
     return pick(...map.nodes.filter((n) => n.column >= first && n.column <= last).map((n) => at[n.name][side]));
   };
   const titles = Object.fromEntries(map.nodes.map((n) => [n.name, n.title]));
-  const edges = map.edges.map((e) => {
+  const drawn = links.map((e) => {
     const [from, to] = [at[e.producer], at[e.consumer]];
     const where = lane(e);
     let points;
@@ -139,19 +161,20 @@ function route(graph, map) {
       const turn = TURN + (lanes[where].length - k) * 3;
       points = [[from.right, from.y], [from.right + turn, from.y], [from.right + turn, y], [to.left - turn, y], [to.left - turn, to.y], [to.left, to.y]];
     }
-    const optional = e.fills.every((f) => f.optional); // each parameter also accepts a value
-    const kind = ['map-edge', optional && 'optional', e.filled && 'filled'].filter(Boolean).join(' ');
+    const optional = e.fills.every((f) => f.optional); // each position also accepts a value
+    const filled = e.fills.every((f) => f.filled);
+    const kind = ['map-edge', optional && 'optional', filled && 'filled'].filter(Boolean).join(' ');
     const said = [`${titles[e.producer]} → ${titles[e.consumer]}`, ...e.fills.map(fill)];
     if (optional) said.push('Optional: the parameter also accepts a value.');
-    if (e.filled) said.push('A row source fills it in each row.');
+    if (filled) said.push('A row source fills it in each row.');
     const d = rounded(points);
-    return s('g', {class: kind}, s('title', {}, said.join('\n')), s('path', {d, class: 'hit'}), s('path', {d, 'marker-end': `url(#arrow-${e.filled ? 'filled' : 'plain'})`}));
+    return s('g', {class: kind}, s('title', {}, said.join('\n')), s('path', {d, class: 'hit'}), s('path', {d, 'marker-end': `url(#arrow-${filled ? 'filled' : 'plain'})`}));
   });
   const arrow = (id) => s('marker', {id, class: id, viewBox: '0 0 8 8', refX: 8, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: 'userSpaceOnUse', orient: 'auto'}, s('path', {d: 'M0,0 L8,4 L0,8 z'}));
   const svg = graph.querySelector('svg');
   svg.setAttribute('width', graph.scrollWidth);
   svg.setAttribute('height', graph.scrollHeight);
-  svg.replaceChildren(s('defs', {}, arrow('arrow-plain'), arrow('arrow-filled')), ...edges);
+  svg.replaceChildren(s('defs', {}, arrow('arrow-plain'), arrow('arrow-filled')), ...drawn);
 }
 
 // A path through `points` with rounded corners.

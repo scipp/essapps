@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel, Field, create_model
 
 from ess.spec import Referenced, WorkflowSpec, dot, edges, outputs_fitting
-from ess.spec.graph import Edge, Fit, references
+from ess.spec.graph import Edge, Fit, field_references, references
 from ess.spec.testing import check_edges, write_edges
 
 
@@ -188,6 +188,25 @@ def test_the_fields_that_accept_a_reference_are_given_with_their_shape() -> None
     assert list(found) == ['centre', 'rows[].mask']
     assert (found['centre'].none, found['centre'].inline is not None) == (True, True)
     assert (found['rows[].mask'].none, found['rows[].mask'].inline) == (False, None)
+
+
+def test_the_positions_in_one_field_are_those_of_the_params_under_its_name() -> None:
+    params = create_model(
+        'Params',
+        centre=(Annotated[Given | Find, Field(discriminator='kind')], Given()),
+        mask=(Referenced[Mask], ...),
+        bins=(int, 10),
+    )
+    fields = params.model_fields
+
+    found = {name: field_references(name, info) for name, info in fields.items()}
+
+    assert {name: list(at) for name, at in found.items()} == {
+        'centre': ['centre.find.mask'],
+        'mask': ['mask'],
+        'bins': [],
+    }
+    assert found['centre'] | found['mask'] == references(params)
 
 
 def test_two_specs_of_one_name_and_version_are_rejected() -> None:

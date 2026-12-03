@@ -15,6 +15,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel
+from pydantic.fields import FieldInfo
 
 from . import field_types
 from ._workflow_spec import WorkflowSpec
@@ -194,7 +195,29 @@ def references(params: type[BaseModel]) -> dict[str, field_types.FieldShape]:
         #  'masks[]': FieldShape(none=False, inline=None,
         #                        referenced=(Masks,), metadata=())}
     """
-    return dict(_referenced(params, ''))
+    return {
+        at: field
+        for name, info in params.model_fields.items()
+        for at, field in field_references(name, info).items()
+    }
+
+
+def field_references(name: str, info: FieldInfo) -> dict[str, field_types.FieldShape]:
+    """
+    The positions in the field ``name`` of a params model that accept
+    ``Referenced[T]``, as :func:`references` gives them::
+
+        class Settings(BaseModel):
+            centre: Referenced[Centre]
+
+        class Params(BaseModel):
+            settings: Settings
+
+        field_references('settings', Params.model_fields['settings'])
+        # {'settings.centre': FieldShape(none=False, inline=None,
+        #                                referenced=(Centre,), metadata=())}
+    """
+    return dict(_in_field(info.annotation, field_types.field_metadata(info), name))
 
 
 def _referenced(

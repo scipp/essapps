@@ -60,7 +60,7 @@ from .reduction import Batch
 from .source import Range, can_read
 from .table import KEY, SUFFIXES, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
-from .workflow_map import Fill, Unmet, WorkflowMap, workspace_map
+from .workflow_map import Giver, Unmet, WorkflowMap, workspace_map
 from .workspaces import (
     WORKSPACE_FILE,
     WorkspaceHeader,
@@ -285,7 +285,7 @@ parameters, what it gives, and what the folder lacks to reduce it:
                mask_files
       gives    masks
       batches  masks
-      missing  detector: no row of detector is done yet
+      missing  detector: no row of detector has a result yet
 
 needs    the parameters that hold a reference to a result or a file. A
          parameter that outputs may fill has a line per position in it
@@ -297,12 +297,13 @@ sources  the row sources that make rows for it (see sources).
 batches  the labels of its batches.
 missing  required parameters that no result in the folder can fill yet,
          with why: no spec here gives it, there is no batch of a spec that
-         gives it, or no row of such a batch is done.
+         gives it, or no row of such a batch has a result.
 
 A line with nothing to list is left out. A batch that cannot be read is
-reported on stderr and left out. needs and missing cover only references to
-results and files: template SPEC explains every parameter of a spec, also
-those that need a value written in.
+reported on stderr and left out. needs covers only references to results and
+files, missing only parameters without a default that only a reference fills:
+template SPEC explains every parameter of a spec, also those that need a value
+written in.
 
 --dot writes the specs and the edges between them as Graphviz DOT; a dashed
 edge is to a parameter that a value fills too. Draw it with Graphviz:
@@ -593,15 +594,19 @@ def _map(given: _Context) -> str:
 
 def _map_text(mapped: WorkflowMap) -> str:
     """``mapped`` as a block per workflow, as ``essbatch map --help`` shows."""
-    column = {node.name: node.column for node in mapped.nodes}
-    fills = {node.name: [(node.name, f) for f in node.own] for node in mapped.nodes}
-    for edge in mapped.edges:
-        fills[edge.consumer] += [(edge.producer, f) for f in edge.fills]
     blocks = []
     for node in mapped.nodes:
-        given = sorted(fills[node.name], key=lambda fill: column[fill[0]])
+        needs = []
+        for need in node.needs:
+            given = [
+                f'{p.position}: {", ".join(_giver(g) for g in p.givers)}'
+                f'{", or a value" if p.optional else ""}'
+                for p in need.positions
+                if p.givers
+            ]
+            needs += given or [need.name]
         lines = {
-            'needs': [line for p in node.needs for line in _needs(p.name, given)],
+            'needs': needs,
             'gives': [', '.join(o.name for o in node.gives)],
             'sources': [', '.join(node.sources)],
             'batches': [', '.join(b.label for b in node.batches)],
@@ -615,22 +620,9 @@ def _map_text(mapped: WorkflowMap) -> str:
     return '\n\n'.join(blocks) + '\n'
 
 
-def _needs(name: str, given: list[tuple[str, Fill]]) -> list[str]:
-    """
-    The parameter ``name``, a line per position in it that ``given`` fills,
-    a fill as ``(producer, fill)``: ``'masks: masks of loki-masks, or a value'``.
-    """
-    at: dict[str, list[str]] = {}
-    optional: dict[str, bool] = {}
-    for producer, fill in given:
-        if fill.param == name or fill.param.startswith((f'{name}.', f'{name}[')):
-            output = f'{fill.output}[]' if fill.element else fill.output
-            at.setdefault(fill.param, []).append(f'{output} of {producer}')
-            optional[fill.param] = fill.optional
-    return [
-        f'{param}: {", ".join(by)}{", or a value" if optional[param] else ""}'
-        for param, by in at.items()
-    ] or [name]
+def _giver(giver: Giver) -> str:
+    """``giver`` as in a line of needs: ``'masks of loki-masks'``."""
+    return f'{giver.output}{"[]" if giver.element else ""} of {giver.spec}'
 
 
 def _missing(unmet: Unmet) -> str:
@@ -640,7 +632,8 @@ def _missing(unmet: Unmet) -> str:
     elif not unmet.batches:
         why = f'needs a batch of {" or ".join(unmet.givers)}'
     else:
-        why = f'no row of {" or ".join(b.label for b in unmet.batches)} is done yet'
+        labels = ' or '.join(b.label for b in unmet.batches)
+        why = f'no row of {labels} has a result yet'
     return f'{", ".join(p.name for p in unmet.params)}: {why}'
 
 

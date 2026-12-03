@@ -4,9 +4,11 @@
 The map of the workflows of a workspace, :func:`workflow_map`, as pydantic
 models. The page receives them as JSON, and ``essbatch map`` writes them.
 
-Each workflow is placed in a column. The page (``web/static/map.js``) draws
-the edges between the nodes as they are laid out. An edge whose consumer is
-not right of its producer closes a cycle.
+The map holds, per parameter of each workflow, the outputs that may fill it.
+Each workflow is placed in a column. The page (``web/static/map.js``) derives
+from the parameters an arrow per pair of workflows and draws it between the
+nodes as they are laid out. An arrow whose consumer is not right of its
+producer closes a cycle.
 """
 
 from __future__ import annotations
@@ -18,9 +20,9 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel
 
 from ess.spec import WorkflowSpec, edges, field_types
-from ess.spec.graph import references
+from ess.spec.graph import Edge, field_references
 
-from .source import RowSource, can_fill, can_read
+from .source import RowSource, can_fill, outputs_read
 
 if TYPE_CHECKING:
     from .manager import BatchManager
@@ -41,17 +43,47 @@ class BatchChoice(BaseModel):
     title: str
 
 
-class Fill(BaseModel):
+class Giver(BaseModel):
     """
-    An output that may fill a parameter, at its position
-    (:class:`ess.spec.graph.Edge`); with ``element``, one element of it.
-    ``optional`` is true if the parameter also accepts a value or ``None``.
+    An output of the workflow ``spec`` that may fill a position; with
+    ``element``, one element of it. ``spec`` may be the workflow of the
+    position itself.
+
+    ``filled`` is true if a row source that can fill the workflow of the
+    position fills the parameter, and reads this output as a whole from a
+    batch of ``spec``.
     """
 
+    spec: str
     output: str
-    param: str
     element: bool
+    filled: bool
+
+
+class Position(BaseModel):
+    """
+    A place in a parameter that accepts a reference to a result, as
+    :attr:`ess.spec.graph.Edge.param` names it, such as ``'masks'`` or
+    ``'samples[].transmission'``, and its givers, in the order of the
+    columns of their workflows.
+
+    ``optional`` is true if a value written in, or none, fills it too.
+    """
+
+    position: str
     optional: bool
+    givers: list[Giver]
+
+
+class Need(BaseModel):
+    """
+    A parameter that holds a reference to a result or a file, with the
+    positions in it that accept a reference; none if it holds files only.
+    """
+
+    name: str
+    title: str
+    positions: list[Position]
 
 
 class Unmet(BaseModel):
@@ -61,11 +93,13 @@ class Unmet(BaseModel):
     columns, and the batches of these.
 
     A parameter is required if only a reference to a result fills it and it
-    has no default. The page shows one line per case::
+    has no default. A position inside a parameter, such as
+    ``samples[].transmission``, is never unmet. The page shows one line per
+    case::
 
         givers == []   # Masks: no workflow here gives it.
         batches == []  # Masks: needs a batch of Masks or Create.
-        otherwise      # Masks: no row of Morning is done yet.
+        otherwise      # Masks: no row of Morning has a result yet.
     """
 
     params: list[Param]
@@ -78,41 +112,23 @@ class WorkflowNode(BaseModel):
     A workflow of the map, by spec name, in its ``column``, counted from 0.
 
     ``needs`` are the parameters that hold a reference or a file, ``gives``
-    the outputs. ``sources`` are the row sources that fit it. ``own`` are the
-    outputs that may fill a parameter of the workflow itself.
+    the outputs. ``sources`` are the row sources that fit it.
     """
 
     name: str
     title: str
     column: int
-    needs: list[Param]
+    needs: list[Need]
     unmet: list[Unmet]
     gives: list[Output]
     sources: list[str]
     batches: list[BatchChoice]
-    own: list[Fill]
-
-
-class WorkflowEdge(BaseModel):
-    """
-    The outputs of the workflow ``producer`` that may fill parameters of the
-    workflow ``consumer``.
-
-    ``filled`` is true if a row source can fill ``consumer`` and can
-    read a batch of ``producer``, and so fills these parameters in each row.
-    """
-
-    producer: str
-    consumer: str
-    fills: list[Fill]
-    filled: bool
 
 
 class WorkflowMap(BaseModel):
-    """The workflows and how their outputs fill parameters, ``nodes`` by column."""
+    """The workflows, by column, with the outputs that may fill their parameters."""
 
     nodes: list[WorkflowNode]
-    edges: list[WorkflowEdge]
 
 
 def workflow_map(
@@ -125,9 +141,8 @@ def workflow_map(
     The map of ``specs``, one node per spec, with the row sources that fit
     each and the ``batches`` of each, by spec name.
 
-    An edge joins two specs if an output of one may fill a parameter of the
-    other (:func:`ess.spec.edges`). An output that may fill a parameter of its
-    own spec is a :attr:`WorkflowNode.own` of its node, not an edge.
+    The givers of a position are the outputs of ``specs`` that may fill it
+    (:func:`ess.spec.edges`).
 
     ``with_results`` are the labels of the batches with a row whose result a
     reference may read (:attr:`~ess.batch.state.RowState.result_readable`). A
@@ -136,54 +151,34 @@ def workflow_map(
 
     Raises ``ValueError`` if two specs have the same name.
     """
-    by_key = {f'{s.name}/v{s.version}': s for s in specs}
     if len({s.name for s in specs}) < len(specs):
         raise ValueError('two specs of the same name')
-    accepted = {spec.name: references(spec.params) for spec in specs}
-    fills: dict[tuple[str, str], list[Fill]] = {}
-    for e in edges(specs):
-        pair = (by_key[e.producer].name, by_key[e.consumer].name)
-        optional = not accepted[pair[1]][e.param].reference_only
-        fill = Fill(
-            output=e.output, param=e.param, element=e.element, optional=optional
-        )
-        fills.setdefault(pair, []).append(fill)
-    named = {s.name: s for s in specs}
-    linked = [
-        WorkflowEdge(
-            producer=producer,
-            consumer=consumer,
-            fills=given,
-            filled=any(
-                can_fill(source, named[consumer]) and can_read(source, named[producer])
-                for source in sources.values()
-            ),
-        )
-        for (producer, consumer), given in fills.items()
-        if producer != consumer
-    ]
-    column = _columns(list(named), [(e.producer, e.consumer) for e in linked])
-    held: dict[str, list[BatchChoice]] = {name: [] for name in named}
+    found = edges(specs)
+    name = {_key(s): s.name for s in specs}
+    links = dict.fromkeys(
+        (name[e.producer], name[e.consumer]) for e in found if e.producer != e.consumer
+    )
+    column = _columns(list(name.values()), list(links))
+    needed = _needs(specs, sources, found, column)
+    held: dict[str, list[BatchChoice]] = {n: [] for n in needed}
     for b, of in batches:
         held.setdefault(of.name, []).append(b)
-    given = givers(specs)
 
     def unmet(spec: WorkflowSpec[Any, Any]) -> list[Unmet]:
         fields = spec.params.model_fields
         groups: dict[tuple[str, ...], Unmet] = {}
-        for n in accepted[spec.name]:
-            if n not in fields or not fields[n].is_required():
+        for need in needed[spec.name]:
+            own = {p.position: p for p in need.positions}.get(need.name)
+            if own is None or own.optional or not fields[need.name].is_required():
                 continue
-            if not accepted[spec.name][n].reference_only:
-                continue
-            by = sorted(given.get((spec.name, n), []), key=column.__getitem__)
+            by = list(dict.fromkeys(g.spec for g in own.givers))
             offered = [b for g in by for b in held[g]]
             if any(b.label in with_results for b in offered):
                 continue
             group = groups.setdefault(
                 tuple(by), Unmet(params=[], givers=by, batches=offered)
             )
-            group.params.append(Param(name=n, title=field_types.title(n, fields[n])))
+            group.params.append(Param(name=need.name, title=need.title))
         return list(groups.values())
 
     nodes = [
@@ -191,11 +186,7 @@ def workflow_map(
             name=spec.name,
             title=spec.title,
             column=column[spec.name],
-            needs=[
-                Param(name=n, title=field_types.title(n, info))
-                for n, info in spec.params.model_fields.items()
-                if field_types.holds_marker(info.rebuild_annotation())
-            ],
+            needs=needed[spec.name],
             unmet=unmet(spec),
             gives=[
                 Output(name=n, title=field_types.title(n, info))
@@ -203,11 +194,77 @@ def workflow_map(
             ],
             sources=[n for n, source in sources.items() if can_fill(source, spec)],
             batches=held[spec.name],
-            own=fills.get((spec.name, spec.name), []),
         )
         for spec in specs
     ]
-    return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column), edges=linked)
+    return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column))
+
+
+def _needs(
+    specs: Sequence[WorkflowSpec[Any, Any]],
+    sources: Mapping[str, RowSource],
+    found: Sequence[Edge],
+    column: Mapping[str, int],
+) -> dict[str, list[Need]]:
+    """
+    The needs of each of ``specs``, by name, with the givers of a position
+    from ``found`` sorted by the ``column`` of their workflow, ties in the
+    order of ``found``.
+    """
+    by_key = {_key(s): s for s in specs}
+    at: dict[tuple[str, str], list[Edge]] = {}
+    for e in found:
+        at.setdefault((by_key[e.consumer].name, e.param), []).append(e)
+
+    def needs(spec: WorkflowSpec[Any, Any]) -> list[Need]:
+        fillers = [
+            s for s in sources.values() if s.reads is not None and can_fill(s, spec)
+        ]
+
+        def giver(param: str, e: Edge) -> Giver:
+            producer = by_key[e.producer]
+            filled = not e.element and any(
+                param in s.fills.model_fields and e.output in _outputs_read(s, producer)
+                for s in fillers
+            )
+            return Giver(
+                spec=producer.name, output=e.output, element=e.element, filled=filled
+            )
+
+        return [
+            Need(
+                name=n,
+                title=field_types.title(n, info),
+                positions=[
+                    Position(
+                        position=position,
+                        optional=not field.reference_only,
+                        givers=sorted(
+                            (giver(n, e) for e in at.get((spec.name, position), [])),
+                            key=lambda g: column[g.spec],
+                        ),
+                    )
+                    for position, field in field_references(n, info).items()
+                ],
+            )
+            for n, info in spec.params.model_fields.items()
+            if field_types.holds_marker(info.rebuild_annotation())
+        ]
+
+    return {spec.name: needs(spec) for spec in specs}
+
+
+def _outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> set[str]:
+    """The outputs of ``spec`` that ``source`` reads; none if it cannot read it."""
+    try:
+        return set(outputs_read(source, spec).values())
+    except ValueError:
+        return set()
+
+
+def _key(spec: WorkflowSpec[Any, Any]) -> str:
+    """``spec`` as :func:`ess.spec.edges` names it: ``'iofq/v1'``."""
+    return f'{spec.name}/v{spec.version}'
 
 
 def workspace_map(
@@ -248,23 +305,6 @@ def _choices(
         (BatchChoice(label=label, title=headers[label].title), spec)
         for label, spec in specs.items()
     ]
-
-
-def givers(specs: Sequence[WorkflowSpec[Any, Any]]) -> dict[tuple[str, str], list[str]]:
-    """
-    The names of ``specs`` whose outputs may fill each parameter, by the name
-    of its spec and its position (:attr:`ess.spec.graph.Edge.param`)::
-
-        givers(specs)[('iofq', 'masks')]
-        # ['masks', 'create']
-    """
-    by_key = {f'{s.name}/v{s.version}': s.name for s in specs}
-    found: dict[tuple[str, str], list[str]] = {}
-    for e in edges(specs):
-        names = found.setdefault((by_key[e.consumer], e.param), [])
-        if by_key[e.producer] not in names:
-            names.append(by_key[e.producer])
-    return found
 
 
 def _columns(names: Sequence[str], links: Sequence[tuple[str, str]]) -> dict[str, int]:

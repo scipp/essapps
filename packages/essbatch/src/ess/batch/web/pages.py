@@ -34,7 +34,7 @@ from ..workflow_map import (
     Param,
     WorkflowMap,
     batch_choices,
-    givers,
+    workflow_map,
     workspace_map,
 )
 from ..workspaces import WorkspaceHeader
@@ -320,18 +320,21 @@ class Pages:
 
     def givers(self, name: str) -> dict[str, list[str]]:
         """
-        The titles of the workflows whose outputs may fill each parameter of
-        the spec ``name``, by its position
-        (:func:`~ess.batch.workflow_map.givers`).
+        The titles of the workflows whose outputs may fill each position in
+        the parameters of the spec ``name``, by position
+        (:attr:`~ess.batch.workflow_map.Position.givers`).
         """
         with self.lock:
             specs = self.intake.manager.specs()
-            titles = {spec.name: spec.title for spec in specs}
-            return {
-                param: [titles[g] for g in given]
-                for (consumer, param), given in givers(specs).items()
-                if consumer == name
-            }
+            mapped = workflow_map(specs, self.intake.sources, [], set())
+        titles = {spec.name: spec.title for spec in specs}
+        return {
+            p.position: list(dict.fromkeys(titles[g.spec] for g in p.givers))
+            for node in mapped.nodes
+            if node.name == name
+            for need in node.needs
+            for p in need.positions
+        }
 
     def rows_of(
         self,

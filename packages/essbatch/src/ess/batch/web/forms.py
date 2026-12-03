@@ -72,15 +72,15 @@ def tree(
     and those of ``parameter_columns`` marked as columns.
 
     ``givers`` are the titles of the workflows whose outputs may fill each
-    parameter, by its position (:attr:`ess.spec.graph.Edge.param`). A picker
-    of results that has none to offer names them in its ``hint``; without
+    position in a parameter (:attr:`ess.spec.graph.Edge.param`). A picker of
+    results that has none to offer names them in its ``hint``; without
     ``givers``, it has no hint.
     """
     _, missing = params_and_missing(fields, parameter_columns)
     texts = {e.loc: message(e.msg) for e in (*missing, *errors) if e.loc}
     problems = {loc: m[:1].upper() + m[1:] for loc, m in texts.items()}
     return [
-        _node(field, (name,), fields.titles[name], problems, givers).model_copy(
+        _node(field, (name,), name, fields.titles[name], problems, givers).model_copy(
             update={'column': name in parameter_columns}
         )
         for name, field in fields.fields.items()
@@ -90,20 +90,22 @@ def tree(
 def _node(
     field: Field,
     loc: Loc,
+    at: str,
     label: str,
     problems: Mapping[Loc, str],
     givers: Mapping[str, Sequence[str]] | None,
 ) -> Node:
+    """The node of ``field`` at ``loc``, which ``at`` names as ``Edge.param`` does."""
     node = Node(kind='nothing', path=list(loc), label=label, problem=problems.get(loc))
     if isinstance(field, Input):
         node = node.model_copy(update=_input(field))
         if isinstance(field, RecordField) and not node.options and givers is not None:
-            hint = _no_result(givers.get(_position(loc), ()))
+            hint = _no_result(givers.get(at, ()))
             return node.model_copy(update={'hint': hint})
         return node
     if isinstance(field, InputsField):
         elements = [
-            _node(e, (*loc, i), str(i + 1), problems, givers)
+            _node(e, (*loc, i), f'{at}[]', str(i + 1), problems, givers)
             for i, e in enumerate(field.elements)
         ]
         return node.model_copy(
@@ -111,17 +113,18 @@ def _node(
         )
     if isinstance(field, GroupField):
         children = [
-            _node(f, (*loc, n), field.titles[n], problems, givers)
+            _node(f, (*loc, n), f'{at}.{n}', field.titles[n], problems, givers)
             for n, f in field.fields.items()
         ]
         return node.model_copy(update={'kind': 'group', 'children': children})
     if isinstance(field, ChoiceField):
         chosen = field.chosen
-        child = (
-            None
-            if chosen is None
-            else _node(field.alternatives[chosen], loc, label, problems, givers)
-        )
+        child = None
+        if chosen is not None:
+            alternative = field.alternatives[chosen]
+            tag = alternative.tag if isinstance(alternative, GroupField) else {}
+            inside = '.'.join([at, *tag.values()])
+            child = _node(alternative, loc, inside, label, problems, givers)
         return node.model_copy(
             update={
                 'kind': 'choice',
@@ -149,17 +152,6 @@ _ALTERNATIVES = {
     ChoiceField.RECORD: 'From a result',
 }
 """The labels of the alternatives of a choice."""
-
-
-def _position(loc: Loc) -> str:
-    """
-    ``loc`` as a position of :class:`ess.spec.graph.Edge`, such as ``'masks[]'``
-    for ``('masks', 0)``.
-    """
-    text = ''
-    for part in loc:
-        text += '[]' if isinstance(part, int) else f'.{part}' if text else str(part)
-    return text
 
 
 def _no_result(givers: Sequence[str]) -> str:
