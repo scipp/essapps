@@ -563,12 +563,13 @@ def test_boxes_ticked_in_a_list_of_choices_are_applied_in_the_order_of_the_choic
         page.click('[data-tab=settings]')
         for part, ticked in [('front', False), ('middle', False), ('front', True)]:
             page.set_checked(box.format(part), ticked)
+        page.wait_for_selector('#draft.changed')
         page.click('#settings-apply')
         page.wait_for_selector('#draft:not(.changed)')
         shown = {p: page.is_checked(box.format(p)) for p in ['front', 'middle', 'rear']}
         page.close()
 
-    assert series.settings['parts'] == ['front', 'rear']
+    assert series.settings['parts'] == [1, 3]
     assert shown == {'front': True, 'middle': False, 'rear': True}
     assert page.errors == []
 

@@ -6,7 +6,7 @@ a change reaches the field from the widget and the widget from the field. The
 fields are tested in ``tests/fields``.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 import panel as pn
 import pytest
@@ -169,6 +169,15 @@ def test_a_float_has_a_float_input_with_the_description_of_its_field(
 
     assert isinstance(found, pn.widgets.FloatInput)
     assert found.description == 'In mm.'
+
+
+def test_a_list_of_choices_shows_the_description_of_its_field(client: Client) -> None:
+    class Model(BaseModel):
+        modes: list[Literal['a', 'b']] = Field(default=['a'], description='Which.')
+
+    (tip,) = Form(Model, Listing(client)).panel().select(pn.widgets.TooltipIcon)
+
+    assert tip.value == 'Which.'
 
 
 def test_a_choice_in_a_group_shows_in_a_card_titled_by_its_field(

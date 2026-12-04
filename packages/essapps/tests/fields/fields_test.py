@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -93,6 +94,15 @@ SIDES: Spec = WorkflowSpec(
 
 class PartsParams(BaseModel):
     parts: list[Literal['front', 'middle', 'rear']]
+
+
+class Speed(Enum):
+    fast = 1
+    slow = 2
+
+
+class SpeedsParams(BaseModel):
+    speeds: list[Speed] = [Speed.fast]
 
 
 HOLDS_CHANGES = 'the editor holds changes: add or update a row, or discard them'
@@ -683,6 +693,19 @@ def test_a_value_that_is_no_choice_is_refused_in_a_list_of_choices(
 
     with pytest.raises(ValueError, match="'top' not one of front, middle, rear"):
         form.set({'parts': ['rear', 'top']}, Listing(client))
+
+
+def test_a_list_of_an_enum_shows_its_names_and_holds_its_values(
+    client: Client,
+) -> None:
+    form = Fields(SpeedsParams, Listing(client))
+    assert list(section(form, 'Speeds').options) == ['fast', 'slow']
+    assert form.params == {'speeds': [1]}
+
+    form.set({'speeds': [2, 1]}, Listing(client))
+    assert form.params == {'speeds': [1, 2]}
+    with pytest.raises(ValueError, match="'fast' not one of 1, 2"):
+        form.set({'speeds': ['fast']}, Listing(client))
 
 
 @pytest.fixture

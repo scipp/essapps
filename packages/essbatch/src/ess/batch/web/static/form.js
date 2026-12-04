@@ -71,7 +71,8 @@ function field(node, edit) {
   if (draw) {
     const input = draw(node, edit);
     // The label of a multi-select names the group of boxes, not its first box.
-    const target = node.kind === 'multiselect' ? null : input.matches('input, select') ? input : input.querySelector('input, select');
+    let target = null;
+    if (node.kind !== 'multiselect') target = input.matches('input, select') ? input : input.querySelector('input, select');
     return h(
       'div',
       {class: `field${node.problem ? ' bad' : ''}`},

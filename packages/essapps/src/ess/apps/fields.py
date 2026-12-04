@@ -359,10 +359,17 @@ class ScalarField(Input):
         return None if value is None else value.replace(tzinfo=None)
 
 
+def _check_list(label: str, value: Any) -> None:
+    """Raises ``ValueError`` unless ``value`` is a list or another sequence."""
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise ValueError(f'{label}: {value!r} is not a list')
+
+
 class InputsField(Field):
     """
-    A list whose every element one input fills, such as a list of scalars,
-    of files, or of references to outputs.
+    A list whose every element one input fills, such as a list of scalars
+    other than choices (:class:`MultiSelectField`), of files, or of references
+    to outputs.
 
     :meth:`add` appends an element, and :meth:`remove` removes one. Unset, the
     list has no elements until one is added or removed. A removal from an
@@ -425,9 +432,8 @@ class InputsField(Field):
             value = self._default
         if value is UNSET:
             self._elements = None
-        elif isinstance(value, str) or not isinstance(value, Sequence):
-            raise ValueError(f'{self.label}: {value!r} is not a list')
         else:
+            _check_list(self.label, value)
             self._resize(len(value))
             for element, item in zip(self.elements, value, strict=True):
                 element.set(item)
@@ -448,7 +454,9 @@ class MultiSelectField(Field):
     the list of the values ticked, in that order whatever order they were
     given in, or :data:`UNSET`. A value given twice is ticked once. Setting
     ``value`` or calling ``set`` raises ``ValueError`` for a value not among
-    the options. ``collect`` returns the JSON form of the value.
+    the options; the message lists the accepted values in their JSON form,
+    as a record or a template holds them, not the labels. ``collect`` returns
+    the JSON form of the value.
     """
 
     def __init__(
@@ -480,13 +488,12 @@ class MultiSelectField(Field):
             self._notify()
 
     def _ticked(self, given: Any) -> list[Any]:
-        if isinstance(given, str) or not isinstance(given, Sequence):
-            raise ValueError(f'{self.label}: {given!r} is not a list')
+        _check_list(self.label, given)
         forms = [to_jsonable_python(v) for v in given]
         if unknown := [f for f in forms if all(f != k for k in self._by_json)]:
             raise ValueError(
                 f'{self.label}: {", ".join(map(repr, unknown))} not one of '
-                f'{", ".join(self.options)}'
+                f'{", ".join(map(str, self._by_json))}'
             )
         return [v for k, v in self._by_json.items() if k in forms]
 

@@ -133,7 +133,12 @@ def _inputs(field: InputsField) -> Any:
 
 
 def _multiselect(field: MultiSelectField) -> Any:
-    # A CheckBoxGroup does not show its label, so a pane above it does.
+    """A box per option. An unset list shows as an empty one."""
+    # A CheckBoxGroup shows neither its label nor a description, so the row
+    # above it does.
+    heading = [pn.pane.Markdown(field.label)]
+    if field.description:
+        heading.append(pn.widgets.TooltipIcon(value=field.description))
     widget = pn.widgets.CheckBoxGroup(
         label=field.label, options=field.options, inline=True
     )
@@ -145,7 +150,7 @@ def _multiselect(field: MultiSelectField) -> Any:
         field.value = value
 
     _bound(field, widget, show, written)
-    return pn.Column(pn.pane.Markdown(field.label), widget, sizing_mode='stretch_width')
+    return pn.Column(pn.Row(*heading), widget, sizing_mode='stretch_width')
 
 
 def _group(field: GroupField) -> Any:

@@ -31,9 +31,8 @@ class Node(BaseModel):
     ``inputs`` is a list with an input per element. ``multiselect`` is a list
     of options with a box per option, and its ``value`` holds the labels of
     those ticked. Either is ``unset`` while it has no value, not even the
-    empty list. ``column`` is true for a setting
-    whose parameter is a column. The setting applies to each row whose cell is
-    empty.
+    empty list. ``column`` is true for a setting whose parameter is a column.
+    The setting applies to each row whose cell is empty.
     """
 
     kind: Literal[
