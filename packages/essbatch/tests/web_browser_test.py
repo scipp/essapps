@@ -2498,7 +2498,8 @@ def test_a_workspace_made_on_the_launch_page_opens_at_its_batch_page(
     launch.click('#new-workspace button[type=submit]')
     launch.wait_for_url(f'{launch.root}workspaces/test/batches/*/')
 
-    assert launch.input_value('#batch-title') == 'Pairs'
+    # The page fills the title after the URL changes, once its state arrives.
+    launch.wait_for_function("document.getElementById('batch-title').value === 'Pairs'")
     assert workspaces(launcher.root) == ['test']
 
 
