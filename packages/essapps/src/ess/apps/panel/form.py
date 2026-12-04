@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from ess.apps import Listing
 from ess.apps.fields import (
+    UNSET,
     ChoiceField,
     Field,
     Fields,
@@ -36,6 +37,7 @@ from ess.apps.fields import (
     GroupField,
     Input,
     InputsField,
+    MultiSelectField,
     NothingField,
     RowsField,
     ScalarField,
@@ -130,11 +132,27 @@ def _inputs(field: InputsField) -> Any:
     return pn.Column(column, pn.Row(add, remove))
 
 
+def _multiselect(field: MultiSelectField) -> Any:
+    # A CheckBoxGroup does not show its label, so a pane above it does.
+    widget = pn.widgets.CheckBoxGroup(
+        label=field.label, options=field.options, inline=True
+    )
+
+    def show() -> None:
+        widget.value = [] if field.value is UNSET else field.value
+
+    def written(value: list[Any]) -> None:
+        field.value = value
+
+    _bound(field, widget, show, written)
+    return pn.Column(pn.pane.Markdown(field.label), widget, sizing_mode='stretch_width')
+
+
 def _group(field: GroupField) -> Any:
     return pn.Column(
         *(
             _view(f)
-            if isinstance(f, ScalarField | InputsField | FileField)
+            if isinstance(f, ScalarField | InputsField | MultiSelectField | FileField)
             else pn.Card(
                 _view(f),
                 title=field.titles[name],
@@ -211,6 +229,8 @@ def _view(field: Field) -> Any:
         return _input(field)
     if isinstance(field, InputsField):
         return _inputs(field)
+    if isinstance(field, MultiSelectField):
+        return _multiselect(field)
     if isinstance(field, GroupField):
         return _group(field)
     if isinstance(field, ChoiceField):

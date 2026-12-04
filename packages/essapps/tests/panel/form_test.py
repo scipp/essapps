@@ -16,7 +16,7 @@ from ess.apps import Client, Listing, SubmitError
 from ess.apps.panel import Form
 from ess.spec import FileRef, WorkflowSpec
 
-from .conftest import GIVEN_TIMES, TIMES_AND_LISTS
+from .conftest import GIVEN_TIMES, TIMES_AND_LISTS, Norm
 
 type Spec = WorkflowSpec[Any, Any]
 
@@ -235,6 +235,19 @@ def test_adding_an_element_shows_an_input_and_setting_the_field_shows_its_value(
 
     options.set({'settings': {'banks': [4, 5]}}, Listing(client))
     assert widget(options, 'Banks [1]').value == 5
+
+
+def test_a_box_ticked_reaches_the_field_and_setting_the_field_ticks_the_boxes(
+    client: Client, options: Form
+) -> None:
+    options.set({'settings': {'flag': False, 'count': 1}}, Listing(client))
+    assert widget(options, 'Norms').value == [Norm.monitor]
+
+    widget(options, 'Norms').value = [Norm.monitor, Norm.none]
+    assert options.params['settings']['norms'] == ['monitor', 'none']
+
+    options.set({'settings': {'norms': ['none']}}, Listing(client))
+    assert widget(options, 'Norms').value == [Norm.none]
 
 
 def test_the_buttons_of_the_elements_change_the_field(

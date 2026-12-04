@@ -9,11 +9,12 @@ file field and a group without a default, a union of groups, and a mask, a
 file field of mask files typed ``X | None`` with a default. It divides
 the counts of its run, less those of the mask, by the sample's thickness, so
 a thickness of 0 fails the record. ``OPTIONS`` takes a value of each type
-that has an input, a list of numbers, and a file field typed ``X | None``
-without a default. ``SUBTRACT`` takes a group, and a ``BeamCentre`` typed
-``X | None`` without a default, which an output of ``FIND`` fits. ``STACK``
-takes two tables, of a file field and of a group with a file, and a list
-of ``BeamCentre`` with a default, whose row an output of ``FIND`` fits.
+that has an input, a list of numbers, a list of values of an enum, and a file
+field typed ``X | None`` without a default. ``SUBTRACT`` takes a group, and a
+``BeamCentre`` typed ``X | None`` without a default, which an output of
+``FIND`` fits. ``STACK`` takes two tables, of a file field and of a group
+with a file, and a list of ``BeamCentre`` with a default, whose row an
+output of ``FIND`` fits.
 ``NESTED`` takes a scalar, and a group with a field of each other type:
 groups with and without a default, a union, ``X | None`` of a scalar, a
 group, and a file field, ``Referenced[BeamCentre]``, and lists of groups
@@ -104,6 +105,7 @@ class Settings(BaseModel):
     mode: Literal['fast', 'slow'] = 'fast'
     start: datetime = datetime(2026, 1, 1, tzinfo=UTC)
     banks: list[int] = []
+    norms: list[Norm] = [Norm.monitor]
 
 
 class OptionsParams(BaseModel):
