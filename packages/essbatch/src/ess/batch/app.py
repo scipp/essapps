@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
-from ess.apps.plotting import View
+from ess.apps.plotting import Views
 from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
@@ -73,10 +73,11 @@ class App:
     """
     marks: type[BaseModel] | None = None
     """The fields of a run that a person may correct in the Runs view."""
-    views: Mapping[str, Sequence[View]] = field(default_factory=dict)
+    views: Views = field(default_factory=dict)
     """
-    The views of the results of a spec that the page offers, by spec name. The
-    first is the one the page shows until a person chooses another.
+    The views of the results of a spec that the page offers, by spec name
+    (:data:`~ess.apps.plotting.Views`). The first is the one the page shows
+    until a person chooses another.
     """
     writers: Mapping[str, Sequence[Writer]] = field(default_factory=dict)
     """

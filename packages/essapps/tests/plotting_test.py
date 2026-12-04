@@ -13,7 +13,7 @@ import scipp as sc
 from pydantic import BaseModel
 
 from ess.apps import Client, NotReadable, Record, Request, SpecId, local
-from ess.apps.plotting import Curve, Curves, View, evaluate, read_inputs, slider_dims
+from ess.apps.plotting import Curve, Curves, View, evaluate, slider_dims
 from ess.apps.testing import FakeFiles, RecordingClient
 from ess.spec import OutputRef, Referenced, WorkflowSpec, function_binding
 
@@ -185,7 +185,7 @@ def test_every_dimension_but_the_last_two_has_a_slider() -> None:
     assert slider_dims({}) == []
 
 
-def test_a_plot_input_cannot_be_an_element_of_an_output() -> None:
+def test_a_view_input_cannot_be_an_element_of_an_output() -> None:
     element = OutputRef(record='r', output='images', key='first')
     record = Record(
         id='s',
@@ -195,8 +195,14 @@ def test_a_plot_input_cannot_be_an_element_of_an_output() -> None:
         created=datetime.now(UTC),
         outputs=(),
     )
+    view = View(
+        title='Image',
+        function=lambda outputs, image: Curve(image, quantity='Counts'),
+        returns=Curve,
+        inputs=('image',),
+    )
     with pytest.raises(ValueError, match='image does not reference a whole output'):
-        read_inputs(('image',), None, record)  # type: ignore[arg-type]
+        evaluate(view, None, record, ScaleOutputs)  # type: ignore[arg-type]
 
 
 def test_what_an_application_decides_about_plots_needs_no_panel() -> None:
