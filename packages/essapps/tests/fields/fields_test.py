@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -19,13 +20,14 @@ from ess.apps.fields import (
     GroupField,
     Input,
     InputsField,
+    MultiSelectField,
     RecordField,
     RowsField,
 )
 from ess.apps.testing import FakeFiles
 from ess.spec import File, FileRef, OutputRef, Referenced, RunFile, WorkflowSpec
 
-from ..panel.conftest import GIVEN_TIMES, TIMES_AND_LISTS, Value
+from ..panel.conftest import GIVEN_TIMES, TIMES_AND_LISTS, Norm, Value
 
 type Spec = WorkflowSpec[Any, Any]
 
@@ -88,6 +90,20 @@ SIDES: Spec = WorkflowSpec(
     params=SidesParams,
     outputs=Value,
 )
+
+
+class PartsParams(BaseModel):
+    parts: list[Literal['front', 'middle', 'rear']]
+
+
+class Speed(Enum):
+    fast = 1
+    slow = 2
+
+
+class SpeedsParams(BaseModel):
+    speeds: list[Speed] = [Speed.fast]
+
 
 HOLDS_CHANGES = 'the editor holds changes: add or update a row, or discard them'
 
@@ -237,6 +253,7 @@ def test_values_of_each_type_round_trip_through_a_record(
             'mode': 'slow',
             'start': '2026-03-04T05:06:07Z',
             'banks': [3, 1],
+            'norms': ['monitor', 'none'],
         },
         'direct_beam': None,
     }
@@ -644,6 +661,51 @@ def test_an_empty_text_in_a_list_of_texts_is_a_text(
     assert times_and_lists.params == params
     section(times_and_lists, 'Names').add()
     assert times_and_lists.params['lists']['names'] == ['', 'a', '']
+
+
+def test_a_list_of_choices_holds_those_ticked_in_the_order_of_the_choices(
+    client: Client, options: Fields
+) -> None:
+    options.set({'settings': {'flag': False, 'count': 1}}, Listing(client))
+    norms = section(options, 'Norms')
+    assert isinstance(norms, MultiSelectField)
+    assert list(norms.options) == ['monitor', 'none']
+    assert options.params['settings']['norms'] == ['monitor']
+
+    norms.value = [Norm.none, 'monitor', Norm.none]
+
+    assert options.params['settings']['norms'] == ['monitor', 'none']
+
+
+def test_a_list_of_choices_without_a_default_starts_unset(client: Client) -> None:
+    form = Fields(PartsParams, Listing(client))
+    assert missing(form) == {(('parts',), 'choose one or more, or none')}
+
+    section(form, 'Parts').value = []
+
+    assert form.params == {'parts': []}
+
+
+def test_a_value_that_is_no_choice_is_refused_in_a_list_of_choices(
+    client: Client,
+) -> None:
+    form = Fields(PartsParams, Listing(client))
+
+    with pytest.raises(ValueError, match="'top' not one of front, middle, rear"):
+        form.set({'parts': ['rear', 'top']}, Listing(client))
+
+
+def test_a_list_of_an_enum_shows_its_names_and_holds_its_values(
+    client: Client,
+) -> None:
+    form = Fields(SpeedsParams, Listing(client))
+    assert list(section(form, 'Speeds').options) == ['fast', 'slow']
+    assert form.params == {'speeds': [1]}
+
+    form.set({'speeds': [2, 1]}, Listing(client))
+    assert form.params == {'speeds': [1, 2]}
+    with pytest.raises(ValueError, match="'fast' not one of 1, 2"):
+        form.set({'speeds': ['fast']}, Listing(client))
 
 
 @pytest.fixture

@@ -6,7 +6,7 @@ a change reaches the field from the widget and the widget from the field. The
 fields are tested in ``tests/fields``.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 import panel as pn
 import pytest
@@ -16,7 +16,7 @@ from ess.apps import Client, Listing, SubmitError
 from ess.apps.panel import Form
 from ess.spec import FileRef, WorkflowSpec
 
-from .conftest import GIVEN_TIMES, TIMES_AND_LISTS
+from .conftest import GIVEN_TIMES, TIMES_AND_LISTS, Norm
 
 type Spec = WorkflowSpec[Any, Any]
 
@@ -171,6 +171,15 @@ def test_a_float_has_a_float_input_with_the_description_of_its_field(
     assert found.description == 'In mm.'
 
 
+def test_a_list_of_choices_shows_the_description_of_its_field(client: Client) -> None:
+    class Model(BaseModel):
+        modes: list[Literal['a', 'b']] = Field(default=['a'], description='Which.')
+
+    (tip,) = Form(Model, Listing(client)).panel().select(pn.widgets.TooltipIcon)
+
+    assert tip.value == 'Which.'
+
+
 def test_a_choice_in_a_group_shows_in_a_card_titled_by_its_field(
     client: Client, nested_spec: Spec
 ) -> None:
@@ -235,6 +244,19 @@ def test_adding_an_element_shows_an_input_and_setting_the_field_shows_its_value(
 
     options.set({'settings': {'banks': [4, 5]}}, Listing(client))
     assert widget(options, 'Banks [1]').value == 5
+
+
+def test_a_box_ticked_reaches_the_field_and_setting_the_field_ticks_the_boxes(
+    client: Client, options: Form
+) -> None:
+    options.set({'settings': {'flag': False, 'count': 1}}, Listing(client))
+    assert widget(options, 'Norms').value == [Norm.monitor]
+
+    widget(options, 'Norms').value = [Norm.monitor, Norm.none]
+    assert options.params['settings']['norms'] == ['monitor', 'none']
+
+    options.set({'settings': {'norms': ['none']}}, Listing(client))
+    assert widget(options, 'Norms').value == [Norm.none]
 
 
 def test_the_buttons_of_the_elements_change_the_field(
