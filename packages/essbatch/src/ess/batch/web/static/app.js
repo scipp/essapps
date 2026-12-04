@@ -1293,8 +1293,10 @@ const PLOT_CONFIG = {
   modeBarButtons: [['zoom2d', 'pan2d', 'resetScale2d', 'toImage']],
 };
 
-function axis(given, log) {
-  if (log) return {...given, ...AXIS};
+// An axis of a figure in the style of the page, made linear if `linear`, as a
+// log toggle turned off asks.
+function axis(given, linear) {
+  if (!linear) return {...given, ...AXIS};
   const {dtick, minor, ...rest} = given;
   return {...rest, ...AXIS, type: 'linear', exponentformat: 'e'};
 }
@@ -1329,9 +1331,11 @@ async function renderPlot() {
   view.plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, colors, row} = answer;
+  const {figures, note, kind, colors, row} = answer;
   // One figure for now; a view that draws rows apart may later give several.
   const figure = figures[0] ?? null;
+  // An image keeps its axes: the log toggles are of curves.
+  const curves = kind !== 'Image';
   view.legend = {colors, row};
   renderLegend();
   const quantity = figure?.layout?.meta?.quantity ?? 'Result';
@@ -1343,7 +1347,7 @@ async function renderPlot() {
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
   if (!figure) $('plot-title').textContent = 'Results';
-  document.querySelector('.axes').hidden = !figure;
+  document.querySelector('.axes').hidden = !figure || !curves;
   $('plot-note').textContent = figure ? note : '';
   $('plot-empty').hidden = Boolean(figure);
   $('plot').hidden = !figure;
@@ -1356,8 +1360,8 @@ async function renderPlot() {
     ...PLOT_LAYOUT,
     showlegend: false,
     uirevision: view.zoom,
-    xaxis: axis(figure.layout.xaxis, view.log.x),
-    yaxis: axis(figure.layout.yaxis, view.log.y),
+    xaxis: axis(figure.layout.xaxis, curves && !view.log.x),
+    yaxis: axis(figure.layout.yaxis, curves && !view.log.y),
   };
   Plotly.react($('plot'), figure.data, layout, PLOT_CONFIG);
 }
@@ -1365,9 +1369,9 @@ async function renderPlot() {
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
 // view that draws one row: that row with its status, then a line per label
-// with the colour of its curve. Above it, a count per status, with the reason
-// if all its rows share it. For `settings changed`, that is the settings that
-// changed, since the full reason is long.
+// with the colour of its curve, or of its marker on an image. Above it, a
+// count per status, with the reason if all its rows share it. For `settings
+// changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
   const {colors, row: one} = view.legend;
   const shown = one !== null

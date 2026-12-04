@@ -93,19 +93,25 @@ subtracted, so it makes no batch when it opens the workspace.
 
 from typing import Literal
 
+import scipp as sc
 from ess.batch import App, FirstBatch
 from pydantic import BaseModel, Field
 
-from ess.apps.plotting import Curve, View
+from ess.apps.plotting import Curve, Image, Marker, View
 
 from .batch import SOURCES, STAGED
 from .bindings import BINDINGS
+from .images import centre_bank
 from .specs import (
     BANK_HISTOGRAM,
+    BEAM_CENTRE,
     IOFQ,
     SUBTRACT,
     BankHistogramOutputs,
+    BeamCentreOutputs,
+    DetectorImage,
     IofQOutputs,
+    PixelMasks,
     SubtractOutputs,
 )
 from .writers import WRITERS
@@ -135,6 +141,21 @@ def _counts(outputs: BankHistogramOutputs) -> Curve:
     return Curve(outputs.histogram, quantity='Counts')
 
 
+def _centre_on_image(
+    outputs: BeamCentreOutputs, *, detector: DetectorImage, masks: PixelMasks
+) -> Image:
+    """The image of the bank that the centre was found from, and the centre."""
+    centre = outputs.centre
+    marker = Marker(
+        sc.scalar(centre.x, unit='m'),
+        sc.scalar(centre.y, unit='m'),
+        label=f'Centre: x = {centre.x:.4f} m, y = {centre.y:.4f} m',
+    )
+    return Image(
+        centre_bank(detector, masks), quantity='Counts', markers=[marker], log=True
+    )
+
+
 _IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
 
 LOKI = App(
@@ -159,6 +180,14 @@ LOKI = App(
         ],
         SUBTRACT.name: [_IOFQ],
         BANK_HISTOGRAM.name: [View(title='Counts', function=_counts, returns=Curve)],
+        BEAM_CENTRE.name: [
+            View(
+                title='Centre on image',
+                function=_centre_on_image,
+                returns=Image,
+                inputs=('detector', 'masks'),
+            )
+        ],
     },
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},

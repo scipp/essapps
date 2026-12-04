@@ -5,11 +5,12 @@ Decisions about plots that need no widget library.
 
 Which dimensions of an array get a slider, which values a plot configured for a
 spec reads, and the views of a record: a :class:`View` returns scipp data and
-its kind, such as :class:`Curve`, and a GUI draws it.
+its kind, :class:`Curve`, :class:`Curves` or :class:`Image`, and a GUI draws it.
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -31,8 +32,8 @@ class Plot:
     """
     A plot configured for the records of a spec.
 
-    ``function`` accepts the record's outputs, as an instance of ``spec.outputs``,
-    and returns a figure. Each param in ``inputs`` refers to a whole output.
+    ``function`` accepts the record's outputs (:class:`RecordOutputs`) and returns
+    a figure. Each param in ``inputs`` refers to a whole output.
     ``function`` receives the value of that output as a keyword argument named as
     the param. For example, a plot draws a mask on the detector image that the
     mask was computed from::
@@ -69,31 +70,91 @@ class Curves:
     overlay: ClassVar[bool] = False
 
 
+@dataclass(frozen=True)
+class Marker:
+    """
+    A point on an :class:`Image`, named ``label`` in a legend. ``x`` and ``y``
+    are scalars in the units of the image's coordinates, or convertible to them.
+    """
+
+    x: sc.Variable
+    y: sc.Variable
+    label: str = ''
+
+
+@dataclass(frozen=True)
+class Image:
+    """
+    A 2-D array of one record, with the quantity of its values and markers on
+    it. The dims are ``(y, x)``, as scipp draws them. ``log`` draws the values
+    on a logarithmic colour scale, as counts on a detector need. A GUI draws one
+    record per figure.
+    """
+
+    data: sc.DataArray
+    quantity: str
+    markers: Sequence[Marker] = ()
+    log: bool = False
+    overlay: ClassVar[bool] = False
+
+
+type Kind = Curve | Curves | Image
+"""What a :class:`View` returns."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class View:
     """
     A view of a record, called ``title``.
 
-    ``function`` accepts the record's outputs, as an instance of
-    ``spec.outputs``, and returns an instance of ``returns``. It receives the
+    ``function`` accepts the record's outputs (:class:`RecordOutputs`) and
+    returns an instance of ``returns``. It receives the
     value of each param in ``inputs`` as a keyword argument named as the param
     (:func:`evaluate`). ``returns`` is stated, so that a GUI knows whether
     the views of several records overlay before it reads an output.
     """
 
     title: str
-    function: Callable[..., Curve | Curves]
-    returns: type[Curve | Curves]
+    function: Callable[..., Kind]
+    returns: type[Kind]
     inputs: tuple[str, ...] = ()
 
 
-def outputs_of[M: BaseModel](client: Client, record: Record, model: type[M]) -> M:
+class RecordOutputs:
     """
-    The outputs of ``record`` as an instance of ``model``, the ``outputs`` of its
-    spec, not validated. An output that the record lacks is ``None``.
+    The outputs of ``record`` as attributes, named as the fields of ``model``,
+    the ``outputs`` of its spec. The values are not validated.
+
+    An output is read at its first access, and once. An output that the record
+    lacks, such as one that the workflow did not return, is ``None``. A name
+    that is no field of ``model`` raises ``AttributeError``, and an output of a
+    record with no output readable, such as a cleared one, raises ``NotReadable``.
     """
-    values = client.output(record)
-    return model.model_construct(**{n: values.get(n) for n in model.model_fields})
+
+    def __init__(self, client: Client, record: Record, model: type[BaseModel]) -> None:
+        self._client = client
+        self._record = record
+        self._names = tuple(model.model_fields)
+        self._values: dict[str, Any] = {}
+
+    @functools.cached_property
+    def _readable(self) -> tuple[str, ...]:
+        return self._client.readable(self._record)
+
+    def __getattr__(self, name: str) -> Any:
+        # Called only for an attribute not set. An output's name never starts
+        # with "_", and so a copy, which has none set, does not recurse.
+        if name.startswith('_'):
+            raise AttributeError(name)
+        if name not in self._names:
+            raise AttributeError(f'{self._record.spec} has no output {name!r}')
+        if name not in self._values:
+            # With no output readable, such as of a cleared record, the read
+            # raises and says why, as the record does not lack every output.
+            lacks = bool(self._readable) and name not in self._readable
+            value = None if lacks else self._client.output(self._record, name)
+            self._values[name] = value
+        return self._values[name]
 
 
 def read_inputs(
@@ -128,7 +189,7 @@ def read_inputs(
 
 def evaluate(
     view: View, client: Client, record: Record, outputs: type[BaseModel]
-) -> Curve | Curves:
+) -> Kind:
     """
     ``view`` of ``record``, whose spec's outputs are ``outputs``.
 
@@ -142,7 +203,7 @@ def evaluate(
     refs = [n for n in view.inputs if isinstance(params[n], OutputRef)]
     inputs = {n: params[n] for n in view.inputs if n not in refs}
     shown = view.function(
-        outputs_of(client, record, outputs),
+        RecordOutputs(client, record, outputs),
         **inputs,
         **read_inputs(refs, client, record),
     )
