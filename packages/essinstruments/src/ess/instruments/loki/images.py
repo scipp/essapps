@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The detector images that the plots (:mod:`.plots`) and the views of the batch
-page (:mod:`.app`) draw. They need no plot library.
+The detector images that the views (:mod:`.views`) draw. They need no plot
+library.
 """
 
 import scipp as sc
