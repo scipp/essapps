@@ -1320,6 +1320,40 @@ function renderViewChoice() {
   choice.value = shownView() ?? '';
 }
 
+// The Plotly plots of the figures shown, in order.
+const plots = () => [...$('plot').querySelectorAll('.figure-plot')];
+
+// Plotly fits a plot to its box only when the window changes size; the box
+// also changes with the legend below and with the number of plots beside it.
+const resizes = new ResizeObserver((entries) => {
+  if ($('plot').hidden) return;
+  for (const {target} of entries) if (target.data) Plotly.Plots.resize(target);
+});
+
+// A plot per figure in the grid #plot, each under a title: the figure's label,
+// if it has one. Plots that stay are redrawn with Plotly.react, which keeps
+// their zoom while `uirevision` does not change.
+function drawFigures(figures, layoutOf) {
+  const grid = $('plot');
+  while (grid.children.length > figures.length) {
+    const plot = grid.lastElementChild.querySelector('.figure-plot');
+    resizes.unobserve(plot);
+    Plotly.purge(plot);
+    grid.lastElementChild.remove();
+  }
+  while (grid.children.length < figures.length) {
+    const plot = h('div', {class: 'figure-plot'});
+    grid.append(h('div', {class: 'figure'}, h('div', {class: 'figure-title'}), plot));
+    resizes.observe(plot);
+  }
+  figures.forEach((figure, i) => {
+    const [title, plot] = grid.children[i].children;
+    title.textContent = figure.layout.meta?.label ?? '';
+    title.hidden = !title.textContent;
+    Plotly.react(plot, figure.data, layoutOf(figure), PLOT_CONFIG);
+  });
+}
+
 async function renderPlot() {
   renderViewChoice();
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
@@ -1332,13 +1366,12 @@ async function renderPlot() {
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
   const {figures, note, kind, colors, row} = answer;
-  // One figure for now; a view that draws rows apart may later give several.
-  const figure = figures[0] ?? null;
+  const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
-  const curves = kind !== 'Image';
+  const curves = !['Image', 'Images'].includes(kind);
   view.legend = {colors, row};
   renderLegend();
-  const quantity = figure?.layout?.meta?.quantity ?? 'Result';
+  const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
   $('plot-title').textContent = one
@@ -1346,36 +1379,35 @@ async function renderPlot() {
     : n
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
-  if (!figure) $('plot-title').textContent = 'Results';
-  document.querySelector('.axes').hidden = !figure || !curves;
-  $('plot-note').textContent = figure ? note : '';
-  $('plot-empty').hidden = Boolean(figure);
-  $('plot').hidden = !figure;
-  if (!figure) {
+  if (!first) $('plot-title').textContent = 'Results';
+  document.querySelector('.axes').hidden = !first || !curves;
+  $('plot-note').textContent = first ? note : '';
+  $('plot-empty').hidden = Boolean(first);
+  $('plot').hidden = !first;
+  if (!first) {
     $('plot-empty').textContent = note;
     return;
   }
-  // The scale of an axis: the one a person chose for this view, else the
-  // figure's, which the view's author set. An image has no toggles.
-  const scale = (name) => view.scales[shown]?.[name] ?? figure.layout[`${name}axis`].type;
+  // The scale of an axis of a figure: the one a person chose for this view,
+  // else the figure's, which the view's author set. An image has no toggles.
+  const scale = (figure, name) => view.scales[shown]?.[name] ?? figure.layout[`${name}axis`].type;
   document.querySelectorAll('[data-axis]').forEach((button) => {
-    button.setAttribute('aria-pressed', String(scale(button.dataset.axis) === 'log'));
+    button.setAttribute('aria-pressed', String(scale(first, button.dataset.axis) === 'log'));
   });
-  const layout = {
+  drawFigures(figures, (figure) => ({
     ...figure.layout,
     ...PLOT_LAYOUT,
     showlegend: false,
     uirevision: view.zoom,
-    xaxis: axis(figure.layout.xaxis, scale('x')),
-    yaxis: axis(figure.layout.yaxis, scale('y')),
-  };
-  Plotly.react($('plot'), figure.data, layout, PLOT_CONFIG);
+    xaxis: axis(figure.layout.xaxis, scale(figure, 'x')),
+    yaxis: axis(figure.layout.yaxis, scale(figure, 'y')),
+  }));
 }
 
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
 // view that draws one row: that row with its status, then a line per label
-// with the colour of its curve, or of its marker on an image. Above it, a
+// with the colour of its curve, or of its marker on the images. Above it, a
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
@@ -1519,7 +1551,7 @@ function showTab(tab) {
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   for (const name of ['result', 'settings', 'row', 'batch', 'output']) $(`tab-${name}`).hidden = name !== tab;
   if (tab === 'row' && view.state) loadRow();
-  if (tab === 'result' && !$('plot').hidden) Plotly.Plots.resize($('plot'));
+  if (tab === 'result' && !$('plot').hidden) plots().forEach((plot) => Plotly.Plots.resize(plot));
 }
 
 function reduceSettingsChanged() {
@@ -1529,10 +1561,6 @@ function reduceSettingsChanged() {
 }
 
 function wire() {
-  // Plotly fits the plot to its box only when the window changes size; the
-  // box also changes with the legend below it.
-  const plot = $('plot');
-  new ResizeObserver(() => plot.data && !plot.hidden && Plotly.Plots.resize(plot)).observe(plot);
   $('reduce').onclick = () => act('reduce', {which: 'remaining'});
   $('reduce-more').onclick = () => openMenu($('reduce-split'));
   document.querySelectorAll('[data-reduce]').forEach((item) => {

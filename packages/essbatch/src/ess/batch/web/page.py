@@ -828,7 +828,7 @@ class Page:
     @_locked
     def plot(self, keys: Sequence[str], title: str | None = None) -> Plot:
         """
-        The figure of the results among the rows ``keys``, or of the last
+        The figures of the results among the rows ``keys``, or of the last
         results in table order if none is given, in the view ``title`` of the
         batch's spec, or its first view, and a note of what it shows.
 
@@ -887,12 +887,12 @@ class Page:
                 for s in chosen
                 if s.record is not None
             ]
-            figure, colors = plots.drawn(shown)
+            figures, colors = plots.drawn(shown)
         except Exception as error:  # a view is code of the application
             return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
         row = None if shown_as.returns.overlay else shown[0].key
         kind = shown_as.returns.__name__
-        return Plot(figures=[figure], note=note, kind=kind, colors=colors, row=row)
+        return Plot(figures=figures, note=note, kind=kind, colors=colors, row=row)
 
     # Files
 

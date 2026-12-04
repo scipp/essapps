@@ -5,7 +5,14 @@ Decisions about plots that need no widget library.
 
 Which dimensions of an array get a slider, which values a plot configured for a
 spec reads, and the views of a record: a :class:`View` returns scipp data and
-its kind, :class:`Curve`, :class:`Curves` or :class:`Image`, and a GUI draws it.
+its kind, and a GUI draws it.
+
+A kind is an item, a curve or an image, and how many of them a record has:
+
+- :class:`Curve`: one curve per record. The curves of several records overlay.
+- :class:`Curves`: several labelled curves of one record, in one figure.
+- :class:`Image`: one image per record, in a figure of its own.
+- :class:`Images`: several labelled images of one record, a figure each.
 """
 
 from __future__ import annotations
@@ -109,7 +116,19 @@ class Image:
     overlay: ClassVar[bool] = False
 
 
-type Kind = Curve | Curves | Image
+@dataclass(frozen=True)
+class Images:
+    """
+    Several :class:`Image` of one record by label, such as the detector image
+    of each bank. Each keeps its quantity, markers and colour scale. A GUI
+    draws one record, a figure per image.
+    """
+
+    images: Mapping[str, Image]
+    overlay: ClassVar[bool] = False
+
+
+type Kind = Curve | Curves | Image | Images
 """What a :class:`View` returns."""
 
 
