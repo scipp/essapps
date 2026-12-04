@@ -3,11 +3,12 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 from ess.instruments.loki import specs
 from ess.instruments.loki.specs import AngleRange, BeamCentre
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from ess.spec import WorkflowSpec
 from ess.spec.testing import check_digests, check_edges
@@ -55,3 +56,12 @@ def test_an_angle_range_that_holds_no_angle_is_refused(
 ) -> None:
     with pytest.raises(ValidationError, match='must exceed'):
         AngleRange(start=start, stop=stop)
+
+
+def test_banks_are_kept_in_bank_order_whatever_order_they_are_given() -> None:
+    field = specs.IofQParams.model_fields['banks']
+    adapter = TypeAdapter(Annotated[field.annotation, *field.metadata])
+    assert adapter.validate_python(['loki_detector_1', 'loki_detector_0']) == [
+        'loki_detector_0',
+        'loki_detector_1',
+    ]

@@ -285,10 +285,10 @@ CREATE_MASK = WorkflowSpec(
 )
 
 
-def _distinct(banks: list[BankName]) -> list[BankName]:
+def _distinct_in_bank_order(banks: list[BankName]) -> list[BankName]:
     if repeated := sorted({b for b in banks if banks.count(b) > 1}):
         raise ValueError(f'{", ".join(repeated)} given more than once; give each once')
-    return banks
+    return sorted(banks, key=BANKS.index)
 
 
 class IofQParams(BaseModel):
@@ -310,10 +310,11 @@ class IofQParams(BaseModel):
     wavelength: WavelengthEdges = Field(description='Bin edges in wavelength.')
     q: QEdges = Field(description='Bin edges in Q.')
     corrections: Corrections = Field(default_factory=Corrections)
-    banks: Annotated[list[BankName], AfterValidator(_distinct)] = Field(
+    banks: Annotated[list[BankName], AfterValidator(_distinct_in_bank_order)] = Field(
         default=list(BANKS),
         min_length=1,
-        description='The banks whose counts are summed into the one I(Q), each once.',
+        description='The banks whose counts are summed into the one I(Q), each once. '
+        'Kept in bank order, whatever order they are given.',
     )
 
 
