@@ -186,7 +186,7 @@ A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.
 `api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`.
-The page lets a person turn the log axes of curves linear; the figure of an image keeps its axes, and the page hides the toggles.
+The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figure of an image keeps its axes, and the page hides the toggles.
 
 The document loads once.
 A change of batch (a click in the list, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
@@ -205,7 +205,7 @@ The poll, the counts and the other reads (`api/runs`, `api/sources`, `api/plot`,
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and the plot axes (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort and the view of the results (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view and the tab (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## The map of the workflows
 

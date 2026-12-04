@@ -776,13 +776,14 @@ It receives the outputs as attributes named as the fields of the spec's `outputs
 
 ```python
 def iofq(outputs: IofQOutputs) -> Curve:
-    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+    return Curve(outputs.iofq.intensity, quantity='I(Q)', xscale='log', yscale='log')
 ```
 
 A `Curve` is one 1-D array per row: the page draws the rows chosen in one figure, a colour per row.
-`Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band: the page draws one row, the first of those selected or else the newest, a colour per label.
-An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws one row as a heatmap, on a logarithmic colour scale if `log`, and the legend names the markers.
-The toggles of logarithmic axes apply to curves; an image has linear axes.
+`xscale` and `yscale` are the scales of its axes, `'linear'` (the default) or `'log'`.
+`Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band, with scales as of `Curve`: the page draws one row, the first of those selected or else the newest, a colour per label.
+An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws one row as a heatmap, on the colour scale `scale`, and the legend names the markers.
+The toggles **log x** and **log y** show the scales of the curves drawn, and a person may change them for one view of one batch; an image has linear axes.
 `returns` states the kind, so that the page knows whether the rows overlay before it reads an output.
 An output is read when the function first uses it, so a view reads only the outputs it draws.
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.

@@ -23,18 +23,18 @@ const root = () => new URL(shownLabel() ? '../../' : './', location.href).href;
 const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, root()).href;
 
 // What the page stores in `sessionStorage`, so that a reload, or a return to
-// a batch, shows the same: for the workspace, the view, the tab of the right
-// pane and the axes; for each batch, the filter, the selection, the sort and
-// the title of the view of the results chosen ('' for the first).
-const WORKSPACE = ['page', 'tab', 'log'];
-const BATCH = ['filter', 'selected', 'sort', 'resultView'];
-const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', ...remembered(location.pathname, BATCH)});
+// a batch, shows the same: for the workspace, the view and the tab of the
+// right pane; for each batch, the filter, the selection, the sort, the title
+// of the view of the results chosen ('' for the first), and the scales of the
+// axes a person chose, by view title, such as {Transmission: {y: 'log'}}.
+const WORKSPACE = ['page', 'tab'];
+const BATCH = ['filter', 'selected', 'sort', 'resultView', 'scales'];
+const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', scales: {}, ...remembered(location.pathname, BATCH)});
 
 const view = {
   state: null,
   page: 'rows',
   tab: 'result',
-  log: {x: true, y: true},
   ...remembered(new URL(root()).pathname, WORKSPACE),
   ...batchView(),
   plotted: null, // what the plot shows, to fetch it again only on a change
@@ -1293,12 +1293,12 @@ const PLOT_CONFIG = {
   modeBarButtons: [['zoom2d', 'pan2d', 'resetScale2d', 'toImage']],
 };
 
-// An axis of a figure in the style of the page, made linear if `linear`, as a
-// log toggle turned off asks.
-function axis(given, linear) {
-  if (!linear) return {...given, ...AXIS};
+// An axis of a figure in the style of the page, on `scale`. The figure's own
+// scale keeps its ticks; another scale drops the ticks set for that one.
+function axis(given, scale) {
+  if (scale === given.type) return {...given, ...AXIS};
   const {dtick, minor, ...rest} = given;
-  return {...rest, ...AXIS, type: 'linear', exponentformat: 'e'};
+  return {...rest, ...AXIS, type: scale, exponentformat: scale === 'log' ? 'power' : 'e'};
 }
 
 // The title of the view of the results shown: the one chosen, if the
@@ -1325,7 +1325,7 @@ async function renderPlot() {
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
   const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.name]);
   const shown = shownView();
-  const what = JSON.stringify([view.selected, drawn, view.log, view.zoom, shown]);
+  const what = JSON.stringify([view.selected, drawn, view.scales[shown], view.zoom, shown]);
   renderLegend();
   if (what === view.plotted) return;
   view.plotted = what;
@@ -1334,7 +1334,7 @@ async function renderPlot() {
   const {figures, note, kind, colors, row} = answer;
   // One figure for now; a view that draws rows apart may later give several.
   const figure = figures[0] ?? null;
-  // An image keeps its axes: the log toggles are of curves.
+  // An image keeps its axes: the toggles of the scales are of curves.
   const curves = kind !== 'Image';
   view.legend = {colors, row};
   renderLegend();
@@ -1355,13 +1355,19 @@ async function renderPlot() {
     $('plot-empty').textContent = note;
     return;
   }
+  // The scale of an axis: the one a person chose for this view, else the
+  // figure's, which the view's author set. An image has no toggles.
+  const scale = (name) => view.scales[shown]?.[name] ?? figure.layout[`${name}axis`].type;
+  document.querySelectorAll('[data-axis]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(scale(button.dataset.axis) === 'log'));
+  });
   const layout = {
     ...figure.layout,
     ...PLOT_LAYOUT,
     showlegend: false,
     uirevision: view.zoom,
-    xaxis: axis(figure.layout.xaxis, curves && !view.log.x),
-    yaxis: axis(figure.layout.yaxis, curves && !view.log.y),
+    xaxis: axis(figure.layout.xaxis, scale('x')),
+    yaxis: axis(figure.layout.yaxis, scale('y')),
   };
   Plotly.react($('plot'), figure.data, layout, PLOT_CONFIG);
 }
@@ -1603,11 +1609,14 @@ function wire() {
     remember();
     renderPlot();
   };
+  // A toggle sets the scale of its axis, for the view shown, to the other of
+  // the scale it shows.
   document.querySelectorAll('[data-axis]').forEach((button) => {
-    button.setAttribute('aria-pressed', String(view.log[button.dataset.axis]));
     button.onclick = () => {
-      view.log[button.dataset.axis] = !view.log[button.dataset.axis];
-      button.setAttribute('aria-pressed', String(view.log[button.dataset.axis]));
+      const shown = shownView();
+      const scale = button.getAttribute('aria-pressed') === 'true' ? 'linear' : 'log';
+      (view.scales[shown] ??= {})[button.dataset.axis] = scale;
+      button.setAttribute('aria-pressed', String(scale === 'log'));
       view.zoom += 1;
       remember();
       renderPlot();

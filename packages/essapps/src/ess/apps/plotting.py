@@ -13,7 +13,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel
 
@@ -46,15 +46,23 @@ class Plot:
     inputs: tuple[str, ...] = ()
 
 
+type Scale = Literal['linear', 'log']
+"""The scale of an axis, or of the colours of an :class:`Image`."""
+
+
 @dataclass(frozen=True)
 class Curve:
     """
     One 1-D array per record, with the quantity of its values. The curves of
     several records share the axes, so a GUI draws them in one figure.
+    ``xscale`` and ``yscale`` are the scales of the axes that a GUI starts with;
+    a person may change them.
     """
 
     data: sc.DataArray
     quantity: str
+    xscale: Scale = 'linear'
+    yscale: Scale = 'linear'
     overlay: ClassVar[bool] = True
 
 
@@ -63,10 +71,13 @@ class Curves:
     """
     Several 1-D arrays of one record by label, such as I(Q) by wavelength band,
     with the quantity of their values. A GUI draws one record per figure.
+    ``xscale`` and ``yscale`` are as of :class:`Curve`.
     """
 
     curves: Mapping[str, sc.DataArray]
     quantity: str
+    xscale: Scale = 'linear'
+    yscale: Scale = 'linear'
     overlay: ClassVar[bool] = False
 
 
@@ -86,15 +97,15 @@ class Marker:
 class Image:
     """
     A 2-D array of one record, with the quantity of its values and markers on
-    it. The dims are ``(y, x)``, as scipp draws them. ``log`` draws the values
-    on a logarithmic colour scale, as counts on a detector need. A GUI draws one
-    record per figure.
+    it. The dims are ``(y, x)``, as scipp draws them. ``scale`` is the scale of
+    the colours: counts on a detector need ``'log'``. A GUI draws one record per
+    figure.
     """
 
     data: sc.DataArray
     quantity: str
     markers: Sequence[Marker] = ()
-    log: bool = False
+    scale: Scale = 'linear'
     overlay: ClassVar[bool] = False
 
 
