@@ -356,6 +356,7 @@ class Page:
             output=view.output(
                 self.pages.writing,
                 self.label,
+                table.columns,
                 self.pages.publisher is not None,
             ),
             notice=notice,

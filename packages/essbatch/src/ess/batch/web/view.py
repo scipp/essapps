@@ -315,8 +315,13 @@ def _progress(states: Mapping[str, RowState]) -> tuple[int, int] | None:
     return sum(s.record_status is not Status.PENDING for s in started), len(started)
 
 
-def output(writing: Writing, label: str, catalogue: bool) -> OutputShown:
-    """The tab "Output" of ``label``; ``catalogue`` is true if the page can publish."""
+def output(
+    writing: Writing, label: str, columns: Collection[str], catalogue: bool
+) -> OutputShown:
+    """
+    The tab "Output" of ``label``, a batch with ``columns``; ``catalogue`` is
+    true if the page can publish.
+    """
     options = writing.options(label)
     formats = [
         Format(
@@ -327,21 +332,26 @@ def output(writing: Writing, label: str, catalogue: bool) -> OutputShown:
         )
         for w in writing.writers(label)
     ]
-    problem = (
-        ''
-        if any(f.name == options.format for f in formats)
-        else f'This application has no writer of the format {options.format} '
-        'that the output options name: pick a format and apply.'
-    )
+    problems = []
+    if not any(f.name == options.format for f in formats):
+        problems.append(
+            f'This application has no writer of the format {options.format} '
+            'that the output options name: pick a format and apply.'
+        )
+    if unfilled := writing.unfilled(label, columns):
+        problems.append(
+            f'The description template holds {{{unfilled[0]}}}, which is no '
+            f'column of this batch: add a column {unfilled[0]}.'
+        )
     lacking = ', no '.join(options.lacking)
     outputs = writing.manager.batch(label).spec.outputs.model_fields
     return OutputShown(
         options=options,
-        fixed_description=writing.fixed_description(label),
+        description_template=writing.description_template(label),
         formats=formats,
         outputs=[Output(name=n, title=f.title or n) for n, f in outputs.items()],
         catalogue=catalogue,
-        problem=problem,
+        problem=' '.join(problems),
         unpublishable=(
             f'The output options name no {lacking}: fill it in and apply it.'
             if lacking

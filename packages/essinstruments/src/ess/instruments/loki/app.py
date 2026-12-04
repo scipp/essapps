@@ -137,5 +137,5 @@ LOKI = App(
         BANK_HISTOGRAM.name: plots.draw('histogram', 'Counts'),
     },
     writers=WRITERS,
-    descriptions={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
+    description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
 )

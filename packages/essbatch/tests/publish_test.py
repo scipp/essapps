@@ -116,10 +116,10 @@ def test_output_options_without_owner_or_contact_are_refused_before_any_upload(
     assert scicat.datasets == {}
 
 
-def test_a_fixed_description_the_batch_cannot_fill_is_refused_before_any_upload(
+def test_a_description_template_the_batch_cannot_fill_is_refused_before_any_upload(
     manager: BatchManager, catalogue: Catalogue, batch: Batch, scicat: FakeClient
 ) -> None:
-    writing = Writing(manager, {}, descriptions={'plain': 'Can {can}'})
+    writing = Writing(manager, {}, description_templates={'plain': 'Can {can}'})
 
     with pytest.raises(ValueError, match='which is no column'):
         Publisher(writing, catalogue).publish(batch.label, ['1'])

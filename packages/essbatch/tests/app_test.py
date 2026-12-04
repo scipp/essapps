@@ -65,10 +65,9 @@ BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
         ({'staged': ['nope']}, 'staged: no binding of nope'),
         ({'draw': {'nope': unused}}, 'draw: no binding of nope'),
         ({'writers': {'nope': []}}, 'writers: no binding of nope'),
-        ({'descriptions': {'nope': 'A'}}, 'descriptions: no binding of nope'),
         (
-            {'descriptions': {'plain': 'Run {run:>5}'}},
-            "descriptions\\['plain'\\]: a placeholder is a name in braces",
+            {'description_templates': {'nope': 'A'}},
+            'description_templates: no binding of nope',
         ),
     ],
 )

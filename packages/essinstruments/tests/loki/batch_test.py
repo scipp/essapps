@@ -210,7 +210,9 @@ def test_a_subtracted_result_is_described_by_the_runs_of_the_sample_and_the_can(
     with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
         manager = BatchManager(client, definitions=FolderDefinitions(tmp_path))
         batch = manager.create(SUBTRACT.name, title='Subtracted', table=rows)
-        writing = Writing(manager, LOKI.writers, descriptions=LOKI.descriptions)
+        writing = Writing(
+            manager, LOKI.writers, description_templates=LOKI.description_templates
+        )
 
         _, metadata = writing.by_options(batch.label)
 

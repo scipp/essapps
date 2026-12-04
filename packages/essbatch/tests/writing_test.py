@@ -15,6 +15,7 @@ from ess.batch.writing import Writing, load_options
 from ess.apps import Client
 from ess.apps.writers import Person, Writer
 
+from . import toys
 from .toys import TEXT
 
 ADA = Person(name='Ada Lovelace', email='ada@example.org')
@@ -131,6 +132,28 @@ def test_kept_output_options_of_a_format_this_process_lacks_are_refused(
 
 
 @pytest.mark.parametrize(
+    ('templates', 'match'),
+    [({'nope': 'Run {key}'}, 'nope'), ({'plain': 'Run {key:>5}'}, 'not {key:>5}')],
+)
+def test_description_templates_of_unknown_specs_or_with_a_format_are_refused(
+    manager: BatchManager, templates: Mapping[str, str], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        Writing(manager, {}, description_templates=templates)
+
+
+def test_title_is_the_title_of_the_batch_even_beside_a_column_named_title(
+    manager: BatchManager, done_batch: Batch
+) -> None:
+    toys.edit(done_batch, '1', title='Evening')
+    writing = Writing(manager, {}, description_templates={'plain': '{title}'})
+
+    _, metadata = writing.by_options(done_batch.label)
+
+    assert metadata['1'].description == 'Morning\n\n2 mm cells'
+
+
+@pytest.mark.parametrize(
     ('writers', 'match'),
     [
         ({'plain': [replace(TEXT, outputs=('iofq',))]}, 'reads iofq'),
@@ -145,10 +168,12 @@ def test_writers_of_unknown_specs_outputs_or_twice_one_format_are_refused(
         Writing(manager, writers)
 
 
-def test_the_options_text_shows_the_fixed_description_and_is_read_back(
+def test_the_options_text_shows_the_description_template_and_is_read_back(
     manager: BatchManager, done_batch: Batch, tmp_path: Path
 ) -> None:
-    writing = Writing(manager, {}, descriptions={'plain': 'Run {run}\nof {name}'})
+    writing = Writing(
+        manager, {}, description_templates={'plain': 'Run {run}\nof {name}'}
+    )
     path = tmp_path / 'options.yaml'
     path.write_text(writing.options_text(done_batch.label))
 
@@ -156,11 +181,11 @@ def test_the_options_text_shows_the_fixed_description_and_is_read_back(
     assert load_options(path) == writing.options(done_batch.label)
 
 
-def test_the_fixed_description_is_filled_per_row_and_the_options_description_follows(
+def test_the_description_template_is_filled_per_row_and_the_options_description_follows(
     manager: BatchManager, done_batch: Batch
 ) -> None:
     fixed = '{title}: {name} of run {run} in {sample}, {thickness} mm, key {key}'
-    writing = Writing(manager, {}, descriptions={'plain': fixed})
+    writing = Writing(manager, {}, description_templates={'plain': fixed})
 
     _, metadata = writing.by_options(done_batch.label)
 
@@ -170,12 +195,12 @@ def test_the_fixed_description_is_filled_per_row_and_the_options_description_fol
     }
 
 
-def test_a_fixed_description_with_a_placeholder_the_batch_has_no_column_of_is_refused(
+def test_a_description_template_the_batch_has_no_column_for_is_refused(
     manager: BatchManager, done_batch: Batch
 ) -> None:
-    writing = Writing(manager, {}, descriptions={'plain': 'Can {can}'})
+    writing = Writing(manager, {}, description_templates={'plain': 'Can {can}'})
 
-    with pytest.raises(ValueError, match=r'holds \{can\}, which is no column'):
+    with pytest.raises(ValueError, match=r'holds \{can\}, .*: add a column can$'):
         writing.by_options(done_batch.label)
 
 

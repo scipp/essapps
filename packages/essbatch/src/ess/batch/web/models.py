@@ -223,16 +223,18 @@ class Format(BaseModel):
 class OutputShown(BaseModel):
     """
     The tab "Output". ``catalogue`` is true if the page can publish.
-    ``fixed_description`` precedes the description of the ``options``
-    (:meth:`~ess.batch.writing.Writing.fixed_description`).
+    ``description_template`` is filled per row and precedes the description of
+    the ``options`` (:meth:`~ess.batch.writing.Writing.description_template`).
 
     ``problem`` is why the ``options`` write nothing: their format is not
-    among ``formats``. ``unpublishable`` is what the options lack to
-    publish (:attr:`~ess.batch.definition.OutputOptions.lacking`).
+    among ``formats``, or the batch cannot fill the description template
+    (:meth:`~ess.batch.writing.Writing.unfilled`). ``unpublishable`` is what
+    the options lack to publish
+    (:attr:`~ess.batch.definition.OutputOptions.lacking`).
     """
 
     options: OutputOptions
-    fixed_description: str
+    description_template: str
     formats: list[Format]
     outputs: list[Output]
     catalogue: bool

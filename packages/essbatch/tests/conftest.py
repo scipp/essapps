@@ -480,7 +480,7 @@ REFUSING = {
 
 APP = App(title='Toy', bindings=BINDINGS, sources=SOURCES)
 WRITING = replace(APP, writers=WRITERS)
-DESCRIBED = replace(APP, descriptions={SPEC.name: 'Row {key} of {sample}'})
+DESCRIBED = replace(APP, description_templates={SPEC.name: 'Row {key} of {sample}'})
 CHAINED_APP = replace(APP, sources=CHAINED)
 FIND_TWICE = replace(
     CHAINED_APP,

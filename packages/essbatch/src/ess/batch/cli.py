@@ -380,9 +380,9 @@ def _the_catalogue(given: _Context, proposal: str) -> Catalogue | None:
 
 def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
     """
-    The :class:`Writing` of the folder, with the writers and descriptions of
-    ``-a``. With ``catalogue``, the default owner and contact are the principal
-    investigator of the proposal.
+    The :class:`Writing` of the folder, with the writers and description
+    templates of ``-a``. With ``catalogue``, the default owner and contact are
+    the principal investigator of the proposal.
     """
     contact = None
     if catalogue is not None:
@@ -390,7 +390,12 @@ def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
 
         contact = principal_investigator(catalogue, given.client.proposal)
     app = given.app
-    return Writing(given.manager, app.writers, contact, app.descriptions)
+    return Writing(
+        given.manager,
+        app.writers,
+        contact,
+        description_templates=app.description_templates,
+    )
 
 
 def _publisher(given: _Context) -> Publisher:
@@ -1673,9 +1678,9 @@ _COMMANDS = {
         'given. Then write the output options of the batch as YAML, to edit and '
         'give back: the format that export -l, publish and the page write the '
         'results in, the outputs for a format of chosen outputs, and the name, '
-        'description, keywords, owner and contact email of the results. A '
-        'description that -a fixes for the spec, shown as a comment, comes first '
-        'in the description of each result, filled per row. Until '
+        'description, keywords, owner and contact email of the results. The '
+        'description template that -a gives for the spec, shown as a comment, '
+        'is filled per row and comes before the description. Until '
         'output options are stored, the format is the first writer that -a '
         'gives for the spec, else scipp HDF5, and with -c the owner and contact '
         'are the principal investigator of the proposal, as the catalogue lists.',

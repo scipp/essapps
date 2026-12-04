@@ -109,7 +109,7 @@ def test_output_options_keeps_the_options_of_a_file_and_says_them(
     )
 
 
-def test_output_options_shows_the_fixed_description_of_the_app_as_a_comment(
+def test_output_options_shows_the_description_template_of_the_app_as_a_comment(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     described = with_app(reduced_once, 'DESCRIBED')
@@ -204,7 +204,7 @@ def test_publish_writes_each_row_with_its_dataset(
     assert scicat.get_dataset(pid).owner == 'Anna'
 
 
-def test_publish_fills_the_fixed_description_of_the_app_before_the_options_one(
+def test_publish_fills_the_description_template_of_the_app_before_the_options_one(
     options: Path, reduced_once: Path, scicat: FakeClient
 ) -> None:
     catalogue = ['-c', 'cli_toys_catalogue:catalogue']

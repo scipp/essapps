@@ -11,7 +11,7 @@ writing. Nothing is written in another format then.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 import yaml
@@ -43,12 +43,13 @@ class Writing:
     contact:
         The default owner and contact, such as the principal investigator of
         the proposal (:func:`ess.apps.scicat.principal_investigator`).
-    descriptions:
-        The fixed description of the results of each spec, by spec name
-        (:attr:`.App.descriptions`).
+    description_templates:
+        The description template of the results of each spec, by spec name
+        (:meth:`description_template`).
 
-    Raises ``ValueError`` if ``writers`` do not fit the specs that the
-    workspace binds.
+    Raises ``ValueError`` if ``writers`` or ``description_templates`` do not
+    fit the specs that the workspace binds, or a description template holds a
+    placeholder that is not a name (:func:`.definition.placeholders`).
     """
 
     def __init__(
@@ -56,7 +57,7 @@ class Writing:
         manager: BatchManager,
         writers: Mapping[str, Sequence[Writer]],
         contact: Person | None = None,
-        descriptions: Mapping[str, str] | None = None,
+        description_templates: Mapping[str, str] | None = None,
     ) -> None:
         for name, given in writers.items():
             outputs = manager.spec_named(name).outputs.model_fields
@@ -69,10 +70,19 @@ class Writing:
             formats = [w.name for w in (*given, SCIPP_HDF5)]
             if len(set(formats)) < len(formats):
                 raise ValueError(f'two writers of {name} have one format')
+        templates = {} if description_templates is None else description_templates
+        for name, template in templates.items():
+            manager.spec_named(name)
+            try:
+                placeholders(template)
+            except ValueError as error:
+                raise ValueError(
+                    f'the description template of {name}: {error}'
+                ) from None
         self.manager = manager
         self._writers = writers
         self._contact = contact
-        self._descriptions = {} if descriptions is None else descriptions
+        self._templates = templates
 
     def writers(self, label: str) -> list[Writer]:
         """The writers that the output options of ``label`` may pick, default first."""
@@ -100,18 +110,28 @@ class Writing:
             contact_email='' if contact is None else contact.email,
         )
 
-    def fixed_description(self, label: str) -> str:
+    def description_template(self, label: str) -> str:
         """
-        The description that the application gives each result of ``label``,
-        ``''`` if none.
+        The description template of the results of ``label``, ``''`` if none.
 
         It may hold the placeholders of a name (:data:`.definition.PLACEHOLDERS`)
         and the columns of the batch, filled per row with each cell as text
-        (:func:`.table.cell_text`). A column named ``title`` or ``name`` does
-        not change what those placeholders mean. The description of the output
-        options follows it.
+        (:func:`.table.cell_text`). A cell that refers to an output or a file
+        fills as the text of that reference, such as ``r17.iofq`` or
+        ``run:60339``. ``{title}`` is the title of the batch, also if the batch
+        has a column ``title``. The description of the output options follows
+        the filled template.
         """
-        return self._descriptions.get(self.manager.batch(label).spec.name, '')
+        return self._templates.get(self.manager.batch(label).spec.name, '')
+
+    def unfilled(self, label: str, columns: Collection[str]) -> list[str]:
+        """
+        The placeholders of the description template of ``label`` that a batch
+        with ``columns`` cannot fill.
+        """
+        known = {*PLACEHOLDERS, *columns}
+        template = self.description_template(label)
+        return [p for p in placeholders(template) if p not in known]
 
     def set_options(self, label: str, options: OutputOptions) -> None:
         """
@@ -133,8 +153,8 @@ class Writing:
         the dataset metadata of each row, by key.
 
         Raises ``ValueError`` if this process lacks the format of the output
-        options, or the fixed description holds a placeholder that the batch
-        has no column of.
+        options, or the batch cannot fill the description template
+        (:meth:`unfilled`).
         """
         options = self.options(label)
         writer = self._writer(label, options.format)
@@ -151,23 +171,26 @@ class Writing:
     def options_text(self, label: str) -> str:
         """
         The output options of ``label`` as YAML, with a comment on what their
-        format, outputs and name may hold, and the fixed description.
+        format, outputs and name may hold, and the description template.
         :func:`load_options` reads it back.
         """
         formats = ', '.join(w.name for w in self.writers(label))
         outputs = ', '.join(self.manager.batch(label).spec.outputs.model_fields)
         fields = self.options(label).model_dump(mode='json')
-        fixed = ''
-        if text := self.fixed_description(label):
+        template = ''
+        if text := self.description_template(label):
             lines = ''.join(f'#   {line}\n' for line in text.splitlines())
-            fixed = '# description: comes after this, filled per row:\n' + lines
+            template = (
+                '# description template, filled per row, before the description:\n'
+                + lines
+            )
         return (
             f'# How the results of {label} are written, and what is said of them.\n'
             f'# format: one of {formats}\n'
             f'# outputs: some of {outputs}, for a format that writes those chosen\n'
             '# name: may hold {title}, {name} and {key}: the title of the batch,\n'
             '#   the name of the row, and its key\n'
-            + fixed
+            + template
             + yaml.safe_dump(fields, sort_keys=False, allow_unicode=True)
         )
 
@@ -178,20 +201,19 @@ class Writing:
         batch = self.manager.batch(label)
         title = self.manager.headers()[label].title
         table = batch.table()
-        fixed = self.fixed_description(label)
-        known = (*PLACEHOLDERS, *table.columns)
-        if unknown := [p for p in placeholders(fixed) if p not in known]:
+        template = self.description_template(label)
+        if unknown := self.unfilled(label, table.columns):
             raise ValueError(
-                f'{label}: the fixed description of {batch.spec.name} holds '
-                f'{{{unknown[0]}}}, which is no column of the batch; it has '
-                f'{", ".join(table.columns)}'
+                f'{label}: the description template of {batch.spec.name} holds '
+                f'{{{unknown[0]}}}, which is no column of the batch: add a '
+                f'column {unknown[0]}'
             )
         names = row_names(table, batch.parameter_columns)
         metadata = {}
         for key, row in table.to_dict('index').items():
             fields = {column: cell_text(cell) for column, cell in row.items()}
             fields |= {'title': title, 'name': names[key], 'key': key}
-            texts = (fixed.format_map(fields), options.description)
+            texts = (template.format_map(fields), options.description)
             metadata[key] = DatasetMetadata(
                 name=options.name.format_map(fields),
                 owner=options.owner,

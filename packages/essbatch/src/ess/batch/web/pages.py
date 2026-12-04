@@ -117,9 +117,9 @@ class Pages:
     writers:
         The writers that the tab "Output" offers, by spec name, in addition
         to :data:`~ess.apps.writers.SCIPP_HDF5`.
-    descriptions:
-        The fixed description of the results of each spec, by spec name
-        (:attr:`~ess.batch.App.descriptions`).
+    description_templates:
+        The description template of the results of each spec, by spec name
+        (:meth:`~ess.batch.writing.Writing.description_template`).
     catalogue:
         The catalogue to publish results to (:class:`~..publish.Publisher`).
         Without it, the page has no button "Publish" and no column
@@ -150,14 +150,16 @@ class Pages:
         marks: type[BaseModel] | None = None,
         folder: str = '',
         writers: Mapping[str, Sequence[Writer]] | None = None,
-        descriptions: Mapping[str, str] | None = None,
+        description_templates: Mapping[str, str] | None = None,
         catalogue: Catalogue | None = None,
     ) -> None:
         self.intake = intake
         writers = {} if writers is None else writers
         self.publisher: Publisher | None = None
         if catalogue is None:
-            self.writing = Writing(intake.manager, writers, None, descriptions)
+            self.writing = Writing(
+                intake.manager, writers, description_templates=description_templates
+            )
         else:
             from ess.apps.scicat import principal_investigator  # needs the extra scicat
 
@@ -165,7 +167,12 @@ class Pages:
 
             proposal = intake.manager.client.proposal
             contact = principal_investigator(catalogue, proposal)
-            self.writing = Writing(intake.manager, writers, contact, descriptions)
+            self.writing = Writing(
+                intake.manager,
+                writers,
+                contact,
+                description_templates=description_templates,
+            )
             self.publisher = Publisher(self.writing, catalogue)
         self.interval = interval
         self.title = title
@@ -553,7 +560,7 @@ def pages_of(
         marks=app.marks,
         folder=header.header.title,
         writers=app.writers,
-        descriptions=app.descriptions,
+        description_templates=app.description_templates,
         catalogue=None if catalogue is None else catalogue(client.proposal),
     )
 
