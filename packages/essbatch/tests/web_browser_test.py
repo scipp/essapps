@@ -17,13 +17,14 @@ import socket
 import threading
 import time
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
 
 import pandas as pd
 import pytest
+import scipp as sc
 import uvicorn
 from ess.batch import (
     App,
@@ -38,7 +39,6 @@ from ess.batch import (
     workspaces,
 )
 from ess.batch.definition import TABLE
-from ess.batch.plots import Shown
 from ess.batch.web import (
     Launcher,
     Pages,
@@ -53,6 +53,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from ess.apps import Client
+from ess.apps.plotting import Curve, Curves, View
 from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
@@ -78,8 +79,27 @@ class Marks(BaseModel):
     role: str | None = None
 
 
-def draw(_: Client, shown: Sequence[Shown]) -> dict[str, Any]:
-    return {'data': [{'y': [1, 2], 'name': s.name} for s in shown], 'layout': {}}
+def _points(*values: float) -> sc.DataArray:
+    x = sc.arange('x', 1.0, len(values) + 1.0)
+    return sc.DataArray(sc.array(dims=['x'], values=list(values)), coords={'x': x})
+
+
+def total(outputs: toys.Outputs) -> Curve:
+    return Curve(_points(1.0, 2.0), quantity='Total')
+
+
+def by_label(outputs: toys.Outputs) -> Curves:
+    return Curves(
+        {'low': _points(1.0, 2.0), 'high': _points(3.0, 4.0)}, quantity='Total'
+    )
+
+
+VIEWS = {
+    STAGED.name: [
+        View(title='Total', function=total, returns=Curve),
+        View(title='By label', function=by_label, returns=Curves),
+    ]
+}
 
 
 @pytest.fixture(scope='module')
@@ -106,7 +126,7 @@ def pages(intake: Intake, files: CorrectedFiles) -> Pages:
     return Pages(
         intake,
         interval=0.2,
-        draw={STAGED.name: draw},
+        views=VIEWS,
         files=files,
         marks=Marks,
     )
@@ -339,6 +359,23 @@ def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) ->
         0.2,
         0.8,
     ]
+
+
+def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reload(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+
+    page.select_option('#plot-view', 'By label')
+
+    page.wait_for_function("document.getElementById('plot').data[0].name === 'low'")
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
+    assert page.inner_text('#plot-title') == 'Total of oil'
+    page.reload()
+    page.wait_for_function("document.getElementById('plot').data[0]?.name === 'low'")
+    assert page.input_value('#plot-view') == 'By label'
 
 
 def test_an_edit_the_server_does_not_get_is_taken_back_and_said(

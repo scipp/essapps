@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from ess.apps.plotting import View
 from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
@@ -23,7 +24,6 @@ from .intake import Intake
 from .source import RowSource, can_read
 
 if TYPE_CHECKING:
-    from .plots import Draw
     from .reduction import Batch
 
 
@@ -52,8 +52,9 @@ class App:
     Raises ``ValueError`` if a source reads a batch and can read a batch of no
     spec bound, a key of ``first`` is no kind of file source, a first batch
     has no row source in ``sources`` or its source reads a batch and can read
-    none made before it, or a spec named in ``first``, ``staged``, ``draw``,
-    ``writers`` or ``description_templates`` is not bound in ``bindings``.
+    none made before it, a spec named in ``first``, ``staged``, ``views``,
+    ``writers`` or ``description_templates`` is not bound in ``bindings``, or a
+    spec in ``views`` has no view or two views of one title.
     """
 
     title: str
@@ -72,8 +73,11 @@ class App:
     """
     marks: type[BaseModel] | None = None
     """The fields of a run that a person may correct in the Runs view."""
-    draw: Mapping[str, Draw] = field(default_factory=dict)
-    """How the page draws the results of a spec, by spec name."""
+    views: Mapping[str, Sequence[View]] = field(default_factory=dict)
+    """
+    The views of the results of a spec that the page offers, by spec name. The
+    first is the one the page shows until a person chooses another.
+    """
     writers: Mapping[str, Sequence[Writer]] = field(default_factory=dict)
     """
     The file formats of the results of a spec, besides scipp HDF5, by spec name.
@@ -89,13 +93,21 @@ class App:
         named = {
             'first': [b.spec.name for batches in self.first.values() for b in batches],
             'staged': list(self.staged),
-            'draw': list(self.draw),
+            'views': list(self.views),
             'writers': list(self.writers),
             'description_templates': list(self.description_templates),
         }
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):
                 raise ValueError(f'{given}: no binding of {", ".join(unbound)}')
+        for name, views in self.views.items():
+            titles = [view.title for view in views]
+            if not titles:
+                raise ValueError(f'views: {name} has no view')
+            if twice := sorted({t for t in titles if titles.count(t) > 1}):
+                raise ValueError(
+                    f'views: {name} has two views titled {", ".join(twice)}'
+                )
         for name, source in self.sources.items():
             if source.reads is not None and not any(
                 can_read(source, binding.spec) for binding in self.bindings

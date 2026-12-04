@@ -50,6 +50,7 @@ from .models import (
     NewBatch,
     Notice,
     Plot,
+    PlotView,
     Reduce,
     RemoveBatch,
     RowDetail,
@@ -277,9 +278,12 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
 
     # A POST, since the keys of many rows can exceed the length limit of a URL.
     @batch.post('/api/plot')
-    def plot(page: PageOfLabel, body: Keys) -> Plot:
-        """The plot of the results of the rows ``keys``, or of the first ones."""
-        return page.plot(body.keys)
+    def plot(page: PageOfLabel, body: PlotView) -> Plot:
+        """
+        The plot of the results of the rows ``keys``, or of the newest ones, in
+        the view titled ``view``, or the first view.
+        """
+        return page.plot(body.keys, body.view)
 
     @batch.get('/api/table.{suffix}', response_class=Response)
     def table_file(page: PageOfLabel, suffix: Literal['csv', 'xlsx']) -> Response:

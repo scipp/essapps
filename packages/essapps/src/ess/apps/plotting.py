@@ -3,21 +3,27 @@
 """
 Decisions about plots that need no widget library.
 
-Which dimensions of an array get a slider, and which values a plot configured
-for a spec reads.
+Which dimensions of an array get a slider, which values a plot configured for a
+spec reads, and the views of a record: a :class:`View` returns scipp data and
+its kind, such as :class:`Curve`, and a GUI draws it.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from pydantic import BaseModel
 
 from ess.spec import OutputRef
 
 from .client import Client
 from .errors import NotReadable
 from .records import Record
+
+if TYPE_CHECKING:
+    import scipp as sc
 
 
 @dataclass(frozen=True)
@@ -39,9 +45,63 @@ class Plot:
     inputs: tuple[str, ...] = ()
 
 
-def read_inputs(plot: Plot, client: Client, record: Record) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Curve:
     """
-    The value of each input of ``plot`` that the request of ``record`` refers to.
+    One 1-D array per record, with the quantity of its values. The curves of
+    several records share the axes, so a GUI draws them in one figure.
+    """
+
+    data: sc.DataArray
+    quantity: str
+    overlay: ClassVar[bool] = True
+
+
+@dataclass(frozen=True)
+class Curves:
+    """
+    Several 1-D arrays of one record by label, such as I(Q) by wavelength band,
+    with the quantity of their values. A GUI draws one record per figure.
+    """
+
+    curves: Mapping[str, sc.DataArray]
+    quantity: str
+    overlay: ClassVar[bool] = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class View:
+    """
+    A view of a record, called ``title``.
+
+    ``function`` accepts the record's outputs, as an instance of
+    ``spec.outputs``, and returns an instance of ``returns``. It receives the
+    value of each param in ``inputs`` as a keyword argument named as the param
+    (:func:`evaluate`). ``returns`` is stated, so that a GUI knows whether
+    the views of several records overlay before it reads an output.
+    """
+
+    title: str
+    function: Callable[..., Curve | Curves]
+    returns: type[Curve | Curves]
+    inputs: tuple[str, ...] = ()
+
+
+def outputs_of[M: BaseModel](client: Client, record: Record, model: type[M]) -> M:
+    """
+    The outputs of ``record`` as an instance of ``model``, the ``outputs`` of its
+    spec, not validated. An output that the record lacks is ``None``.
+    """
+    values = client.output(record)
+    return model.model_construct(**{n: values.get(n) for n in model.model_fields})
+
+
+def read_inputs(
+    inputs: Sequence[str], client: Client, record: Record
+) -> dict[str, Any]:
+    """
+    The value of the output that each param ``inputs`` of the request of
+    ``record`` refers to.
 
     Raises
     ------
@@ -51,7 +111,7 @@ def read_inputs(plot: Plot, client: Client, record: Record) -> dict[str, Any]:
         If the output is no longer readable.
     """
     values = {}
-    for name in plot.inputs:
+    for name in inputs:
         ref = record.request.params[name]
         if not isinstance(ref, OutputRef) or ref.key is not None:
             raise ValueError(f'{name} does not reference a whole output')
@@ -64,6 +124,34 @@ def read_inputs(plot: Plot, client: Client, record: Record) -> dict[str, Any]:
                 f'record from the result ({error})'
             ) from error
     return values
+
+
+def evaluate(
+    view: View, client: Client, record: Record, outputs: type[BaseModel]
+) -> Curve | Curves:
+    """
+    ``view`` of ``record``, whose spec's outputs are ``outputs``.
+
+    A param in ``view.inputs`` that holds a reference is read with
+    :func:`read_inputs`. Any other param is passed as it is.
+
+    Raises ``TypeError`` if the view returns no instance of ``view.returns``, and
+    what :func:`read_inputs` or the view raises.
+    """
+    params = record.request.params
+    refs = [n for n in view.inputs if isinstance(params[n], OutputRef)]
+    inputs = {n: params[n] for n in view.inputs if n not in refs}
+    shown = view.function(
+        outputs_of(client, record, outputs),
+        **inputs,
+        **read_inputs(refs, client, record),
+    )
+    if not isinstance(shown, view.returns):
+        raise TypeError(
+            f'the view {view.title} returned a {type(shown).__name__}, '
+            f'not a {view.returns.__name__}'
+        )
+    return shown
 
 
 def slider_dims(sizes: Mapping[str, int]) -> list[str]:

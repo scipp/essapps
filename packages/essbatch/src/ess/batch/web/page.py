@@ -48,6 +48,7 @@ import pandas as pd
 
 from ess.apps.errors import FieldError, SubmitError, error_text
 from ess.apps.fields import UNSET, Fields
+from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
 from .. import definition, frames, plots
@@ -359,6 +360,7 @@ class Page:
                 table.columns,
                 self.pages.publisher is not None,
             ),
+            views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
             notice=notice,
         )
 
@@ -824,12 +826,24 @@ class Page:
     # The result
 
     @_locked
-    def plot(self, keys: Sequence[str]) -> Plot:
+    def plot(self, keys: Sequence[str], title: str | None = None) -> Plot:
         """
         The figure of the results among the rows ``keys``, or of the last
-        results in table order if none is given, and a note of what it shows.
+        results in table order if none is given, in the view ``title`` of the
+        batch's spec, or its first view, and a note of what it shows.
+
+        A view of a kind that overlays, such as
+        :class:`~ess.apps.plotting.Curve`, draws every result chosen. Any other
+        view draws one result: the first of the rows ``keys``, or the newest if
+        none is given. Raises
+        :class:`~.errors.Rejected` if the spec has no view ``title``.
         """
-        table = self.batch.table()
+        batch = self.batch
+        views = self.pages.views.get(batch.spec.name, ())
+        shown_as = next((v for v in views if title in (None, v.title)), None)
+        if title is not None and shown_as is None:
+            raise Rejected(f'There is no view {title}.')
+        table = batch.table()
         order = {key: i for i, key in enumerate(table.index)}
         states, _ = self._states(
             sorted({k for k in keys if k in order}, key=order.__getitem__)
@@ -852,24 +866,32 @@ class Page:
             note = 'No results yet. Reduce rows to see them here.' if not done else ''
             if len(done) > _DRAWN:
                 note = f'The newest {_DRAWN} of {len(done)}. Select rows to choose.'
-        draw = self.pages.draw.get(self.batch.spec.name)
-        if not chosen or draw is None:
-            return Plot(figure=None, note=note)
-        colors = plots.colors([order[s.key] for s in chosen])
-        named = row_names(table, self.batch.parameter_columns)
-        shown = [
-            Shown(s.key, named[s.key], s.record, s.status == 'outdated', c)
-            for s, c in zip(chosen, colors, strict=True)
-            if s.record is not None
-        ]
+        if not chosen or shown_as is None:
+            return Plot(figures=[], note=note)
+        named = row_names(table, batch.parameter_columns)
+        if not shown_as.returns.overlay:
+            one = chosen[0] if keys else chosen[-1]
+            note = f'Shows {named[one.key]}.'
+            if len(chosen) > 1:
+                note = f'{note} This view shows one row at a time.'
+            chosen = [one]
         try:
-            return Plot(
-                figure=draw(self.batch.client, shown),
-                note=note,
-                colors={s.key: s.color for s in shown},
-            )
-        except Exception as error:  # a drawing is code of the application
-            return Plot(figure=None, note=f'Cannot draw: {error_text(error)}')
+            shown = [
+                Shown(
+                    s.key,
+                    named[s.key],
+                    order[s.key],
+                    s.status == 'outdated',
+                    evaluate(shown_as, batch.client, s.record, batch.spec.outputs),
+                )
+                for s in chosen
+                if s.record is not None
+            ]
+            figure, colors = plots.drawn(shown)
+        except Exception as error:  # a view is code of the application
+            return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
+        row = None if shown_as.returns.overlay else shown[0].key
+        return Plot(figures=[figure], note=note, colors=colors, row=row)
 
     # Files
 

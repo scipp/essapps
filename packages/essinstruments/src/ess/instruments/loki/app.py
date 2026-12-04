@@ -93,12 +93,21 @@ subtracted, so it makes no batch when it opens the workspace.
 
 from typing import Literal
 
-from ess.batch import App, FirstBatch, plots
+from ess.batch import App, FirstBatch
 from pydantic import BaseModel, Field
+
+from ess.apps.plotting import Curve, View
 
 from .batch import SOURCES, STAGED
 from .bindings import BINDINGS
-from .specs import BANK_HISTOGRAM, IOFQ, SUBTRACT
+from .specs import (
+    BANK_HISTOGRAM,
+    IOFQ,
+    SUBTRACT,
+    BankHistogramOutputs,
+    IofQOutputs,
+    SubtractOutputs,
+)
 from .writers import WRITERS
 
 
@@ -114,7 +123,19 @@ class Marks(BaseModel):
     )
 
 
-_IOFQ = plots.draw('iofq', 'I(Q)', lambda q: q.intensity)
+def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
+    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+
+
+def _transmission(outputs: IofQOutputs) -> Curve:
+    return Curve(outputs.transmission_fraction, quantity='Transmission')
+
+
+def _counts(outputs: BankHistogramOutputs) -> Curve:
+    return Curve(outputs.histogram, quantity='Counts')
+
+
+_IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
 
 LOKI = App(
     title='LoKI I(Q)',
@@ -131,10 +152,13 @@ LOKI = App(
         ],
     },
     marks=Marks,
-    draw={
-        IOFQ.name: _IOFQ,
-        SUBTRACT.name: _IOFQ,
-        BANK_HISTOGRAM.name: plots.draw('histogram', 'Counts'),
+    views={
+        IOFQ.name: [
+            _IOFQ,
+            View(title='Transmission', function=_transmission, returns=Curve),
+        ],
+        SUBTRACT.name: [_IOFQ],
+        BANK_HISTOGRAM.name: [View(title='Counts', function=_counts, returns=Curve)],
     },
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},

@@ -4,13 +4,127 @@
 
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+import scipp as sc
+from pydantic import BaseModel
 
-from ess.apps import Record, Request, SpecId
-from ess.apps.plotting import Plot, read_inputs, slider_dims
-from ess.spec import OutputRef
+from ess.apps import Client, Record, Request, SpecId, local
+from ess.apps.plotting import Curve, Curves, View, evaluate, read_inputs, slider_dims
+from ess.apps.testing import FakeFiles
+from ess.spec import OutputRef, Referenced, WorkflowSpec, function_binding
+
+
+class Counts(BaseModel, arbitrary_types_allowed=True):
+    counts: sc.DataArray
+
+
+class MeasureParams(BaseModel):
+    height: float = 1.0
+
+
+class MeasureOutputs(BaseModel):
+    measured: Counts
+
+
+class ScaleParams(BaseModel):
+    measured: Referenced[Counts]
+    factor: float = 2.0
+
+
+class ScaleOutputs(BaseModel, arbitrary_types_allowed=True):
+    scaled: sc.DataArray
+
+
+MEASURE = WorkflowSpec(
+    name='measure',
+    version=1,
+    title='Measure',
+    description='Counts of one height.',
+    params=MeasureParams,
+    outputs=MeasureOutputs,
+)
+SCALE = WorkflowSpec(
+    name='scale',
+    version=1,
+    title='Scale',
+    description='The counts measured times a factor.',
+    params=ScaleParams,
+    outputs=ScaleOutputs,
+)
+
+
+def measure(params: MeasureParams) -> MeasureOutputs:
+    counts = sc.DataArray(
+        sc.array(dims=['x'], values=[params.height] * 3),
+        coords={'x': sc.arange('x', 3.0)},
+    )
+    return MeasureOutputs(measured=Counts(counts=counts))
+
+
+def scale(params: ScaleParams) -> ScaleOutputs:
+    return ScaleOutputs(scaled=params.measured.counts * params.factor)
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[Client]:
+    bind = [function_binding(MEASURE, measure), function_binding(SCALE, scale)]
+    with local(proposal='p', files=FakeFiles('p', tmp_path), bind=bind) as client:
+        yield client
+
+
+@pytest.fixture
+def scaled(client: Client) -> Record:
+    measured = client.submit(MEASURE, params={'height': 2.0})
+    record = client.submit(
+        SCALE, params={'measured': measured.ref('measured'), 'factor': 3.0}
+    )
+    client.wait([measured, record])
+    return record
+
+
+def scaled_and_measured(
+    outputs: ScaleOutputs, *, measured: Counts, factor: float
+) -> Curves:
+    return Curves(
+        {'scaled': outputs.scaled, f'measured times {factor}': measured.counts},
+        quantity='Counts',
+    )
+
+
+def test_a_view_gets_the_outputs_a_referenced_output_and_a_plain_param(
+    client: Client, scaled: Record
+) -> None:
+    view = View(
+        title='Both',
+        function=scaled_and_measured,
+        returns=Curves,
+        inputs=('measured', 'factor'),
+    )
+
+    shown = evaluate(view, client, scaled, ScaleOutputs)
+
+    assert isinstance(shown, Curves)
+    assert list(shown.curves) == ['scaled', 'measured times 3.0']
+    assert shown.curves['scaled'].values.tolist() == [6.0] * 3
+    assert shown.curves['measured times 3.0'].values.tolist() == [2.0] * 3
+
+
+def test_a_view_that_returns_another_kind_than_it_states_raises(
+    client: Client, scaled: Record
+) -> None:
+    def scaled_curves(outputs: ScaleOutputs) -> Curves:
+        return Curves({'scaled': outputs.scaled}, quantity='Counts')
+
+    view = View(title='Scaled', function=scaled_curves, returns=Curve)
+
+    with pytest.raises(
+        TypeError, match='the view Scaled returned a Curves, not a Curve'
+    ):
+        evaluate(view, client, scaled, ScaleOutputs)
 
 
 def test_every_dimension_but_the_last_two_has_a_slider() -> None:
@@ -35,7 +149,7 @@ def test_a_plot_input_cannot_be_an_element_of_an_output() -> None:
         outputs=(),
     )
     with pytest.raises(ValueError, match='image does not reference a whole output'):
-        read_inputs(Plot(print, inputs=('image',)), None, record)  # type: ignore[arg-type]
+        read_inputs(('image',), None, record)  # type: ignore[arg-type]
 
 
 def test_what_an_application_decides_about_plots_needs_no_panel() -> None:

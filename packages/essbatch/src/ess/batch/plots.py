@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Scipp curves as a Plotly figure: a ``dict`` that Plotly.js draws as it is. So
-no Plotly package is needed in Python, and an :class:`~ess.batch.App` that draws
-needs no web server.
+The views of results (:class:`~ess.apps.plotting.View`) as a Plotly figure: a
+``dict`` that Plotly.js draws as it is. So no Plotly package is needed in Python,
+and an :class:`~ess.batch.App` with views needs no web server.
 """
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import scipp as sc
 
-if TYPE_CHECKING:
-    from ess.apps import Client
-    from ess.apps.records import Record
+from ess.apps.plotting import Curve, Curves
 
 PALETTE = (
     '#2f6fb3',
@@ -38,7 +36,8 @@ PALETTE = (
 
 def colors(indices: Sequence[int]) -> list[str]:
     """
-    Distinct colours for the rows at ``indices`` of the batch table in one figure.
+    Distinct colours for the curves at ``indices`` in one figure: of the rows of
+    the batch table, or of the labels of one row.
 
     A row has the colour of the palette at its index, the same in every figure.
     If an earlier row in ``indices`` has that colour, the row gets the first
@@ -59,27 +58,57 @@ def _hues() -> Iterator[str]:
 
 @dataclass(frozen=True)
 class Shown:
-    """A result to draw: that of row ``key``, called ``name``, in ``color``."""
+    """
+    The view of the result of row ``key``, called ``name``, at ``index`` in the
+    batch table.
+    """
 
     key: str
     name: str
-    record: Record
+    index: int
     outdated: bool
-    color: str
-
-
-type Draw = Callable[[Client, Sequence[Shown]], dict[str, Any]]
-"""Draws results as a Plotly figure, reading their outputs with the client."""
+    value: Curve | Curves
 
 
 @dataclass(frozen=True)
-class Curve:
+class Trace:
     """A 1-D curve to draw, named ``name``, ``dashed`` if it is outdated."""
 
     name: str
     data: sc.DataArray
     color: str
     dashed: bool = False
+
+
+def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
+    """
+    A :func:`figure` of the views ``shown``, and the colour of each curve by its
+    name in the legend.
+
+    :class:`~ess.apps.plotting.Curve` of several rows overlay: a curve per row
+    in the colour of the row (:func:`colors`), named by the row key in the
+    legend. :class:`~ess.apps.plotting.Curves` of one row get the palette in
+    order, named by label. Raises ``ValueError`` for anything else, such as
+    ``Curves`` of several rows.
+    """
+    curves = [s.value for s in shown if isinstance(s.value, Curve)]
+    if curves and len(curves) == len(shown):
+        hues = colors([s.index for s in shown])
+        traces = [
+            Trace(s.name, curve.data, hue, s.outdated)
+            for s, curve, hue in zip(shown, curves, hues, strict=True)
+        ]
+        legend = {s.key: hue for s, hue in zip(shown, hues, strict=True)}
+        return figure(traces, quantity=curves[0].quantity), legend
+    if len(shown) == 1 and isinstance(value := shown[0].value, Curves):
+        hues = colors(range(len(value.curves)))
+        legend = dict(zip(value.curves, hues, strict=True))
+        traces = [
+            Trace(label, data, legend[label], shown[0].outdated)
+            for label, data in value.curves.items()
+        ]
+        return figure(traces, quantity=value.quantity), legend
+    raise ValueError('only a Curve of each row, or Curves of one row, are drawn')
 
 
 def _unit(var: sc.Variable) -> str:
@@ -113,7 +142,7 @@ def _listed(values: np.ndarray) -> list[float | None]:
     return [float(v) if np.isfinite(v) else None for v in values]
 
 
-def figure(curves: Sequence[Curve], *, quantity: str = 'Intensity') -> dict[str, Any]:
+def figure(curves: Sequence[Trace], *, quantity: str) -> dict[str, Any]:
     """
     A figure of 1-D ``curves`` on log axes, with error bars from their variances.
 
@@ -179,23 +208,3 @@ def figure(curves: Sequence[Curve], *, quantity: str = 'Intensity') -> dict[str,
             'meta': {'quantity': quantity},
         },
     }
-
-
-def draw(
-    output: str,
-    quantity: str,
-    curve: Callable[[Any], sc.DataArray] = lambda value: value,
-) -> Draw:
-    """
-    A ``Draw`` that plots ``curve`` of ``output`` of each result shown, in a
-    :func:`figure` of ``quantity``.
-    """
-
-    def drawn(client: Client, shown: Sequence[Shown]) -> dict[str, Any]:
-        curves = [
-            Curve(s.name, curve(client.output(s.record, output)), s.color, s.outdated)
-            for s in shown
-        ]
-        return figure(curves, quantity=quantity)
-
-    return drawn
