@@ -49,6 +49,7 @@ def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
         'masks': 'string',
         'beam_centre': 'object',
         'wavelength': 'object',
+        'wavelength_bands': 'Int64',
         'q': 'object',
         'corrections': 'object',
         'banks': 'object',

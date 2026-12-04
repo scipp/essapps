@@ -43,6 +43,7 @@ from ess.sans.types import (
     NeXusDetectorName,
     Position,
     SampleRun,
+    WavelengthBands,
 )
 
 from ess.spec.testing import check_caching
@@ -85,6 +86,28 @@ def can(iofq_values: dict[str, Any], can_file: Path, file_masks: PixelMasks) -> 
     """The I(Q) of the can file over two banks, with its own transmission run."""
     values = iofq_values | {'run': can_file, 'transmission': can_file}
     return iofq(values, masks=file_masks, direct_beam=None, banks=TWO_BANKS).iofq
+
+
+@pytest.fixture(scope='session')
+def two_banks(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, direct_beam: Path
+) -> IofQOutputs:
+    """The I(Q) of the coda file over two banks, with their direct beams."""
+    return iofq(iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS)
+
+
+@pytest.fixture(scope='session')
+def banded(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, direct_beam: Path
+) -> IofQOutputs:
+    """As :func:`two_banks`, in four wavelength bands as well."""
+    return iofq(
+        iofq_values,
+        masks=file_masks,
+        direct_beam=direct_beam,
+        banks=TWO_BANKS,
+        wavelength_bands=4,
+    )
 
 
 def no_masks(detector: DetectorImage) -> PixelMasks:
@@ -470,7 +493,9 @@ def _by(key: Any, provider: sciline.Provider | None) -> str:
 
 def test_the_iofq_binding_pipeline_computes_a_background_run_as_a_sample_run() -> None:
     # loki-iofq reduces every run, a sample or a can, as esssans' SampleRun.
-    pipeline = bindings.iofq_binding.pipeline({'banks': BANKS, 'direct_beam': None})
+    pipeline = bindings.iofq_binding.pipeline(
+        {'banks': BANKS, 'direct_beam': None, 'wavelength_bands': None}
+    )
     differences = computation_differences(
         pipeline, IntensityQ[SampleRun], IntensityQ[BackgroundRun]
     )
@@ -561,27 +586,99 @@ def test_subtract_refuses_a_can_of_other_q_bins_or_wavelength_range(
         )
 
 
-def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
-    iofq_values: dict[str, Any],
-    file_masks: PixelMasks,
-    mask_file: Path,
-    direct_beam: Path,
-    direct_beam_curves: dict[str, sc.DataArray],
-) -> None:
-    outputs = iofq(
-        iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
-    )
+def plain_iofq(
+    workflow: sciline.Pipeline, direct_beam_curves: dict[str, sc.DataArray]
+) -> sc.DataArray:
+    """I(Q) of esssans' ``workflow`` over two banks, each with its direct beam."""
 
-    # esssans reads the masks of each bank from the file.
     def curve(bank: NeXusDetectorName) -> DirectBeam:
         return DirectBeam(direct_beam_curves[bank])
 
-    workflow = esssans_workflow(iofq_values, [mask_file])
     workflow.insert(curve)
     key = IntensityQ[SampleRun]
-    expected = iofq_over_banks(workflow, TWO_BANKS, outputs=(key,))({})[key]
-    assert sc.identical(outputs.iofq.intensity, expected, equal_nan=True)
-    assert_has_finite_non_zero_values(outputs.iofq.intensity)
+    return iofq_over_banks(workflow, TWO_BANKS, outputs=(key,))({})[key]
+
+
+def test_iofq_gives_each_bank_its_own_masks_and_direct_beam(
+    two_banks: IofQOutputs,
+    iofq_values: dict[str, Any],
+    mask_file: Path,
+    direct_beam_curves: dict[str, sc.DataArray],
+) -> None:
+    # esssans reads the masks of each bank from the file.
+    expected = plain_iofq(
+        esssans_workflow(iofq_values, [mask_file]), direct_beam_curves
+    )
+    assert sc.identical(two_banks.iofq.intensity, expected, equal_nan=True)
+    assert_has_finite_non_zero_values(two_banks.iofq.intensity)
+
+
+def test_without_wavelength_bands_iofq_has_no_bands(two_banks: IofQOutputs) -> None:
+    assert two_banks.iofq_bands is None
+
+
+def test_wavelength_bands_leave_iofq_and_the_transmission_unchanged(
+    two_banks: IofQOutputs, banded: IofQOutputs
+) -> None:
+    assert sc.identical(banded.iofq.intensity, two_banks.iofq.intensity, equal_nan=True)
+    assert banded.iofq.title == two_banks.iofq.title
+    assert banded.iofq.run == two_banks.iofq.run
+    assert sc.identical(banded.transmission_fraction, two_banks.transmission_fraction)
+
+
+def test_the_wavelength_bands_split_the_bins_into_bands_of_about_equal_length(
+    banded: IofQOutputs,
+) -> None:
+    bands = banded.iofq_bands
+    assert bands.sizes == {'band': 4, 'Q': 100}
+    ranges = bands.coords['wavelength']
+    assert ranges.dims == ('band', 'wavelength')
+    assert ranges.unit == 'angstrom'
+    # 35 bins of 0.2 angstrom, as 9, 9, 8 and 9 bins
+    expected = [[3.0, 4.8], [4.8, 6.6], [6.6, 8.2], [8.2, 10.0]]
+    assert np.allclose(ranges.values, expected)
+    for band in range(4):
+        assert_has_finite_non_zero_values(bands['band', band])
+
+
+def test_the_wavelength_bands_are_the_iofq_of_esssans_in_those_bands(
+    banded: IofQOutputs,
+    iofq_values: dict[str, Any],
+    mask_file: Path,
+    direct_beam_curves: dict[str, sc.DataArray],
+) -> None:
+    workflow = esssans_workflow(iofq_values, [mask_file])
+    workflow[WavelengthBands] = sc.array(
+        dims=['wavelength'], values=[3.0, 4.8, 6.6, 8.2, 10.0], unit='angstrom'
+    )
+    expected = plain_iofq(workflow, direct_beam_curves)
+    bands = banded.iofq_bands
+    assert sc.identical(bands.data, expected.data, equal_nan=True)
+    assert sc.identical(bands.coords['Q'], expected.coords['Q'])
+    assert sc.identical(
+        bands.coords['wavelength'],
+        expected.coords['wavelength'].transpose(['band', 'wavelength']),
+    )
+
+
+@pytest.mark.parametrize(
+    ('bands', 'match'),
+    [
+        (1, 'greater than or equal to 2'),
+        (36, 'wavelength_bands is 36, more than the 35 wavelength bins'),
+    ],
+)
+def test_iofq_refuses_fewer_than_two_or_more_wavelength_bands_than_bins(
+    iofq_values: dict[str, Any], file_masks: PixelMasks, bands: int, match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        iofq(
+            iofq_values,
+            masks=file_masks,
+            direct_beam=None,
+            banks=['loki_detector_0'],
+            wavelength_bands=bands,
+        )
 
 
 def test_iofq_by_default_sums_all_nine_banks(
@@ -671,15 +768,21 @@ def test_a_direct_beam_that_is_not_a_dimensionless_curve_in_wavelength_is_refuse
         bindings.read_direct_beams(path)
 
 
+@pytest.mark.parametrize('bands', [None, 4])
 def test_a_stage_with_the_run_blank_gives_the_plain_results(
     iofq_values: dict[str, Any],
     file_masks: PixelMasks,
     direct_beam: Path,
     coda_file: Path,
     can_file: Path,
+    bands: int | None,
 ) -> None:
     fixed = iofq_stage_values(
-        iofq_values, masks=file_masks, direct_beam=direct_beam, banks=TWO_BANKS
+        iofq_values,
+        masks=file_masks,
+        direct_beam=direct_beam,
+        banks=TWO_BANKS,
+        wavelength_bands=bands,
     )
     check_caching(
         bindings.iofq_binding,

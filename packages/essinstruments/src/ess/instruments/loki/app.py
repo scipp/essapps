@@ -61,7 +61,7 @@ of the folder, write three templates::
       mask_files: [path:calibration/beamstop.nxs]
 
     # iofq.yaml
-    spec: {name: loki-iofq, version: 4}
+    spec: {name: loki-iofq, version: 5}
     params:
       empty_beam: 70003
       direct_beam: null
@@ -89,6 +89,12 @@ so run them once; later, ``reduce -l iofq --set masks=$MASKS.masks --remaining
 "Masks", "From a result". ``path:`` refers to a file by its path in the folder, as
 ``files.csv`` lists it. The page lists the batches detector, masks, iofq and
 subtracted, so it makes no batch when it opens the workspace.
+
+With ``wavelength_bands: 4`` in the params of ``iofq.yaml``, each row also gets
+I(Q) in four wavelength bands, which the tab Result shows as "I(Q) by band", a
+curve per band. The curves of a sample that scatters elastically overlap; where
+they do not, check the corrections. The bands are not subtracted and not written
+to the NXcanSAS file.
 """
 
 from typing import Literal
@@ -97,7 +103,7 @@ import scipp as sc
 from ess.batch import App, FirstBatch
 from pydantic import BaseModel, Field
 
-from ess.apps.plotting import Curve, Image, Marker, View
+from ess.apps.plotting import Curve, Curves, Image, Marker, View
 
 from .batch import SOURCES, STAGED
 from .bindings import BINDINGS
@@ -131,6 +137,24 @@ class Marks(BaseModel):
 
 def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
     return Curve(outputs.iofq.intensity, quantity='I(Q)')
+
+
+def _iofq_by_band(outputs: IofQOutputs) -> Curves:
+    """I(Q) of each wavelength band, labelled by the wavelength range of the band."""
+    bands = outputs.iofq_bands
+    if bands is None:
+        raise ValueError(
+            'this I(Q) was reduced without wavelength bands; set wavelength_bands '
+            'and reduce it again'
+        )
+    ranges = bands.coords['wavelength']
+    return Curves(
+        {
+            f'{start:g}-{stop:g} {ranges.unit}': bands['band', i]
+            for i, (start, stop) in enumerate(ranges.values)
+        },
+        quantity='I(Q)',
+    )
 
 
 def _transmission(outputs: IofQOutputs) -> Curve:
@@ -176,6 +200,7 @@ LOKI = App(
     views={
         IOFQ.name: [
             _IOFQ,
+            View(title='I(Q) by band', function=_iofq_by_band, returns=Curves),
             View(title='Transmission', function=_transmission, returns=Curve),
         ],
         SUBTRACT.name: [_IOFQ],

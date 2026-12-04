@@ -91,8 +91,15 @@ def session(
         can = submit(
             'I(Q)', {**settings, 'run': file(run=2), 'transmission': file(run=2)}
         )
+        # The sample in wavelength bands as well, the can without.
         sample = submit(
-            'I(Q)', {**settings, 'run': file(run=1), 'transmission': file(run=1)}
+            'I(Q)',
+            {
+                **settings,
+                'run': file(run=1),
+                'transmission': file(run=1),
+                'wavelength_bands': 4,
+            },
         )
         subtracted = submit(
             'Subtract background',
@@ -210,11 +217,23 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
         shown(BEAM_CENTRE, session.centre),
     )
 
-    assert list(sample) == ['I(Q)', 'Transmission']
+    assert list(sample) == ['I(Q)', 'I(Q) by band', 'Transmission']
     assert list(subtracted) == ['I(Q)']
     iofq = client.output(session.sample, 'iofq').intensity
     (curve,) = sample['I(Q)']['data']
     assert np.allclose(np.array(curve['y'], dtype=float), iofq.values, equal_nan=True)
+    bands = client.output(session.sample, 'iofq_bands')
+    by_band = sample['I(Q) by band']['data']
+    # 35 bins from 3 to 10 Å as 9, 9, 8 and 9 bins
+    assert [c['name'] for c in by_band] == [
+        '3-4.8 Å',
+        '4.8-6.6 Å',
+        '6.6-8.2 Å',
+        '8.2-10 Å',
+    ]
+    for band, c in enumerate(by_band):
+        y = np.array(c['y'], dtype=float)
+        assert np.allclose(y, bands['band', band].values, equal_nan=True)
     assert sample['Transmission']['layout']['xaxis']['title']['text'] == (
         'wavelength [Å]'
     )
@@ -227,6 +246,12 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     # every pixel of the bank on the image, without the masked ones
     counts = np.array(image['customdata'], dtype=float)
     assert np.nansum(counts) == pytest.approx(detector.assign_masks(masks).sum().value)
+
+
+def test_the_view_by_band_of_an_iofq_without_bands_says_so(session: Session) -> None:
+    (view,) = (v for v in LOKI.views[IOFQ.name] if v.title == 'I(Q) by band')
+    with pytest.raises(ValueError, match='reduced without wavelength bands'):
+        evaluate(view, session.app.client, session.can, IOFQ.outputs)
 
 
 def test_the_batch_application_of_loki_needs_no_plot_library() -> None:

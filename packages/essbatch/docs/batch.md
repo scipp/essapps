@@ -745,6 +745,7 @@ LOKI = App(
     views={
         IOFQ.name: [
             View(title='I(Q)', function=iofq, returns=Curve),
+            View(title='I(Q) by band', function=iofq_by_band, returns=Curves),
             View(title='Transmission', function=transmission, returns=Curve),
         ],
         ...
