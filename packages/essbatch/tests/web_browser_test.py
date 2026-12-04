@@ -53,7 +53,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from ess.apps import Client
-from ess.apps.plotting import Curve, Curves, Image, Marker, View
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
 from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
@@ -106,13 +106,22 @@ def on_image(outputs: toys.Outputs) -> Image:
     return Image(data, quantity='Counts', markers=[centre], scale='log')
 
 
+def by_bank(outputs: toys.Outputs) -> Images:
+    image = on_image(outputs)
+    return Images({'front': image, 'rear': image, 'left': image, 'right': image})
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='By label', function=by_label, returns=Curves),
         View(title='Image', function=on_image, returns=Image),
+        View(title='Banks', function=by_bank, returns=Images),
     ]
 }
+
+PLOT = "document.querySelector('#plot .figure-plot')"
+"""The first plot of the tab Result, in JavaScript."""
 
 
 @pytest.fixture(scope='module')
@@ -363,12 +372,12 @@ def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) ->
     page.click('#reduce')
     client.wait(client.records())
     page.wait_for_selector('#plot .main-svg')
-    page.evaluate("Plotly.relayout('plot', {'xaxis.range': [0.2, 0.8]})")
+    page.evaluate(f"Plotly.relayout({PLOT}, {{'xaxis.range': [0.2, 0.8]}})")
 
     page.locator('#rows .tabulator-row', has_text='sds').locator('input').click()
 
-    page.wait_for_function("document.getElementById('plot').data.length === 1")
-    assert page.evaluate("document.getElementById('plot').layout.xaxis.range") == [
+    page.wait_for_function(f'{PLOT}.data.length === 1')
+    assert page.evaluate(f'{PLOT}.layout.xaxis.range') == [
         0.2,
         0.8,
     ]
@@ -383,23 +392,21 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
 
     page.select_option('#plot-view', 'By label')
 
-    page.wait_for_function("document.getElementById('plot').data[0].name === 'low'")
+    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
     assert page.inner_text('#plot-title') == 'Total of oil'
     page.reload()
-    page.wait_for_function("document.getElementById('plot').data[0]?.name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data[0]?.name === 'low'")
     assert page.input_value('#plot-view') == 'By label'
 
 
 def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page: Any, client: Client
 ) -> None:
-    plot = "document.getElementById('plot')"
-
     def scales() -> list[tuple[str, str | None]]:
         return [
             (
-                page.evaluate(f'{plot}.layout.{a}axis.type'),
+                page.evaluate(f'{PLOT}.layout.{a}axis.type'),
                 page.get_attribute(f'[data-axis="{a}"]', 'aria-pressed'),
             )
             for a in 'xy'
@@ -410,18 +417,18 @@ def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page.wait_for_selector('#plot .main-svg')
     assert scales() == [('log', 'true'), ('log', 'true')]
     page.select_option('#plot-view', 'By label')
-    page.wait_for_function(f"{plot}.data[0].name === 'low'")
+    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
     assert scales() == [('linear', 'false'), ('linear', 'false')]
 
     page.click('[data-axis="y"]')
 
-    page.wait_for_function(f"{plot}.layout.yaxis.type === 'log'")
+    page.wait_for_function(f"{PLOT}.layout.yaxis.type === 'log'")
     assert scales() == [('linear', 'false'), ('log', 'true')]
     page.reload()
-    page.wait_for_function(f"{plot}.data[0]?.name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data[0]?.name === 'low'")
     assert scales() == [('linear', 'false'), ('log', 'true')]
     page.select_option('#plot-view', 'Total')
-    page.wait_for_function(f"!['low', undefined].includes({plot}.data[0]?.name)")
+    page.wait_for_function(f"!['low', undefined].includes({PLOT}.data[0]?.name)")
     assert scales() == [('log', 'true'), ('log', 'true')]
 
 
@@ -435,18 +442,52 @@ def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
 
     page.select_option('#plot-view', 'Image')
 
-    plot = "document.getElementById('plot')"
-    page.wait_for_function(f"{plot}.data[0].type === 'heatmap'")
+    page.wait_for_function(f"{PLOT}.data[0].type === 'heatmap'")
     assert page.locator('.axes').is_hidden()
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
     assert page.inner_text('#plot-title') == 'Counts of oil'
-    xaxis = page.evaluate(f'{plot}.layout.xaxis')
+    xaxis = page.evaluate(f'{PLOT}.layout.xaxis')
     assert ('exponentformat' in xaxis, xaxis['title']['text']) == (False, 'x [m]')
-    assert page.evaluate(f'{plot}.layout.yaxis.scaleanchor') == 'x'
+    assert page.evaluate(f'{PLOT}.layout.yaxis.scaleanchor') == 'x'
     page.select_option('#plot-view', 'Total')
-    page.wait_for_function(f"{plot}.data[0].type === 'scatter'")
+    page.wait_for_function(f"{PLOT}.data[0].type === 'scatter'")
     assert page.locator('.axes').is_visible()
-    assert page.evaluate(f'{plot}.layout.xaxis.type') == 'linear'
+    assert page.evaluate(f'{PLOT}.layout.xaxis.type') == 'linear'
+
+
+def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
+    page: Any, client: Client
+) -> None:
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+
+    page.select_option('#plot-view', 'Banks')
+
+    page.wait_for_function(
+        "[...document.querySelectorAll('#plot .figure-plot')]"
+        ".filter((p) => p.data?.[0].type === 'heatmap').length === 4"
+    )
+    assert page.locator('#plot .figure-title').all_inner_texts() == [
+        'front',
+        'rear',
+        'left',
+        'right',
+    ]
+    tops = page.eval_on_selector_all(
+        '#plot .figure-plot', 'plots => plots.map(p => p.getBoundingClientRect().top)'
+    )
+    assert tops[0] == tops[1] == tops[2] < tops[3]  # three in a row
+    assert page.locator('.axes').is_hidden()
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.inner_text('#plot-title') == 'Counts of oil'
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
+    assert page.locator('#plot .figure-plot').count() == 1
+    assert page.locator('#plot .figure-title').is_hidden()
+    page.click('[data-axis="y"]')
+    page.wait_for_function(f"{PLOT}.layout.yaxis.type === 'log'")
 
 
 def test_an_edit_the_server_does_not_get_is_taken_back_and_said(

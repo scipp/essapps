@@ -10,14 +10,14 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import scipp as sc
 
-from ess.apps.plotting import Curve, Curves, Image, Kind, Scale
+from ess.apps.plotting import Curve, Curves, Image, Images, Kind, Scale
 
 PALETTE = (
     '#2f6fb3',
@@ -81,18 +81,21 @@ class Trace:
     dashed: bool = False
 
 
-def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
+def drawn(shown: Sequence[Shown]) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """
-    A figure of the views ``shown``, and the colour of each name in the legend.
+    The figures of the views ``shown``, and the colour of each name in the legend.
 
-    :class:`~ess.apps.plotting.Curve` of several rows overlay (:func:`figure`):
-    a curve per row in the colour of the row (:func:`colors`), named by the row
-    key in the legend, on the scales of the first row's curve. Any other kind is
-    drawn of one row: :class:`~ess.apps.plotting.Curves` as a curve per label,
-    in the palette in order, named by label; an :class:`~ess.apps.plotting.Image`
-    as a heatmap (:func:`heatmap`), its markers in the palette in order, named
-    by label.
-    Raises ``ValueError`` for anything else, such as ``Curves`` of several rows.
+    :class:`~ess.apps.plotting.Curve` of several rows overlay in one figure
+    (:func:`figure`): a curve per row in the colour of the row (:func:`colors`),
+    named by the row key in the legend, on the scales of the first row's curve.
+    Any other kind is drawn of one row: :class:`~ess.apps.plotting.Curves` as a
+    figure with a curve per label, in the palette in order, named by label; an
+    :class:`~ess.apps.plotting.Image` as a heatmap (:func:`heatmap`), and
+    :class:`~ess.apps.plotting.Images` as a heatmap per image, in order, each
+    with its label. The markers of the images are named by label, in the
+    palette in order of their labels, so that a label has one colour.
+    Raises ``ValueError`` for anything else, such as ``Curves`` of several rows,
+    and for ``Images`` without an image.
     """
     curves = [s.value for s in shown if isinstance(s.value, Curve)]
     if curves and len(curves) == len(shown):
@@ -103,9 +106,14 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
         ]
         legend = {s.key: hue for s, hue in zip(shown, hues, strict=True)}
         first = curves[0]
-        return figure(
-            traces, quantity=first.quantity, xscale=first.xscale, yscale=first.yscale
-        ), legend
+        return [
+            figure(
+                traces,
+                quantity=first.quantity,
+                xscale=first.xscale,
+                yscale=first.yscale,
+            )
+        ], legend
     match shown:
         case [Shown(value=Curves() as value, outdated=outdated)]:
             hues = colors(range(len(value.curves)))
@@ -114,23 +122,36 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
                 Trace(label, data, legend[label], outdated)
                 for label, data in value.curves.items()
             ]
-            return figure(
-                traces,
-                quantity=value.quantity,
-                xscale=value.xscale,
-                yscale=value.yscale,
-            ), legend
+            return [
+                figure(
+                    traces,
+                    quantity=value.quantity,
+                    xscale=value.xscale,
+                    yscale=value.yscale,
+                )
+            ], legend
         case [Shown(value=Image() as value)]:
-            hues = colors(range(len(value.markers)))
-            legend = {
-                m.label: hue
-                for m, hue in zip(value.markers, hues, strict=True)
-                if m.label
-            }
-            return heatmap(value, hues), legend
+            return _heatmaps({'': value})
+        case [Shown(value=Images() as value)]:
+            return _heatmaps(value.images)
     raise ValueError(
-        'only a Curve of each row, or Curves or an Image of one row, are drawn'
+        'only a Curve of each row, or Curves, an Image or Images of one row, are drawn'
     )
+
+
+def _heatmaps(
+    images: Mapping[str, Image],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """A heatmap of each of ``images``, labelled by its key, and the legend."""
+    if not images:
+        raise ValueError('no images to draw')
+    labels = dict.fromkeys(m.label for image in images.values() for m in image.markers)
+    hues = dict(zip(labels, colors(range(len(labels))), strict=True))
+    figures = [
+        heatmap(image, [hues[m.label] for m in image.markers], label=label)
+        for label, image in images.items()
+    ]
+    return figures, {label: hue for label, hue in hues.items() if label}
 
 
 def _unit(var: sc.Variable) -> str:
@@ -247,13 +268,14 @@ def figure(
     }
 
 
-def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
+def heatmap(image: Image, hues: Sequence[str], label: str = '') -> dict[str, Any]:
     """
     A figure of ``image`` as a heatmap, with a cross at each marker, in the
     colours ``hues`` in order.
 
     The colour bar is titled by the quantity, which is also
-    ``layout.meta.quantity``, for the page's title. Bin edges bound the cells.
+    ``layout.meta.quantity``, for the page's title. A ``label`` is
+    ``layout.meta.label``, for the title of the figure. Bin edges bound the cells.
     A masked value, NaN or infinity is blank. On the scale ``'log'`` the colours are
     of log10 of the values, a value not above zero is blank, the colour bar
     labels the values, and hover shows the values. If the coordinates share a
@@ -322,7 +344,7 @@ def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
         'layout': {
             'xaxis': _image_axis(x, xdim),
             'yaxis': yaxis,
-            'meta': {'quantity': image.quantity},
+            'meta': {'quantity': image.quantity} | ({'label': label} if label else {}),
         },
     }
 
@@ -340,7 +362,19 @@ def _image_axis(var: sc.Variable, name: str) -> dict[str, Any]:
 
 
 def _grid(values: np.ndarray) -> list[list[float | None]]:
-    return [_listed(row) for row in values]
+    """
+    The values of an image for JSON, to the 4 significant digits that hover
+    shows, and an integral value as an integer. The images of a detector have
+    many pixels, and all 17 digits of each would make the JSON large.
+    """
+    return [[_rounded(v) for v in row.tolist()] for row in values]
+
+
+def _rounded(value: float) -> float | None:
+    if not math.isfinite(value):
+        return None
+    rounded = float(f'{value:.4g}')
+    return int(rounded) if rounded.is_integer() else rounded
 
 
 def _log_ticks(logs: np.ndarray) -> dict[str, Any]:

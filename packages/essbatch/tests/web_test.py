@@ -8,6 +8,7 @@ import re
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urljoin
@@ -45,7 +46,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
-from ess.apps.plotting import Curve, Curves, Image, Marker, View
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -115,11 +116,17 @@ def total_on_image(outputs: Outputs) -> Image:
     )
 
 
+def total_by_bank(outputs: Outputs) -> Images:
+    image = total_on_image(outputs)
+    return Images({'front': image, 'rear': replace(image, markers=[])})
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='Total and twice', function=total_and_twice, returns=Curves),
         View(title='Image', function=total_on_image, returns=Image),
+        View(title='Banks', function=total_by_bank, returns=Images),
     ]
 }
 
@@ -1375,7 +1382,7 @@ def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     chosen = http.post('/api/plot', json={'keys': ['1'], 'view': 'Total'}).json()
     unknown = http.post('/api/plot', json={'keys': ['1'], 'view': 'Nothing'})
 
-    assert state(http)['views'] == ['Total', 'Total and twice', 'Image']
+    assert state(http)['views'] == ['Total', 'Total and twice', 'Image', 'Banks']
     assert first == chosen
     assert first['kind'] == 'Curve'
     assert unknown.status_code == 422
@@ -1414,6 +1421,24 @@ def test_an_image_view_draws_one_row_with_its_markers_in_the_legend(
     heatmap, markers = traces(plot)
     assert (heatmap['type'], markers['type']) == ('heatmap', 'scatter')
     assert (markers['x'], markers['y']) == ([1.5], [1.0])
+
+
+def test_an_images_view_draws_one_row_as_a_figure_per_image_by_label(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    plot = http.post('/api/plot', json={'keys': ['2', '1'], 'view': 'Banks'}).json()
+
+    assert (plot['kind'], plot['row']) == ('Images', '1')
+    assert plot['colors'] == {'Centre': plots.PALETTE[0]}
+    front, rear = plot['figures']
+    assert [front['layout']['meta'], rear['layout']['meta']] == [
+        {'quantity': 'Total', 'label': 'front'},
+        {'quantity': 'Total', 'label': 'rear'},
+    ]
+    assert [t['type'] for t in front['data']] == ['heatmap', 'scatter']
+    assert [t['type'] for t in rear['data']] == ['heatmap']
 
 
 def test_with_no_views_of_its_spec_the_plot_draws_nothing(
@@ -2148,7 +2173,7 @@ def test_the_axes_of_curves_have_the_scales_of_the_first_row() -> None:
         plots.Shown('2', 'oil', 1, outdated=False, value=Curve(_points(1.0, 2.0), 'I')),
     ]
 
-    layout = plots.drawn(shown)[0]['layout']
+    layout = plots.drawn(shown)[0][0]['layout']
 
     assert (layout['xaxis']['type'], layout['yaxis']['type']) == ('log', 'log')
     assert layout['yaxis']['dtick'] == 1  # a label at each of two decades
@@ -2160,7 +2185,7 @@ def test_labelled_curves_are_on_linear_axes_unless_the_view_says() -> None:
     log_y = Curves(curves, quantity='I', yscale='log')
 
     def axes(value: Curves) -> list[str]:
-        (figure, _) = plots.drawn([plots.Shown('1', 'water', 0, False, value)])
+        ((figure,), _) = plots.drawn([plots.Shown('1', 'water', 0, False, value)])
         return [figure['layout'][a]['type'] for a in ('xaxis', 'yaxis')]
 
     assert axes(by_default) == ['linear', 'linear']
@@ -2184,6 +2209,43 @@ def test_an_image_leaves_masked_and_non_finite_pixels_blank_on_one_scale() -> No
     layout = figure['layout']
     assert layout['xaxis']['title']['text'] == 'x [m]'
     assert layout['yaxis']['scaleanchor'] == 'x'
+
+
+def test_images_are_a_labelled_figure_each_and_a_marker_label_has_one_colour() -> None:
+    def marker(label: str) -> Marker:
+        return Marker(sc.scalar(1.0, unit='m'), sc.scalar(1.0, unit='m'), label)
+
+    data = _image(np.ones((2, 3)))
+    images = Images(
+        {
+            'front': Image(data, quantity='I', markers=[marker('a')]),
+            'rear': Image(data, quantity='J', markers=[marker('b'), marker('a')]),
+        }
+    )
+
+    figures, legend = plots.drawn([plots.Shown('1', 'water', 0, False, images)])
+
+    assert legend == {'a': plots.PALETTE[0], 'b': plots.PALETTE[1]}
+    assert [f['layout']['meta'] for f in figures] == [
+        {'quantity': 'I', 'label': 'front'},
+        {'quantity': 'J', 'label': 'rear'},
+    ]
+    assert [f['data'][1]['marker']['color'] for f in figures] == [
+        [plots.PALETTE[0]],
+        [plots.PALETTE[1], plots.PALETTE[0]],
+    ]
+    with pytest.raises(ValueError, match='no images'):
+        plots.drawn([plots.Shown('1', 'water', 0, False, Images({}))])
+
+
+def test_an_image_sends_its_values_to_the_4_digits_that_hover_shows() -> None:
+    data = _image(np.array([[1234.5678, 2.0, 0.000123456]]))
+
+    (image,) = plots.heatmap(Image(data, quantity='I', scale='log'), [])['data']
+
+    assert image['customdata'] == [[1235, 2, 0.0001235]]
+    assert image['z'] == [[3.092, 0.301, -3.908]]
+    assert isinstance(image['customdata'][0][1], int)
 
 
 def test_an_image_on_a_log_scale_labels_decades_and_hovers_the_values() -> None:
