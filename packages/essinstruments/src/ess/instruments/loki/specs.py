@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self, get_args
 
 import scipp as sc
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from ess.spec import (
     EmptyBeamRunFile,
@@ -285,6 +285,12 @@ CREATE_MASK = WorkflowSpec(
 )
 
 
+def _distinct(banks: list[BankName]) -> list[BankName]:
+    if repeated := sorted({b for b in banks if banks.count(b) > 1}):
+        raise ValueError(f'{", ".join(repeated)} given more than once; give each once')
+    return banks
+
+
 class IofQParams(BaseModel):
     run: RunFile = Field(
         description='The run whose I(Q) to compute: a sample or a can.'
@@ -304,10 +310,10 @@ class IofQParams(BaseModel):
     wavelength: WavelengthEdges = Field(description='Bin edges in wavelength.')
     q: QEdges = Field(description='Bin edges in Q.')
     corrections: Corrections = Field(default_factory=Corrections)
-    banks: list[BankName] = Field(
+    banks: Annotated[list[BankName], AfterValidator(_distinct)] = Field(
         default=list(BANKS),
         min_length=1,
-        description='The banks whose counts are summed into the one I(Q).',
+        description='The banks whose counts are summed into the one I(Q), each once.',
     )
 
 
