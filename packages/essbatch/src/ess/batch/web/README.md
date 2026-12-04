@@ -184,7 +184,9 @@ The settings form draws a list whose elements one input fills (numbers, files, r
 While such a list is unset, **None** makes it the empty list.
 A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
-`vendor.sh` fetches Tabulator and Plotly into `static/vendor/`.
+`vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.
+`api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`.
+The page lets a person turn the log axes of curves linear; the figure of an image keeps its axes, and the page hides the toggles.
 
 The document loads once.
 A change of batch (a click in the list, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.

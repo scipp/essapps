@@ -6,6 +6,8 @@ masks, beam centre, an angle mask around it, I(Q) of a can and of a sample, and
 the sample minus the can.
 """
 
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +21,7 @@ from ess.batch.plots import Shown
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.plots import PLOTS
-from ess.instruments.loki.specs import IOFQ, SUBTRACT
+from ess.instruments.loki.specs import BEAM_CENTRE, IOFQ, SUBTRACT
 
 from ess.apps import FolderFiles, Listing, Record, file, local
 from ess.apps.panel import App
@@ -202,9 +204,10 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
             for view in LOKI.views[spec.name]
         }
 
-    sample, subtracted = (
+    sample, subtracted, centre = (
         shown(IOFQ, session.sample),
         shown(SUBTRACT, session.subtracted),
+        shown(BEAM_CENTRE, session.centre),
     )
 
     assert list(sample) == ['I(Q)', 'Transmission']
@@ -214,4 +217,23 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     assert np.allclose(np.array(curve['y'], dtype=float), iofq.values, equal_nan=True)
     assert sample['Transmission']['layout']['xaxis']['title']['text'] == (
         'wavelength [Å]'
+    )
+    image, cross = centre['Centre on image']['data']
+    found = client.output(session.centre, 'centre')
+    assert (cross['x'], cross['y']) == ([found.x], [found.y])
+    rear = 'loki_detector_0'
+    detector = client.output(session.detector, 'detector').banks[rear]
+    masks = client.output(session.masks, 'masks').masks[rear]
+    # every pixel of the bank on the image, without the masked ones
+    counts = np.array(image['customdata'], dtype=float)
+    assert np.nansum(counts) == pytest.approx(detector.assign_masks(masks).sum().value)
+
+
+def test_the_batch_application_of_loki_needs_no_plot_library() -> None:
+    code = (
+        'import sys; import ess.instruments.loki.app;'
+        "assert 'plopp' not in sys.modules"
+    )
+    subprocess.run(  # noqa: S603
+        [sys.executable, '-I', '-c', code], check=True
     )

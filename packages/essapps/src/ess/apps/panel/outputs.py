@@ -19,7 +19,7 @@ from plopp.core.typing import FigureLike as Figure
 from pydantic.fields import FieldInfo
 
 from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, SpecId, Status
-from ess.apps.plotting import Plot, outputs_of, read_inputs, slider_dims
+from ess.apps.plotting import Plot, RecordOutputs, read_inputs, slider_dims
 from ess.apps.protocol import Selection
 from ess.apps.selection import selected
 from ess.spec import field_types
@@ -199,7 +199,7 @@ class Outputs:
         try:
             plot = self._plots[record.spec][view]
             model = self._listing.specs[record.id].outputs
-            outputs = outputs_of(self._client, record, model)
+            outputs = RecordOutputs(self._client, record, model)
             inputs = read_inputs(plot.inputs, self._client, record)
             return _figure_pane(plot.function(outputs, **inputs))
         except Exception as error:  # a plot is code of the workflow's author

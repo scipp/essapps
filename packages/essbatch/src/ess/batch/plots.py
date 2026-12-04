@@ -9,6 +9,7 @@ and an :class:`~ess.batch.App` with views needs no web server.
 from __future__ import annotations
 
 import itertools
+import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 import numpy as np
 import scipp as sc
 
-from ess.apps.plotting import Curve, Curves
+from ess.apps.plotting import Curve, Curves, Image, Kind
 
 PALETTE = (
     '#2f6fb3',
@@ -67,7 +68,7 @@ class Shown:
     name: str
     index: int
     outdated: bool
-    value: Curve | Curves
+    value: Kind
 
 
 @dataclass(frozen=True)
@@ -82,14 +83,15 @@ class Trace:
 
 def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
     """
-    A :func:`figure` of the views ``shown``, and the colour of each curve by its
-    name in the legend.
+    A figure of the views ``shown``, and the colour of each name in the legend.
 
-    :class:`~ess.apps.plotting.Curve` of several rows overlay: a curve per row
-    in the colour of the row (:func:`colors`), named by the row key in the
-    legend. :class:`~ess.apps.plotting.Curves` of one row get the palette in
-    order, named by label. Raises ``ValueError`` for anything else, such as
-    ``Curves`` of several rows.
+    :class:`~ess.apps.plotting.Curve` of several rows overlay (:func:`figure`):
+    a curve per row in the colour of the row (:func:`colors`), named by the row
+    key in the legend. Any other kind is drawn of one row:
+    :class:`~ess.apps.plotting.Curves` as a curve per label, in the palette in
+    order, named by label; an :class:`~ess.apps.plotting.Image` as a heatmap
+    (:func:`heatmap`), its markers in the palette in order, named by label.
+    Raises ``ValueError`` for anything else, such as ``Curves`` of several rows.
     """
     curves = [s.value for s in shown if isinstance(s.value, Curve)]
     if curves and len(curves) == len(shown):
@@ -100,25 +102,40 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
         ]
         legend = {s.key: hue for s, hue in zip(shown, hues, strict=True)}
         return figure(traces, quantity=curves[0].quantity), legend
-    if len(shown) == 1 and isinstance(value := shown[0].value, Curves):
-        hues = colors(range(len(value.curves)))
-        legend = dict(zip(value.curves, hues, strict=True))
-        traces = [
-            Trace(label, data, legend[label], shown[0].outdated)
-            for label, data in value.curves.items()
-        ]
-        return figure(traces, quantity=value.quantity), legend
-    raise ValueError('only a Curve of each row, or Curves of one row, are drawn')
+    match shown:
+        case [Shown(value=Curves() as value, outdated=outdated)]:
+            hues = colors(range(len(value.curves)))
+            legend = dict(zip(value.curves, hues, strict=True))
+            traces = [
+                Trace(label, data, legend[label], outdated)
+                for label, data in value.curves.items()
+            ]
+            return figure(traces, quantity=value.quantity), legend
+        case [Shown(value=Image() as value)]:
+            hues = colors(range(len(value.markers)))
+            legend = {
+                m.label: hue
+                for m, hue in zip(value.markers, hues, strict=True)
+                if m.label
+            }
+            return heatmap(value, hues), legend
+    raise ValueError(
+        'only a Curve of each row, or Curves or an Image of one row, are drawn'
+    )
 
 
 def _unit(var: sc.Variable) -> str:
     return '' if var.unit in (None, sc.units.dimensionless) else str(var.unit)
 
 
-def _axis(var: sc.Variable, name: str, values: np.ndarray) -> dict[str, Any]:
+def _title(name: str, var: sc.Variable) -> dict[str, str]:
     unit = _unit(var)
+    return {'text': f'{name} [{unit}]' if unit else name}
+
+
+def _axis(var: sc.Variable, name: str, values: np.ndarray) -> dict[str, Any]:
     axis: dict[str, Any] = {
-        'title': {'text': f'{name} [{unit}]' if unit else name},
+        'title': _title(name, var),
         'type': 'log',
         'exponentformat': 'power',
         'showline': True,
@@ -208,3 +225,117 @@ def figure(curves: Sequence[Trace], *, quantity: str) -> dict[str, Any]:
             'meta': {'quantity': quantity},
         },
     }
+
+
+def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
+    """
+    A figure of ``image`` as a heatmap, with a cross at each marker, in the
+    colours ``hues`` in order.
+
+    The colour bar is titled by the quantity, which is also
+    ``layout.meta.quantity``, for the page's title. Bin edges bound the cells.
+    A masked value, NaN or infinity is blank. With ``image.log`` the colours are
+    of log10 of the values, a value not above zero is blank, the colour bar
+    labels the values, and hover shows the values. If the coordinates share a
+    unit, both axes have one scale. Raises ``ValueError`` for an array that is
+    not 2-D or lacks a 1-D coordinate of a dimension.
+    """
+    data = image.data
+    if data.ndim != 2 or any(
+        d not in data.coords or data.coords[d].dims != (d,) for d in data.dims
+    ):
+        raise ValueError('only a 2-D image with a 1-D coordinate per dim is drawn')
+    ydim, xdim = data.dims
+    x, y = data.coords[xdim], data.coords[ydim]
+    values = data.values.astype(float)
+    for mask in data.masks.values():
+        values[mask.broadcast(sizes=data.sizes).values] = np.nan
+    at = f'{xdim} = %{{x:.4g}} {_unit(x)}<br>{ydim} = %{{y:.4g}} {_unit(y)}'
+    value = '%{customdata:.4g}' if image.log else '%{z:.4g}'
+    trace: dict[str, Any] = {
+        'type': 'heatmap',
+        'x': _listed(x.values),
+        'y': _listed(y.values),
+        'colorscale': 'Viridis',
+        'colorbar': {
+            'title': _title(image.quantity, data.data) | {'side': 'right'},
+            'exponentformat': 'power',
+            'outlinewidth': 0,
+        },
+        'hoverongaps': False,
+        'hovertemplate': (
+            f'{at}<br>{image.quantity} = {value} {_unit(data.data)}<extra></extra>'
+        ),
+    }
+    if image.log:
+        logs = np.log10(np.where(values > 0, values, np.nan))
+        trace['z'] = _grid(logs)
+        trace['customdata'] = _grid(values)
+        trace['colorbar'] |= _log_ticks(logs)
+    else:
+        trace['z'] = _grid(values)
+    traces = [trace]
+    if markers := image.markers:
+        traces.append(
+            {
+                'type': 'scatter',
+                'mode': 'markers',
+                'x': [m.x.to(unit=x.unit, dtype='float64').value for m in markers],
+                'y': [m.y.to(unit=y.unit, dtype='float64').value for m in markers],
+                'text': [m.label for m in markers],
+                'marker': {
+                    'symbol': 'cross',
+                    'size': 14,
+                    'color': list(hues),
+                    # visible on any colour of the heatmap
+                    'line': {'color': 'white', 'width': 1.5},
+                },
+                'hovertemplate': f'%{{text}}<br>{at}<extra></extra>',
+            }
+        )
+    yaxis = _image_axis(y, ydim)
+    if x.unit == y.unit:
+        yaxis |= {'scaleanchor': 'x', 'scaleratio': 1}
+    return {
+        'data': traces,
+        'layout': {
+            'xaxis': _image_axis(x, xdim),
+            'yaxis': yaxis,
+            'meta': {'quantity': image.quantity},
+        },
+    }
+
+
+def _image_axis(var: sc.Variable, name: str) -> dict[str, Any]:
+    return {
+        'title': _title(name, var),
+        'showline': True,
+        'mirror': True,
+        'ticks': 'outside',
+        'showgrid': False,
+        # one scale for both axes shrinks the plot, not widens the range
+        'constrain': 'domain',
+    }
+
+
+def _grid(values: np.ndarray) -> list[list[float | None]]:
+    return [_listed(row) for row in values]
+
+
+def _log_ticks(logs: np.ndarray) -> dict[str, Any]:
+    """
+    The ticks of a colour bar of log10 values ``logs``, labelled with the
+    values: at each decade, or at 1, 2 and 5 times each decade if fewer than
+    two decades are in range.
+    """
+    finite = logs[np.isfinite(logs)]
+    if not finite.size:
+        return {}
+    low, high = float(finite.min()), float(finite.max())
+    decades = range(math.floor(low), math.ceil(high) + 1)
+    ticks = [float(k) for k in decades if low <= k <= high]
+    if len(ticks) >= 2:
+        return {'tickvals': ticks, 'ticktext': [f'10<sup>{t:.0f}</sup>' for t in ticks]}
+    steps = (k + math.log10(f) for k in decades for f in (1, 2, 5))
+    ticks = [t for t in steps if low <= t <= high]
+    return {'tickvals': ticks, 'ticktext': [f'{10**t:.3g}' for t in ticks]}

@@ -12,9 +12,9 @@ import pytest
 import scipp as sc
 from pydantic import BaseModel
 
-from ess.apps import Client, Record, Request, SpecId, local
+from ess.apps import Client, NotReadable, Record, Request, SpecId, local
 from ess.apps.plotting import Curve, Curves, View, evaluate, read_inputs, slider_dims
-from ess.apps.testing import FakeFiles
+from ess.apps.testing import FakeFiles, RecordingClient
 from ess.spec import OutputRef, Referenced, WorkflowSpec, function_binding
 
 
@@ -37,6 +37,8 @@ class ScaleParams(BaseModel):
 
 class ScaleOutputs(BaseModel, arbitrary_types_allowed=True):
     scaled: sc.DataArray
+    total: sc.Variable
+    clipped: sc.DataArray | None = None
 
 
 MEASURE = WorkflowSpec(
@@ -66,7 +68,8 @@ def measure(params: MeasureParams) -> MeasureOutputs:
 
 
 def scale(params: ScaleParams) -> ScaleOutputs:
-    return ScaleOutputs(scaled=params.measured.counts * params.factor)
+    scaled = params.measured.counts * params.factor
+    return ScaleOutputs(scaled=scaled, total=scaled.data.sum())
 
 
 @pytest.fixture
@@ -124,6 +127,50 @@ def test_a_view_that_returns_another_kind_than_it_states_raises(
     with pytest.raises(
         TypeError, match='the view Scaled returned a Curves, not a Curve'
     ):
+        evaluate(view, client, scaled, ScaleOutputs)
+
+
+def test_a_view_reads_each_output_it_accesses_once_and_no_other(
+    client: Client, scaled: Record
+) -> None:
+    def scaled_twice(outputs: ScaleOutputs) -> Curves:
+        return Curves({'a': outputs.scaled, 'b': outputs.scaled}, quantity='Counts')
+
+    recording = RecordingClient(client)
+    view = View(title='Twice', function=scaled_twice, returns=Curves)
+
+    evaluate(view, recording, scaled, ScaleOutputs)  # type: ignore[arg-type]
+
+    assert recording.outputs == [(scaled.id, 'scaled', None)]
+
+
+def test_an_output_the_record_lacks_is_none_and_one_the_spec_lacks_raises(
+    client: Client, scaled: Record
+) -> None:
+    clipped = []
+
+    def missing(outputs: ScaleOutputs) -> Curve:
+        clipped.append(outputs.clipped)
+        return Curve(outputs.nothing, quantity='Counts')  # type: ignore[attr-defined]
+
+    view = View(title='Missing', function=missing, returns=Curve)
+
+    with pytest.raises(AttributeError, match="has no output 'nothing'"):
+        evaluate(view, client, scaled, ScaleOutputs)
+    assert clipped == [None]
+
+
+def test_a_view_of_a_cleared_record_raises_not_readable(
+    client: Client, scaled: Record
+) -> None:
+    client.clear([scaled])
+    view = View(
+        title='Scaled',
+        function=lambda outputs: Curve(outputs.scaled, quantity='Counts'),
+        returns=Curve,
+    )
+
+    with pytest.raises(NotReadable):
         evaluate(view, client, scaled, ScaleOutputs)
 
 

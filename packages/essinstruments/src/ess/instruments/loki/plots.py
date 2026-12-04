@@ -19,6 +19,7 @@ from plopp.core.typing import FigureLike as Figure
 from ess.apps import SpecId
 from ess.apps.plotting import Plot
 
+from .images import centre_bank, masked, on_detector
 from .specs import (
     BEAM_CENTRE,
     BEAM_CENTRE_BANK,
@@ -38,16 +39,6 @@ from .specs import (
 )
 
 
-def on_detector(image: sc.DataArray) -> sc.DataArray:
-    """The counts of one bank by the position of each pixel on the bank's plane."""
-    pixels = image.flatten(to='id')
-    # hist needs contiguous coordinates, and a field is a view with strides.
-    pixels.coords['x'] = pixels.coords['position'].fields.x.copy()
-    pixels.coords['y'] = pixels.coords['position'].fields.y.copy()
-    others = [c for c in pixels.coords if c not in ('x', 'y')]
-    return pixels.drop_coords(others).hist(y=128, x=128)
-
-
 def banks_on_detector(banks: Mapping[str, sc.DataArray], title: str) -> Any:
     """
     A tiled figure of the counts of each bank on its own plane, three banks in a row.
@@ -59,14 +50,6 @@ def banks_on_detector(banks: Mapping[str, sc.DataArray], title: str) -> Any:
         tiled[divmod(i, 3)] = pp.plot(on_detector(counts), norm='log', title=bank)
     tiled.fig.suptitle(title)
     return tiled
-
-
-def masked(detector: DetectorImage, masks: PixelMasks) -> dict[str, sc.DataArray]:
-    """The counts of each bank of ``detector``, with the masks of that bank."""
-    return {
-        bank: counts.assign_masks(masks.masks[bank])
-        for bank, counts in detector.banks.items()
-    }
 
 
 def detector_image(outputs: CalibratedDetectorOutputs) -> Any:
@@ -89,11 +72,11 @@ def centre_on_image(
     centre. The cross holds in that bank's plane only.
     """
     centre = outputs.centre
-    bank = BEAM_CENTRE_BANK
     figure = pp.plot(
-        on_detector(detector.banks[bank].assign_masks(masks.masks[bank])),
+        centre_bank(detector, masks),
         norm='log',
-        title=f'Beam centre on {bank}: x = {centre.x:.4f} m, y = {centre.y:.4f} m',
+        title=f'Beam centre on {BEAM_CENTRE_BANK}: '
+        f'x = {centre.x:.4f} m, y = {centre.y:.4f} m',
     )
     figure.ax.plot(centre.x, centre.y, marker='+', color='red', markersize=20, mew=2)
     return figure

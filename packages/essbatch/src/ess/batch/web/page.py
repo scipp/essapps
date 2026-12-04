@@ -891,7 +891,8 @@ class Page:
         except Exception as error:  # a view is code of the application
             return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
         row = None if shown_as.returns.overlay else shown[0].key
-        return Plot(figures=[figure], note=note, colors=colors, row=row)
+        kind = shown_as.returns.__name__
+        return Plot(figures=[figure], note=note, kind=kind, colors=colors, row=row)
 
     # Files
 
