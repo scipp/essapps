@@ -2125,7 +2125,12 @@ def test_a_figure_has_error_bars_axes_with_units_and_no_nan() -> None:
         coords={'Q': sc.array(dims=['Q'], values=[0.1, 0.2, 0.3], unit='1/angstrom')},
     )
 
-    figure = plots.figure([plots.Trace('water', curve, '#000')], quantity='I(Q)')
+    figure = plots.figure(
+        [plots.Trace('water', curve, '#000')],
+        quantity='I(Q)',
+        xscale='linear',
+        yscale='linear',
+    )
 
     (trace,) = figure['data']
     assert trace['name'] == 'water'
@@ -2134,6 +2139,32 @@ def test_a_figure_has_error_bars_axes_with_units_and_no_nan() -> None:
     assert trace['error_y']['array'] == [2.0, 1.0]
     assert figure['layout']['xaxis']['title']['text'] == 'Q [1/Å]'
     assert figure['layout']['yaxis']['title']['text'] == 'I(Q) [1/cm]'
+
+
+def test_the_axes_of_curves_have_the_scales_of_the_first_row() -> None:
+    log = Curve(_points(1.0, 100.0), quantity='I', xscale='log', yscale='log')
+    shown = [
+        plots.Shown('1', 'water', 0, outdated=False, value=log),
+        plots.Shown('2', 'oil', 1, outdated=False, value=Curve(_points(1.0, 2.0), 'I')),
+    ]
+
+    layout = plots.drawn(shown)[0]['layout']
+
+    assert (layout['xaxis']['type'], layout['yaxis']['type']) == ('log', 'log')
+    assert layout['yaxis']['dtick'] == 1  # a label at each of two decades
+
+
+def test_labelled_curves_are_on_linear_axes_unless_the_view_says() -> None:
+    curves = {'low': _points(1.0, 100.0), 'high': _points(3.0, 4.0)}
+    by_default = Curves(curves, quantity='I')
+    log_y = Curves(curves, quantity='I', yscale='log')
+
+    def axes(value: Curves) -> list[str]:
+        (figure, _) = plots.drawn([plots.Shown('1', 'water', 0, False, value)])
+        return [figure['layout'][a]['type'] for a in ('xaxis', 'yaxis')]
+
+    assert axes(by_default) == ['linear', 'linear']
+    assert axes(log_y) == ['linear', 'log']
 
 
 def test_an_image_leaves_masked_and_non_finite_pixels_blank_on_one_scale() -> None:
@@ -2158,7 +2189,7 @@ def test_an_image_leaves_masked_and_non_finite_pixels_blank_on_one_scale() -> No
 def test_an_image_on_a_log_scale_labels_decades_and_hovers_the_values() -> None:
     data = _image(np.array([[1.0, 10.0, 0.0], [100.0, 1000.0, -1.0]]))
 
-    (image,) = plots.heatmap(Image(data, quantity='I', log=True), [])['data']
+    (image,) = plots.heatmap(Image(data, quantity='I', scale='log'), [])['data']
 
     assert image['z'] == [[0.0, 1.0, None], [2.0, 3.0, None]]
     assert image['customdata'] == [[1.0, 10.0, 0.0], [100.0, 1000.0, -1.0]]
@@ -2170,7 +2201,7 @@ def test_an_image_on_a_log_scale_labels_decades_and_hovers_the_values() -> None:
 def test_an_image_on_a_log_scale_of_less_than_two_decades_labels_1_2_and_5() -> None:
     data = _image(np.array([[1.5, 3.0, 8.0], [4.0, 5.0, 6.0]]))
 
-    (image,) = plots.heatmap(Image(data, quantity='I', log=True), [])['data']
+    (image,) = plots.heatmap(Image(data, quantity='I', scale='log'), [])['data']
 
     assert image['colorbar']['ticktext'] == ['2', '5']
 

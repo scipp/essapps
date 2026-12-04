@@ -308,7 +308,7 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
 
 
 def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
-    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+    return Curve(outputs.iofq.intensity, quantity='I(Q)', xscale='log', yscale='log')
 
 
 def _sample_and_can(
@@ -322,6 +322,8 @@ def _sample_and_can(
             'Sample minus can': outputs.iofq.intensity,
         },
         quantity='I(Q)',
+        xscale='log',
+        yscale='log',
     )
 
 

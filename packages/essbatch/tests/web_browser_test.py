@@ -85,7 +85,7 @@ def _points(*values: float) -> sc.DataArray:
 
 
 def total(outputs: toys.Outputs) -> Curve:
-    return Curve(_points(1.0, 2.0), quantity='Total')
+    return Curve(_points(1.0, 2.0), quantity='Total', xscale='log', yscale='log')
 
 
 def by_label(outputs: toys.Outputs) -> Curves:
@@ -103,7 +103,7 @@ def on_image(outputs: toys.Outputs) -> Image:
         },
     )
     centre = Marker(sc.scalar(1.0, unit='m'), sc.scalar(1.0, unit='m'), 'Centre')
-    return Image(data, quantity='Counts', markers=[centre], log=True)
+    return Image(data, quantity='Counts', markers=[centre], scale='log')
 
 
 VIEWS = {
@@ -389,6 +389,40 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
     page.reload()
     page.wait_for_function("document.getElementById('plot').data[0]?.name === 'low'")
     assert page.input_value('#plot-view') == 'By label'
+
+
+def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
+    page: Any, client: Client
+) -> None:
+    plot = "document.getElementById('plot')"
+
+    def scales() -> list[tuple[str, str | None]]:
+        return [
+            (
+                page.evaluate(f'{plot}.layout.{a}axis.type'),
+                page.get_attribute(f'[data-axis="{a}"]', 'aria-pressed'),
+            )
+            for a in 'xy'
+        ]
+
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+    assert scales() == [('log', 'true'), ('log', 'true')]
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f"{plot}.data[0].name === 'low'")
+    assert scales() == [('linear', 'false'), ('linear', 'false')]
+
+    page.click('[data-axis="y"]')
+
+    page.wait_for_function(f"{plot}.layout.yaxis.type === 'log'")
+    assert scales() == [('linear', 'false'), ('log', 'true')]
+    page.reload()
+    page.wait_for_function(f"{plot}.data[0]?.name === 'low'")
+    assert scales() == [('linear', 'false'), ('log', 'true')]
+    page.select_option('#plot-view', 'Total')
+    page.wait_for_function(f"!['low', undefined].includes({plot}.data[0]?.name)")
+    assert scales() == [('log', 'true'), ('log', 'true')]
 
 
 def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(

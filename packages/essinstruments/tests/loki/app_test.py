@@ -237,6 +237,15 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     assert sample['Transmission']['layout']['xaxis']['title']['text'] == (
         'wavelength [Å]'
     )
+    scales = {
+        title: (figure['layout']['xaxis']['type'], figure['layout']['yaxis']['type'])
+        for title, figure in sample.items()
+    }
+    assert scales == {
+        'I(Q)': ('log', 'log'),
+        'I(Q) by band': ('log', 'log'),
+        'Transmission': ('linear', 'linear'),
+    }
     image, cross = centre['Centre on image']['data']
     found = client.output(session.centre, 'centre')
     assert (cross['x'], cross['y']) == ([found.x], [found.y])
