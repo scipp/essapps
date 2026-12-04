@@ -354,9 +354,9 @@ class Page:
             follow=self.pages.last_step.shown(self.label),
             files_problem=self.pages.runs.listing.failure,
             output=view.output(
-                self.pages.writing.options(self.label),
-                self.pages.writing.writers(self.label),
-                batch.spec,
+                self.pages.writing,
+                self.label,
+                table.columns,
                 self.pages.publisher is not None,
             ),
             notice=notice,

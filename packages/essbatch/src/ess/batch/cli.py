@@ -380,16 +380,22 @@ def _the_catalogue(given: _Context, proposal: str) -> Catalogue | None:
 
 def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
     """
-    The :class:`Writing` of the folder, with the writers of ``-a``. With
-    ``catalogue``, the default owner and contact are the principal
-    investigator of the proposal.
+    The :class:`Writing` of the folder, with the writers and description
+    templates of ``-a``. With ``catalogue``, the default owner and contact are
+    the principal investigator of the proposal.
     """
     contact = None
     if catalogue is not None:
         from ess.apps.scicat import principal_investigator
 
         contact = principal_investigator(catalogue, given.client.proposal)
-    return Writing(given.manager, given.app.writers, contact)
+    app = given.app
+    return Writing(
+        given.manager,
+        app.writers,
+        contact,
+        description_templates=app.description_templates,
+    )
 
 
 def _publisher(given: _Context) -> Publisher:
@@ -831,7 +837,7 @@ def _export(given: _Context) -> pd.DataFrame:
     args = given.args
     if args.label is not None:
         table = _show(given)
-        write, _ = Writing(given.manager, given.app.writers).by_options(args.label)
+        write, _ = _writing(given, None).by_options(args.label)
     else:
         table = read_text(args.table)
         if KEY not in table.columns:
@@ -1672,7 +1678,9 @@ _COMMANDS = {
         'given. Then write the output options of the batch as YAML, to edit and '
         'give back: the format that export -l, publish and the page write the '
         'results in, the outputs for a format of chosen outputs, and the name, '
-        'description, keywords, owner and contact email of the results. Until '
+        'description, keywords, owner and contact email of the results. The '
+        'description template that -a gives for the spec, shown as a comment, '
+        'is filled per row and comes before the description. Until '
         'output options are stored, the format is the first writer that -a '
         'gives for the spec, else scipp HDF5, and with -c the owner and contact '
         'are the principal investigator of the proposal, as the catalogue lists.',

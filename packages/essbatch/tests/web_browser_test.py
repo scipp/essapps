@@ -2302,6 +2302,21 @@ def test_the_format_select_shows_titles_and_the_description_of_the_format_picked
     assert page.inner_text('#output-format-description') == SCIPP_HDF5.description
 
 
+def test_the_description_template_shows_read_only_and_only_if_the_app_gives_one(
+    browser: Any, intake: Intake, url: str, batch: Batch, output: Any
+) -> None:
+    hidden = output.is_hidden('#output-template-field')
+    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
+
+    with output_tab(browser, pages, batch.label) as page:
+        shown = page.input_value('#output-template')
+        editable = page.is_editable('#output-template')
+
+    assert hidden
+    assert shown == 'Run {key}'
+    assert not editable
+
+
 def test_a_download_of_results_waits_for_the_output_form_and_writes_by_it(
     output: Any,
 ) -> None:

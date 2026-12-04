@@ -210,6 +210,7 @@
           <div class="field"><label for="output-format">Format</label><select id="output-format" name="format"></select><small class="hint" id="output-format-description"></small></div>
           <fieldset class="field" id="output-outputs-field"><legend>Outputs</legend><div id="output-outputs"></div></fieldset>
           <div class="field"><label for="output-name">Name</label><input type="text" id="output-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
+          <div class="field" id="output-template-field" hidden><label for="output-template">Description template</label><textarea id="output-template" rows="2" readonly></textarea><small class="hint">Given by the application, filled per row from {title}, {name}, {key} and the row's columns. The description below follows it.</small></div>
           <div class="field"><label for="output-description">Description</label><textarea id="output-description" name="description" rows="3"></textarea></div>
           <div class="field"><label for="output-keywords">Keywords</label><input type="text" id="output-keywords" name="keywords"><small class="hint">Separated by commas</small></div>
           <div class="field"><label for="output-owner">Owner</label><input type="text" id="output-owner" name="owner"></div>

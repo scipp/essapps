@@ -267,15 +267,48 @@ class SourceEntry:
     upstream: str | None = None
 
 
+PLACEHOLDERS = ('title', 'name', 'key')
+"""
+The placeholders of the name of a result: the title of the batch, and the name
+(:func:`~.table.row_names`) and the key of the row.
+"""
+
+
+def placeholders(text: str) -> list[str]:
+    """
+    The placeholders of ``text``, in order: ``['title', 'key']`` for
+    ``'{title} of {key}'``.
+
+    Raises ``ValueError`` for braces that do not match, and for a placeholder
+    that is not a name, such as ``{title:>9}``, ``{title!r}`` or ``{0}``.
+    """
+    try:
+        parsed = [
+            (field, spec, conversion)
+            for _, field, spec, conversion in string.Formatter().parse(text)
+            if field is not None
+        ]
+    except ValueError as error:
+        raise ValueError(f'braces that do not match: {error}') from None
+    for field, spec, conversion in parsed:
+        if not field.isidentifier() or spec or conversion:
+            written = field + (f'!{conversion}' if conversion else '')
+            written += f':{spec}' if spec else ''
+            raise ValueError(
+                f'a placeholder is a name in braces, such as {{key}}, not {{{written}}}'
+            )
+    return [field for field, _, _ in parsed]
+
+
 class OutputOptions(BaseModel, frozen=True):
     """
     How the results of a batch are written (:mod:`.writing`).
 
     ``format`` names a writer (:class:`ess.apps.writers.Writer`). ``outputs``
     are the outputs of the spec to write; a writer of fixed outputs ignores
-    them. ``name`` names the result of a row. It may hold ``{title}`` of the
-    batch, and ``{name}`` and ``{key}`` of the row, without a format spec. The
-    other fields are those of :class:`ess.apps.writers.DatasetMetadata`.
+    them. ``name`` names the result of a row, with the placeholders
+    :data:`PLACEHOLDERS`. The other fields are those of
+    :class:`ess.apps.writers.DatasetMetadata`.
     """
 
     model_config = ConfigDict(extra='forbid')
@@ -290,18 +323,8 @@ class OutputOptions(BaseModel, frozen=True):
 
     @field_validator('name')
     @classmethod
-    def _pattern(cls, name: str) -> str:
-        try:
-            fields = [
-                (field, spec, conversion)
-                for _, field, spec, conversion in string.Formatter().parse(name)
-                if field is not None
-            ]
-        except ValueError as error:  # an unmatched brace
-            raise ValueError(f'a name with braces that do not match: {error}') from None
-        if bad := [
-            f for f, spec, conv in fields if f not in _NAME_FIELDS or spec or conv
-        ]:
+    def _name(cls, name: str) -> str:
+        if bad := [p for p in placeholders(name) if p not in PLACEHOLDERS]:
             raise ValueError(
                 f'a name may hold {{title}}, {{name}} and {{key}}, not {{{bad[0]}}}'
             )
@@ -317,9 +340,6 @@ class OutputOptions(BaseModel, frozen=True):
         """
         given = [('owner', self.owner), ('contact email', self.contact_email)]
         return [what for what, text in given if not text]
-
-
-_NAME_FIELDS = frozenset({'title', 'name', 'key'})
 
 
 class Published(BaseModel, frozen=True):

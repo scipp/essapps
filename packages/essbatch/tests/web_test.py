@@ -3262,6 +3262,27 @@ def test_without_a_catalogue_the_output_tab_has_the_form_but_no_publishing(
     assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
 
 
+def test_the_output_tab_shows_the_description_template_of_the_spec(
+    intake: Intake, label: str, sample: Measure, client: Client
+) -> None:
+    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
+    shown = state(with_rows(pages, label, sample, client))['output']
+
+    assert shown['description_template'] == 'Run {key}'
+
+
+def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_writing(
+    intake: Intake, label: str, sample: Measure, client: Client
+) -> None:
+    pages = Pages(intake, description_templates={STAGED.name: 'Can {can}'})
+    http = with_rows(pages, label, sample, client)
+
+    problem = state(http)['output']['problem']
+
+    assert problem.endswith('which is no column of this batch: add a column can.')
+    assert http.post('/api/results.zip', json={'keys': ['1']}).status_code == 422
+
+
 def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     written: TestClient,
 ) -> None:

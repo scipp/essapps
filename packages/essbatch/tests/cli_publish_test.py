@@ -109,6 +109,16 @@ def test_output_options_keeps_the_options_of_a_file_and_says_them(
     )
 
 
+def test_output_options_shows_the_description_template_of_the_app_as_a_comment(
+    command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    described = with_app(reduced_once, 'DESCRIBED')
+
+    assert main([*described, 'output-options', '-l', 'x']) == 0
+
+    assert '#   Row {key} of {sample}\n' in capsys.readouterr().out
+
+
 def test_an_options_file_without_output_options_is_refused(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -192,6 +202,21 @@ def test_publish_writes_each_row_with_its_dataset(
     assert list(written['published']) == [f'pid:{pid}']
     assert scicat.get_dataset(pid).name == 'x row-0'
     assert scicat.get_dataset(pid).owner == 'Anna'
+
+
+def test_publish_fills_the_description_template_of_the_app_before_the_options_one(
+    options: Path, reduced_once: Path, scicat: FakeClient
+) -> None:
+    catalogue = ['-c', 'cli_toys_catalogue:catalogue']
+    described = [*with_app(reduced_once, 'DESCRIBED'), *catalogue]
+    path = reduced_once / 'options.yaml'
+    path.write_text(path.read_text().replace("description: ''", 'description: Mine'))
+    assert main([*described, 'output-options', '-l', 'x', str(path)]) == 0
+
+    assert main([*described, 'publish', '-l', 'x', 'row-0']) == 0
+
+    [pid] = scicat.datasets
+    assert scicat.get_dataset(pid).description == 'Row row-0 of run:1\n\nMine'
 
 
 def test_a_result_published_already_is_refused_and_uploads_nothing(

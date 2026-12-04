@@ -52,8 +52,8 @@ class App:
     Raises ``ValueError`` if a source reads a batch and can read a batch of no
     spec bound, a key of ``first`` is no kind of file source, a first batch
     has no row source in ``sources`` or its source reads a batch and can read
-    none made before it, or a spec named in ``first``, ``staged``, ``draw`` or
-    ``writers`` is not bound in ``bindings``.
+    none made before it, or a spec named in ``first``, ``staged``, ``draw``,
+    ``writers`` or ``description_templates`` is not bound in ``bindings``.
     """
 
     title: str
@@ -78,6 +78,11 @@ class App:
     """
     The file formats of the results of a spec, besides scipp HDF5, by spec name.
     """
+    description_templates: Mapping[str, str] = field(default_factory=dict)
+    """
+    The description template of the results of a spec, by spec name
+    (:meth:`~.writing.Writing.description_template`).
+    """
 
     def __post_init__(self) -> None:
         bound = {binding.spec.name for binding in self.bindings}
@@ -86,6 +91,7 @@ class App:
             'staged': list(self.staged),
             'draw': list(self.draw),
             'writers': list(self.writers),
+            'description_templates': list(self.description_templates),
         }
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):

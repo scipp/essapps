@@ -744,6 +744,7 @@ LOKI = App(
     marks=Marks,  # what a person may correct about a run in the Runs view
     draw={IOFQ.name: plots.draw('iofq', 'I(Q)', lambda q: q.intensity), ...},
     writers=WRITERS,
+    description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
 )
 ```
 
@@ -753,6 +754,10 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 ```
 
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
+`description_templates` holds the description template of the results of a spec, filled per row: `{title}`, `{name}` and `{key}` as in the name of the output options, and each column of the batch.
+A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the description of the output options.
+A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r17.iofq`, not the name of the sample.
+The page shows the description template above the description, and `essbatch output-options` as a comment.
 The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it: the last first batch before it that the source can read.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
 What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).

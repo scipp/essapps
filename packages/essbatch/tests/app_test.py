@@ -65,6 +65,10 @@ BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
         ({'staged': ['nope']}, 'staged: no binding of nope'),
         ({'draw': {'nope': unused}}, 'draw: no binding of nope'),
         ({'writers': {'nope': []}}, 'writers: no binding of nope'),
+        (
+            {'description_templates': {'nope': 'A'}},
+            'description_templates: no binding of nope',
+        ),
     ],
 )
 def test_an_app_is_refused_where_its_parts_do_not_fit(
