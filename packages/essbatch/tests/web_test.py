@@ -36,7 +36,6 @@ from ess.batch.definition import (
     DefinitionWriteError,
     Key,
 )
-from ess.batch.plots import Shown
 from ess.batch.web import Pages, create_app, demo, pages_of
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
@@ -46,6 +45,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
+from ess.apps.plotting import Curve, Curves, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -81,12 +81,36 @@ class Marks(BaseModel):
     role: str | None = None
 
 
-def draw(_: Client, shown: Sequence[Shown]) -> dict[str, Any]:
-    return {
-        'drawn': [s.key for s in shown],
-        'colors': [s.color for s in shown],
-        'outdated': [s.outdated for s in shown],
-    }
+def _points(*values: float) -> sc.DataArray:
+    x = sc.arange('x', 1.0, len(values) + 1.0)
+    return sc.DataArray(sc.array(dims=['x'], values=list(values)), coords={'x': x})
+
+
+def total(outputs: Outputs) -> Curve:
+    return Curve(_points(outputs.total), quantity='Total')
+
+
+def total_and_twice(outputs: Outputs) -> Curves:
+    curves = {'total': _points(outputs.total), 'twice': _points(2 * outputs.total)}
+    return Curves(curves, quantity='Total')
+
+
+VIEWS = {
+    STAGED.name: [
+        View(title='Total', function=total, returns=Curve),
+        View(title='Total and twice', function=total_and_twice, returns=Curves),
+    ]
+}
+
+
+def drawn(plot: dict[str, Any]) -> list[str]:
+    """The keys of the rows that ``plot`` draws a curve of."""
+    return list(plot['colors'])
+
+
+def traces(plot: dict[str, Any]) -> list[dict[str, Any]]:
+    (figure,) = plot['figures']
+    return figure['data']
 
 
 @pytest.fixture
@@ -97,12 +121,7 @@ def batch(manager: BatchManager, label: str) -> Batch:
 
 @pytest.fixture
 def pages(intake: Intake, files: CorrectedFiles) -> Pages:
-    return Pages(
-        intake,
-        draw={STAGED.name: draw},
-        files=files,
-        marks=Marks,
-    )
+    return Pages(intake, views=VIEWS, files=files, marks=Marks)
 
 
 def opened(pages: Pages, label: str) -> TestClient:
@@ -599,7 +618,7 @@ def test_the_plot_and_the_results_leave_out_a_cleared_row(
 
     http.post('/api/clear', json={'keys': ['1']})
 
-    assert http.post('/api/plot', json={}).json()['figure']['drawn'] == ['2']
+    assert drawn(http.post('/api/plot', json={}).json()) == ['2']
     content = http.post('/api/results.zip', json={'keys': []}).content
     names = zipfile.ZipFile(io.BytesIO(content)).namelist()
     assert not any(n.startswith('results/1/') for n in names)
@@ -759,10 +778,8 @@ def test_the_rows_of_earlier_settings_have_results_to_plot_and_download(
     content = http.post('/api/results.zip', json={'keys': []}).content
 
     assert [r['result'] for r in state(http)['rows']] == ['current', 'current', None]
-    assert (plot['figure']['drawn'], plot['figure']['outdated']) == (
-        ['1', '2'],
-        [False, False],
-    )
+    assert drawn(plot) == ['1', '2']
+    assert [t['line']['dash'] for t in traces(plot)] == ['solid', 'solid']
     names = zipfile.ZipFile(io.BytesIO(content)).namelist()
     assert {n.split('/')[1] for n in names} == {'1', '2', 'results.csv'}
 
@@ -1321,13 +1338,60 @@ def test_the_plot_draws_the_results_of_the_rows_asked_for_in_their_colours(
 
     plot = http.post('/api/plot', json={'keys': ['2', '3']}).json()
 
-    assert plot['figure'] == {
-        'drawn': ['2'],
-        'colors': [plots.PALETTE[1]],
-        'outdated': [False],
-    }
     assert plot['colors'] == {'2': plots.PALETTE[1]}
-    assert http.post('/api/plot', json={}).json()['figure']['drawn'] == ['1', '2']
+    assert plot['row'] is None
+    (trace,) = traces(plot)
+    assert (trace['name'], trace['line']['color']) == ('sds', plots.PALETTE[1])
+    assert drawn(http.post('/api/plot', json={}).json()) == ['1', '2']
+
+
+def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    first = http.post('/api/plot', json={'keys': ['1']}).json()
+    chosen = http.post('/api/plot', json={'keys': ['1'], 'view': 'Total'}).json()
+    unknown = http.post('/api/plot', json={'keys': ['1'], 'view': 'Nothing'})
+
+    assert state(http)['views'] == ['Total', 'Total and twice']
+    assert first == chosen
+    assert unknown.status_code == 422
+    assert unknown.json() == {'message': 'There is no view Nothing.'}
+
+
+def test_a_view_of_one_row_draws_the_first_row_chosen_or_the_newest_by_label(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    one = {'view': 'Total and twice'}
+
+    plot = http.post('/api/plot', json={'keys': ['2', '1'], **one}).json()
+    alone = http.post('/api/plot', json={'keys': ['2'], **one}).json()
+    newest = http.post('/api/plot', json=one).json()
+
+    assert plot['row'] == '1'
+    assert plot['colors'] == {'total': plots.PALETTE[0], 'twice': plots.PALETTE[1]}
+    assert [(t['name'], t['line']['color']) for t in traces(plot)] == list(
+        plot['colors'].items()
+    )
+    assert plot['note'] == 'Shows water. This view shows one row at a time.'
+    assert (alone['row'], alone['note']) == ('2', 'Shows sds.')
+    assert newest['row'] == '2'
+
+
+def test_with_no_views_of_its_spec_the_plot_draws_nothing(
+    intake: Intake, label: str, client: Client, sample: Measure
+) -> None:
+    sample(1, 'water')
+    intake.manager.batch(label).set_table(toys.rows(client))
+    page = opened(Pages(intake), label)
+    reduced(page, client)
+
+    plot = page.post('/api/plot', json={}).json()
+
+    assert state(page)['views'] == []
+    assert plot['figures'] == []
 
 
 def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(
@@ -1341,29 +1405,36 @@ def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(
 
     plot = http.post('/api/plot', json={}).json()
 
-    assert plot['figure']['drawn'] == [str(k) for k in range(3, 15)]
+    assert drawn(plot) == [str(k) for k in range(3, 15)]
     assert plot['note'] == 'The newest 12 of 14. Select rows to choose.'
 
 
-def test_a_drawing_that_raises_says_so_in_place_of_the_figure(
+def test_a_view_that_raises_or_returns_another_kind_says_so_in_place_of_the_figure(
     intake: Intake,
     label: str,
     client: Client,
     sample: Measure,
 ) -> None:
-    def broken(_: Client, __: Sequence[Shown]) -> Any:
+    def broken(_: Outputs) -> Curve:
         raise RuntimeError('released')
 
     sample(1, 'water')
     intake.manager.batch(label).set_table(toys.rows(client))
-    pages = Pages(intake, draw={STAGED.name: broken})
-    page = opened(pages, label)
+    views = [
+        View(title='Broken', function=broken, returns=Curve),
+        View(title='Mistaken', function=total_and_twice, returns=Curve),
+    ]
+    page = opened(Pages(intake, views={STAGED.name: views}), label)
     reduced(page, client)
 
     plot = page.post('/api/plot', json={}).json()
+    mistaken = page.post('/api/plot', json={'view': 'Mistaken'}).json()
 
-    assert plot['figure'] is None
-    assert 'Cannot draw: RuntimeError: released' in plot['note']
+    assert plot['figures'] == []
+    assert plot['note'] == 'Cannot draw: RuntimeError: released'
+    assert mistaken['note'] == (
+        'Cannot draw: TypeError: the view Mistaken returned a Curves, not a Curve'
+    )
 
 
 def test_no_two_curves_of_a_figure_share_a_colour() -> None:
@@ -1382,7 +1453,7 @@ def test_plotting_and_saving_chosen_rows_reads_their_records_only(
     for run in (1, 2, 3):
         sample(run, f's{run}')
     label = manager.create(STAGED.name, title='Scan', table=toys.rows(client)).label
-    pages = Pages(Intake(manager, sources=SOURCES), draw={STAGED.name: draw})
+    pages = Pages(Intake(manager, sources=SOURCES), views=VIEWS)
     page = opened(pages, label)
     reduced(page, client, 'all')
     chosen = {'keys': ['1']}
@@ -2018,7 +2089,7 @@ def test_a_figure_has_error_bars_axes_with_units_and_no_nan() -> None:
         coords={'Q': sc.array(dims=['Q'], values=[0.1, 0.2, 0.3], unit='1/angstrom')},
     )
 
-    figure = plots.figure([plots.Curve('water', curve, '#000')], quantity='I(Q)')
+    figure = plots.figure([plots.Trace('water', curve, '#000')], quantity='I(Q)')
 
     (trace,) = figure['data']
     assert trace['name'] == 'water'
@@ -2069,6 +2140,30 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     # Before the first minimum of the form factor of the particles.
     low = q < 0.03
     assert np.allclose(curve.values[low], particles[low], rtol=0.1)
+
+
+def test_the_demo_draws_the_sample_the_can_and_their_difference_of_one_row(
+    tmp_path: Path,
+) -> None:
+    groups = demo_experiment.measurements()
+    # The can D2O buffer and a sample in it.
+    demo.measure(tmp_path, groups[0] + groups[1])
+    client, files, definitions, header = demo.open_demo(tmp_path)
+
+    with client:
+        app = demo_app(client, files, definitions, header)
+        iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
+        for page in (iofq, subtracted):
+            page.post('/api/follow')
+        for _ in range(2):
+            app.state.pages.tick()
+            client.wait(client.records())
+        views = state(subtracted)['views']
+        plot = subtracted.post('/api/plot', json={'view': 'Sample and can'}).json()
+
+    assert views == ['I(Q)', 'Sample and can']
+    assert plot['row'] == '60303'
+    assert [t['name'] for t in traces(plot)] == ['Sample', 'Can', 'Sample minus can']
 
 
 def test_the_page_and_the_files_it_names_are_served_under_a_path_prefix(
@@ -2963,7 +3058,7 @@ def test_a_batch_shows_while_the_files_cannot_be_listed(
     assert shown['files_problem'] == 'The files cannot be listed: half written'
     column = next(c for c in shown['columns'] if c['name'] == 'sample')
     assert column['editor']['options'] == []
-    assert http.post('/api/plot', json={'keys': []}).json()['figure'] is not None
+    assert http.post('/api/plot', json={'keys': []}).json()['figures'] != []
     runs = http.get('/api/runs').json()
     assert (runs['rows'], runs['problem']) == ([], shown['files_problem'])
     fake.list = listed

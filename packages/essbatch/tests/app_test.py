@@ -9,6 +9,7 @@ from ess.batch import App, BatchManager, FirstBatch, Intake
 from ess.batch.app import create_first, imported_app
 from ess.batch.definition import SOURCE
 
+from ess.apps.plotting import Curve, View
 from ess.spec import function_binding
 
 from .toys import CHAINED, FIND, PLAIN
@@ -35,6 +36,7 @@ def unused(params: Any) -> Any:
 
 
 BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
+VIEW = View(title='Total', function=unused, returns=Curve)
 
 
 @pytest.mark.parametrize(
@@ -63,7 +65,12 @@ BINDINGS = [function_binding(FIND, unused), function_binding(PLAIN, unused)]
             'first: no binding of find',
         ),
         ({'staged': ['nope']}, 'staged: no binding of nope'),
-        ({'draw': {'nope': unused}}, 'draw: no binding of nope'),
+        ({'views': {'nope': [VIEW]}}, 'views: no binding of nope'),
+        ({'views': {PLAIN.name: []}}, f'views: {PLAIN.name} has no view'),
+        (
+            {'views': {PLAIN.name: [VIEW, VIEW]}},
+            f'views: {PLAIN.name} has two views titled Total',
+        ),
         ({'writers': {'nope': []}}, 'writers: no binding of nope'),
         (
             {'description_templates': {'nope': 'A'}},

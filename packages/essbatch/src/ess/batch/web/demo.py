@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 
 from ess.apps import Client
 from ess.apps.folder import write_files_table
+from ess.apps.plotting import Curve, Curves, View
 from ess.apps.testing import StagedFunction, read_file
 from ess.spec import (
     Referenced,
@@ -56,7 +57,6 @@ from .. import (
     WorkspaceHeader,
     file_sources,
     open_workspace,
-    plots,
     read_workspace_header,
     write_workspace_header,
 )
@@ -307,6 +307,26 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
 
 
+def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
+    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+
+
+def _sample_and_can(
+    outputs: SubtractOutputs, *, sample: IofQ, background: IofQ
+) -> Curves:
+    """The I(Q) of the sample, of the can, and of the sample minus the can."""
+    return Curves(
+        {
+            'Sample': sample.intensity,
+            'Can': background.intensity,
+            'Sample minus can': outputs.iofq.intensity,
+        },
+        quantity='I(Q)',
+    )
+
+
+_IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
+
 DEMO_APP = App(
     title=IOFQ.title,
     bindings=[StagedFunction(IOFQ, _reduce), function_binding(SUBTRACT, _subtract)],
@@ -334,15 +354,24 @@ DEMO_APP = App(
         ]
     },
     marks=Marks,
-    draw={
-        name: plots.draw('iofq', 'I(Q)', lambda iofq: iofq.intensity)
-        for name in (IOFQ.name, SUBTRACT.name)
+    views={
+        IOFQ.name: [_IOFQ],
+        SUBTRACT.name: [
+            _IOFQ,
+            View(
+                title='Sample and can',
+                function=_sample_and_can,
+                returns=Curves,
+                inputs=('sample', 'background'),
+            ),
+        ],
     },
 )
 """
 The demo. A workspace opened with no batch gets the batch "I(Q)" of the sample
 and can runs with a transmission run, with a column of thickness, and the batch
-"Subtracted" that reads it.
+"Subtracted" that reads it. A result of "Subtracted" has a second view, of the
+sample, the can and their difference, which draws one row at a time.
 """
 
 

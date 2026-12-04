@@ -62,10 +62,10 @@ from .runs import Runs
 from .tempfiles import read_file
 
 if TYPE_CHECKING:
+    from ess.apps.plotting import View
     from ess.apps.scicat import Catalogue
     from ess.apps.writers import Writer
 
-    from ..plots import Draw
     from ..publish import Publisher
 
 
@@ -105,9 +105,9 @@ class Pages:
         :func:`~.api.create_app`.
     title:
         The title of the application.
-    draw:
-        The function that draws results (:data:`~ess.batch.plots.Draw`), by
-        spec name.
+    views:
+        The views of results (:class:`~ess.apps.plotting.View`), by spec name.
+        The first is the default.
     files:
         The file source of the client, in which a person corrects runs.
     marks:
@@ -145,7 +145,7 @@ class Pages:
         *,
         interval: float = 5.0,
         title: str = '',
-        draw: Mapping[str, Draw] | None = None,
+        views: Mapping[str, Sequence[View]] | None = None,
         files: CorrectedFiles | None = None,
         marks: type[BaseModel] | None = None,
         folder: str = '',
@@ -176,7 +176,7 @@ class Pages:
             self.publisher = Publisher(self.writing, catalogue)
         self.interval = interval
         self.title = title
-        self.draw = {} if draw is None else draw
+        self.views = {} if views is None else views
         self.folder = folder
         self.lock = _Lock()
         self.runs = Runs(
@@ -555,7 +555,7 @@ def pages_of(
         intake,
         interval=interval,
         title=app.title,
-        draw=app.draw,
+        views=app.views,
         files=files,
         marks=app.marks,
         folder=header.header.title,

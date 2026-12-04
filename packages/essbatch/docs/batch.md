@@ -742,7 +742,13 @@ LOKI = App(
         'scicat': [FirstBatch(source='raw-runs', spec=BANK_HISTOGRAM, title='Raw runs')],
     },
     marks=Marks,  # what a person may correct about a run in the Runs view
-    draw={IOFQ.name: plots.draw('iofq', 'I(Q)', lambda q: q.intensity), ...},
+    views={
+        IOFQ.name: [
+            View(title='I(Q)', function=iofq, returns=Curve),
+            View(title='Transmission', function=transmission, returns=Curve),
+        ],
+        ...
+    },
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
 )
@@ -762,6 +768,20 @@ The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the bat
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
 What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
+
+`views` holds what the tab Result offers for the results of a spec, by spec name; the first view is the default.
+A view (`ess.apps.plotting.View`) is a function of one result.
+It receives the outputs as an instance of the spec's `outputs` and returns scipp data with its kind, not a figure:
+
+```python
+def iofq(outputs: IofQOutputs) -> Curve:
+    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+```
+
+A `Curve` is one 1-D array per row: the page draws the rows chosen in one figure, a colour per row.
+`Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band: the page draws one row, the first of those selected or else the newest, a colour per label.
+`returns` states the kind, so that the page knows whether the rows overlay before it reads an output.
+A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.
 The page draws the specs bound as a map of workflows ([`web/README.md`](../src/ess/batch/web/README.md), "The map of the workflows"), with an arrow where an output of one may fill a parameter of another, and the row sources that fit each.
 A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
 It shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
