@@ -826,8 +826,8 @@ class Page:
     @_locked
     def plot(self, keys: Sequence[str]) -> Plot:
         """
-        The figure of the results among the rows ``keys``, or of the first
-        results if none is given, and a note of what it shows.
+        The figure of the results among the rows ``keys``, or of the last
+        results in table order if none is given, and a note of what it shows.
         """
         table = self.batch.table()
         order = {key: i for i, key in enumerate(table.index)}
@@ -847,10 +847,11 @@ class Page:
             chosen = done
             note = '' if chosen else 'None of the rows selected has a result.'
         else:
-            chosen = done[:_DRAWN]
+            # Follow adds rows at the end, so the last results are the newest.
+            chosen = done[-_DRAWN:]
             note = 'No results yet. Reduce rows to see them here.' if not done else ''
             if len(done) > _DRAWN:
-                note = f'The first {_DRAWN} of {len(done)}. Select rows to choose.'
+                note = f'The newest {_DRAWN} of {len(done)}. Select rows to choose.'
         draw = self.pages.draw.get(self.batch.spec.name)
         if not chosen or draw is None:
             return Plot(figure=None, note=note)

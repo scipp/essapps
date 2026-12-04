@@ -1330,6 +1330,21 @@ def test_the_plot_draws_the_results_of_the_rows_asked_for_in_their_colours(
     assert http.post('/api/plot', json={}).json()['figure']['drawn'] == ['1', '2']
 
 
+def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(
+    pages: Pages, label: str, batch: Batch, sample: Measure, client: Client
+) -> None:
+    for run in range(1, 15):
+        sample(run, f'sample {run}')
+    batch.set_table(toys.rows(client))
+    http = opened(pages, label)
+    reduced(http, client)
+
+    plot = http.post('/api/plot', json={}).json()
+
+    assert plot['figure']['drawn'] == [str(k) for k in range(3, 15)]
+    assert plot['note'] == 'The newest 12 of 14. Select rows to choose.'
+
+
 def test_a_drawing_that_raises_says_so_in_place_of_the_figure(
     intake: Intake,
     label: str,
