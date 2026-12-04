@@ -22,10 +22,10 @@ from ess.apps.errors import error_text
 from ess.apps.records import Record
 from ess.apps.writers import SCIPP_HDF5, DatasetMetadata, Person, Writer
 
-from .definition import OUTPUT_OPTIONS, OutputOptions
+from .definition import OUTPUT_OPTIONS, PLACEHOLDERS, OutputOptions, placeholders
 from .export import RowWriter
 from .manager import BatchManager
-from .table import row_names
+from .table import cell_text, row_names
 
 
 class Writing:
@@ -43,6 +43,9 @@ class Writing:
     contact:
         The default owner and contact, such as the principal investigator of
         the proposal (:func:`ess.apps.scicat.principal_investigator`).
+    descriptions:
+        The fixed description of the results of each spec, by spec name
+        (:attr:`.App.descriptions`).
 
     Raises ``ValueError`` if ``writers`` do not fit the specs that the
     workspace binds.
@@ -53,6 +56,7 @@ class Writing:
         manager: BatchManager,
         writers: Mapping[str, Sequence[Writer]],
         contact: Person | None = None,
+        descriptions: Mapping[str, str] | None = None,
     ) -> None:
         for name, given in writers.items():
             outputs = manager.spec_named(name).outputs.model_fields
@@ -68,6 +72,7 @@ class Writing:
         self.manager = manager
         self._writers = writers
         self._contact = contact
+        self._descriptions = {} if descriptions is None else descriptions
 
     def writers(self, label: str) -> list[Writer]:
         """The writers that the output options of ``label`` may pick, default first."""
@@ -95,6 +100,19 @@ class Writing:
             contact_email='' if contact is None else contact.email,
         )
 
+    def fixed_description(self, label: str) -> str:
+        """
+        The description that the application gives each result of ``label``,
+        ``''`` if none.
+
+        It may hold the placeholders of a name (:data:`.definition.PLACEHOLDERS`)
+        and the columns of the batch, filled per row with each cell as text
+        (:func:`.table.cell_text`). A column named ``title`` or ``name`` does
+        not change what those placeholders mean. The description of the output
+        options follows it.
+        """
+        return self._descriptions.get(self.manager.batch(label).spec.name, '')
+
     def set_options(self, label: str, options: OutputOptions) -> None:
         """
         Stores ``options`` for ``label``.
@@ -115,7 +133,8 @@ class Writing:
         the dataset metadata of each row, by key.
 
         Raises ``ValueError`` if this process lacks the format of the output
-        options.
+        options, or the fixed description holds a placeholder that the batch
+        has no column of.
         """
         options = self.options(label)
         writer = self._writer(label, options.format)
@@ -132,17 +151,23 @@ class Writing:
     def options_text(self, label: str) -> str:
         """
         The output options of ``label`` as YAML, with a comment on what their
-        format, outputs and name may hold. :func:`load_options` reads it back.
+        format, outputs and name may hold, and the fixed description.
+        :func:`load_options` reads it back.
         """
         formats = ', '.join(w.name for w in self.writers(label))
         outputs = ', '.join(self.manager.batch(label).spec.outputs.model_fields)
         fields = self.options(label).model_dump(mode='json')
+        fixed = ''
+        if text := self.fixed_description(label):
+            lines = ''.join(f'#   {line}\n' for line in text.splitlines())
+            fixed = '# description: comes after this, filled per row:\n' + lines
         return (
             f'# How the results of {label} are written, and what is said of them.\n'
             f'# format: one of {formats}\n'
             f'# outputs: some of {outputs}, for a format that writes those chosen\n'
             '# name: may hold {title}, {name} and {key}: the title of the batch,\n'
             '#   the name of the row, and its key\n'
+            + fixed
             + yaml.safe_dump(fields, sort_keys=False, allow_unicode=True)
         )
 
@@ -152,16 +177,29 @@ class Writing:
         """The dataset metadata of each row of ``label`` by ``options``, by key."""
         batch = self.manager.batch(label)
         title = self.manager.headers()[label].title
-        return {
-            key: DatasetMetadata(
-                name=options.name.format(title=title, name=name, key=key),
+        table = batch.table()
+        fixed = self.fixed_description(label)
+        known = (*PLACEHOLDERS, *table.columns)
+        if unknown := [p for p in placeholders(fixed) if p not in known]:
+            raise ValueError(
+                f'{label}: the fixed description of {batch.spec.name} holds '
+                f'{{{unknown[0]}}}, which is no column of the batch; it has '
+                f'{", ".join(table.columns)}'
+            )
+        names = row_names(table, batch.parameter_columns)
+        metadata = {}
+        for key, row in table.to_dict('index').items():
+            fields = {column: cell_text(cell) for column, cell in row.items()}
+            fields |= {'title': title, 'name': names[key], 'key': key}
+            texts = (fixed.format_map(fields), options.description)
+            metadata[key] = DatasetMetadata(
+                name=options.name.format_map(fields),
                 owner=options.owner,
                 contact_email=options.contact_email,
-                description=options.description,
+                description='\n\n'.join(t for t in texts if t),
                 keywords=options.keywords,
             )
-            for key, name in row_names(batch.table(), batch.parameter_columns).items()
-        }
+        return metadata
 
     def _writer(self, label: str, format: str) -> Writer:
         """The writer named ``format`` for ``label``; ``ValueError`` if none."""

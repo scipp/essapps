@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
+from .definition import placeholders
 from .intake import Intake
 from .source import RowSource, can_read
 
@@ -52,8 +53,9 @@ class App:
     Raises ``ValueError`` if a source reads a batch and can read a batch of no
     spec bound, a key of ``first`` is no kind of file source, a first batch
     has no row source in ``sources`` or its source reads a batch and can read
-    none made before it, or a spec named in ``first``, ``staged``, ``draw`` or
-    ``writers`` is not bound in ``bindings``.
+    none made before it, a spec named in ``first``, ``staged``, ``draw``,
+    ``writers`` or ``descriptions`` is not bound in ``bindings``, or a
+    description holds a placeholder that is not a name.
     """
 
     title: str
@@ -78,6 +80,12 @@ class App:
     """
     The file formats of the results of a spec, besides scipp HDF5, by spec name.
     """
+    descriptions: Mapping[str, str] = field(default_factory=dict)
+    """
+    The description of each result of a spec, by spec name, filled per row
+    (:meth:`~.writing.Writing.fixed_description`). The description of the
+    output options follows it.
+    """
 
     def __post_init__(self) -> None:
         bound = {binding.spec.name for binding in self.bindings}
@@ -86,10 +94,16 @@ class App:
             'staged': list(self.staged),
             'draw': list(self.draw),
             'writers': list(self.writers),
+            'descriptions': list(self.descriptions),
         }
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):
                 raise ValueError(f'{given}: no binding of {", ".join(unbound)}')
+        for name, text in self.descriptions.items():
+            try:
+                placeholders(text)
+            except ValueError as error:  # noqa: PERF203
+                raise ValueError(f'descriptions[{name!r}]: {error}') from None
         for name, source in self.sources.items():
             if source.reads is not None and not any(
                 can_read(source, binding.spec) for binding in self.bindings

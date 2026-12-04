@@ -89,8 +89,9 @@ def test_output_options_of_another_format_or_output_or_none_chosen_are_refused(
     ('name', 'match'),
     [
         ('{title} {sample}', 'not {sample}'),
-        ('{title:>99}', 'not {title}'),
-        ('{title!r}', 'not {title}'),
+        ('{title:>99}', 'not {title:>99}'),
+        ('{title!r}', 'not {title!r}'),
+        ('{0}', 'not {0}'),
         ('{title.upper}', 'not {title.upper}'),
         ('{title', 'do not match'),
         (' ', 'not empty'),
@@ -144,13 +145,38 @@ def test_writers_of_unknown_specs_outputs_or_twice_one_format_are_refused(
         Writing(manager, writers)
 
 
-def test_the_options_text_is_read_back(
-    writing: Writing, done_batch: Batch, tmp_path: Path
+def test_the_options_text_shows_the_fixed_description_and_is_read_back(
+    manager: BatchManager, done_batch: Batch, tmp_path: Path
 ) -> None:
+    writing = Writing(manager, {}, descriptions={'plain': 'Run {run}\nof {name}'})
     path = tmp_path / 'options.yaml'
     path.write_text(writing.options_text(done_batch.label))
 
+    assert '#   Run {run}\n#   of {name}\n' in path.read_text()
     assert load_options(path) == writing.options(done_batch.label)
+
+
+def test_the_fixed_description_is_filled_per_row_and_the_options_description_follows(
+    manager: BatchManager, done_batch: Batch
+) -> None:
+    fixed = '{title}: {name} of run {run} in {sample}, {thickness} mm, key {key}'
+    writing = Writing(manager, {}, descriptions={'plain': fixed})
+
+    _, metadata = writing.by_options(done_batch.label)
+
+    assert {key: m.description for key, m in metadata.items()} == {
+        '1': 'Morning: water of run 1 in pid:20.500/s1,  mm, key 1\n\n2 mm cells',
+        '2': 'Morning: sample A of run 2 in pid:20.500/s2,  mm, key 2\n\n2 mm cells',
+    }
+
+
+def test_a_fixed_description_with_a_placeholder_the_batch_has_no_column_of_is_refused(
+    manager: BatchManager, done_batch: Batch
+) -> None:
+    writing = Writing(manager, {}, descriptions={'plain': 'Can {can}'})
+
+    with pytest.raises(ValueError, match=r'holds \{can\}, which is no column'):
+        writing.by_options(done_batch.label)
 
 
 def test_removing_the_batch_forgets_its_output_options(

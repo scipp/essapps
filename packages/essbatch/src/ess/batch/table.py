@@ -138,6 +138,20 @@ def _empty(value: Any) -> bool:
     return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))
 
 
+def cell_text(cell: Any) -> str:
+    """
+    ``cell`` as text in a sentence: ``''`` if empty, text as it is, a list or a
+    group as JSON, any other value as ``str`` writes it.
+    """
+    if _empty(cell):
+        return ''
+    if isinstance(cell, str):
+        return cell
+    if isinstance(cell, list | dict):
+        return to_json(cell).decode()
+    return str(cell)
+
+
 def _plain(value: Any) -> bool:
     """Whether ``value`` is plain data: a JSON value as Python represents it."""
     if isinstance(value, list):

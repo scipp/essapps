@@ -14,6 +14,7 @@ from ess.batch.table import (
     KEY,
     as_request,
     cell_of,
+    cell_text,
     data_of,
     dtypes,
     read_table,
@@ -515,3 +516,20 @@ def test_a_cell_of_plain_data_written_is_read_back(tmp_path: Path, value: Any) -
     write_table(typed(frame, Filed), path)
 
     assert read_table(path, Filed)['o'].tolist() == [value]
+
+
+@pytest.mark.parametrize(
+    ('cell', 'text'),
+    [
+        (pd.NA, ''),
+        (None, ''),
+        ('run:1', 'run:1'),
+        ('12000', '12000'),
+        (2.5, '2.5'),
+        (['run:1', 'run:2'], '["run:1","run:2"]'),
+    ],
+)
+def test_a_cell_as_text_is_empty_text_as_it_is_or_json_for_a_list(
+    cell: Any, text: str
+) -> None:
+    assert cell_text(cell) == text
