@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pandas as pd
 from ess.batch import (
@@ -61,6 +61,7 @@ class FindOutputs(BaseModel):
 
 class SeriesParams(BaseModel):
     runs: list[RunFile] = Field(min_length=1)
+    parts: list[Literal['front', 'middle', 'rear']] = ['front', 'middle', 'rear']
 
 
 class RepeatedParams(BaseModel):

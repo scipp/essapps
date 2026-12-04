@@ -955,6 +955,26 @@ def test_a_refused_setting_is_marked_only_while_the_form_shows_it(
     assert 'greater than' in (problem(discarded) or '')
 
 
+def test_a_list_of_choices_is_a_box_per_choice_in_the_form_and_not_a_cell(
+    pages: Pages,
+) -> None:
+    series = pages.intake.manager.create(toys.SERIES.name, title='Series')
+    page = opened(pages, series.label)
+    tick = {'path': ['parts'], 'op': 'set'}
+
+    ticked = page.post('/api/settings', json={**tick, 'value': ['rear', 'front']})
+    refused = page.post('/api/settings', json={**tick, 'value': ['top']})
+
+    (parts,) = [n for n in ticked.json()['settings'] if n['path'] == ['parts']]
+    assert parts['kind'] == 'multiselect'
+    assert parts['options'] == ['front', 'middle', 'rear']
+    assert parts['value'] == ['front', 'rear']
+    assert refused.status_code == 422
+    assert refused.json() == {'message': 'top is not one of the options'}
+    # A cell holds one input, so the setting cannot be made a column.
+    assert ticked.json()['may_be_columns'] == []
+
+
 @pytest.mark.parametrize('suffix', ['csv', 'xlsx'])
 def test_the_table_downloaded_and_uploaded_gives_the_same_table(
     http: TestClient, batch: Batch, manager: BatchManager, pages: Pages, suffix: str

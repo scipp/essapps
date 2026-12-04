@@ -38,6 +38,7 @@ from ess.apps.fields import (
     GroupField,
     Input,
     InputsField,
+    MultiSelectField,
     NothingField,
     RecordField,
     RowsField,
@@ -111,6 +112,19 @@ def _node(
         return node.model_copy(
             update={'kind': 'inputs', 'elements': elements, 'unset': field.unset}
         )
+    if isinstance(field, MultiSelectField):
+        ticked = field.value
+        return node.model_copy(
+            update={
+                'kind': 'multiselect',
+                'options': list(field.options),
+                'value': None
+                if ticked is UNSET
+                else [k for k, v in field.options.items() if v in ticked],
+                'unset': ticked is UNSET,
+                'description': field.description,
+            }
+        )
     if isinstance(field, GroupField):
         children = [
             _node(f, (*loc, n), f'{at}.{n}', field.titles[n], problems, givers)
@@ -164,6 +178,7 @@ def _no_result(givers: Sequence[str]) -> str:
 _MESSAGES = {
     'choose a record': 'choose a result',
     'add an element, or remove for none': 'add one, or choose None',
+    'choose one or more, or none': 'tick one or more, or choose None',
 }
 
 
@@ -233,6 +248,10 @@ def apply(fields: Fields, edit: Edit) -> None:
     field = _at(fields, edit.path, choice=edit.op in ('choose', 'reset'))
     if edit.op == 'set' and isinstance(field, Input):
         field.value = _value(field, edit.value)
+    elif edit.op == 'set' and isinstance(field, MultiSelectField):
+        if not isinstance(edit.value, list):
+            raise ValueError(f'{edit.value!r} is not a list of options')
+        field.value = [_option(field.options, label) for label in edit.value]
     elif edit.op == 'choose' and isinstance(field, ChoiceField):
         if edit.value not in (*field.offered, None):
             raise KeyError(f'{edit.value} is not one of {", ".join(field.offered)}')
@@ -254,11 +273,7 @@ def _value(field: Input, sent: Any) -> Any:
     """The value that ``field`` holds for ``sent`` from the page."""
     kind = field.kind if isinstance(field, ScalarField) else 'pick'
     if kind == 'pick':
-        if sent is None:
-            return UNSET
-        if sent not in field.options:
-            raise KeyError(f'{sent} is not one of the options')
-        return field.options[sent]
+        return UNSET if sent is None else _option(field.options, sent)
     if kind == 'time' and sent:
         return datetime.fromisoformat(sent)
     if kind == 'float' and isinstance(sent, int):
@@ -266,6 +281,13 @@ def _value(field: Input, sent: Any) -> Any:
     if kind in ('float', 'int') and not isinstance(sent, int | float | None):
         raise ValueError(f'{sent} is not a number')
     return sent
+
+
+def _option(options: Mapping[str, Any], label: Any) -> Any:
+    """The value of the option ``label``; ``KeyError`` if there is none."""
+    if label not in options:
+        raise KeyError(f'{label} is not one of the options')
+    return options[label]
 
 
 # Cells
