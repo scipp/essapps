@@ -223,6 +223,8 @@ class Format(BaseModel):
 class OutputShown(BaseModel):
     """
     The tab "Output". ``catalogue`` is true if the page can publish.
+    ``fixed_description`` precedes the description of the ``options``
+    (:meth:`~ess.batch.writing.Writing.fixed_description`).
 
     ``problem`` is why the ``options`` write nothing: their format is not
     among ``formats``. ``unpublishable`` is what the options lack to
@@ -230,6 +232,7 @@ class OutputShown(BaseModel):
     """
 
     options: OutputOptions
+    fixed_description: str
     formats: list[Format]
     outputs: list[Output]
     catalogue: bool

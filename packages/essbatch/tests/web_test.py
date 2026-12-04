@@ -3247,6 +3247,15 @@ def test_without_a_catalogue_the_output_tab_has_the_form_but_no_publishing(
     assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
 
 
+def test_the_output_tab_shows_the_fixed_description_of_the_spec(
+    intake: Intake, label: str, sample: Measure, client: Client
+) -> None:
+    pages = Pages(intake, descriptions={STAGED.name: 'Run {key}'})
+    shown = state(with_rows(pages, label, sample, client))['output']
+
+    assert shown['fixed_description'] == 'Run {key}'
+
+
 def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     written: TestClient,
 ) -> None:

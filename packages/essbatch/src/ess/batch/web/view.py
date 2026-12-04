@@ -22,10 +22,9 @@ from ess.apps.errors import FieldError
 from ess.apps.fields import UNSET, Fields
 from ess.apps.listing import Listing
 from ess.apps.records import Status
-from ess.spec import OutputRef, WorkflowSpec, field_types
+from ess.spec import OutputRef, field_types
 from ess.spec.refs import iter_refs
 
-from ..definition import OutputOptions
 from ..state import RowState, left_to_reduce, ready
 from ..table import NAME, as_request, row_names
 from ..workflow_map import Output
@@ -43,7 +42,7 @@ from .models import (
 )
 
 if TYPE_CHECKING:
-    from ess.apps.writers import Writer
+    from ..writing import Writing
 
 ORDER = (
     'ready',
@@ -316,13 +315,9 @@ def _progress(states: Mapping[str, RowState]) -> tuple[int, int] | None:
     return sum(s.record_status is not Status.PENDING for s in started), len(started)
 
 
-def output(
-    options: OutputOptions,
-    writers: Sequence[Writer],
-    spec: WorkflowSpec[Any, Any],
-    catalogue: bool,
-) -> OutputShown:
-    """The tab "Output"; ``catalogue`` is true if the page can publish."""
+def output(writing: Writing, label: str, catalogue: bool) -> OutputShown:
+    """The tab "Output" of ``label``; ``catalogue`` is true if the page can publish."""
+    options = writing.options(label)
     formats = [
         Format(
             name=w.name,
@@ -330,7 +325,7 @@ def output(
             description=w.description,
             outputs=None if w.outputs is None else list(w.outputs),
         )
-        for w in writers
+        for w in writing.writers(label)
     ]
     problem = (
         ''
@@ -339,9 +334,10 @@ def output(
         'that the output options name: pick a format and apply.'
     )
     lacking = ', no '.join(options.lacking)
-    outputs = spec.outputs.model_fields
+    outputs = writing.manager.batch(label).spec.outputs.model_fields
     return OutputShown(
         options=options,
+        fixed_description=writing.fixed_description(label),
         formats=formats,
         outputs=[Output(name=n, title=f.title or n) for n, f in outputs.items()],
         catalogue=catalogue,

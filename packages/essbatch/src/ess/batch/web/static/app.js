@@ -1134,6 +1134,8 @@ const publishedColumn = {
 // the inputs only if they hold no change, so that typed values stay.
 function renderOutput(state) {
   $('publishing').hidden = !state.output.catalogue;
+  $('output-fixed-field').hidden = !state.output.fixed_description;
+  $('output-fixed').value = state.output.fixed_description;
   const form = $('output-form');
   const shown = JSON.stringify(state.output);
   if (shown === form.shown) {
