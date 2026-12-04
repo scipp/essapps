@@ -43,7 +43,9 @@ A local workspace opened with no batch gets a chain of two batches:
 
 A workspace of SciCat opened with no batch gets a batch of the bank histogram
 (:data:`~.specs.BANK_HISTOGRAM`), with a row per raw run. The tab "Output" writes
-I(Q) as NXcanSAS (:mod:`.writers`), and any output as scipp HDF5.
+I(Q) as NXcanSAS (:mod:`.writers`), and any output as scipp HDF5. The description
+of a result of "Subtracted" starts with ``Sample 70004, can subtracted 70001``: the
+run of the sample and the run of its can.
 
 The settings of I(Q) refer to the masks by a record. So reduce the detector and the
 masks first, on the workspace, before the page opens it. With a run and a mask file
@@ -135,4 +137,5 @@ LOKI = App(
         BANK_HISTOGRAM.name: plots.draw('histogram', 'Counts'),
     },
     writers=WRITERS,
+    descriptions={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
 )

@@ -7,9 +7,19 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, FileInfo, frames, read_of, rows_of
+from ess.batch import (
+    Batch,
+    BatchManager,
+    FileInfo,
+    FolderDefinitions,
+    frames,
+    read_of,
+    rows_of,
+)
 from ess.batch.source import can_fill, can_read, outputs_read
 from ess.batch.table import dtypes
+from ess.batch.writing import Writing
+from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
@@ -190,6 +200,21 @@ def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
 
     assert SUBTRACTED.rows(files, read).at['4', 'background'] == 'r2.iofq'
     assert SUBTRACTED.rows([info(4, role='background')], read).empty
+
+
+def test_a_subtracted_result_is_described_by_the_runs_of_the_sample_and_the_can(
+    tmp_path: Path,
+) -> None:
+    files = [info(1, role='background'), info(4, role='sample', can='1')]
+    rows = SUBTRACTED.rows(files, iofq_read('1', '4'))
+    with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
+        manager = BatchManager(client, definitions=FolderDefinitions(tmp_path))
+        batch = manager.create(SUBTRACT.name, title='Subtracted', table=rows)
+        writing = Writing(manager, LOKI.writers, descriptions=LOKI.descriptions)
+
+        _, metadata = writing.by_options(batch.label)
+
+    assert metadata['4'].description == 'Sample 4, can subtracted 1'
 
 
 def test_measured_runs_fill_iofq_whose_iofq_subtracted_reads_to_fill_subtract() -> None:
