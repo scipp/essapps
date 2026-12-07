@@ -76,7 +76,7 @@ def test_the_columns_of_the_toy_have_the_dtypes_of_their_parameters() -> None:
         'thickness': 'Float64',
         'offset': 'object',
     }
-    assert dtypes(toys.SeriesParams) == {'runs': 'object'}
+    assert dtypes(toys.SeriesParams) == {'runs': 'object', 'parts': 'object'}
 
 
 class Ambiguous(BaseModel):

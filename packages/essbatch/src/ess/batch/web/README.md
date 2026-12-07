@@ -181,7 +181,8 @@ The page without a batch polls no state; it reloads the list of batches with eac
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
-While such a list is unset, **None** makes it the empty list.
+A list of the values of an enum or a `Literal` is a box per value, and the boxes ticked are the list, in the order of the values.
+While either list is unset, **None** makes it the empty list.
 A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.

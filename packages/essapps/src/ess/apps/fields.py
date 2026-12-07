@@ -17,8 +17,7 @@ too.
 
 A field without a default starts unset, so that a value a correct reduction
 needs is never filled in for the user. A list without a default stays unset
-until an element is added or removed, so that a table is never submitted without
-rows by mistake.
+until a person changes it, so that a list is never submitted empty by mistake.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, tzinfo
 from enum import Enum
 from numbers import Integral, Real
-from typing import Any, Literal, Union, get_args
+from typing import Any, Literal, Union, get_args, get_origin
 
 from pydantic import AwareDatetime, BaseModel
 from pydantic.fields import FieldInfo
@@ -163,6 +162,8 @@ def _make(
     """
     inline, referenced = field.inline, field.referenced
     match inline:
+        case List(element) if (options := _choices(element)) is not None:
+            return MultiSelectField(label, options, default, description)
         case List(element) if (make := _element(element, description)) is not None:
             return InputsField(label, make, default, listing)
         case List(element):
@@ -195,6 +196,19 @@ def _make(
 
 type MakeInput = Callable[[str, Listing], Input]
 """Makes the field of a new element of a list, with its label."""
+
+
+def _choices(tp: Any) -> dict[str, Any] | None:
+    """
+    The values of ``tp`` by label if it is an enum or a ``Literal``, ``None``
+    otherwise.
+    """
+    tp = field_types.plain(tp)
+    if isinstance(tp, type) and issubclass(tp, Enum):
+        return {m.name: m for m in tp}
+    if get_origin(tp) is Literal:
+        return {str(v): v for v in get_args(tp)}
+    return None
 
 
 def _element(element: Any, description: str | None) -> MakeInput | None:
@@ -289,10 +303,8 @@ class ScalarField(Input):
             self.kind = 'time'
         elif tp is bool:
             self.options = {'(choose)': UNSET, 'True': True, 'False': False}
-        elif isinstance(tp, type) and issubclass(tp, Enum):
-            self.options = {'(choose)': UNSET, **{m.name: m for m in tp}}
-        else:  # a Literal
-            self.options = {'(choose)': UNSET, **{str(v): v for v in get_args(tp)}}
+        else:  # an enum or a Literal
+            self.options = {'(choose)': UNSET, **(_choices(tp) or {})}
         self.set(UNSET)
 
     def collect(self, loc: Loc, missing: Missing) -> Any:
@@ -347,10 +359,17 @@ class ScalarField(Input):
         return None if value is None else value.replace(tzinfo=None)
 
 
+def _check_list(label: str, value: Any) -> None:
+    """Raises ``ValueError`` unless ``value`` is a list or another sequence."""
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise ValueError(f'{label}: {value!r} is not a list')
+
+
 class InputsField(Field):
     """
-    A list whose every element one input fills, such as a list of scalars,
-    of files, or of references to outputs.
+    A list whose every element one input fills, such as a list of scalars
+    other than choices (:class:`MultiSelectField`), of files, or of references
+    to outputs.
 
     :meth:`add` appends an element, and :meth:`remove` removes one. Unset, the
     list has no elements until one is added or removed. A removal from an
@@ -413,9 +432,8 @@ class InputsField(Field):
             value = self._default
         if value is UNSET:
             self._elements = None
-        elif isinstance(value, str) or not isinstance(value, Sequence):
-            raise ValueError(f'{self.label}: {value!r} is not a list')
         else:
+            _check_list(self.label, value)
             self._resize(len(value))
             for element, item in zip(self.elements, value, strict=True):
                 element.set(item)
@@ -425,6 +443,71 @@ class InputsField(Field):
         self._listing = listing
         for element in self.elements:
             element.refresh(listing)
+
+
+class MultiSelectField(Field):
+    """
+    A list whose elements are values of an enum or a ``Literal``: a box per
+    value, ticked or not.
+
+    ``options`` are the values by label, in the order of the type. ``value`` is
+    the list of the values ticked, in that order whatever order they were
+    given in, or :data:`UNSET`. A value given twice is ticked once. Setting
+    ``value`` or calling ``set`` raises ``ValueError`` for a value not among
+    the options; the message lists the accepted values in their JSON form,
+    as a record or a template holds them, not the labels. ``collect`` returns
+    the JSON form of the value.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        options: dict[str, Any],
+        default: Any,
+        description: str | None = None,
+    ) -> None:
+        super().__init__()
+        self.label = label
+        self.options = options
+        self.description = description
+        self._default = default
+        # Each option by its JSON form, so that an enum member and its value,
+        # as a record holds it, tick the same box.
+        self._by_json = {to_jsonable_python(v): v for v in options.values()}
+        self._value: Any = UNSET
+        self.set(UNSET)
+
+    @property
+    def value(self) -> Any:
+        return self._value
+
+    @value.setter
+    def value(self, value: Any) -> None:
+        if (ticked := self._ticked(value)) != self._value:
+            self._value = ticked
+            self._notify()
+
+    def _ticked(self, given: Any) -> list[Any]:
+        _check_list(self.label, given)
+        forms = [to_jsonable_python(v) for v in given]
+        if unknown := [f for f in forms if all(f != k for k in self._by_json)]:
+            raise ValueError(
+                f'{self.label}: {", ".join(map(repr, unknown))} not one of '
+                f'{", ".join(map(str, self._by_json))}'
+            )
+        return [v for k, v in self._by_json.items() if k in forms]
+
+    def collect(self, loc: Loc, missing: Missing) -> Any:
+        if self._value is UNSET:
+            missing.append(FieldError(None, loc, 'choose one or more, or none'))
+            return UNSET
+        return to_jsonable_python(self._value)
+
+    def set(self, value: Any) -> None:
+        if value is UNSET:
+            value = self._default
+        self._value = UNSET if value is UNSET else self._ticked(value)
+        self._notify()
 
 
 class GroupField(Field):

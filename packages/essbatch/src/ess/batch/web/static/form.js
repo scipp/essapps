@@ -57,6 +57,8 @@ function body(node, edit) {
       return [noted(node, control(node, edit))];
     case 'inputs':
       return [noted(node, inputs(node, edit))];
+    case 'multiselect':
+      return [noted(node, multiselect(node, edit))];
     case 'rows':
       return [h('p', {class: 'hint', text: `${rowCount(node)} rows. Edit them in the settings file.`})];
     default:
@@ -65,9 +67,12 @@ function body(node, edit) {
 }
 
 function field(node, edit) {
-  if (node.kind === 'input' || node.kind === 'inputs') {
-    const input = node.kind === 'input' ? control(node, edit) : inputs(node, edit);
-    const target = input.matches('input, select') ? input : input.querySelector('input, select');
+  const draw = {input: control, inputs, multiselect}[node.kind];
+  if (draw) {
+    const input = draw(node, edit);
+    // The label of a multi-select names the group of boxes, not its first box.
+    let target = null;
+    if (node.kind !== 'multiselect') target = input.matches('input, select') ? input : input.querySelector('input, select');
     return h(
       'div',
       {class: `field${node.problem ? ' bad' : ''}`},
@@ -185,6 +190,34 @@ function inputs(node, edit) {
   );
 }
 
+// A list of options: a box per option. Each tick sends the labels of the boxes
+// ticked. While the list is unset, "None" makes it the empty list.
+function multiselect(node, edit) {
+  const ticked = node.value ?? [];
+  const boxes = node.options.map((option) =>
+    h('input', {type: 'checkbox', value: option, checked: ticked.includes(option), 'data-path': JSON.stringify([...node.path, `option:${option}`])}),
+  );
+  const send = () => edit({path: node.path, op: 'set', value: boxes.filter((b) => b.checked).map((b) => b.value)});
+  return h(
+    'span',
+    {class: 'multiselect', role: 'group', 'aria-label': node.label, id: `f-${JSON.stringify(node.path)}`},
+    boxes.map((box) => {
+      box.addEventListener('change', send);
+      return h('label', {}, box, box.value);
+    }),
+    node.unset &&
+      h('button', {
+        type: 'button',
+        class: 'quiet small',
+        text: 'None',
+        'aria-label': `No ${node.label}`,
+        title: `No ${node.label}`,
+        'data-path': JSON.stringify([...node.path, 'none']),
+        onclick: () => edit({path: node.path, op: 'set', value: []}),
+      }),
+  );
+}
+
 function rowCount(node) {
   const first = Object.values(node.columns)[0];
   return first ? first.length : 0;
@@ -222,6 +255,8 @@ function text(node) {
       return {True: 'yes', False: 'no'}[node.value] ?? String(node.value ?? '—');
     case 'inputs':
       return node.elements.map(text).join(', ') || 'none';
+    case 'multiselect':
+      return (node.value ?? []).join(', ') || 'none';
     case 'rows':
       return `${rowCount(node)} rows`;
     default:

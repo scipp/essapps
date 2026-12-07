@@ -28,13 +28,16 @@ class Node(BaseModel):
     ``path`` is the ``loc`` of a :class:`~ess.apps.FieldError` at this field.
     A choice and its ``child``, the field of the chosen alternative, have the
     same path. The ``value`` of a ``pick`` is the label of its option.
-    ``inputs`` is a list with an input per element. It is ``unset`` while it
-    has no value, not even the empty list. ``column`` is true for a setting
-    whose parameter is a column. The setting applies to each row whose cell is
-    empty.
+    ``inputs`` is a list with an input per element. ``multiselect`` is a list
+    of options with a box per option, and its ``value`` holds the labels of
+    those ticked. Either is ``unset`` while it has no value, not even the
+    empty list. ``column`` is true for a setting whose parameter is a column.
+    The setting applies to each row whose cell is empty.
     """
 
-    kind: Literal['input', 'inputs', 'group', 'choice', 'nothing', 'rows']
+    kind: Literal[
+        'input', 'inputs', 'multiselect', 'group', 'choice', 'nothing', 'rows'
+    ]
     path: list[str | int]
     label: str
     problem: str | None = None
@@ -58,7 +61,8 @@ class Edit(BaseModel):
     """
     An edit of a form at ``path``.
 
-    - ``set``: set an input to ``value``, the label of an option for a picker
+    - ``set``: set an input to ``value``, the label of an option for a picker,
+      the labels of the options ticked for a multi-select
     - ``choose``: choose the alternative ``value`` of a choice
     - ``add``: add an element to a list
     - ``remove``: remove the element ``value`` of a list, the last if ``None``;

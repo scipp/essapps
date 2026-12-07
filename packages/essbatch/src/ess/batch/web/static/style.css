@@ -768,6 +768,8 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
 .inputs .element { display: inline-flex; align-items: center; gap: 2px; }
 .inputs .problem { margin-left: 4px; color: var(--bad); font-size: 12px; }
 .switch input { width: 16px; height: 16px; margin: 0; }
+.multiselect { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.multiselect label { display: inline-flex; align-items: center; gap: 4px; }
 
 /* One sample */
 

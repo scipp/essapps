@@ -290,3 +290,19 @@ def test_a_typed_beam_centre_without_a_distance_is_refused_at_submit(
                 'beam_centre': {'x': 0.01, 'y': 0.01, 'z': 0.0},
             },
         )
+
+
+def test_a_bank_given_twice_is_refused_at_submit(
+    client: Client, masks: Record, iofq_settings: dict[str, object]
+) -> None:
+    with pytest.raises(SubmitError, match=r'banks: .*loki_detector_1 given more than'):
+        client.submit(
+            IOFQ,
+            params={
+                **iofq_settings,
+                'run': file(run=1),
+                'transmission': file(run=1),
+                'masks': masks.ref('masks'),
+                'banks': ['loki_detector_1', 'loki_detector_0', 'loki_detector_1'],
+            },
+        )

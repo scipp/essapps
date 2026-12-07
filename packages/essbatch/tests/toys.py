@@ -7,6 +7,7 @@ A toy reduction: a row is a sample run and its transmission run.
 import threading
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -59,8 +60,17 @@ class FindOutputs(BaseModel):
     offset: Offset
 
 
+class Part(Enum):
+    """Names that differ from the values, as a form shows the names."""
+
+    front = 1
+    middle = 2
+    rear = 3
+
+
 class SeriesParams(BaseModel):
     runs: list[RunFile] = Field(min_length=1)
+    parts: list[Part] = list(Part)
 
 
 class RepeatedParams(BaseModel):
