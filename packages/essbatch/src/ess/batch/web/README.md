@@ -187,7 +187,8 @@ A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.
 `api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`.
-The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figure of an image keeps its axes, and the page hides the toggles.
+`#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
+The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
 The document loads once.
 A change of batch (a click in the list, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.

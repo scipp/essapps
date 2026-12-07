@@ -405,7 +405,8 @@ class BatchCounts(BaseModel):
 
 class Plot(BaseModel):
     """
-    Plotly figures of results, none if there is nothing to draw. ``note``
+    Plotly figures of results, none if there is nothing to draw: one, or one
+    per image of ``Images``, titled by ``layout.meta.label``. ``note``
     describes what they show, and ``kind`` names the kind of the view drawn
     (:mod:`ess.apps.plotting`), such as ``Image``.
 

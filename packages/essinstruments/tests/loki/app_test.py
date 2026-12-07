@@ -21,11 +21,18 @@ from ess.batch.plots import Shown
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.plots import PLOTS
-from ess.instruments.loki.specs import BEAM_CENTRE, IOFQ, SUBTRACT
+from ess.instruments.loki.specs import (
+    BEAM_CENTRE,
+    CALIBRATED_DETECTOR,
+    CREATE_MASK,
+    IOFQ,
+    MASKS,
+    SUBTRACT,
+)
 
-from ess.apps import FolderFiles, Listing, Record, file, local
+from ess.apps import Client, FolderFiles, Listing, Record, file, local
 from ess.apps.panel import App
-from ess.apps.plotting import evaluate
+from ess.apps.plotting import View, evaluate
 from ess.spec import WorkflowSpec
 
 pn.extension('tabulator')
@@ -189,6 +196,15 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     assert transmission.get_legend() is None  # the one curve of the run
 
 
+def figures(
+    view: View, spec: WorkflowSpec[Any, Any], record: Record, client: Client
+) -> list[dict[str, Any]]:
+    """The figures of ``view`` of ``record`` on the batch page."""
+    value = evaluate(view, client, record, spec.outputs)
+    figures, _ = plots.drawn([Shown('k', 'row', 0, False, value)])
+    return figures
+
+
 def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     session: Session,
 ) -> None:
@@ -197,17 +213,7 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     def shown(spec: WorkflowSpec[Any, Any], record: Record) -> dict[str, Any]:
         """The figure of each view of ``spec`` of ``record``, by title."""
         return {
-            view.title: plots.drawn(
-                [
-                    Shown(
-                        'k',
-                        'row',
-                        0,
-                        False,
-                        evaluate(view, client, record, spec.outputs),
-                    )
-                ]
-            )[0]
+            view.title: figures(view, spec, record, client)[0]
             for view in LOKI.views[spec.name]
         }
 
@@ -255,6 +261,48 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     # every pixel of the bank on the image, without the masked ones
     counts = np.array(image['customdata'], dtype=float)
     assert np.nansum(counts) == pytest.approx(detector.assign_masks(masks).sum().value)
+
+
+def test_the_detector_views_of_the_batch_page_of_loki_draw_an_image_per_bank(
+    session: Session,
+) -> None:
+    client = session.app.client
+
+    def by_bank(
+        spec: WorkflowSpec[Any, Any], record: Record, title: str
+    ) -> dict[str, Any]:
+        """The heatmap of each bank in the only view of ``spec``, called ``title``."""
+        (view,) = LOKI.views[spec.name]
+        assert view.title == title
+        return {
+            figure['layout']['meta']['label']: figure['data'][0]
+            for figure in figures(view, spec, record, client)
+        }
+
+    def counts(image: dict[str, Any]) -> float:
+        return float(np.nansum(np.array(image['customdata'], dtype=float)))
+
+    def blank(image: dict[str, Any]) -> int:
+        return sum(value is None for row in image['z'] for value in row)
+
+    detector = by_bank(CALIBRATED_DETECTOR, session.detector, 'Detector image')
+    masks = by_bank(MASKS, session.masks, 'Masks on image')
+    angles = by_bank(CREATE_MASK, session.angles, 'Masks on image')
+
+    banks = client.output(session.detector, 'detector').banks
+    assert list(detector) == list(masks) == list(angles) == list(banks)
+    assert len(banks) == 9
+    file_masks = client.output(session.masks, 'masks').masks
+    for bank, pixels in banks.items():
+        assert counts(detector[bank]) == pytest.approx(pixels.sum().value)
+        unmasked = pixels.assign_masks(file_masks[bank]).sum().value
+        assert counts(masks[bank]) == pytest.approx(unmasked)
+    # The mask file masks a layer of bank 1; the angle mask adds pixels of bank 0.
+    bank1, rear = 'loki_detector_1', 'loki_detector_0'
+    assert blank(masks[bank1]) > blank(detector[bank1])
+    assert counts(masks[bank1]) < counts(detector[bank1])
+    assert blank(angles[rear]) > blank(masks[rear])
+    assert counts(angles[rear]) < counts(masks[rear])
 
 
 def test_the_view_by_band_of_an_iofq_without_bands_says_so(session: Session) -> None:
