@@ -363,7 +363,7 @@ def test_a_batch_without_a_source_adds_a_row_by_one_button(page: Any) -> None:
     page.select_option('#new-source', label='none: no rows')
     page.fill('#new-title', 'Plain')
     page.click('#new-batch [type=submit]')
-    page.wait_for_selector('#title:has-text("Plain")')
+    page.wait_for_selector('#shown-batch:has-text("Plain")')
 
     page.wait_for_selector('#add-row:visible:text-is("+ Add row")')
     assert page.is_hidden('#add-menu')
@@ -2192,7 +2192,7 @@ def test_a_batch_made_without_a_title_has_the_title_of_its_workflow(
     page.fill('#new-title', ' ')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector(f'#title:has-text("{workflow}")')
+    page.wait_for_selector(f'#shown-batch:has-text("{workflow}")')
     assert sorted(h.title for h in manager.headers().values()) == sorted(
         ['Scan', workflow]
     )
