@@ -1279,15 +1279,15 @@ KEPT = 'window.kept === true'
 
 
 def to_batch(page: Any, title: str) -> None:
-    """Show the batch of ``title`` by a click on its title in the Batches view."""
+    """Show the rows of the batch of ``title`` by a click in the Batches view."""
     page.click('[data-view=batches]')
     page.click(f'#batches a:text-is("{title}")')
-    page.wait_for_selector(f'#title:has-text("{title}")')
+    page.wait_for_selector(f'#shown-batch:has-text("{title}")')
 
 
 def shows(page: Any, title: str) -> None:
     """Wait until the page has drawn the first state of the batch of ``title``."""
-    page.wait_for_selector(f'#title:has-text("{title}")')
+    page.wait_for_selector(f'#shown-batch:has-text("{title}")')
     page.wait_for_selector('body:not([inert])')
 
 
@@ -1314,20 +1314,110 @@ def test_a_click_on_a_title_shows_its_batch_in_place_in_the_rows_view(
     assert cell(page, 'sds', 'thickness').inner_text() == '5.0'
 
 
-def test_a_click_on_a_row_of_the_list_shows_its_batch_and_stays_in_the_list(
-    second: str, page: Any
-) -> None:
+def test_a_click_on_the_row_of_a_batch_opens_its_rows(second: str, page: Any) -> None:
     page.evaluate(KEEP)
-    page.click('[data-tab=batch]')
     page.click('[data-view=batches]')
 
     page.click('#batches tr:has-text("Other") td.n')
 
-    page.wait_for_selector('#batch-fixed dd:text-is("other")')
-    assert page.inner_text('#batches tr[aria-current=page] a') == 'Other'
-    assert page.get_attribute('[data-view=batches]', 'aria-pressed') == 'true'
+    shows(page, 'Other')
+    assert page.get_attribute('[data-view=rows]', 'aria-pressed') == 'true'
+    assert page.is_visible('#view-rows')
     assert page.url.endswith(f'/batches/{second}/')
     assert page.evaluate(KEPT)
+    page.click('[data-view=batches]')
+    assert page.inner_text('#batches tr[aria-current=page] a') == 'Other'
+
+
+def test_a_click_on_the_batch_shown_opens_its_rows_and_back_returns_to_the_list(
+    second: str, page: Any
+) -> None:
+    page.click('[data-view=batches]')
+
+    page.click('#batches tr:has-text("Scan") td.n')
+
+    page.wait_for_selector('#view-rows')
+    page.go_back()
+    page.wait_for_selector('#view-batches')
+    assert page.url.endswith('/batches/scan/')
+    page.go_forward()
+    page.wait_for_selector('#view-rows')
+
+
+def test_the_batches_view_hides_the_pane_and_the_files_menu_of_the_batch(
+    page: Any,
+) -> None:
+    assert page.is_visible('.right')
+    assert page.is_visible('#files')
+
+    page.click('[data-view=batches]')
+
+    assert page.is_hidden('.right')
+    assert page.is_hidden('#files')
+    width = page.evaluate("document.querySelector('main').clientWidth")
+    assert page.locator('#view-batches').bounding_box()['width'] > 0.9 * width
+    page.click('[data-view=rows]')
+    assert page.is_visible('.right')
+    assert page.is_visible('#files')
+
+
+def test_the_header_names_the_application_then_the_batch_shown_with_its_rows(
+    demo_page: Any,
+) -> None:
+    demo_page.click('#batches a:text-is("I(Q)")')
+
+    demo_page.wait_for_selector('#shown-batch:text-is("I(Q)")')
+    assert demo_page.inner_text('#title') == 'I(Q) demo'
+    assert demo_page.inner_text('[data-view=rows]').split() == ['I(Q)', '3', 'rows']
+    assert demo_page.title() == 'I(Q) · I(Q) demo'
+
+
+def test_a_long_title_of_the_batch_is_cut_in_the_header_and_whole_in_its_tooltip(
+    page: Any,
+) -> None:
+    long = 'A title of a batch that is far too long for the header of the page'
+    page.click('[data-tab=batch]')
+    page.fill('#batch-title', long)
+
+    page.click('#batch-form [type=submit]')
+
+    page.wait_for_selector(f'[data-view=rows][title="{long}"]')
+    cut = page.locator('#shown-batch')
+    assert cut.evaluate('e => e.scrollWidth > e.clientWidth')
+    assert cut.evaluate('e => getComputedStyle(e).textOverflow') == 'ellipsis'
+
+
+def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
+    page: Any, url: str, client: Client
+) -> None:
+    page.click('[data-view=batches]')
+    assert page.request.post(f'{url}api/reduce', data={'which': 'all'}).ok
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg', state='attached')
+
+    page.click('[data-view=rows]')
+
+    page.wait_for_function(
+        "(() => { const p = document.querySelector('#plot .figure-plot');"
+        " const drawn = p?.querySelector('.main-svg');"
+        " return drawn && p.clientWidth > 200"
+        " && drawn.clientWidth === p.clientWidth; })()"
+    )
+
+
+def test_the_legend_of_the_map_shows_while_the_map_is_open(page: Any) -> None:
+    page.click('[data-view=batches]')
+    assert page.locator('.map-legend li').all_inner_texts() == [
+        'may fill a parameter',
+        'or a value',
+        'filled in each row',
+    ]
+    assert page.is_visible('.map-legend')
+
+    page.click('.map-box summary')
+
+    assert page.inner_text('.map-box summary') == 'Workflows'
+    assert page.is_hidden('.map-legend')
 
 
 def test_a_click_on_a_title_with_a_modifier_key_opens_the_batch_in_a_new_tab(
@@ -1338,10 +1428,10 @@ def test_a_click_on_a_title_with_a_modifier_key_opens_the_batch_in_a_new_tab(
     with page.context.expect_page() as opened:
         page.click('#batches a:text-is("Other")', modifiers=['Control'])
 
-    opened.value.wait_for_selector('#title:has-text("Other")')
+    opened.value.wait_for_selector('#shown-batch:has-text("Other")')
     assert opened.value.url.endswith(f'/batches/{second}/')
     assert page.url.endswith('/batches/scan/')
-    assert 'Scan' in page.inner_text('#title')
+    assert 'Scan' in page.inner_text('#shown-batch')
     opened.value.close()
 
 
@@ -1453,11 +1543,14 @@ def test_back_and_forward_change_the_batch_in_place(second: str, page: Any) -> N
 
     page.go_back()
     shows(page, 'Scan')
+    assert page.is_visible('#view-batches')
+    page.click('[data-view=rows]')
     assert page.locator('#rows .tabulator-row').count() == 3
     page.go_forward()
     shows(page, 'Other')
 
     assert page.locator('#rows .tabulator-row').count() == 1
+    assert page.is_visible('#view-rows')
     assert page.evaluate(KEPT)
 
 
@@ -1476,6 +1569,7 @@ def test_each_batch_keeps_its_filter_selection_and_sort_and_the_page_its_tab(
     page.go_back()
 
     shows(page, 'Scan')
+    page.click('[data-view=rows]')
     page.wait_for_selector('#tab-row h2:text-is("water")')
     assert page.inner_text('#selection') == '1 selected'
     assert page.get_attribute('.chip.st-ready', 'aria-pressed') == 'true'
@@ -1507,6 +1601,7 @@ def test_nothing_of_the_batch_before_stays_after_a_change(
     page.go_back()
 
     shows(page, 'Scan')
+    page.click('[data-view=rows]')
     page.wait_for_selector('#plot[hidden]', state='attached')  # in the tab Result
     assert page.evaluate(PILLS) == ['ready'] * 3
     assert page.inner_text('#selection') == ''
@@ -1532,6 +1627,7 @@ def test_a_change_closes_the_menus_dialogs_and_forms_of_the_batch_before(
     page.click('#files .menu-button')
     page.go_back()
     shows(page, 'Scan')
+    page.click('[data-view=rows]')
     assert page.input_value('#batch-title') == 'Scan'
     assert page.is_hidden('#add-form')
     assert page.is_hidden('#files .menu-items')
@@ -1559,7 +1655,7 @@ def test_an_answer_for_the_batch_before_is_dropped(
     page.wait_for_timeout(300)
 
     assert page.locator('#rows .tabulator-row').count() == 1
-    assert 'Other' in page.inner_text('#title')
+    assert 'Other' in page.inner_text('#shown-batch')
     assert batch.table().at['1', 'thickness'] == 2.5
     assert list(manager.batch(second).table()['thickness']) == [5.0]
 
@@ -1578,10 +1674,11 @@ def test_a_value_typed_goes_to_its_batch_after_an_action_on_its_way(
     to_batch(page, 'Other')
     release(page, 0)
     page.wait_for_timeout(300)
-    assert 'Other' in page.inner_text('#title')
+    assert 'Other' in page.inner_text('#shown-batch')
     page.go_back()
 
     shows(page, 'Scan')
+    page.click('[data-view=rows]')
     page.wait_for_selector('#draft.changed')
     assert page.input_value(BINS) == '9'
 
@@ -1644,7 +1741,7 @@ def test_a_change_while_the_server_does_not_answer_says_so_and_shows_no_batch(
     page.wait_for_selector('#offline:has-text("The server does not answer.")')
     page.wait_for_selector('body.no-batch:not([inert])')
     assert page.is_hidden('#view-rows')
-    assert 'Scan' not in page.inner_text('#title')
+    assert page.is_hidden('[data-view=rows]')
     page.unroute(f'**/{second}/api/state*')
     shows(page, 'Other')
     page.wait_for_selector('#offline', state='hidden')
@@ -1765,7 +1862,7 @@ def test_a_person_makes_a_batch_and_lands_on_its_page(
     fill_new_batch(page, 'Afternoon')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Afternoon")')
+    page.wait_for_selector('#shown-batch:has-text("Afternoon")')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Afternoon')
     assert page.url.endswith(f'/batches/{label}/')
     page.wait_for_selector('.chip.st-all .n:text-is("3")')
@@ -1803,7 +1900,7 @@ def test_a_batch_made_after_apply_starts_with_the_settings_applied(
     page.click('#new-batch [type=submit]')
     send(page, kept)
 
-    page.wait_for_selector('#title:has-text("Afternoon")')
+    page.wait_for_selector('#shown-batch:has-text("Afternoon")')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Afternoon')
     assert batch.settings['binning'] == {'bins': 5}
     assert manager.batch(label).settings['binning'] == {'bins': 5}
@@ -1829,7 +1926,7 @@ def test_a_batch_made_with_follow_follows_next_to_the_one_named_at_the_box(
     fill_new_batch(page, 'Evening')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Evening")')
+    page.wait_for_selector('#shown-batch:has-text("Evening")')
     page.wait_for_selector('#stop-follow:not([hidden])')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Evening')
     assert len(intake.following) == 2
@@ -1873,7 +1970,7 @@ def test_a_batch_of_the_rows_that_arrive_later_is_made_without_rows_and_follows(
     fill_new_batch(page, 'Later')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Later")')
+    page.wait_for_selector('#shown-batch:has-text("Later")')
     page.wait_for_selector('#stop-follow:not([hidden])')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Later')
     assert intake.following == (label,)
@@ -1890,16 +1987,16 @@ def test_a_description_of_two_lines_shows_in_two_lines(
     fill_new_batch(page, 'Afternoon')
     page.fill('#new-description', '1 mm cells\n2 mm cells')
     page.click('#new-batch [type=submit]')
-    page.wait_for_selector('#title:has-text("Afternoon")')
+    page.wait_for_selector('#shown-batch:has-text("Afternoon")')
 
-    page.click('[data-view=batches]')
     page.click('[data-tab=batch]')
+    assert page.input_value('#batch-description') == '1 mm cells\n2 mm cells'
+    page.click('[data-view=batches]')
 
     (header,) = (h for h in manager.headers().values() if h.title == 'Afternoon')
     assert header.description == '1 mm cells\n2 mm cells'
     listed = page.locator('#batches .description', has_text='1 mm cells')
     assert listed.inner_text() == '1 mm cells\n2 mm cells'
-    assert page.input_value('#batch-description') == '1 mm cells\n2 mm cells'
 
 
 def test_a_refusal_of_the_manager_shows_at_the_form_and_makes_nothing(
@@ -1931,7 +2028,7 @@ def test_a_double_click_on_make_makes_one_batch(
     fill_new_batch(page, 'Once')
     page.dblclick('#new-batch [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Once")')
+    page.wait_for_selector('#shown-batch:has-text("Once")')
     assert [u for u in sent if u.endswith('/api/batches')] == [f'{url}api/batches']
     assert sorted(h.title for h in manager.headers().values()) == ['Once', 'Scan']
 
@@ -1950,7 +2047,7 @@ def test_a_batch_is_made_of_the_range_of_rows_chosen_of_the_source(
     page.fill('#new-title', 'Later')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Later")')
+    page.wait_for_selector('#shown-batch:has-text("Later")')
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Later')
     assert list(manager.batch(label).table().index) == ['2', '3']
 
@@ -2015,7 +2112,7 @@ def make_chain(page: Any) -> None:
     page.fill('#new-title', 'Chain')
     page.select_option('#new-spec', label='Plain')
     page.click('#new-batch [type=submit]')
-    page.wait_for_selector('#title:has-text("Chain")')
+    page.wait_for_selector('#shown-batch:has-text("Chain")')
     page.wait_for_selector('#rows .tabulator-row:has-text("sds")')
 
 
@@ -2250,7 +2347,7 @@ def test_without_a_source_the_required_references_are_columns_of_the_batch(
         'background',
     ]
     demo_page.click('#new-batch [type=submit]')
-    demo_page.wait_for_selector('#title:has-text("By hand")')
+    demo_page.wait_for_selector('#shown-batch:has-text("By hand")')
     shown = demo_page.request.get(f'{demo_page.url}api/state').json()
     assert [c['name'] for c in shown['columns']] == ['sample', 'background']
 
@@ -2298,7 +2395,7 @@ def test_a_person_saves_a_title_and_a_description(
     page.fill('#batch-description', '1 mm cells')
     page.click('#batch-form [type=submit]')
 
-    page.wait_for_selector('#title:has-text("Morning")')
+    page.wait_for_selector('#shown-batch:has-text("Morning")')
     assert manager.headers()['scan'] == Header('Morning', '1 mm cells')
 
 
@@ -2326,7 +2423,7 @@ def test_remove_goes_to_another_batch_then_to_the_root_without_one(
     page.click('[data-tab=batch]')
 
     page.click('#remove-batch')
-    page.wait_for_selector('#title:has-text("Other")')
+    page.wait_for_selector('#shown-batch:has-text("Other")')
     assert page.url.endswith('/batches/other/')
     page.click('[data-tab=batch]')
     page.click('#remove-batch')

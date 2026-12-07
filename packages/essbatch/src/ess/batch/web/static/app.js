@@ -235,9 +235,11 @@ function render(state) {
   }
   const named = [state.title, state.application].filter(Boolean);
   document.title = named.join(' · ');
-  $('title').textContent = named.reverse().join(' · ');
+  if (state.application) $('title').textContent = state.application;
   $('folder').textContent = state.folder;
+  $('shown-batch').textContent = $('shown-batch').parentElement.title = state.title;
   $('n-rows').textContent = state.counts.all;
+  $('n-rows-unit').textContent = state.counts.all === 1 ? 'row' : 'rows';
   renderAction(state.action, state.counts['settings changed']);
   renderChips(state.counts);
   if (old?.action.running && !state.action.running) {
@@ -349,7 +351,7 @@ function batchesOfRuns() {
   return of;
 }
 
-// The batches of a run, as links that behave as the titles in the list of
+// The batches of a run, as links that behave as the rows of the list of
 // batches (see `onChoose` in list.js).
 const batchLinks = (cell) =>
   h(
@@ -357,7 +359,7 @@ const batchLinks = (cell) =>
     {class: 'batch-links'},
     cell.getValue().map(({label, title}, i) => [
       i ? ', ' : '',
-      h('a', {href: batchUrl(label), text: title, onclick: onChoose((onTitle) => choose(label, onTitle))}),
+      h('a', {href: batchUrl(label), text: title, onclick: onChoose(() => choose(label))}),
     ]),
   );
 const batchTitles = (batches) => batches.map((b) => b.title).join(', ');
@@ -464,7 +466,7 @@ function drawBatches() {
     listRow(
       {name: batch.label, title: batch.title, description: batch.description},
       batchUrl(batch.label),
-      (onTitle) => choose(batch.label, onTitle),
+      () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
@@ -487,7 +489,7 @@ function drawBatches() {
     drawMap($('map'), view.map, {
       batch: {
         href: batchUrl,
-        open: (label) => choose(label, true),
+        open: choose,
         pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
       },
       create: openNewBatch,
@@ -497,19 +499,19 @@ function drawBatches() {
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
-// A click on a batch in the list (see `onChoose` in list.js) shows that
-// batch: a click on its title in the Rows view, a click elsewhere in its row
-// in the view shown. The titles in the Batches column of the Runs view behave
-// the same.
-function choose(label, onTitle) {
-  const page = onTitle ? 'rows' : view.page;
-  if (label === shownLabel()) showPage(page);
-  else show(batchUrl(label), page, 'pushState');
+// A click on a batch in the list (see `onChoose` in list.js), in the Batches
+// column of the Runs view or on the map shows the rows of that batch. Back
+// then returns to the view left, also if the batch was the one shown.
+function choose(label) {
+  if (label !== shownLabel()) return show(batchUrl(label), 'rows', 'pushState');
+  history.pushState(null, '', location.href);
+  showPage('rows');
 }
 
 // Shows the page at `url`, of a batch or the root, in place of the page
 // shown, in the view `page`, or the view shown if none. `how` is the
-// `history` method that records it; none for Back and Forward. The root
+// `history` method that records it; none for Back and Forward, which show the
+// view of their entry of the history. The root
 // shows the batch that the server redirects it to, else the page without a
 // batch. The grids stay and get the rows of the batch, as `render` draws a
 // first state. An action sent before goes to the batch it was made for,
@@ -542,7 +544,7 @@ async function show(url, page, how) {
   $('batch-problem').textContent = '';
   $('output-form').shown = null;
   $('output-problem').textContent = '';
-  if (page) showPage(page);
+  showPage(page ?? view.page);
   drawBatches();
   if (shownLabel()) poll();
   else showWorkspace();
@@ -1528,17 +1530,22 @@ function openMenu(menu) {
   items.hidden = !open;
 }
 
-// Shows the view `page`. A `chosen` view becomes `view.page` and is stored.
+// Shows the view `page`. A `chosen` view becomes `view.page` and is stored,
+// also in the entry of the history, for Back and Forward. The Batches and the
+// Runs view are of the workspace and use the full width; the right pane and
+// the Files menu are of the batch and show with its rows.
 function showPage(page, chosen = true) {
   if (chosen) {
     view.page = page;
     remember();
+    history.replaceState({page}, '');
   }
   document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === page)));
   $('view-rows').hidden = page !== 'rows';
   $('view-runs').hidden = page !== 'runs';
   $('view-batches').hidden = page !== 'batches';
-  document.querySelector('main').classList.toggle('wide', page === 'runs');
+  document.querySelector('main').classList.toggle('wide', page !== 'rows');
+  $('files').hidden = page !== 'rows';
   if (page === 'runs') drawRuns();
   if (page === 'batches' || page === 'runs') countBatches();
   const grid = {rows, runs}[page];
@@ -1690,7 +1697,11 @@ function wire() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   });
-  window.addEventListener('popstate', () => show(location.href));
+  window.addEventListener('popstate', (event) => {
+    const page = event.state?.page;
+    if (location.href !== here || !view.state) show(location.href, page);
+    else if (page) showPage(page);
+  });
   document.addEventListener('visibilitychange', countBatches);
 }
 

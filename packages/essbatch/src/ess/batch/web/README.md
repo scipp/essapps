@@ -190,8 +190,13 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
+The header follows the hierarchy: the link to the launch page, the application, the views of the workspace (**Batches**, **Runs**), then the batch shown, as the button of the Rows view.
+The Batches and the Runs view use the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
+A click on a batch, in the list, on the map or in the Runs view, shows its rows.
+
 The document loads once.
-A change of batch (a click in the list, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
+A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
+`showPage` stores the view in the state of the entry of the history, so that Back after a click on a batch returns to the view left. A click on the batch shown adds an entry with the same URL.
 The grids stay and receive the rows and columns of the new batch.
 Two counters drop answers that arrive late: `changes` counts the changes of batch, and `sent[kind]` counts the requests of each kind, such as `api/plot`.
 

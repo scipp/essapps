@@ -17,8 +17,9 @@
     <h1 id="title">Batch reduction</h1>
     <nav class="views" aria-label="View">
       <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
-      <button type="button" data-view="rows" aria-pressed="true">Rows <span class="n" id="n-rows"></span></button>
       <button type="button" data-view="runs" aria-pressed="false">Runs <span class="n" id="n-runs"></span></button>
+      <span class="within" aria-hidden="true">›</span>
+      <button type="button" class="batch" data-view="rows" aria-pressed="true"><span class="batch-title" id="shown-batch"></span> <span class="n"><span id="n-rows"></span> <span id="n-rows-unit"></span></span></button>
     </nav>
     <span class="spacer"></span>
     <span class="folder" id="folder" title="Data folder"></span>
@@ -120,7 +121,12 @@
           </div>
         </form>
         <details class="map-box" open>
-          <summary>Workflows <small class="hint">An arrow: an output of one may fill a parameter of the other. Dashed: the parameter also accepts a value. Blue: a row source fills it in each row.</small></summary>
+          <summary>Workflows</summary>
+          <ul class="map-legend" aria-label="Arrows of the map">
+            <li title="An arrow: an output of one may fill a parameter of the other."><svg class="map-edge" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>may fill a parameter</li>
+            <li title="Dashed: the parameter also accepts a value."><svg class="map-edge optional" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>or a value</li>
+            <li title="Blue: a row source fills it in each row."><svg class="map-edge filled" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>filled in each row</li>
+          </ul>
           <div class="map" id="map"></div>
         </details>
         <div class="list">
