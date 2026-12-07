@@ -15,23 +15,20 @@ from typing import Any
 
 import panel as pn
 import plopp as pp
-from plopp.core.typing import FigureLike as Figure
 from pydantic.fields import FieldInfo
 
-from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, SpecId, Status
-from ess.apps.plotting import Plot, RecordOutputs, read_inputs, slider_dims
+from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status
+from ess.apps.plotting import Views, evaluate, slider_dims
 from ess.apps.protocol import Selection
 from ess.apps.selection import selected
 from ess.spec import field_types
 
+from .figures import Drawn, figure
 from .graph import Graph
 from .table import Table, with_sidebar
 
 _PLOT = 'Plot'
 _PROVENANCE = 'Provenance'
-
-Plots = Mapping[SpecId, Mapping[str, Plot]]
-"""Plots by the name of a view, for the records of a spec."""
 
 _Path = tuple[str, ...]
 """Where an array is in an output: a field of a group or a key of a mapping, each."""
@@ -41,8 +38,9 @@ class Outputs:
     """
     A table of the outputs of the proposal's records, and the output selected.
 
-    Beside the table is the view that ``views`` picks: the plot, a plot
-    configured for the record's spec, or the provenance graph.
+    Beside the table is the view that the buttons ``views`` pick: "Plot" of
+    each array of the output, a view of the record's spec
+    (:class:`~ess.apps.plotting.View`), or "Provenance", the provenance graph.
 
     An output is listed while a request may refer to it, so while its record is
     pending or completed. The output of a failed record is listed until removed.
@@ -51,6 +49,11 @@ class Outputs:
     ----------
     refresh:
         Called once an output is removed. By default, lists the outputs again.
+    views:
+        The views of the records of each spec (:data:`~ess.apps.plotting.Views`),
+        offered for a record of a bound spec, and drawn with
+        :func:`~.figures.figure`. Raises ``ValueError`` if one is titled "Plot"
+        or "Provenance".
     """
 
     def __init__(
@@ -58,14 +61,17 @@ class Outputs:
         client: Client,
         listing: Listing,
         refresh: Callable[[], object] | None = None,
-        plots: Plots | None = None,
+        views: Views | None = None,
     ) -> None:
         self._client = client
         self._refresh = refresh or (lambda: self.refresh(Listing(client)))
-        self._plots = plots or {}
-        for spec, named in self._plots.items():
-            if taken := sorted(named.keys() & {_PLOT, _PROVENANCE}):
-                raise ValueError(f'{spec}: {taken} are views of every record')
+        self._views = {
+            name: {view.title: view for view in listed}
+            for name, listed in (views or {}).items()
+        }
+        for name, titled in self._views.items():
+            if taken := sorted(titled.keys() & {_PLOT, _PROVENANCE}):
+                raise ValueError(f'{name}: {taken} are views of every record')
         self._removed: set[str] = set()
         self._fields: dict[str, Any] = {}  # of the output selected, if readable
         self._offering = False
@@ -160,13 +166,13 @@ class Outputs:
 
     def _offer_views(self, record: Record) -> None:
         """
-        Offers the plots configured for the record's spec, if it is bound.
+        Offers the views of the record's spec, if it is bound.
 
         Picks the plot if the view picked is not offered.
         """
         bound = record.id in self._listing.specs
-        configured = self._plots.get(record.spec, {}) if bound else {}
-        options = [_PLOT, *configured, _PROVENANCE]
+        own = self._views.get(record.spec.name, {}) if bound else {}
+        options = [_PLOT, *own, _PROVENANCE]
         value = self.views.value if self.views.value in options else _PLOT
         self._offering = True  # the caller shows the view
         try:
@@ -188,22 +194,22 @@ class Outputs:
             self.graph.show(record, self._listing)
             self.view.objects = [self.graph.panel()]
         elif self.views.value != _PLOT:
-            self.view.objects = [self._configured(record, self.views.value)]
+            self.view.objects = [self._drawn(record, self.views.value)]
         elif self._fields:
             self.view.objects = self._plot(record, name)
 
-    def _configured(self, record: Record, view: str) -> Any:
-        """A plot configured for the spec of ``record``, or its failure as text."""
+    def _drawn(self, record: Record, title: str) -> Any:
+        """The view ``title`` of ``record``, or its failure as text."""
         if self._listing.status[record.id] is not Status.COMPLETED:
             return pn.pane.Markdown('')
         try:
-            plot = self._plots[record.spec][view]
+            view = self._views[record.spec.name][title]
             model = self._listing.specs[record.id].outputs
-            outputs = RecordOutputs(self._client, record, model)
-            inputs = read_inputs(plot.inputs, self._client, record)
-            return _figure_pane(plot.function(outputs, **inputs))
-        except Exception as error:  # a plot is code of the workflow's author
-            return pn.pane.Markdown(f'{view} failed: `{type(error).__name__}: {error}`')
+            return _figure_pane(figure(evaluate(view, self._client, record, model)))
+        except Exception as error:  # a view is code of the application
+            return pn.pane.Markdown(
+                f'{title} failed: `{type(error).__name__}: {error}`'
+            )
 
     def _plot(self, record: Record, name: str) -> list[Any]:
         """A figure for each array field of the output, and each array in a mapping."""
@@ -373,10 +379,10 @@ def _brief(value: Any) -> str:
     return repr(value)
 
 
-def _figure_pane(figure: Figure) -> Any:
+def _figure_pane(drawn: Drawn) -> Any:
     """A Panel pane of a plopp figure, scaled to the width it has, up to a limit."""
     return pn.pane.Matplotlib(
-        figure.fig, tight=True, sizing_mode='stretch_width', max_width=900
+        drawn.fig, tight=True, sizing_mode='stretch_width', max_width=900
     )
 
 

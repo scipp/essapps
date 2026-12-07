@@ -97,35 +97,15 @@ they do not, check the corrections. The bands are not subtracted and not written
 to the NXcanSAS file.
 """
 
-from collections.abc import Mapping
 from typing import Literal
 
-import scipp as sc
 from ess.batch import App, FirstBatch
 from pydantic import BaseModel, Field
 
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
-
 from .batch import SOURCES, STAGED
 from .bindings import BINDINGS
-from .images import centre_bank, masked, on_detector
-from .specs import (
-    BANK_HISTOGRAM,
-    BEAM_CENTRE,
-    CALIBRATED_DETECTOR,
-    CREATE_MASK,
-    IOFQ,
-    MASKS,
-    SUBTRACT,
-    BankHistogramOutputs,
-    BeamCentreOutputs,
-    CalibratedDetectorOutputs,
-    DetectorImage,
-    IofQOutputs,
-    MasksOutputs,
-    PixelMasks,
-    SubtractOutputs,
-)
+from .specs import BANK_HISTOGRAM, IOFQ, SUBTRACT
+from .views import VIEWS
 from .writers import WRITERS
 
 
@@ -140,83 +120,6 @@ class Marks(BaseModel):
         description='For a sample run: the run number of the can to subtract.',
     )
 
-
-def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
-    return Curve(outputs.iofq.intensity, quantity='I(Q)', xscale='log', yscale='log')
-
-
-def _iofq_by_band(outputs: IofQOutputs) -> Curves:
-    """I(Q) of each wavelength band, labelled by the wavelength range of the band."""
-    bands = outputs.iofq_bands
-    if bands is None:
-        raise ValueError(
-            'this I(Q) was reduced without wavelength bands; set wavelength_bands '
-            'and reduce it again'
-        )
-    ranges = bands.coords['wavelength']
-    return Curves(
-        {
-            f'{start:g}-{stop:g} {ranges.unit}': bands['band', i]
-            for i, (start, stop) in enumerate(ranges.values)
-        },
-        quantity='I(Q)',
-        xscale='log',
-        yscale='log',
-    )
-
-
-def _transmission(outputs: IofQOutputs) -> Curve:
-    return Curve(outputs.transmission_fraction, quantity='Transmission')
-
-
-def _counts(outputs: BankHistogramOutputs) -> Curve:
-    return Curve(outputs.histogram, quantity='Counts')
-
-
-def _centre_on_image(
-    outputs: BeamCentreOutputs, *, detector: DetectorImage, masks: PixelMasks
-) -> Image:
-    """The image of the bank that the centre was found from, and the centre."""
-    centre = outputs.centre
-    marker = Marker(
-        sc.scalar(centre.x, unit='m'),
-        sc.scalar(centre.y, unit='m'),
-        label=f'Centre: x = {centre.x:.4f} m, y = {centre.y:.4f} m',
-    )
-    return Image(
-        centre_bank(detector, masks), quantity='Counts', markers=[marker], scale='log'
-    )
-
-
-def _on_detector(banks: Mapping[str, sc.DataArray]) -> Images:
-    """
-    The counts of each bank on its own plane, labelled by bank. One image of all
-    banks would mix banks at different distances from the sample.
-    """
-    return Images(
-        {
-            bank: Image(on_detector(counts), quantity='Counts', scale='log')
-            for bank, counts in banks.items()
-        }
-    )
-
-
-def _detector_image(outputs: CalibratedDetectorOutputs) -> Images:
-    return _on_detector(outputs.detector.banks)
-
-
-def _masks_on_image(outputs: MasksOutputs, *, detector: DetectorImage) -> Images:
-    """The detector image without the masked pixels, which are left blank."""
-    return _on_detector(masked(detector, outputs.masks))
-
-
-_IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
-_MASKS_ON_IMAGE = View(
-    title='Masks on image',
-    function=_masks_on_image,
-    returns=Images,
-    inputs=('detector',),
-)
 
 LOKI = App(
     title='LoKI I(Q)',
@@ -233,28 +136,7 @@ LOKI = App(
         ],
     },
     marks=Marks,
-    views={
-        CALIBRATED_DETECTOR.name: [
-            View(title='Detector image', function=_detector_image, returns=Images)
-        ],
-        MASKS.name: [_MASKS_ON_IMAGE],
-        CREATE_MASK.name: [_MASKS_ON_IMAGE],
-        IOFQ.name: [
-            _IOFQ,
-            View(title='I(Q) by band', function=_iofq_by_band, returns=Curves),
-            View(title='Transmission', function=_transmission, returns=Curve),
-        ],
-        SUBTRACT.name: [_IOFQ],
-        BANK_HISTOGRAM.name: [View(title='Counts', function=_counts, returns=Curve)],
-        BEAM_CENTRE.name: [
-            View(
-                title='Centre on image',
-                function=_centre_on_image,
-                returns=Image,
-                inputs=('detector', 'masks'),
-            )
-        ],
-    },
+    views=VIEWS,
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
 )

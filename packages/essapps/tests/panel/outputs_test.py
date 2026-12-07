@@ -15,16 +15,14 @@ from typing import Any
 
 import numpy as np
 import panel as pn
-import plopp as pp
 import pytest
 import scipp as sc
 from pydantic import BaseModel, ConfigDict, Field
 
-from ess.apps import Client, Listing, Record, SpecId, Status, local
+from ess.apps import Client, Listing, Record, Status, local, plotting
 from ess.apps.folder import open_folder
 from ess.apps.panel import App, Outputs, Records
 from ess.apps.panel.records import describe
-from ess.apps.plotting import Plot
 from ess.apps.testing import FakeFiles, RecordingClient, read_file
 from ess.spec import (
     FileRef,
@@ -772,29 +770,34 @@ def test_the_arrays_of_a_mapping_of_mappings_are_drawn_by_their_keys(
 
 
 class Seen:
-    """The outputs a configured plot was called with, and what it draws."""
+    """The outputs a view was called with, and the curve it returns."""
 
     def __init__(self) -> None:
         self.outputs: list[CurveOutputs] = []
 
-    def counts(self, out: CurveOutputs) -> Any:
+    def counts(self, out: CurveOutputs) -> plotting.Curve:
         self.outputs.append(out)
-        return pp.plot(out.curve.counts, title='counts')
+        return plotting.Curve(out.curve.counts, quantity='Counts')
+
+    def view(self, title: str = 'Counts') -> plotting.View:
+        return plotting.View(title=title, function=self.counts, returns=plotting.Curve)
 
 
-def explode(out: CurveOutputs) -> Any:
+def explode(out: CurveOutputs) -> plotting.Curve:
     raise RuntimeError('no plot today')
 
 
-def test_plots_configured_for_a_spec_are_views_of_the_outputs_of_its_records(
+EXPLODE = plotting.View(title='Bad', function=explode, returns=plotting.Curve)
+
+
+def test_the_views_of_a_spec_are_offered_for_its_records_and_drawn(
     client: Client, file: FileRef
 ) -> None:
     curve = client.submit(CURVE, params={'run': file})
     scale = client.submit(SCALE, params={'curve': curve.ref('curve')})
     client.wait([curve, scale])
     seen = Seen()
-    plots = {SpecId.of(CURVE): {'Counts': Plot(seen.counts)}}
-    outputs = Outputs(client, Listing(client), plots=plots)
+    outputs = Outputs(client, Listing(client), views={CURVE.name: [seen.view()]})
     assert outputs.views.options == ['Plot', 'Provenance']
 
     outputs.select(curve, 'image')
@@ -810,7 +813,8 @@ def test_plots_configured_for_a_spec_are_views_of_the_outputs_of_its_records(
     assert out.extra is None  # an optional output that was not returned
     (pane,) = outputs.view.objects
     assert isinstance(pane, pn.pane.Matplotlib)
-    assert pane.object.axes[0].get_title() == 'counts'
+    (axes,) = pane.object.axes
+    assert axes.get_ylabel() == 'Counts'
 
 
 def test_a_view_the_record_does_not_offer_falls_back_to_the_plot(
@@ -819,8 +823,7 @@ def test_a_view_the_record_does_not_offer_falls_back_to_the_plot(
     curve = client.submit(CURVE, params={'run': file})
     scale = client.submit(SCALE, params={'curve': curve.ref('curve')})
     client.wait([curve, scale])
-    plots = {SpecId.of(CURVE): {'Counts': Plot(Seen().counts)}}
-    outputs = Outputs(client, Listing(client), plots=plots)
+    outputs = Outputs(client, Listing(client), views={CURVE.name: [Seen().view()]})
     outputs.select(curve, 'curve')
     outputs.views.value = 'Counts'
 
@@ -833,14 +836,10 @@ def test_a_view_the_record_does_not_offer_falls_back_to_the_plot(
     assert outputs.views.value == 'Provenance'
 
 
-def test_a_configured_plot_that_fails_shows_why_as_text(
-    client: Client, file: FileRef
-) -> None:
+def test_a_view_that_fails_shows_why_as_text(client: Client, file: FileRef) -> None:
     curve = client.submit(CURVE, params={'run': file})
     client.wait(curve)
-    outputs = Outputs(
-        client, Listing(client), plots={SpecId.of(CURVE): {'Bad': Plot(explode)}}
-    )
+    outputs = Outputs(client, Listing(client), views={CURVE.name: [EXPLODE]})
     outputs.select(curve, 'curve')
 
     outputs.views.value = 'Bad'
@@ -850,8 +849,9 @@ def test_a_configured_plot_that_fails_shows_why_as_text(
     assert 'RuntimeError: no plot today' in text.object
 
 
-def draw_picture(out: ScaleOutputs, *, picture: Image) -> Any:
-    return pp.plot(picture.counts, title=str(picture.counts.sum().value))
+def picture(out: ScaleOutputs, *, picture: Image) -> plotting.Image:
+    total = picture.counts.sum().value
+    return plotting.Image(sc.DataArray(picture.counts), quantity=f'Sum {total}')
 
 
 @pytest.fixture
@@ -860,11 +860,13 @@ def frame_view(client: Client, file: FileRef) -> tuple[Outputs, Record, Record]:
     curve = client.submit(CURVE, params={'run': file})
     frame = client.submit(FRAME, params={'picture': curve.ref('image')})
     client.wait([curve, frame])
-    plots = {SpecId.of(FRAME): {'Picture': Plot(draw_picture, inputs=('picture',))}}
-    return Outputs(client, Listing(client), plots=plots), curve, frame
+    view = plotting.View(
+        title='Picture', function=picture, returns=plotting.Image, inputs=('picture',)
+    )
+    return Outputs(client, Listing(client), views={FRAME.name: [view]}), curve, frame
 
 
-def test_a_configured_plot_takes_the_value_its_record_referenced(
+def test_a_view_takes_the_value_its_record_referenced(
     client: Client, frame_view: tuple[Outputs, Record, Record]
 ) -> None:
     outputs, curve, frame = frame_view
@@ -875,10 +877,11 @@ def test_a_configured_plot_takes_the_value_its_record_referenced(
     (pane,) = outputs.view.objects
     assert isinstance(pane, pn.pane.Matplotlib), pane.object
     total = client.output(curve, 'image').counts.sum().value
-    assert pane.object.axes[0].get_title() == str(total)
+    _, colorbar = pane.object.axes
+    assert colorbar.get_ylabel() == f'Sum {total} [counts]'
 
 
-def test_a_configured_plot_whose_input_is_released_says_what_to_do(
+def test_a_view_whose_input_is_released_says_what_to_do(
     client: Client, frame_view: tuple[Outputs, Record, Record]
 ) -> None:
     outputs, curve, frame = frame_view
@@ -893,25 +896,24 @@ def test_a_configured_plot_whose_input_is_released_says_what_to_do(
     assert 'Compute it again' in text.object
 
 
-def test_a_configured_plot_input_must_reference_an_output(
-    client: Client, file: FileRef
+def test_a_view_cannot_take_the_title_of_a_view_of_every_record() -> None:
+    views = {CURVE.name: [Seen().view('Plot')]}
+    with pytest.raises(ValueError, match="curve: \\['Plot'\\]"):
+        Outputs(None, None, views=views)  # type: ignore[arg-type]
+
+
+def test_the_views_of_a_spec_are_offered_for_every_version_bound(
+    run: tuple[FakeFiles, FileRef],
 ) -> None:
-    curve = client.submit(CURVE, params={'run': file})
-    client.wait(curve)
-    plots = {SpecId.of(CURVE): {'Counts': Plot(Seen().counts, inputs=('run',))}}
-    outputs = Outputs(client, Listing(client), plots=plots)
-    outputs.select(curve, 'curve')
+    newer = CUBE.model_copy(update={'version': 2})
+    bind = [function_binding(CUBE, cube), function_binding(newer, cube)]
+    with local(proposal='p1', files=run[0], bind=bind) as client:
+        old, new = client.compute(CUBE), client.compute(newer)
+        outputs = Outputs(client, Listing(client), views={CUBE.name: [EXPLODE]})
 
-    outputs.views.value = 'Counts'
-
-    (text,) = outputs.view.objects
-    assert 'run does not reference a whole output' in text.object
-
-
-def test_a_configured_plot_cannot_take_the_name_of_a_view_of_every_record() -> None:
-    plots = {SpecId.of(CURVE): {'Plot': Plot(explode)}}
-    with pytest.raises(ValueError, match="curve/v1: \\['Plot'\\]"):
-        Outputs(None, None, plots=plots)  # type: ignore[arg-type]
+        for record in (old, new):
+            outputs.select(record, 'volume')
+            assert outputs.views.options == ['Plot', 'Bad', 'Provenance']
 
 
 class Block(BaseModel):
@@ -946,10 +948,8 @@ def test_a_record_of_an_unbound_spec_lists_its_outputs_by_name(
     stored_cube: tuple[Client, Record],
 ) -> None:
     client, record = stored_cube
-    plots = {SpecId.of(CUBE): {'Counts': Plot(explode)}}
-
     listing = Listing(client)
-    outputs = Outputs(client, listing, plots=plots)
+    outputs = Outputs(client, listing, views={CUBE.name: [EXPLODE]})
 
     spec = '**Spec** `cube/v1`, an unbound spec'
     assert spec in describe(client, listing, record)
@@ -958,7 +958,7 @@ def test_a_record_of_an_unbound_spec_lists_its_outputs_by_name(
         ('volume', f'volume ({at(record)})', 'completed'),
     ]
     outputs.select(record, 'cube')
-    assert outputs.views.options == ['Plot', 'Provenance']  # no configured plot
+    assert outputs.views.options == ['Plot', 'Provenance']  # no view of the spec
     outputs.panel()  # builds, with the warnings of Panel as errors
 
 
@@ -995,11 +995,11 @@ def test_an_array_of_a_record_of_an_unbound_spec_is_drawn_from_the_stored_data(
     assert low == position(layer=2)
 
 
-def test_the_app_passes_its_plots_to_the_outputs(client: Client, file: FileRef) -> None:
+def test_the_app_passes_its_views_to_the_outputs(client: Client, file: FileRef) -> None:
     curve = client.submit(CURVE, params={'run': file})
     client.wait(curve)
     seen = Seen()
-    app = App(client, plots={SpecId.of(CURVE): {'Counts': Plot(seen.counts)}})
+    app = App(client, views={CURVE.name: [seen.view()]})
     app.poll()
 
     app.outputs.select(curve, 'curve')

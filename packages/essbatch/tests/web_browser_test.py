@@ -376,7 +376,7 @@ def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) ->
 
     page.locator('#rows .tabulator-row', has_text='sds').locator('input').click()
 
-    page.wait_for_function(f'{PLOT}.data.length === 1')
+    page.wait_for_function(f'{PLOT}?.data?.length === 1')
     assert page.evaluate(f'{PLOT}.layout.xaxis.range') == [
         0.2,
         0.8,
@@ -392,11 +392,11 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
 
     page.select_option('#plot-view', 'By label')
 
-    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
     assert page.inner_text('#plot-title') == 'Total of oil'
     page.reload()
-    page.wait_for_function(f"{PLOT}?.data[0]?.name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert page.input_value('#plot-view') == 'By label'
 
 
@@ -417,18 +417,18 @@ def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page.wait_for_selector('#plot .main-svg')
     assert scales() == [('log', 'true'), ('log', 'true')]
     page.select_option('#plot-view', 'By label')
-    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert scales() == [('linear', 'false'), ('linear', 'false')]
 
     page.click('[data-axis="y"]')
 
-    page.wait_for_function(f"{PLOT}.layout.yaxis.type === 'log'")
+    page.wait_for_function(f"{PLOT}?.layout?.yaxis?.type === 'log'")
     assert scales() == [('linear', 'false'), ('log', 'true')]
     page.reload()
-    page.wait_for_function(f"{PLOT}?.data[0]?.name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert scales() == [('linear', 'false'), ('log', 'true')]
     page.select_option('#plot-view', 'Total')
-    page.wait_for_function(f"!['low', undefined].includes({PLOT}.data[0]?.name)")
+    page.wait_for_function(f"!['low', undefined].includes({PLOT}?.data?.[0]?.name)")
     assert scales() == [('log', 'true'), ('log', 'true')]
 
 
@@ -442,7 +442,7 @@ def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
 
     page.select_option('#plot-view', 'Image')
 
-    page.wait_for_function(f"{PLOT}.data[0].type === 'heatmap'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'heatmap'")
     assert page.locator('.axes').is_hidden()
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
     assert page.inner_text('#plot-title') == 'Counts of oil'
@@ -450,7 +450,7 @@ def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
     assert ('exponentformat' in xaxis, xaxis['title']['text']) == (False, 'x [m]')
     assert page.evaluate(f'{PLOT}.layout.yaxis.scaleanchor') == 'x'
     page.select_option('#plot-view', 'Total')
-    page.wait_for_function(f"{PLOT}.data[0].type === 'scatter'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'scatter'")
     assert page.locator('.axes').is_visible()
     assert page.evaluate(f'{PLOT}.layout.xaxis.type') == 'linear'
 
@@ -483,11 +483,11 @@ def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
     assert page.inner_text('#plot-title') == 'Counts of oil'
     page.select_option('#plot-view', 'By label')
-    page.wait_for_function(f"{PLOT}.data[0].name === 'low'")
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert page.locator('#plot .figure-plot').count() == 1
     assert page.locator('#plot .figure-title').is_hidden()
     page.click('[data-axis="y"]')
-    page.wait_for_function(f"{PLOT}.layout.yaxis.type === 'log'")
+    page.wait_for_function(f"{PLOT}?.layout?.yaxis?.type === 'log'")
 
 
 def test_an_edit_the_server_does_not_get_is_taken_back_and_said(

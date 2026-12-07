@@ -20,7 +20,6 @@ from ess.batch import plots
 from ess.batch.plots import Shown
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import BINDINGS
-from ess.instruments.loki.plots import PLOTS
 from ess.instruments.loki.specs import (
     BEAM_CENTRE,
     CALIBRATED_DETECTOR,
@@ -29,6 +28,7 @@ from ess.instruments.loki.specs import (
     MASKS,
     SUBTRACT,
 )
+from ess.instruments.loki.views import VIEWS
 
 from ess.apps import Client, FolderFiles, Listing, Record, file, local
 from ess.apps.panel import App
@@ -58,7 +58,7 @@ def session(
 ) -> Iterator[Session]:
     """The app with every step, up to I(Q) of a sample minus a can, computed."""
     with local(proposal='p1', files=files, bind=BINDINGS) as client:
-        app = App(client, plots=PLOTS)
+        app = App(client, views=VIEWS)
 
         def submit(title: str, params: dict[str, Any]) -> Record:
             app.picker.value = title
@@ -150,7 +150,9 @@ def counts(axes: Any) -> float:
     return float(np.nansum(axes.images[0].get_array()))
 
 
-def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) -> None:
+def test_the_views_of_loki_in_the_app_draw_the_outputs_of_real_records(
+    session: Session,
+) -> None:
     outputs = session.app.outputs
     drawn = {}
     for record, name, view in [
@@ -159,6 +161,7 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
         (session.centre, 'centre', 'Centre on image'),
         (session.angles, 'masks', 'Masks on image'),
         (session.sample, 'iofq', 'I(Q)'),
+        (session.sample, 'iofq', 'I(Q) by band'),
         (session.sample, 'transmission_fraction', 'Transmission'),
         (session.subtracted, 'iofq', 'I(Q)'),
     ]:
@@ -187,12 +190,22 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     (cross,) = (line for line in centre.lines if line.get_marker() == '+')
     found = session.app.client.output(session.centre, 'centre')
     assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (found.x, found.y)
-    (iofq,) = drawn[session.sample.id, 'I(Q)'].axes
-    assert iofq.get_yscale() == 'log'
-    (subtracted,) = drawn[session.subtracted.id, 'I(Q)'].axes
-    assert subtracted.get_title() == 'I(Q) minus run 2'
+    (legend,) = centre.get_legend().get_texts()
+    assert legend.get_text().startswith('Centre: x = ')
+    for record in (session.sample, session.subtracted):
+        (iofq,) = drawn[record.id, 'I(Q)'].axes
+        assert (iofq.get_xscale(), iofq.get_yscale()) == ('log', 'log')
+        assert iofq.get_ylabel() == 'I(Q)'  # dimensionless
+    (bands,) = drawn[session.sample.id, 'I(Q) by band'].axes
+    assert [t.get_text() for t in bands.get_legend().get_texts()] == [
+        '3-4.8 Å',
+        '4.8-6.6 Å',
+        '6.6-8.2 Å',
+        '8.2-10 Å',
+    ]
     (transmission,) = drawn[session.sample.id, 'Transmission'].axes
-    assert transmission.get_title() == 'Transmission'
+    assert transmission.get_ylabel() == 'Transmission'
+    assert transmission.get_yscale() == 'linear'
     assert transmission.get_legend() is None  # the one curve of the run
 
 

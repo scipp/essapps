@@ -16,10 +16,11 @@ from typing import Any, Protocol
 import panel as pn
 
 from ess.apps import Client, Listing, Record, SubmitError
+from ess.apps.plotting import Views
 from ess.spec import WorkflowSpec
 
 from .form import Form
-from .outputs import Outputs, Plots
+from .outputs import Outputs
 from .records import Records
 
 
@@ -44,8 +45,8 @@ class App:
 
     Parameters
     ----------
-    plots:
-        The plots configured for each spec, as :class:`Outputs` accepts them.
+    views:
+        The views of the records of each spec, as :class:`Outputs` accepts them.
     tabs:
         The application's own tabs by title, shown before those of the app.
     """
@@ -53,7 +54,7 @@ class App:
     def __init__(
         self,
         client: Client,
-        plots: Plots | None = None,
+        views: Views | None = None,
         tabs: Mapping[str, Tab] | None = None,
     ) -> None:
         self.client = client
@@ -69,7 +70,7 @@ class App:
         self.button.on_click(lambda _: self.submit())
         self.message = pn.pane.Markdown('', width=320)
         self.outputs = Outputs(
-            client, self._listing, refresh=self._refresh_all, plots=plots
+            client, self._listing, refresh=self._refresh_all, views=views
         )
         self.records = Records(client, self._listing)
         self._form = pn.Column(scroll=True, sizing_mode='stretch_both')
