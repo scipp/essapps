@@ -406,16 +406,18 @@ class BatchCounts(BaseModel):
 class Plot(BaseModel):
     """
     Plotly figures of results, none if there is nothing to draw. ``note``
-    describes what they show.
+    describes what they show, and ``kind`` names the kind of the view drawn
+    (:mod:`ess.apps.plotting`), such as ``Image``.
 
-    ``colors`` maps the name of each curve in the legend to its colour. That is
-    the key of its row, for a view that draws a curve per row. A view that
-    draws one row in several curves sets ``row`` to the key of that row, and
-    names each curve by its label.
+    ``colors`` maps each name in the legend to its colour. That is the key of
+    its row, for a view that draws a curve per row. A view that draws one row
+    sets ``row`` to the key of that row, and names each curve, or each marker
+    of an image, by its label.
     """
 
     figures: list[dict[str, Any]]
     note: str
+    kind: str | None = None
     colors: dict[str, str] = {}
     row: str | None = None
 

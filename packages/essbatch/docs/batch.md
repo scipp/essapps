@@ -771,7 +771,7 @@ What depends on the workspace or the deployment is not in the `App`: the setting
 
 `views` holds what the tab Result offers for the results of a spec, by spec name; the first view is the default.
 A view (`ess.apps.plotting.View`) is a function of one result.
-It receives the outputs as an instance of the spec's `outputs` and returns scipp data with its kind, not a figure:
+It receives the outputs as attributes named as the fields of the spec's `outputs`, and returns scipp data with its kind, not a figure:
 
 ```python
 def iofq(outputs: IofQOutputs) -> Curve:
@@ -780,7 +780,10 @@ def iofq(outputs: IofQOutputs) -> Curve:
 
 A `Curve` is one 1-D array per row: the page draws the rows chosen in one figure, a colour per row.
 `Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band: the page draws one row, the first of those selected or else the newest, a colour per label.
+An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws one row as a heatmap, on a logarithmic colour scale if `log`, and the legend names the markers.
+The toggles of logarithmic axes apply to curves; an image has linear axes.
 `returns` states the kind, so that the page knows whether the rows overlay before it reads an output.
+An output is read when the function first uses it, so a view reads only the outputs it draws.
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.
 The page draws the specs bound as a map of workflows ([`web/README.md`](../src/ess/batch/web/README.md), "The map of the workflows"), with an arrow where an output of one may fill a parameter of another, and the row sources that fit each.
 A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.

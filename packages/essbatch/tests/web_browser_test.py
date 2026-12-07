@@ -53,7 +53,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from ess.apps import Client
-from ess.apps.plotting import Curve, Curves, View
+from ess.apps.plotting import Curve, Curves, Image, Marker, View
 from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
@@ -94,10 +94,23 @@ def by_label(outputs: toys.Outputs) -> Curves:
     )
 
 
+def on_image(outputs: toys.Outputs) -> Image:
+    data = sc.DataArray(
+        sc.array(dims=['y', 'x'], values=[[1.0, 10.0], [100.0, 1000.0]]),
+        coords={
+            'x': sc.arange('x', 3.0, unit='m'),
+            'y': sc.arange('y', 3.0, unit='m'),
+        },
+    )
+    centre = Marker(sc.scalar(1.0, unit='m'), sc.scalar(1.0, unit='m'), 'Centre')
+    return Image(data, quantity='Counts', markers=[centre], log=True)
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='By label', function=by_label, returns=Curves),
+        View(title='Image', function=on_image, returns=Image),
     ]
 }
 
@@ -376,6 +389,30 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
     page.reload()
     page.wait_for_function("document.getElementById('plot').data[0]?.name === 'low'")
     assert page.input_value('#plot-view') == 'By label'
+
+
+def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+    page.click('[data-axis="x"]')
+
+    page.select_option('#plot-view', 'Image')
+
+    plot = "document.getElementById('plot')"
+    page.wait_for_function(f"{plot}.data[0].type === 'heatmap'")
+    assert page.locator('.axes').is_hidden()
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.inner_text('#plot-title') == 'Counts of oil'
+    xaxis = page.evaluate(f'{plot}.layout.xaxis')
+    assert ('exponentformat' in xaxis, xaxis['title']['text']) == (False, 'x [m]')
+    assert page.evaluate(f'{plot}.layout.yaxis.scaleanchor') == 'x'
+    page.select_option('#plot-view', 'Total')
+    page.wait_for_function(f"{plot}.data[0].type === 'scatter'")
+    assert page.locator('.axes').is_visible()
+    assert page.evaluate(f'{plot}.layout.xaxis.type') == 'linear'
 
 
 def test_an_edit_the_server_does_not_get_is_taken_back_and_said(

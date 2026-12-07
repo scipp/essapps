@@ -805,7 +805,6 @@ def test_plots_configured_for_a_spec_are_views_of_the_outputs_of_its_records(
     outputs.views.value = 'Counts'
 
     (out,) = seen.outputs
-    assert isinstance(out, CurveOutputs)
     assert out.curve.counts.sizes == {'x': 3}
     assert out.used == Settings()
     assert out.extra is None  # an optional output that was not returned

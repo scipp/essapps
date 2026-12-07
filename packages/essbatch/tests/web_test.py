@@ -45,7 +45,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
-from ess.apps.plotting import Curve, Curves, View
+from ess.apps.plotting import Curve, Curves, Image, Marker, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -95,10 +95,31 @@ def total_and_twice(outputs: Outputs) -> Curves:
     return Curves(curves, quantity='Total')
 
 
+def _image(values: np.ndarray, **masks: sc.Variable) -> sc.DataArray:
+    """``values`` over ``(y, x)``, with bin edges in m along ``x``."""
+    ny, nx = values.shape
+    return sc.DataArray(
+        sc.array(dims=['y', 'x'], values=values, unit='counts'),
+        coords={
+            'x': sc.arange('x', nx + 1.0, unit='m'),
+            'y': sc.arange('y', float(ny), unit='m'),
+        },
+        masks=masks,
+    )
+
+
+def total_on_image(outputs: Outputs) -> Image:
+    centre = Marker(sc.scalar(1.5, unit='m'), sc.scalar(1.0, unit='m'), 'Centre')
+    return Image(
+        _image(np.full((2, 3), outputs.total)), quantity='Total', markers=[centre]
+    )
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='Total and twice', function=total_and_twice, returns=Curves),
+        View(title='Image', function=total_on_image, returns=Image),
     ]
 }
 
@@ -1374,8 +1395,9 @@ def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     chosen = http.post('/api/plot', json={'keys': ['1'], 'view': 'Total'}).json()
     unknown = http.post('/api/plot', json={'keys': ['1'], 'view': 'Nothing'})
 
-    assert state(http)['views'] == ['Total', 'Total and twice']
+    assert state(http)['views'] == ['Total', 'Total and twice', 'Image']
     assert first == chosen
+    assert first['kind'] == 'Curve'
     assert unknown.status_code == 422
     assert unknown.json() == {'message': 'There is no view Nothing.'}
 
@@ -1398,6 +1420,20 @@ def test_a_view_of_one_row_draws_the_first_row_chosen_or_the_newest_by_label(
     assert plot['note'] == 'Shows water. This view shows one row at a time.'
     assert (alone['row'], alone['note']) == ('2', 'Shows sds.')
     assert newest['row'] == '2'
+
+
+def test_an_image_view_draws_one_row_with_its_markers_in_the_legend(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    plot = http.post('/api/plot', json={'keys': ['2', '1'], 'view': 'Image'}).json()
+
+    assert (plot['kind'], plot['row']) == ('Image', '1')
+    assert plot['colors'] == {'Centre': plots.PALETTE[0]}
+    heatmap, markers = traces(plot)
+    assert (heatmap['type'], markers['type']) == ('heatmap', 'scatter')
+    assert (markers['x'], markers['y']) == ([1.5], [1.0])
 
 
 def test_with_no_views_of_its_spec_the_plot_draws_nothing(
@@ -2118,6 +2154,45 @@ def test_a_figure_has_error_bars_axes_with_units_and_no_nan() -> None:
     assert trace['error_y']['array'] == [2.0, 1.0]
     assert figure['layout']['xaxis']['title']['text'] == 'Q [1/Å]'
     assert figure['layout']['yaxis']['title']['text'] == 'I(Q) [1/cm]'
+
+
+def test_an_image_leaves_masked_and_non_finite_pixels_blank_on_one_scale() -> None:
+    data = _image(
+        np.array([[1.0, np.nan, 3.0], [4.0, 5.0, np.inf]]),
+        edge=sc.array(dims=['x'], values=[True, False, False]),
+    )
+    centre = Marker(sc.scalar(150.0, unit='cm'), sc.scalar(1.0, unit='m'))
+
+    figure = plots.heatmap(Image(data, quantity='I', markers=[centre]), ['#000'])
+
+    image, cross = figure['data']
+    assert image['z'] == [[None, None, 3.0], [None, 5.0, None]]
+    assert image['x'] == [0.0, 1.0, 2.0, 3.0]  # bin edges
+    assert image['colorbar']['title']['text'] == 'I [counts]'
+    assert (cross['x'], cross['y']) == ([1.5], [1.0])
+    layout = figure['layout']
+    assert layout['xaxis']['title']['text'] == 'x [m]'
+    assert layout['yaxis']['scaleanchor'] == 'x'
+
+
+def test_an_image_on_a_log_scale_labels_decades_and_hovers_the_values() -> None:
+    data = _image(np.array([[1.0, 10.0, 0.0], [100.0, 1000.0, -1.0]]))
+
+    (image,) = plots.heatmap(Image(data, quantity='I', log=True), [])['data']
+
+    assert image['z'] == [[0.0, 1.0, None], [2.0, 3.0, None]]
+    assert image['customdata'] == [[1.0, 10.0, 0.0], [100.0, 1000.0, -1.0]]
+    assert image['colorbar']['tickvals'] == [0.0, 1.0, 2.0, 3.0]
+    assert image['colorbar']['ticktext'][1] == '10<sup>1</sup>'
+    assert '%{customdata' in image['hovertemplate']
+
+
+def test_an_image_on_a_log_scale_of_less_than_two_decades_labels_1_2_and_5() -> None:
+    data = _image(np.array([[1.5, 3.0, 8.0], [4.0, 5.0, 6.0]]))
+
+    (image,) = plots.heatmap(Image(data, quantity='I', log=True), [])['data']
+
+    assert image['colorbar']['ticktext'] == ['2', '5']
 
 
 def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
