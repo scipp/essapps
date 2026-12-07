@@ -1,13 +1,3 @@
-loki-beam-centre/v2:centre -> loki-create-mask/v2:beam_centre
-loki-beam-centre/v2:centre -> loki-iofq/v5:beam_centre
-loki-calibrated-detector/v2:detector -> loki-beam-centre/v2:detector
-loki-calibrated-detector/v2:detector -> loki-create-mask/v2:detector
-loki-calibrated-detector/v2:detector -> loki-masks/v2:detector
-loki-create-mask/v2:masks -> loki-beam-centre/v2:masks
-loki-create-mask/v2:masks -> loki-create-mask/v2:base
-loki-create-mask/v2:masks -> loki-iofq/v5:masks
-loki-iofq/v5:iofq -> loki-subtract/v2:background
-loki-iofq/v5:iofq -> loki-subtract/v2:sample
-loki-masks/v2:masks -> loki-beam-centre/v2:masks
-loki-masks/v2:masks -> loki-create-mask/v2:base
-loki-masks/v2:masks -> loki-iofq/v5:masks
+loki-beam-centre/v3:centre -> loki-iofq/v6:beam_centre
+loki-iofq/v6:iofq -> loki-subtract/v2:background
+loki-iofq/v6:iofq -> loki-subtract/v2:sample

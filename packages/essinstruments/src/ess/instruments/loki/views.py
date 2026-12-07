@@ -9,28 +9,18 @@ A view returns scipp data and its kind (:mod:`ess.apps.plotting`), so it needs n
 plot library. ``ess.apps.panel.figures.figure`` draws one in a notebook.
 """
 
-from collections.abc import Mapping
-
 import scipp as sc
 
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View, Views
+from ess.apps.plotting import Curve, Curves, Image, Marker, View, Views
 
-from .images import centre_bank, masked, on_detector
 from .specs import (
     BANK_HISTOGRAM,
     BEAM_CENTRE,
-    CALIBRATED_DETECTOR,
-    CREATE_MASK,
     IOFQ,
-    MASKS,
     SUBTRACT,
     BankHistogramOutputs,
     BeamCentreOutputs,
-    CalibratedDetectorOutputs,
-    DetectorImage,
     IofQOutputs,
-    MasksOutputs,
-    PixelMasks,
     SubtractOutputs,
 )
 
@@ -67,9 +57,7 @@ def counts(outputs: BankHistogramOutputs) -> Curve:
     return Curve(outputs.histogram, quantity='Counts')
 
 
-def centre_on_image(
-    outputs: BeamCentreOutputs, *, detector: DetectorImage, masks: PixelMasks
-) -> Image:
+def centre_on_image(outputs: BeamCentreOutputs) -> Image:
     """The image of the bank that the centre was found from, and the centre."""
     centre = outputs.centre
     marker = Marker(
@@ -77,47 +65,12 @@ def centre_on_image(
         sc.scalar(centre.y, unit='m'),
         label=f'Centre: x = {centre.x:.4f} m, y = {centre.y:.4f} m',
     )
-    return Image(
-        centre_bank(detector, masks), quantity='Counts', markers=[marker], scale='log'
-    )
-
-
-def banks_on_detector(banks: Mapping[str, sc.DataArray]) -> Images:
-    """
-    The counts of each bank on its own plane, labelled by bank. One image of all
-    banks would mix banks at different distances from the sample.
-    """
-    return Images(
-        {
-            bank: Image(on_detector(pixels), quantity='Counts', scale='log')
-            for bank, pixels in banks.items()
-        }
-    )
-
-
-def detector_image(outputs: CalibratedDetectorOutputs) -> Images:
-    return banks_on_detector(outputs.detector.banks)
-
-
-def masks_on_image(outputs: MasksOutputs, *, detector: DetectorImage) -> Images:
-    """The detector image with the masks of its pixels."""
-    return banks_on_detector(masked(detector, outputs.masks))
+    return Image(outputs.image, quantity='Counts', markers=[marker], scale='log')
 
 
 _IOFQ = View(title='I(Q)', function=iofq, returns=Curve)
-_MASKS_ON_IMAGE = View(
-    title='Masks on image',
-    function=masks_on_image,
-    returns=Images,
-    inputs=('detector',),
-)
 
 VIEWS: Views = {
-    CALIBRATED_DETECTOR.name: [
-        View(title='Detector image', function=detector_image, returns=Images)
-    ],
-    MASKS.name: [_MASKS_ON_IMAGE],
-    CREATE_MASK.name: [_MASKS_ON_IMAGE],
     IOFQ.name: [
         _IOFQ,
         View(title='I(Q) by band', function=iofq_by_band, returns=Curves),
@@ -126,12 +79,7 @@ VIEWS: Views = {
     SUBTRACT.name: [_IOFQ],
     BANK_HISTOGRAM.name: [View(title='Counts', function=counts, returns=Curve)],
     BEAM_CENTRE.name: [
-        View(
-            title='Centre on image',
-            function=centre_on_image,
-            returns=Image,
-            inputs=('detector', 'masks'),
-        )
+        View(title='Centre on image', function=centre_on_image, returns=Image)
     ],
 }
 """The views of the records of LoKI's specs, by spec name."""

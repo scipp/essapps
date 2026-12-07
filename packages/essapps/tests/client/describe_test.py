@@ -61,7 +61,7 @@ IMAGE = WorkflowSpec(
 
 
 class Held(BaseModel):
-    """Arrays inside a dict, a list, and a group, as ``PixelMasks`` holds its masks."""
+    """Arrays inside a dict, a list, and a group."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 

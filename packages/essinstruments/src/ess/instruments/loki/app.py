@@ -47,48 +47,42 @@ I(Q) as NXcanSAS (:mod:`.writers`), and any output as scipp HDF5. The descriptio
 of a result of "Subtracted" starts with ``Sample 70004, can subtracted 70001``: the
 run of the sample and the run of its can.
 
-The settings of I(Q) refer to the masks by a record. So reduce the detector and the
-masks first, on the workspace, before the page opens it. With a run and a mask file
-of the folder, write three templates::
+``essbatch`` makes the same batches on the workspace, and a beam centre for I(Q)
+to use. With runs of the folder, write two templates::
 
-    # detector.yaml
-    spec: {name: loki-calibrated-detector, version: 2}
+    # centre.yaml
+    spec: {name: loki-beam-centre, version: 3}
     params: {run: 70001}
 
-    # masks.yaml
-    spec: {name: loki-masks, version: 2}
-    params:
-      mask_files: [path:calibration/beamstop.nxs]
-
     # iofq.yaml
-    spec: {name: loki-iofq, version: 5}
+    spec: {name: loki-iofq, version: 6}
     params:
       empty_beam: 70003
       direct_beam: null
-      beam_centre: {x: 0.0, y: 0.0, z: 5.0}
       wavelength: {start: 3.0, stop: 10.0, num_bins: 35}
       q: {start: 0.01, stop: 1.0, num_bins: 100}
 
-The masks read the detector, and I(Q) the masks, by the record that
-``--print-record`` writes and ``--set`` passes on (``essbatch --help``)::
+I(Q) reads the beam centre by the record that ``--print-record`` writes and
+``--set`` passes on (``essbatch --help``)::
 
     set -e
     B="essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI"
-    DETECTOR=$($B reduce detector.yaml -l detector --remaining --print-record)
-    MASKS=$($B reduce masks.yaml -l masks --set detector=$DETECTOR.detector \\
-        --remaining --print-record)
-    $B reduce iofq.yaml -l iofq --source measured-runs --set masks=$MASKS.masks
+    CENTRE=$($B reduce centre.yaml -l centre --remaining --print-record)
+    $B reduce iofq.yaml -l iofq --source measured-runs \\
+        --set beam_centre=$CENTRE.centre
     echo 'spec: {name: loki-subtract, version: 2}' > subtract.yaml
     $B reduce subtract.yaml -l subtracted --source subtracted --upstream iofq
 
-The first two steps change nothing when run again. The last two make the batches,
-so run them once; later, ``reduce -l iofq --set masks=$MASKS.masks --remaining
---settings-changed`` gives I(Q) new masks.
+The first step changes nothing when run again. The last two make the batches, so
+run them once; later, ``reduce -l iofq --set beam_centre=$CENTRE.centre
+--remaining --settings-changed`` gives I(Q) a new beam centre.
 
-``essbatch reduce`` persists the outputs, so the page then offers the masks under
-"Masks", "From a result". ``path:`` refers to a file by its path in the folder, as
-``files.csv`` lists it. The page lists the batches detector, masks, iofq and
-subtracted, so it makes no batch when it opens the workspace.
+``essbatch reduce`` persists the outputs, so the page then offers the beam centre
+under "Beam centre", "From a result". The page lists the batches centre, iofq and
+subtracted, so it makes no batch when it opens the workspace. The tab Result of the
+batch centre shows the rear bank with a cross at the centre.
+
+No pixel is masked: no spec accepts masks.
 
 With ``wavelength_bands: 4`` in the params of ``iofq.yaml``, each row also gets
 I(Q) in four wavelength bands, which the tab Result shows as "I(Q) by band", a

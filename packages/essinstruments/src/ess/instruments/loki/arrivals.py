@@ -12,10 +12,9 @@ downloads at the first start.
 The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
-its can is not 0. The masks, the empty-beam run and the beam centre are made up
-here. The page lists the first batches of a local workspace of :data:`.app.LOKI`:
-"I(Q)", of each sample run and can run, and "Subtracted", of each sample run minus
-its can. The detector and the masks are records that no batch lists.
+its can is not 0. The empty-beam run and the beam centre are made up here. The page
+lists the first batches of a local workspace of :data:`.app.LOKI`: "I(Q)", of each
+sample run and can run, and "Subtracted", of each sample run minus its can.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import scipp as sc
 from ess.batch import (
     CorrectedFiles,
     FolderDefinitions,
@@ -50,15 +48,14 @@ from ess.batch.demo_experiment import (
 from ess.batch.web import Pages, pages_of
 from ess.batch.web.api import STATIC, create_app, every
 from ess.loki import data
-from ess.reduce.masking import write_pixel_masks
 
-from ess.apps import Client, Status, file
+from ess.apps import Client
 from ess.apps.folder import write_files_table
 from ess.spec import FileRef
 
 from .app import LOKI
 from .copies import copy_run
-from .specs import BANKS, CALIBRATED_DETECTOR, IOFQ, MASKS
+from .specs import BANKS, IOFQ
 
 PULSES = 5
 """The pulses of the raw file."""
@@ -91,7 +88,7 @@ class Instrument:
     """
     Writes runs into ``directory`` and lists each in its ``files.csv``.
 
-    It starts with the mask file and the empty-beam run.
+    It starts with the empty-beam run.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -99,15 +96,6 @@ class Instrument:
         self.rows: list[dict[str, Any]] = []
         self._coda = Path(data.loki_coda_file())
         (directory / 'raw').mkdir(parents=True)
-        (directory / 'calibration').mkdir()
-        self.mask = directory / 'calibration' / 'beamstop.nxs'
-        tube = sc.arange('tube', 56)
-        write_pixel_masks(
-            self.mask,
-            {'loki_detector_0': {'beamstop': (tube >= 24) & (tube < 32)}},
-            instrument='LOKI',
-        )
-        self.rows.append({'file': 'calibration/beamstop.nxs', 'kind': 'mask'})
         name = self._copy(EMPTY_BEAM_RUN, PULSES)
         self.empty_beam = FileRef(file=f'path:{name}')
         self.rows.append({'file': name, 'run': EMPTY_BEAM_RUN, 'kind': 'raw'})
@@ -149,9 +137,6 @@ def pages(
     """
     Returns the batch pages of :data:`.app.LOKI`, with I(Q) over ``banks``.
 
-    Reduces and persists the detector and its masks first, for the settings of
-    I(Q) to refer to.
-
     Parameters
     ----------
     interval:
@@ -167,33 +152,15 @@ def pages(
         definitions,
         header,
         interval=interval,
-        settings={IOFQ.name: _settings(client, instrument, banks)},
+        settings={IOFQ.name: _settings(instrument, banks)},
     )
 
 
-def _settings(
-    client: Client, instrument: Instrument, banks: Sequence[str]
-) -> dict[str, Any]:
-    """The settings of I(Q), with the masks reduced."""
-    detector = client.submit(
-        CALIBRATED_DETECTOR, params={'run': instrument.empty_beam}, persist=True
-    )
-    masks = client.submit(
-        MASKS,
-        params={
-            'detector': detector.ref('detector'),
-            'mask_files': [file(path=instrument.mask)],
-        },
-        label='masks',
-        persist=True,
-    )
-    reduced = [detector, masks]
-    if set(client.wait(reduced)) != {Status.COMPLETED}:
-        raise RuntimeError(f'detector and masks: {client.failure(reduced)}')
+def _settings(instrument: Instrument, banks: Sequence[str]) -> dict[str, Any]:
+    """The settings of I(Q)."""
     return {
         'empty_beam': instrument.empty_beam,
         'direct_beam': None,
-        'masks': masks.ref('masks'),
         'beam_centre': BEAM_CENTRE,
         # The monitors of the raw file count nothing outside 3-10 Å.
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
@@ -253,7 +220,7 @@ def main() -> None:
     client, files, definitions = open_workspace(
         directory, header, LOKI.bindings, allowed=file_sources(['local'])
     )
-    _say(f'folder {directory}; reducing the detector and the masks')
+    _say(f'folder {directory}')
     with client:
 
         def arrive(group: list[Run]) -> None:
