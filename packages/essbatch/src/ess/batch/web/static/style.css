@@ -824,6 +824,8 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
 .reduced-with { display: flex; flex-direction: column; gap: 8px; }
 .reduced-with h3 { font-size: 13px; }
 .reduced-with button, #tab-batch .param > button { align-self: flex-start; }
+#results-download .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+#results-download small { margin-left: 4px; }
 #tab-batch { gap: 20px; }
 #tab-batch .summary { grid-template-columns: 150px minmax(0, 1fr); }
 .summary {

@@ -33,9 +33,6 @@
         <div class="menu-heading">Settings</div>
         <button type="button" data-file="load-settings">Load settings… <small>YAML</small></button>
         <button type="button" data-file="settings.yaml">Download settings</button>
-        <div class="menu-heading">Results</div>
-        <button type="button" data-file="results-selected">Download selected <small id="n-results-selected"></small></button>
-        <button type="button" data-file="results-all">Download all <small id="n-results-all"></small></button>
       </div>
       <input type="file" id="pick-table" accept=".csv,.tsv,.xlsx" hidden>
       <input type="file" id="pick-settings" accept=".yaml,.yml,.json" hidden>
@@ -213,7 +210,6 @@
         </div>
         <form class="param header-form" id="output-form">
           <h3>The results of this batch</h3>
-          <p class="hint">Download writes each row's result in this format, in a folder named by its key.</p>
           <div class="field"><label for="output-format">Format</label><select id="output-format" name="format"></select><small class="hint" id="output-format-description"></small></div>
           <fieldset class="field" id="output-outputs-field"><legend>Outputs</legend><div id="output-outputs"></div></fieldset>
           <div class="field"><label for="output-name">Name</label><input type="text" id="output-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
@@ -224,6 +220,15 @@
           <div class="field"><label for="output-email">Contact email</label><input type="email" id="output-email" name="contact_email"></div>
           <p class="problem" id="output-problem"></p>
         </form>
+        <section class="param" id="results-download">
+          <h3>Download</h3>
+          <p class="hint">A zip file with each row's result in the format above, in a folder named by its key.</p>
+          <div class="buttons">
+            <button type="button" data-file="results-selected">Download selected <small id="n-results-selected"></small></button>
+            <button type="button" data-file="results-all">Download all <small id="n-results-all"></small></button>
+          </div>
+          <p class="hint" id="download-hint" hidden></p>
+        </section>
         <section class="param" id="publishing" hidden>
           <h3>Publish</h3>
           <p class="hint">Each row is published as one derived dataset of the catalogue, with the files that the output options specify. Its inputs, proposal and software are filled in from its result.</p>

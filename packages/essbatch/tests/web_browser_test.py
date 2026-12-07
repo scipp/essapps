@@ -2596,7 +2596,6 @@ def test_a_download_of_results_waits_for_the_output_form_and_writes_by_it(
 
     page.click('#output-draft button.primary')
     page.wait_for_selector('#output-draft:not(.changed)')
-    page.click('#files .menu-button')
     with page.expect_download() as saved:
         page.click('[data-file="results-all"]')
 
@@ -2608,6 +2607,35 @@ def test_a_download_of_results_waits_for_the_output_form_and_writes_by_it(
         'results/2/total.h5',
         'results/results.csv',
     ]
+
+
+def test_the_tab_output_offers_the_downloads_of_results_and_the_files_menu_none(
+    output: Any,
+) -> None:
+    page = output
+    offered = page.locator('#tab-output [data-file^="results-"]:visible').count()
+    in_menu = page.locator('#files [data-file^="results-"]').count()
+    counted = page.inner_text('#n-results-all')
+
+    assert offered == 2
+    assert in_menu == 0
+    assert counted == '2'
+
+
+def test_the_downloads_of_results_say_why_only_while_they_are_held(
+    output: Any,
+) -> None:
+    page = output
+    idle = page.is_hidden('#download-hint')
+
+    page.select_option('#output-format', 'scipp-hdf5')
+    page.wait_for_selector('#download-hint:visible')
+    said = page.inner_text('#download-hint')
+    page.click('#output-discard')
+    page.wait_for_selector('#download-hint', state='hidden')
+
+    assert idle
+    assert said == 'Apply or discard the changes of the form first.'
 
 
 def test_a_kept_format_the_page_lacks_says_why_until_a_format_is_applied(

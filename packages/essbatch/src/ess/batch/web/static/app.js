@@ -1112,12 +1112,12 @@ function renderResultFiles() {
   };
   $('n-results-selected').textContent = said(doneSelected);
   $('n-results-all').textContent = said(done);
-  const held = outputChanged() ? 'Apply or discard the changes of the output form first.' : view.state.output.problem;
+  const held = outputChanged() ? 'Apply or discard the changes of the form first.' : view.state.output.problem;
   for (const [name, results] of [['results-selected', doneSelected], ['results-all', done]]) {
-    const item = document.querySelector(`[data-file="${name}"]`);
-    item.disabled = Boolean(held) || results.length === 0;
-    item.title = held;
+    document.querySelector(`[data-file="${name}"]`).disabled = Boolean(held) || results.length === 0;
   }
+  $('download-hint').textContent = held || (done.length ? '' : 'No row has a result yet.');
+  $('download-hint').hidden = !$('download-hint').textContent;
 }
 
 // The output
@@ -1610,6 +1610,8 @@ function wire() {
   };
   $('output-discard').onclick = discardOutput;
   $('publish').onclick = publish;
+  document.querySelector('[data-file="results-selected"]').onclick = () => downloadResults(selectedRows(), 'results-selected.zip');
+  document.querySelector('[data-file="results-all"]').onclick = () => downloadResults(view.state.rows, 'results-all.zip');
   $('remove-batch').onclick = removeBatch;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);
@@ -1670,8 +1672,6 @@ function wire() {
     'table.csv': () => download('table.csv', 'table.csv'),
     'table.xlsx': () => download('table.xlsx', 'table.xlsx'),
     'settings.yaml': () => download('settings.yaml', 'settings.yaml'),
-    'results-selected': () => downloadResults(selectedRows(), 'results-selected.zip'),
-    'results-all': () => downloadResults(view.state.rows, 'results-all.zip'),
   };
   files.querySelectorAll('[data-file]').forEach((item) => {
     item.onclick = () => {
