@@ -18,12 +18,17 @@ esssans' ``SampleRun``. The subtraction of a can is a function binding of its
 own, of two records of I(Q), that calls esssans' provider of
 ``BackgroundSubtractedIofQ``.
 
+I(Q) in wavelength bands is computed in the same pass as I(Q). esssans'
+``WavelengthBands`` hold the whole wavelength range as band 0, the I(Q) of the
+request, and the bands after it.
+
 The bank histogram reads the events of a raw ESS file directly, without esssans,
 so that it works on files that esssans cannot read yet.
 """
 
 from collections.abc import Mapping, Sequence
 from functools import cache, reduce
+from itertools import pairwise
 from operator import or_
 from pathlib import Path
 from typing import Any, NewType
@@ -60,6 +65,7 @@ from ess.sans.types import (
     TransmissionFraction,
     TransmissionRun,
     UncertaintyBroadcastMode,
+    WavelengthBands,
     WavelengthBins,
 )
 from ess.sans.types import PixelMasks as FileMasks
@@ -104,6 +110,12 @@ _ANGLE_RANGES = 'angle ranges'
 
 DirectBeams = NewType('DirectBeams', sc.DataGroup)
 """The direct-beam function of each bank, by bank."""
+
+WavelengthBandCount = NewType('WavelengthBandCount', int)
+"""The number of wavelength bands of I(Q)."""
+
+IofQBands = NewType('IofQBands', sc.DataArray)
+"""I(Q) of each wavelength band, over ``(band, Q)``."""
 
 
 @cache
@@ -330,6 +342,43 @@ def _iofq(
     )
 
 
+def _wavelength_bands(
+    bins: WavelengthBins, count: WavelengthBandCount
+) -> WavelengthBands:
+    """
+    Band 0, the whole range of ``bins``, then ``count`` bands of consecutive bins,
+    as equal in number as can be.
+
+    esssans computes I(Q) of each band in one go, so band 0 is the I(Q) of a request
+    without bands. The edges of the bands are edges of ``bins``, so esssans does not
+    move them.
+    """
+    num_bins = bins.size - 1
+    if count > num_bins:
+        raise ValueError(
+            f'wavelength_bands is {count}, more than the {num_bins} wavelength '
+            'bins; give at most wavelength.num_bins bands'
+        )
+    edges = bins.values[np.round(np.linspace(0, num_bins, count + 1)).astype(int)]
+    ranges = [(edges[0], edges[-1]), *pairwise(edges)]
+    return WavelengthBands(
+        sc.array(dims=['band', 'wavelength'], values=ranges, unit=bins.unit)
+    )
+
+
+def _iofq_of_band_0(
+    intensity: IntensityQ[SampleRun], measurement: Measurement[SampleRun]
+) -> IofQ:
+    """The I(Q) of band 0 of :func:`_wavelength_bands`, the whole range."""
+    # A copy, so that the outputs share no memory.
+    return _iofq(IntensityQ[SampleRun](intensity['band', 0].copy()), measurement)
+
+
+def _iofq_bands(intensity: IntensityQ[SampleRun]) -> IofQBands:
+    """The I(Q) of the bands of :func:`_wavelength_bands` but band 0."""
+    return IofQBands(intensity['band', 1:].copy())
+
+
 def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
     banks = fixed['banks']
     if unknown := [bank for bank in banks if bank not in BANKS]:
@@ -354,6 +403,10 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
             raise ValueError(f'{path.name} holds no direct beam of the banks {missing}')
         pipeline.insert(_direct_beam)
         pipeline[DirectBeams] = DirectBeams(beams)
+    if (count := fixed['wavelength_bands']) is not None:
+        for provider in (_wavelength_bands, _iofq_of_band_0, _iofq_bands):
+            pipeline.insert(provider)
+        pipeline[WavelengthBandCount] = WavelengthBandCount(count)
     return pipeline
 
 
@@ -433,7 +486,9 @@ iofq_binding = PipelineBinding(
         'empty_beam': (Filename[EmptyBeamRun],),
         'direct_beam': (),
         'banks': (),
+        'wavelength_bands': (),
         'transmission_fraction': (TransmissionFraction[SampleRun],),
+        'iofq_bands': (IofQBands,),
     },
     make_cut=_iofq_over_banks,
 )

@@ -37,6 +37,12 @@ not offered as the sample or the can of another subtraction.
 The detector, the masks, and I(Q) hold all banks of the detector, so a request has
 the same shape for one bank or nine. I(Q) is one curve over the banks that its
 request lists. The I(Q) of each bank alone is a record per bank.
+
+I(Q) in wavelength bands is a check: where the curves of the bands do not overlap,
+a correction such as the direct beam or the transmission may be wrong. A request with
+``wavelength_bands`` gets the output ``iofq_bands`` next to ``iofq``, which stays
+the I(Q) of the whole wavelength range. The subtraction and the NXcanSAS file use
+``iofq`` only.
 """
 
 from pathlib import Path
@@ -308,6 +314,13 @@ class IofQParams(BaseModel):
         description='The beam centre, typed in or found by a beam-centre record.'
     )
     wavelength: WavelengthEdges = Field(description='Bin edges in wavelength.')
+    wavelength_bands: int | None = Field(
+        default=None,
+        ge=2,
+        description='The number of wavelength bands to compute I(Q) of as well, '
+        'from 2 to wavelength.num_bins. A band holds consecutive wavelength bins, '
+        'as equal in number as can be. None computes no bands.',
+    )
     q: QEdges = Field(description='Bin edges in Q.')
     corrections: Corrections = Field(default_factory=Corrections)
     banks: Annotated[list[BankName], AfterValidator(_distinct_in_bank_order)] = Field(
@@ -323,11 +336,17 @@ class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
     transmission_fraction: sc.DataArray = Field(
         description='The transmission fraction of the run, by wavelength.'
     )
+    iofq_bands: sc.DataArray | None = Field(
+        default=None,
+        description='I(Q) of each wavelength band, over (band, Q), with the start '
+        'and stop of each band as the coordinate wavelength, over (band, '
+        'wavelength). None without wavelength_bands.',
+    )
 
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
-    version=4,
+    version=5,
     title='I(Q)',
     description='I(Q) of one run, a sample or a can, over the banks given. '
     'loki-subtract subtracts the I(Q) of a can from that of a sample.',

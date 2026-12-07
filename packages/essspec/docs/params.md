@@ -424,7 +424,7 @@ Update the file under the same version only for a change that is meant to keep t
 Records of the old models are then of an unbound spec.
 
 In the same way, a package keeps the edges between its specs in a file, so that a new edge is a line in a diff.
-An edge joins an output to a `Referenced[T]` field that it fits, such as `loki-iofq/v4:iofq -> loki-subtract/v2:sample`.
+An edge joins an output to a `Referenced[T]` field that it fits, such as `loki-iofq/v5:iofq -> loki-subtract/v2:sample`.
 Loops are allowed, such as an output that fits a parameter of its own spec, `loki-create-mask/v2:masks -> loki-create-mask/v2:base`:
 
 ```python
