@@ -269,8 +269,8 @@ function gridColumns(state) {
   const named = {
     title: 'Name',
     field: 'name',
-    minWidth: 120,
-    widthGrow: 2,
+    minWidth: 160,
+    widthGrow: 1.7,
     tooltip: (event, cell) => cell.getValue(),
   };
   const notes = state.notes.map((c) => ({title: c.title, field: `notes.${c.name}`, minWidth: 96, headerSort: false}));
@@ -1147,7 +1147,7 @@ function renderResultFiles() {
 const publishedColumn = {
   title: 'Published',
   field: 'published',
-  minWidth: 120,
+  width: 100,
   headerSort: false,
   tooltip: (event, cell) => cell.getValue(),
 };

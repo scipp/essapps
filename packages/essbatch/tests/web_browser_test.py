@@ -419,6 +419,21 @@ def test_the_button_to_list_the_runs_again_has_its_label_beside_a_problem(
     assert labelled
 
 
+def test_the_headers_of_the_rows_show_whole_and_the_status_takes_a_pill(
+    page: Any,
+) -> None:
+    titles = '#rows .tabulator-col-title'
+    cut = page.eval_on_selector_all(
+        titles, 'titles => titles.filter((t) => t.scrollWidth > t.clientWidth).length'
+    )
+    status = page.eval_on_selector(
+        '#rows .tabulator-col[tabulator-field=status]', 'column => column.offsetWidth'
+    )
+
+    assert cut == 0
+    assert status == 144
+
+
 def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
     add_rows(page, '#add-row')
     page.keyboard.type('blank')

@@ -663,7 +663,9 @@ main.wide .right { display: none; }
 }
 .badge.settings-changed { padding: 0 4px; background: var(--settings-changed); }
 .status { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.status .pill { flex-shrink: 0; }
+.status .pill { overflow: hidden; text-overflow: ellipsis; }
+.tabulator-cell[tabulator-field="status"] { container-type: inline-size; }
+@container (max-width: 220px) { .status .changed { display: none; } }
 .status .newer { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--accent); border-radius: 10px; color: var(--accent); font-size: 11px; line-height: 16px; }
 .status .changed { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .status-line { margin-right: 12px; color: var(--muted); font-size: 12px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

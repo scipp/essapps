@@ -214,20 +214,27 @@ function cellTooltip(column) {
 // options an editor lists. `revert(key, name)`, if given, restores a cell set
 // by hand. `menu(column)`, if given, returns the items of the header menu, in
 // the form of Tabulator's `headerMenu`.
+// A column gets a share of the free width by the width of its header, so
+// that the title shows whole where the grid has room.
 export function cellColumns(columns, {current, revert, say, menu}) {
   const options = (column) => () => current().find((c) => c.name === column.name).editor.options;
-  return columns.map((column) => ({
-    title: column.title,
-    headerTooltip: column.title,
-    field: `cells.${column.name}.value`,
-    minWidth: 96,
-    headerSort: false,
-    cssClass: column.editor ? `editable ${column.editor.type}` : '',
-    formatter: cellFormatter(column, revert),
-    tooltip: cellTooltip(column),
-    ...(menu?.(column).length > 0 && {headerMenu: menu(column)}),
-    ...editorOf(column, options(column), say),
-  }));
+  return columns.map((column) => {
+    const items = menu?.(column) ?? [];
+    const header = 7 * column.title.length + (items.length ? 52 : 16); // px, about
+    return {
+      title: column.title,
+      headerTooltip: column.title,
+      field: `cells.${column.name}.value`,
+      minWidth: 96,
+      widthGrow: Math.max(1, header / 96),
+      headerSort: false,
+      cssClass: column.editor ? `editable ${column.editor.type}` : '',
+      formatter: cellFormatter(column, revert),
+      tooltip: cellTooltip(column),
+      ...(items.length > 0 && {headerMenu: items}),
+      ...editorOf(column, options(column), say),
+    };
+  });
 }
 
 export class Grid {
@@ -433,12 +440,13 @@ export const statusClass = (status) => `st-${status.replaceAll(' ', '-')}`;
 
 const STATUS_ORDER = ['failed', 'incomplete', 'outdated', 'cancelled', 'cleared', 'ready', 'running', 'settings changed', 'done'];
 
+// As wide as a pill with the mark "newer". Which settings changed shows in
+// the cell once a person widens the column; the tooltip has it too.
 export const statusColumn = {
   title: 'Status',
   field: 'status',
-  width: 260,
-  minWidth: 260,
-  resizable: false,
+  width: 144,
+  minWidth: 144,
   sorter: (a, b) => STATUS_ORDER.indexOf(a) - STATUS_ORDER.indexOf(b),
   formatter: (cell) => {
     const row = cell.getData();
