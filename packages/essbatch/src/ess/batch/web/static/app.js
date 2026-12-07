@@ -552,18 +552,18 @@ async function show(url, page, how) {
   else showWorkspace();
 }
 
-// The form "New batch". api/sources lists what a batch can be made from. The
-// server validates the batch, and an error shows at the form. Opened on the
-// page of a batch, the form starts with that batch's source, workflow,
-// columns and settings, so that the next batch needs only a range that starts
-// later. Opened for a workflow of the map, the form offers the sources that
-// fit it, and chooses it. Follow is off unless ticked, since it reduces rows
-// at once, and a batch of the same source that follows reduces each new run a
-// second time.
+// The form "New batch". api/sources lists what a batch can be made from, by
+// row source; the form asks for the workflow first, and offers the sources
+// that fit it. The server validates the batch, and an error shows at the
+// form. Opened on the page of a batch, the form starts with that batch's
+// workflow, source, columns and settings, so that the next batch needs only a
+// range that starts later. Opened for a workflow of the map, the form chooses
+// it. Follow is off unless ticked, since it reduces rows at once, and a batch
+// of the same source that follows reduces each new run a second time.
 let choices = []; // what a new batch can be made with, as last loaded
-let wanted = null; // the name of the workflow the form was opened for
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
+let sourcePicked = false; // whether a person chose the source: a change of workflow then keeps it
 const FILE = 'file'; // the value of the choice "from a table file"
 
 async function openNewBatch(spec = null) {
@@ -571,27 +571,24 @@ async function openNewBatch(spec = null) {
   const loaded = await request('sources', {kind: 'sources'});
   if (!loaded) return;
   choices = loaded;
-  wanted = spec;
   none = choices.findIndex((c) => c.name === null);
-  const offered = (c) => c.name !== null && (spec === null || c.specs.some((s) => s.name === spec));
+  sourcePicked = false;
   form.reset();
-  form.elements.source.replaceChildren(
-    ...choices.flatMap((c, i) => (offered(c) ? [h('option', {value: i, text: `from ${c.name}`})] : [])),
-    h('option', {value: FILE, text: 'from a table file'}),
-    h('option', {value: none, text: 'none: no rows'}),
-  );
-  // The source of the batch shown, else the first source offered, except
-  // that the form opened on the page of a batch without a source has none.
-  const at = choices.findIndex((c) => offered(c) && c.name === view.state?.follow.row_source);
-  if (at >= 0) form.elements.source.value = at;
-  else if ((view.state && spec === null) || !choices.some(offered)) form.elements.source.value = none;
-  chooseSource();
+  form.elements.source.replaceChildren();
+  // The choice without a source lists every workflow.
+  const workflows = choices[none].specs;
+  form.elements.spec.replaceChildren(...workflows.map((s) => h('option', {value: s.name, text: s.title})));
+  const first = spec ?? view.state?.header.spec;
+  if (workflows.some((s) => s.name === first)) form.elements.spec.value = first;
+  // The general button on the page of a batch without a source starts
+  // without one.
+  chooseWorkflow(Boolean(view.state) && spec === null && view.state.follow.row_source === null);
   drawFollowChoice();
   $('new-problem').textContent = '';
   form.querySelector('[type=submit]').disabled = false;
   form.hidden = false;
   $('new-batch-open').hidden = true;
-  form.elements.title.focus();
+  form.elements.spec.focus();
 }
 
 function closeNewBatch() {
@@ -604,22 +601,47 @@ const way = () => {
   return chosen === FILE ? FILE : choices[chosen].name === null ? 'none' : 'source';
 };
 const chosenSource = () => choices[way() === FILE ? none : $('new-batch').elements.source.value];
-const chosenSpec = () => chosenSource().specs[$('new-batch').elements.spec.value];
+// The workflow chosen, as the source chosen offers it: the parameters that
+// may be columns depend on the source.
+const chosenSpec = () => chosenSource().specs.find((s) => s.name === $('new-batch').elements.spec.value);
+// The title of the workflow chosen, which is the title of a batch made
+// without one.
+const chosenTitle = () => $('new-batch').elements.spec.selectedOptions[0]?.textContent ?? '';
+const fits = (choice, spec) => choice.name !== null && choice.specs.some((s) => s.name === spec);
 // The label of the batch whose results the source chosen reads; null if it
 // reads none, or there is no batch to read.
 const chosenUpstream = () => (way() === 'source' && chosenSource().reads !== null && $('new-batch').elements.upstream.value) || null;
 
-// Lists the workflows of the source chosen, and shows the fields of the way
-// chosen.
+// Lists the sources that fit the workflow chosen. The source a person chose
+// stays if it fits. Otherwise the source is that of the batch shown if it
+// fits, else the first that fits, else none; with `bare`, none. A source that
+// stays keeps its range.
+function chooseWorkflow(bare = false) {
+  const {elements} = $('new-batch');
+  const before = elements.source.value;
+  const offered = choices.flatMap((c, i) => (fits(c, elements.spec.value) ? [String(i)] : []));
+  elements.source.replaceChildren(
+    ...offered.map((i) => h('option', {value: i, text: `from ${choices[i].name}`})),
+    h('option', {value: FILE, text: 'from a table file'}),
+    h('option', {value: none, text: 'none: no rows'}),
+  );
+  elements.title.placeholder = chosenTitle();
+  const kept = sourcePicked && [...offered, FILE, String(none)].includes(before);
+  const shown = offered.find((i) => choices[i].name === view.state?.follow.row_source);
+  elements.source.value = kept ? before : bare ? none : (shown ?? offered[0] ?? none);
+  sourcePicked = kept;
+  if (elements.source.value === before && way() === 'source') chooseSpec();
+  else chooseSource();
+}
+
+// Shows the fields of the way chosen, and the columns of the workflow.
 function chooseSource() {
   const source = chosenSource();
   const kind = way();
   const {elements} = $('new-batch');
-  elements.spec.replaceChildren(...source.specs.map((s, i) => h('option', {value: i, text: s.title})));
-  const same = source.specs.findIndex((s) => s.name === (wanted ?? view.state?.header.spec));
-  if (same >= 0) elements.spec.value = same;
+  const unfilled = choices.some((c) => fits(c, elements.spec.value)) ? '' : `No row source fits ${chosenTitle()}. `;
   $('new-rows').textContent = {
-    none: 'The batch starts without rows: add them, or load a table.',
+    none: `${unfilled}The batch starts without rows: add them, or load a table.`,
     [FILE]: 'The batch gets the rows and the columns of the file.',
     source: '',
   }[kind];
@@ -793,8 +815,10 @@ async function makeBatch(event) {
   if (button.disabled) return;
   const {elements} = form;
   const say = (text) => ($('new-problem').textContent = text);
+  const {title, description} = headerOf(form);
   const header = {
-    ...headerOf(form),
+    title: title || chosenTitle(),
+    description,
     spec: chosenSpec()?.name ?? '',
     ...(!$('new-settings').hidden && elements.like.checked && {settings_from: view.state.label}),
   };
@@ -1608,12 +1632,16 @@ function wire() {
   $('reduce-settings-changed').onclick = reduceSettingsChanged;
   $('relist').onclick = () => act('relist');
   const newBatch = $('new-batch');
-  newBatch.prepend(...headerFields('new'));
+  $('new-problem').before(...headerFields('new'));
+  newBatch.elements.title.title = 'A batch made without a title has the title of its workflow.';
   $('batch-form').querySelector('h3').after(...headerFields('batch'));
   $('new-batch-open').onclick = () => openNewBatch();
   newBatch.onsubmit = makeBatch;
-  newBatch.elements.source.onchange = chooseSource;
-  newBatch.elements.spec.onchange = chooseSpec;
+  newBatch.elements.spec.onchange = () => chooseWorkflow();
+  newBatch.elements.source.onchange = () => {
+    sourcePicked = true;
+    chooseSource();
+  };
   newBatch.elements.upstream.onchange = () => loadSourceRows(chosenSource().name);
   newBatch.elements.first.onchange = () => {
     chooseFollow();

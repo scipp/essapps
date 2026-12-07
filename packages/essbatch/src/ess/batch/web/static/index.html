@@ -95,8 +95,9 @@
           <span class="spacer"></span>
           <button type="button" class="quiet" id="clear-all" title="Delete the outputs of every batch, removed ones too, to free disk space.">Clear all outputs</button>
         </div>
-        <!-- The fields Title and Description of both forms: headerFields of list.js -->
+        <!-- The fields Title and Description of both forms: headerFields of list.js. They come last in this form. -->
         <form class="new-batch header-form" id="new-batch" hidden>
+          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
           <div class="field"><label for="new-source">Rows</label><select id="new-source" name="source"></select><small id="new-rows"></small></div>
           <div class="field" id="new-reads"><label for="new-upstream">Reads</label><select id="new-upstream" name="upstream"></select><small id="new-reads-hint"></small></div>
           <div class="field" id="new-range">
@@ -107,15 +108,14 @@
             </div>
             <div class="source-rows" id="new-source-rows"></div>
           </div>
+          <div class="field" id="new-file"><label for="new-table">Table file</label><input type="file" id="new-table" name="table" accept=".csv,.tsv,.xlsx" title="The column &quot;key&quot; names the rows. A column with the name of a parameter fills it. Any other column is a note."><small>CSV, TSV or XLSX, with a column "key".</small></div>
           <div class="field" id="new-follow"><span>Follow</span><label><input type="checkbox" name="follow"> Add the rows that arrive later, and reduce them</label><small id="new-follow-other"></small></div>
-          <div class="field" id="new-file"><label for="new-table">Table file</label><input type="file" id="new-table" name="table" accept=".csv,.tsv,.xlsx"><small>Its column "key" names the rows; a column named as no parameter is a note.</small></div>
-          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
-          <div class="field" id="new-settings"><span>Settings</span><label><input type="checkbox" name="like" checked> <span id="new-like"></span></label></div>
           <div class="field" id="new-columns-field">
-            <span>Columns</span>
+            <span title="A parameter ticked is a column, with a value per row. The others are settings, shared by every row. Without rows from a source, the references and files that the workflow requires start ticked.">Columns</span>
             <div class="columns" id="new-columns"></div>
-            <small>The others are settings, shared by every row. Without rows from a source, the references and files that the workflow requires start ticked.</small>
+            <small>The others are settings, shared by every row.</small>
           </div>
+          <div class="field" id="new-settings"><span>Settings</span><label><input type="checkbox" name="like" checked> <span id="new-like"></span></label></div>
           <p class="problem" id="new-problem"></p>
           <div class="buttons">
             <button type="submit" class="primary">Make</button>

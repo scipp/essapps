@@ -2158,22 +2158,60 @@ def test_a_description_of_two_lines_shows_in_two_lines(
     assert listed.inner_text() == '1 mm cells\n2 mm cells'
 
 
-def test_a_refusal_of_the_manager_shows_at_the_form_and_makes_nothing(
+def test_a_refusal_of_the_range_shows_at_the_form_and_makes_nothing(
     page: Any, manager: BatchManager
 ) -> None:
     page.click('[data-view=batches]')
     page.click('#new-batch-open')
+    last = '#new-batch select[name=last]'
+    page.wait_for_selector(f'{last} option[value="1"]', state='attached')
+    page.select_option('#new-batch select[name=first]', '3')
+    page.select_option(last, '1')
+    refused = 'the row 3 comes after the row 1'
+    page.wait_for_selector(f'#new-rows:has-text("{refused}")')
 
-    fill_new_batch(page, ' ')
     page.click('#new-batch [type=submit]')
 
-    page.wait_for_selector('#new-problem:has-text("a title that is not empty")')
+    page.wait_for_selector(f'#new-problem:has-text("{refused}")')
     assert page.is_hidden('#message')
     assert page.is_enabled('#new-batch [type=submit]')
     assert [h.title for h in manager.headers().values()] == ['Scan']
-    assert len(page.errors) == 1
-    assert 'status of 422' in page.errors[0]
+    assert len(page.errors) == 2  # the listing of the range, and Make
+    assert all('status of 422' in e for e in page.errors)
     page.errors.clear()
+
+
+def test_a_batch_made_without_a_title_has_the_title_of_its_workflow(
+    page: Any, manager: BatchManager
+) -> None:
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    workflow = page.inner_text('#new-spec option:checked')
+    assert page.get_attribute('#new-title', 'placeholder') == workflow
+
+    page.fill('#new-title', ' ')
+    page.click('#new-batch [type=submit]')
+
+    page.wait_for_selector(f'#title:has-text("{workflow}")')
+    assert sorted(h.title for h in manager.headers().values()) == sorted(
+        ['Scan', workflow]
+    )
+
+
+def test_the_form_new_batch_asks_for_the_workflow_first_and_the_title_last(
+    page: Any,
+) -> None:
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    page.wait_for_selector('#new-batch:not([hidden])')
+
+    asked = page.locator(
+        '#new-batch :is(select, input, textarea):visible'
+    ).evaluate_all('fields => fields.map(f => f.id || f.name)')
+
+    assert page.evaluate('document.activeElement.id') == 'new-spec'
+    assert asked[:2] == ['new-spec', 'new-source']
+    assert asked[-2:] == ['new-title', 'new-description']
 
 
 def test_a_double_click_on_make_makes_one_batch(
@@ -2265,14 +2303,88 @@ def make_chain(page: Any) -> None:
     """Make the batch Chain of Plain on the form, from ``offset-by``, reading Find."""
     page.click('[data-view=batches]')
     page.click('#new-batch-open')
+    page.select_option('#new-spec', label='Plain')
     page.select_option('#new-source', label='from offset-by')
     page.wait_for_selector('#new-rows:has-text("The batch gets 1 row;")')
     assert page.inner_text('#new-upstream option:checked') == 'Find'
     page.fill('#new-title', 'Chain')
-    page.select_option('#new-spec', label='Plain')
     page.click('#new-batch [type=submit]')
     page.wait_for_selector('#shown-batch:has-text("Chain")')
     page.wait_for_selector('#rows .tabulator-row:has-text("sds")')
+
+
+def sources_offered(page: Any) -> list[str]:
+    """The choices of Rows of the form "New batch"."""
+    return page.locator('#new-source option').all_inner_texts()
+
+
+def test_the_form_new_batch_lists_the_row_sources_that_fit_the_workflow_chosen(
+    chained: Any,
+) -> None:
+    chained.click('[data-view=batches]')
+    chained.click('#new-batch-open')
+    chained.wait_for_selector('#new-batch:not([hidden])')
+    always = ['from a table file', 'none: no rows']
+    assert chained.inner_text('#new-spec option:checked') == 'Find'
+    assert sources_offered(chained) == ['from samples', *always]
+
+    chained.select_option('#new-spec', label='Plain')
+
+    assert sources_offered(chained) == [
+        'from pairs',
+        'from samples',
+        'from offset-by',
+        *always,
+    ]
+    # the source of the batch shown, since it fits
+    assert chained.inner_text('#new-source option:checked') == 'from samples'
+
+
+def test_a_workflow_that_no_row_source_fits_starts_without_rows(chained: Any) -> None:
+    chained.click('[data-view=batches]')
+    chained.click('#new-batch-open')
+    chained.wait_for_selector('#new-batch:not([hidden])')
+
+    chained.select_option('#new-spec', label='Series')
+
+    assert sources_offered(chained) == ['from a table file', 'none: no rows']
+    assert chained.inner_text('#new-source option:checked') == 'none: no rows'
+    assert chained.inner_text('#new-rows') == (
+        'No row source fits Series. '
+        'The batch starts without rows: add them, or load a table.'
+    )
+    assert chained.is_hidden('#new-range')
+
+
+def test_a_change_of_workflow_keeps_the_way_a_person_chose_to_get_rows(
+    chained: Any,
+) -> None:
+    chained.click('[data-view=batches]')
+    chained.click('#new-batch-open')
+    chained.wait_for_selector('#new-batch:not([hidden])')
+    chained.select_option('#new-source', label='from a table file')
+
+    chained.select_option('#new-spec', label='Plain')
+
+    assert chained.inner_text('#new-source option:checked') == 'from a table file'
+    assert chained.is_visible('#new-file')
+
+
+def test_a_change_of_workflow_keeps_the_range_of_a_source_that_fits_both(
+    page: Any,
+) -> None:
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    last = '#new-batch select[name=last]'
+    page.wait_for_selector(f'{last} option[value="2"]', state='attached')
+    page.select_option(last, '2')
+    page.wait_for_selector('#new-rows:text-is("The batch gets 2 rows.")')
+
+    page.select_option('#new-spec', label='Plain')
+
+    assert page.inner_text('#new-source option:checked') == 'from pairs'
+    assert page.input_value(last) == '2'
+    assert page.inner_text('#new-rows') == 'The batch gets 2 rows.'
 
 
 def test_a_batch_that_reads_another_is_made_on_the_form_and_names_the_rows_read(

@@ -218,7 +218,9 @@ The browser stores in `sessionStorage`, so that a reload or a return to a batch 
 
 The Batches view shows a map of the workflows above the list of batches.
 A node is a spec bound, by name, with its batches and their counts, and a button "+ New batch" that opens the form "New batch" for that workflow.
-The form then offers the row sources that fit the workflow.
+The form asks for the workflow first, and offers the row sources that fit the workflow chosen.
+`api/sources` lists the workflows by row source; the choice without a row source lists every workflow.
+A batch made without a title has the title of its workflow: the page sends it, since the batch layer rejects an empty title.
 `ess.batch.workflow_map` computes the map from the specs, the row sources and the batches.
 It holds, per parameter of each workflow, the positions in it that accept a reference and the outputs that may fill each (`ess.spec.edges`):
 

@@ -559,7 +559,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .columns label { display: inline-flex; align-items: center; gap: 4px; }
 .range { display: flex; gap: 16px; }
 .range select { max-width: 200px; }
-#new-range .source-rows { grid-column: 2; }
+#new-range .source-rows { grid-column: 2; max-height: 168px; }
+/* Rarely filled: one line, more as the text grows. */
+.new-batch textarea { min-height: calc(1lh + 10px); }
 
 /* The rows of a source, in "New batch" and "Add rows from the source" */
 
