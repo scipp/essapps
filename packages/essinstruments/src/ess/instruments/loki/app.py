@@ -136,7 +136,7 @@ class Marks(BaseModel):
 
 
 def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
-    return Curve(outputs.iofq.intensity, quantity='I(Q)')
+    return Curve(outputs.iofq.intensity, quantity='I(Q)', xscale='log', yscale='log')
 
 
 def _iofq_by_band(outputs: IofQOutputs) -> Curves:
@@ -154,6 +154,8 @@ def _iofq_by_band(outputs: IofQOutputs) -> Curves:
             for i, (start, stop) in enumerate(ranges.values)
         },
         quantity='I(Q)',
+        xscale='log',
+        yscale='log',
     )
 
 
@@ -176,7 +178,7 @@ def _centre_on_image(
         label=f'Centre: x = {centre.x:.4f} m, y = {centre.y:.4f} m',
     )
     return Image(
-        centre_bank(detector, masks), quantity='Counts', markers=[marker], log=True
+        centre_bank(detector, masks), quantity='Counts', markers=[marker], scale='log'
     )
 
 

@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 import scipp as sc
 
-from ess.apps.plotting import Curve, Curves, Image, Kind
+from ess.apps.plotting import Curve, Curves, Image, Kind, Scale
 
 PALETTE = (
     '#2f6fb3',
@@ -87,10 +87,11 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
 
     :class:`~ess.apps.plotting.Curve` of several rows overlay (:func:`figure`):
     a curve per row in the colour of the row (:func:`colors`), named by the row
-    key in the legend. Any other kind is drawn of one row:
-    :class:`~ess.apps.plotting.Curves` as a curve per label, in the palette in
-    order, named by label; an :class:`~ess.apps.plotting.Image` as a heatmap
-    (:func:`heatmap`), its markers in the palette in order, named by label.
+    key in the legend, on the scales of the first row's curve. Any other kind is
+    drawn of one row: :class:`~ess.apps.plotting.Curves` as a curve per label,
+    in the palette in order, named by label; an :class:`~ess.apps.plotting.Image`
+    as a heatmap (:func:`heatmap`), its markers in the palette in order, named
+    by label.
     Raises ``ValueError`` for anything else, such as ``Curves`` of several rows.
     """
     curves = [s.value for s in shown if isinstance(s.value, Curve)]
@@ -101,7 +102,10 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
             for s, curve, hue in zip(shown, curves, hues, strict=True)
         ]
         legend = {s.key: hue for s, hue in zip(shown, hues, strict=True)}
-        return figure(traces, quantity=curves[0].quantity), legend
+        first = curves[0]
+        return figure(
+            traces, quantity=first.quantity, xscale=first.xscale, yscale=first.yscale
+        ), legend
     match shown:
         case [Shown(value=Curves() as value, outdated=outdated)]:
             hues = colors(range(len(value.curves)))
@@ -110,7 +114,12 @@ def drawn(shown: Sequence[Shown]) -> tuple[dict[str, Any], dict[str, str]]:
                 Trace(label, data, legend[label], outdated)
                 for label, data in value.curves.items()
             ]
-            return figure(traces, quantity=value.quantity), legend
+            return figure(
+                traces,
+                quantity=value.quantity,
+                xscale=value.xscale,
+                yscale=value.yscale,
+            ), legend
         case [Shown(value=Image() as value)]:
             hues = colors(range(len(value.markers)))
             legend = {
@@ -133,15 +142,19 @@ def _title(name: str, var: sc.Variable) -> dict[str, str]:
     return {'text': f'{name} [{unit}]' if unit else name}
 
 
-def _axis(var: sc.Variable, name: str, values: np.ndarray) -> dict[str, Any]:
+def _axis(
+    var: sc.Variable, name: str, values: np.ndarray, scale: Scale
+) -> dict[str, Any]:
     axis: dict[str, Any] = {
         'title': _title(name, var),
-        'type': 'log',
-        'exponentformat': 'power',
+        'type': scale,
+        'exponentformat': 'power' if scale == 'log' else 'e',
         'showline': True,
         'mirror': True,
         'ticks': 'outside',
     }
+    if scale == 'linear':
+        return axis
     positive = values[np.isfinite(values) & (values > 0)]
     if positive.size and np.log10(positive.max() / positive.min()) >= 1:
         # A label at each decade alone, none at 2 or 5 between.
@@ -159,9 +172,16 @@ def _listed(values: np.ndarray) -> list[float | None]:
     return [float(v) if np.isfinite(v) else None for v in values]
 
 
-def figure(curves: Sequence[Trace], *, quantity: str) -> dict[str, Any]:
+def figure(
+    curves: Sequence[Trace],
+    *,
+    quantity: str,
+    xscale: Scale,
+    yscale: Scale,
+) -> dict[str, Any]:
     """
-    A figure of 1-D ``curves`` on log axes, with error bars from their variances.
+    A figure of 1-D ``curves`` on the axes of scale ``xscale`` and ``yscale``,
+    which are the ``type`` of the axes, with error bars from their variances.
 
     ``quantity`` names the values. It is also ``layout.meta.quantity``, for the
     page's title. Bin edges are drawn at the bin centres. Raises ``ValueError``
@@ -220,8 +240,8 @@ def figure(curves: Sequence[Trace], *, quantity: str) -> dict[str, Any]:
     return {
         'data': traces,
         'layout': {
-            'xaxis': _axis(first.coords[dim], dim, x),
-            'yaxis': _axis(first.data, quantity, y),
+            'xaxis': _axis(first.coords[dim], dim, x, xscale),
+            'yaxis': _axis(first.data, quantity, y, yscale),
             'meta': {'quantity': quantity},
         },
     }
@@ -234,7 +254,7 @@ def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
 
     The colour bar is titled by the quantity, which is also
     ``layout.meta.quantity``, for the page's title. Bin edges bound the cells.
-    A masked value, NaN or infinity is blank. With ``image.log`` the colours are
+    A masked value, NaN or infinity is blank. On the scale ``'log'`` the colours are
     of log10 of the values, a value not above zero is blank, the colour bar
     labels the values, and hover shows the values. If the coordinates share a
     unit, both axes have one scale. Raises ``ValueError`` for an array that is
@@ -251,7 +271,8 @@ def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
     for mask in data.masks.values():
         values[mask.broadcast(sizes=data.sizes).values] = np.nan
     at = f'{xdim} = %{{x:.4g}} {_unit(x)}<br>{ydim} = %{{y:.4g}} {_unit(y)}'
-    value = '%{customdata:.4g}' if image.log else '%{z:.4g}'
+    log = image.scale == 'log'
+    value = '%{customdata:.4g}' if log else '%{z:.4g}'
     trace: dict[str, Any] = {
         'type': 'heatmap',
         'x': _listed(x.values),
@@ -267,7 +288,7 @@ def heatmap(image: Image, hues: Sequence[str]) -> dict[str, Any]:
             f'{at}<br>{image.quantity} = {value} {_unit(data.data)}<extra></extra>'
         ),
     }
-    if image.log:
+    if log:
         logs = np.log10(np.where(values > 0, values, np.nan))
         trace['z'] = _grid(logs)
         trace['customdata'] = _grid(values)
