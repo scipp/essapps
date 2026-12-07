@@ -1012,7 +1012,7 @@ function renderSettings(state) {
   $('settings-changed').hidden = counts['settings changed'] === 0;
   $('settings-changed-state').textContent = `${count(counts['settings changed'])} with changed settings.`;
   $('reduce-settings-changed').disabled = Boolean(action.blocked);
-  renderDraft($('draft'), changed, problem ? `${problem}.` : '', 'These settings are in force.');
+  renderDraft($('draft'), changed, problem ? `${problem}.` : '');
   // The file holds the settings in force, so it waits for Apply or Discard.
   const download = document.querySelector('[data-file="settings.yaml"]');
   download.disabled = changed;
@@ -1230,7 +1230,7 @@ function outputChanged(form = view.state?.output.options) {
 // A format with outputs of its own (`format.outputs`) ignores the outputs
 // chosen, so the choice is hidden.
 function renderOutputDraft() {
-  renderDraft($('output-draft'), outputChanged(), view.state.output.problem, 'These output options are in force.');
+  renderDraft($('output-draft'), outputChanged(), view.state.output.problem);
   const format = view.state.output.formats.find((f) => f.name === $('output-format').value);
   $('output-outputs-field').hidden = format?.outputs != null;
   $('output-format-description').textContent = format?.description ?? '';
@@ -1239,11 +1239,10 @@ function renderOutputDraft() {
 }
 
 // The bar above the Settings and the Output form: whether the form holds a
-// change not applied, and `said`, such as why the form is invalid, else
-// `idle`.
-function renderDraft(bar, changed, said, idle) {
+// change not applied, and `said`, such as why the form is invalid.
+function renderDraft(bar, changed, said) {
   bar.classList.toggle('changed', changed);
-  bar.querySelector('.settings-bar-state').textContent = changed ? `Changed, not applied yet. ${said}`.trim() : said || idle;
+  bar.querySelector('.settings-bar-state').textContent = changed ? `Changed, not applied yet. ${said}`.trim() : said || 'No change to apply.';
 }
 
 function toPublish() {
@@ -1267,7 +1266,9 @@ function renderPublishButton() {
   const blocked = publishBlocked();
   $('publish').disabled = Boolean(blocked);
   $('publish').textContent = n ? `Publish ${n} selected` : 'Publish';
-  $('publish-hint').textContent = blocked || 'Publishes the result of each selected row that is done or settings changed and not published, with the output options in force.';
+  const skipped = view.selected.length - n;
+  $('publish-hint').textContent = blocked || (skipped ? `Leaves out ${count(skipped)} selected: a row is published once, and only if it is done or settings changed.` : '');
+  $('publish-hint').hidden = !$('publish-hint').textContent;
 }
 
 function sayOutput(text) {

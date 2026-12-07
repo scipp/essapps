@@ -684,7 +684,17 @@ main.wide .right { display: none; }
 }
 .settings-bar-state { flex: 1; color: var(--muted); }
 .draft { position: sticky; top: -12px; z-index: 1; }
-.draft.changed { background: var(--outdated-bg); }
+/* Without a change the buttons are plain, and still take a click. */
+.draft:not(.changed) button.primary,
+.draft:not(.changed) button.primary:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 400;
+}
+.draft:not(.changed) button.primary:hover:not(:disabled) { border-color: var(--accent); }
+.draft:not(.changed) .settings-bar-state { font-size: 12px; }
+.draft.changed { background: var(--outdated-bg); box-shadow: inset 3px 0 0 var(--outdated); }
 .draft.changed .settings-bar-state { color: var(--outdated); font-weight: 600; }
 .settings-bar.settings-changed { background: var(--settings-changed-bg); }
 .settings-bar.settings-changed .settings-bar-state { color: var(--settings-changed); font-weight: 600; }

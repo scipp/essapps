@@ -318,7 +318,18 @@ def add_rows(page: Any, item: str) -> None:
     page.click(item)
 
 
-def test_cancel_shows_only_while_rows_run(page: Any, client: Client, gate: Gate) -> None:
+def test_the_tabs_of_the_right_pane_are_in_the_order_of_the_work(page: Any) -> None:
+    tabs = page.eval_on_selector_all(
+        '.tabs [data-tab]', 'tabs => tabs.map((tab) => tab.dataset.tab)'
+    )
+
+    assert tabs == ['settings', 'result', 'row', 'output', 'batch']
+    assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
+
+
+def test_cancel_shows_only_while_rows_run(
+    page: Any, client: Client, gate: Gate
+) -> None:
     idle = page.is_hidden('#cancel')
     gate.close()
     page.click('#reduce')
@@ -764,6 +775,32 @@ def test_a_plot_of_the_keys_of_ten_thousand_rows_is_answered(
 
 BINS = '#settings input[data-path=\'["binning","bins"]\']'
 """The input of the number of bins in the settings form."""
+
+
+APPLY_FILL = (
+    "getComputedStyle(document.querySelector('#settings-apply')).backgroundColor"
+)
+
+
+def test_apply_stands_out_only_while_the_settings_form_holds_a_change(
+    page: Any,
+) -> None:
+    page.click('[data-tab=settings]')
+    idle = page.inner_text('#draft-state')
+    plain = page.evaluate(APPLY_FILL)
+
+    page.fill(BINS, '5')
+    page.press(BINS, 'Tab')
+    page.wait_for_selector('#draft.changed')
+    filled = page.evaluate(APPLY_FILL)
+    page.click('#settings-discard')
+    page.wait_for_selector('#draft:not(.changed)')
+
+    assert idle == 'No change to apply.'
+    assert plain == 'rgb(255, 255, 255)'
+    assert filled != plain
+    assert page.is_enabled('#settings-apply')
+    assert page.is_enabled('#settings-discard')
 
 
 def test_a_setting_is_in_force_after_apply_and_discard_takes_a_change_back(
@@ -2505,6 +2542,19 @@ def test_a_batch_that_cannot_be_shown_says_why_and_shows_the_list(
 
 
 # The tab "Batch"
+
+
+def test_the_tab_batch_starts_with_the_title_and_ends_with_the_removal(
+    page: Any,
+) -> None:
+    page.click('[data-tab=batch]')
+
+    assert page.locator('#tab-batch h3').all_inner_texts() == [
+        'Title and description',
+        'About this batch',
+        'Outputs',
+        'Remove',
+    ]
 
 
 def test_a_person_saves_a_title_and_a_description(

@@ -172,7 +172,7 @@
         <ul class="legend" id="legend" aria-label="Legend"></ul>
       </div>
       <div class="tab" id="tab-settings" hidden>
-        <p class="hint" id="settings-hint">Shared by every row, but at a column a row may give its own value in its cell. A change is in force after Apply, for the rows not reduced yet.</p>
+        <p class="hint" id="settings-hint" title="At a column, a row may give its own value in its cell. A change is in force for the rows not reduced yet.">Shared by every row. A change is in force after Apply.</p>
         <div class="settings-bar settings-changed" id="settings-changed" hidden>
           <span class="settings-bar-state" id="settings-changed-state"></span>
           <button type="button" id="reduce-settings-changed">Reduce them again</button>
@@ -186,23 +186,23 @@
       </div>
       <div class="tab" id="tab-row" hidden></div>
       <div class="tab" id="tab-batch" hidden>
-        <section class="param">
-          <h3>Fixed when the batch was made</h3>
-          <dl class="summary" id="batch-fixed"></dl>
-        </section>
         <form class="param header-form" id="batch-form">
           <h3>Title and description</h3>
           <p class="problem" id="batch-problem"></p>
           <div class="buttons"><button type="submit" class="primary">Save</button></div>
         </form>
         <section class="param">
+          <h3>About this batch</h3>
+          <dl class="summary" id="batch-fixed"></dl>
+        </section>
+        <section class="param">
           <h3>Outputs</h3>
-          <p class="hint">Deletes the outputs of every row of the batch, to free disk space. The rows stay, and Reduce computes the outputs again.</p>
+          <p class="hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
           <button type="button" id="clear-batch">Clear outputs</button>
         </section>
         <section class="param">
           <h3>Remove</h3>
-          <p class="hint">Removes the title, description, settings and batch table of the batch, and whether it follows. Its results stay in the workspace, unless you clear them too.</p>
+          <p class="hint" title="Removes the title, description, settings, output options and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
           <p><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
           <button type="button" id="remove-batch">Remove this batch</button>
         </section>
@@ -236,7 +236,7 @@
         </section>
         <section class="param" id="publishing" hidden>
           <h3>Publish</h3>
-          <p class="hint">Each row is published as one derived dataset of the catalogue, with the files that the output options specify. Its inputs, proposal and software are filled in from its result.</p>
+          <p class="hint" title="With the files that the output options specify. Its inputs, proposal and software are filled in from its result.">Each row is published as one derived dataset of the catalogue.</p>
           <p class="hint" id="publish-hint"></p>
           <button type="button" class="primary" id="publish">Publish</button>
         </section>
@@ -247,7 +247,7 @@
   <dialog class="dialog" id="add-rows">
     <form method="dialog">
       <h3>Add rows from the source</h3>
-      <p class="hint">The rows of the source that the batch lacks: those left out when it was made, those removed, those incomplete (marked), and, if the batch does not follow, those that arrived since. A row added here is not added by Follow again once removed.</p>
+      <p class="hint" title="Those left out when the batch was made, those removed, those incomplete (marked), and, if the batch does not follow, those that arrived since.">The rows of the source that the batch lacks. A row added here is not added by Follow again once removed.</p>
       <div class="source-rows" id="add-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="add" disabled>Add</button>
@@ -258,7 +258,7 @@
   <dialog class="dialog" id="replace-rows">
     <form method="dialog">
       <h3>Replace rows from the source</h3>
-      <p class="hint">The rows of the batch that the source now makes with other cells, such as after a run is corrected, or after a result that a row reads is reduced again. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
+      <p class="hint" title="Such as after a run is corrected, or after a result that a row reads is reduced again.">The rows of the batch that the source now makes with other cells. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
       <div class="source-rows" id="replace-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="replace" disabled>Replace</button>
