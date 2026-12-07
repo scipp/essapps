@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -10,14 +10,11 @@ import pytest
 import sciline
 import scipp as sc
 from ess import loki
-from ess.instruments.loki import bindings
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
     BEAM_CENTRE_BANK,
     BeamCentre,
-    CalibratedDetectorParams,
     Corrections,
-    DetectorImage,
 )
 from ess.loki import data
 from ess.reduce.masking import write_pixel_masks
@@ -29,8 +26,9 @@ from ess.sans.types import (
     DirectBeam,
     EmptyBeamRun,
     Filename,
-    PixelMaskFilenames,
+    NeXusDetectorName,
     QBins,
+    RawDetector,
     ReturnEvents,
     SampleRun,
     TransmissionRun,
@@ -61,16 +59,14 @@ RUNS = {
 
 def esssans_workflow(
     values: Mapping[str, Any],
-    mask_files: Sequence[Path] = (),
     can: Path | None = None,
 ) -> sciline.Pipeline:
     """
     LoKI's workflow of esssans for the values of I(Q) that :func:`iofq_values`
     holds, without a direct beam.
 
-    esssans reads the masks from ``mask_files``. Without them, no pixel is masked.
-    ``can`` is the file of the background run and of its transmission run; without
-    it, the background run is not set.
+    No pixel is masked. ``can`` is the file of the background run and of its
+    transmission run; without it, the background run is not set.
     """
     workflow = loki.LokiWorkflow()
     for name, run in RUNS.items():
@@ -86,10 +82,7 @@ def esssans_workflow(
     ]
     workflow[ReturnEvents] = False
     workflow[DirectBeam] = None
-    if mask_files:
-        workflow[PixelMaskFilenames] = [str(path) for path in mask_files]
-    else:  # esssans would read the masks for the detector of the sample run
-        workflow[DetectorMasks] = {}
+    workflow[DetectorMasks] = {}
     centre = values['beam_centre']
     workflow[BeamCenter] = sc.vector([centre.x, centre.y, centre.z], unit='m')
     return workflow
@@ -128,14 +121,6 @@ def coda_file() -> Path:
 
 
 @pytest.fixture(scope='session')
-def coda_detector(coda_file: Path) -> DetectorImage:
-    """The detector of the coda file, as ``CALIBRATED_DETECTOR`` returns it."""
-    return bindings.detector_binding.compute(
-        CalibratedDetectorParams(run=coda_file)
-    ).detector
-
-
-@pytest.fixture(scope='session')
 def can_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """
     The coda file as run 2, with only the events of its first three pulses in each
@@ -148,16 +133,15 @@ def can_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope='session')
-def beam_file(
-    coda_file: Path,
-    coda_detector: DetectorImage,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Path:
+def beam_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """
     The coda file as run 3, with every event of the rear bank on a pixel within
-    3 cm of :data:`BEAM`. These pixels are outside the masks of :func:`mask_file`.
+    3 cm of :data:`BEAM`.
     """
-    bank = coda_detector.banks[BEAM_CENTRE_BANK]
+    workflow = loki.LokiWorkflow()
+    workflow[Filename[SampleRun]] = str(coda_file)
+    workflow[NeXusDetectorName] = BEAM_CENTRE_BANK
+    bank = workflow.compute(RawDetector[SampleRun])
     position = bank.coords['position']
     near = (
         np.hypot(position.fields.x.values - BEAM[0], position.fields.y.values - BEAM[1])
@@ -228,8 +212,7 @@ def beam_centre() -> BeamCentre:
 @pytest.fixture(scope='session')
 def iofq_values(coda_file: Path, beam_centre: BeamCentre) -> dict[str, object]:
     """
-    The values of I(Q) of the coda file, other than its masks, direct beam and
-    banks.
+    The values of I(Q) of the coda file, other than its direct beam and banks.
     """
     return {
         'run': coda_file,

@@ -24,9 +24,7 @@ from ess.instruments.loki.batch import MEASURED_RUNS, SUBTRACTED, pair_by_sample
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
-    CALIBRATED_DETECTOR,
     IOFQ,
-    MASKS,
     SUBTRACT,
     BeamCentre,
     IofQParams,
@@ -46,7 +44,6 @@ def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
         'transmission': 'string',
         'empty_beam': 'string',
         'direct_beam': 'string',
-        'masks': 'string',
         'beam_centre': 'object',
         'wavelength': 'object',
         'wavelength_bands': 'Int64',
@@ -248,7 +245,6 @@ def client(
     can_file: Path,
     beam_file: Path,
     oil_file: Path,
-    mask_file: Path,
     direct_beam: Path,
 ) -> Iterator[Client]:
     """
@@ -262,7 +258,6 @@ def client(
         {'file': str(beam_file), 'run': 3, 'role': 'background', 'sample': 'can B'},
         {'file': str(oil_file), 'run': 4, 'role': 'sample', 'sample': 'oil'}
         | {'can': 3},
-        {'file': str(mask_file), 'kind': 'mask'},
         {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
     ]
     with local(
@@ -272,22 +267,13 @@ def client(
 
 
 def test_a_batch_of_subtracted_reads_the_iofq_of_samples_and_cans_of_another(
-    client: Client, mask_file: Path, direct_beam: Path, beam_centre: BeamCentre
+    client: Client, direct_beam: Path, beam_centre: BeamCentre
 ) -> None:
-    detector = client.submit(CALIBRATED_DETECTOR, params={'run': file(run=1)})
-    masks = client.submit(
-        MASKS,
-        params={
-            'detector': detector.ref('detector'),
-            'mask_files': [file(path=mask_file)],
-        },
-    )
     settings = {
         'empty_beam': file(run=1),
         'direct_beam': file(path=direct_beam),
         'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
         'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
-        'masks': masks.ref('masks'),
         'beam_centre': beam_centre.model_dump(),
         'banks': ['loki_detector_0', 'loki_detector_1'],
     }

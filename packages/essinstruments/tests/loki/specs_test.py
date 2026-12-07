@@ -7,7 +7,7 @@ from typing import Annotated
 
 import pytest
 from ess.instruments.loki import specs
-from ess.instruments.loki.specs import AngleRange, BeamCentre
+from ess.instruments.loki.specs import BeamCentre
 from pydantic import TypeAdapter, ValidationError
 
 from ess.spec import WorkflowSpec
@@ -40,22 +40,6 @@ def test_the_outputs_that_may_fill_each_parameter_are_those_kept() -> None:
 def test_a_beam_centre_without_a_distance_from_the_sample_is_refused(z: float) -> None:
     with pytest.raises(ValidationError, match='greater than 0'):
         BeamCentre(x=0.01, y=0.01, z=z)
-
-
-@pytest.mark.parametrize(('start', 'stop'), [(-1.0, 1.0), (1.0, 181.0)])
-def test_an_angle_range_outside_0_to_180_degrees_is_refused(
-    start: float, stop: float
-) -> None:
-    with pytest.raises(ValidationError):
-        AngleRange(start=start, stop=stop)
-
-
-@pytest.mark.parametrize(('start', 'stop'), [(2.0, 1.0), (1.0, 1.0)])
-def test_an_angle_range_that_holds_no_angle_is_refused(
-    start: float, stop: float
-) -> None:
-    with pytest.raises(ValidationError, match='must exceed'):
-        AngleRange(start=start, stop=stop)
 
 
 def test_banks_are_kept_in_bank_order_whatever_order_they_are_given() -> None:

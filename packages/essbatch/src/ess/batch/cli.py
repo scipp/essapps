@@ -145,27 +145,27 @@ share. A parameter that each row gives in its own column of the batch table (a
 parameter column) may be left out; a value given for it is used by the rows
 whose cell is empty:
 
-    spec: {name: loki-masks, version: 2}
+    spec: {name: loki-beam-centre, version: 3}
     params:
-      mask_files: [path:calibration/masks.xml]
+      run: path:raw/70001.nxs
 
-Here mask_files is a list of one file, by its path in files.csv. The template
-that "template SPEC" writes explains how to write each kind of value.
+Here run is a file, by its path in files.csv. The template that
+"template SPEC" writes explains how to write each kind of value.
 
-A setting may be a result of another batch, such as the detector that the
-masks read. Reduce that batch first, and pass its result with --set as
+A setting may be a result of another batch, such as the beam centre that
+I(Q) reads. Reduce that batch first, and pass its result with --set as
 RECORD.OUTPUT, the output OUTPUT of the record RECORD. --print-record writes
 the record of the one row of the batch to stdout if the row is done; else it
 writes nothing and exits with 3. With --remaining on each step, a second run
 of the script changes nothing:
 
     set -e
-    DETECTOR=$($B reduce detector.yaml -l detector --remaining --print-record)
-    $B reduce masks.yaml -l masks --set detector=$DETECTOR.detector --remaining
+    CENTRE=$($B reduce centre.yaml -l centre --remaining --print-record)
+    $B reduce iofq.yaml -l iofq --set beam_centre=$CENTRE.centre --remaining
 
-After a new result of the detector, NEW, pass it to the masks:
+After a new result of the beam centre, NEW, pass it to I(Q):
 
-    $B reduce -l masks --set detector=$NEW.detector --remaining --settings-changed
+    $B reduce -l iofq --set beam_centre=$NEW.centre --remaining --settings-changed
 
 A row may read a result of another batch, such as the I(Q) of a sample run
 and of its can. A row source with a value in the column reads of sources makes
@@ -280,12 +280,13 @@ _MAP_HELP = """Write the map of the specs of the folder: a block per spec bound,
 the specs whose outputs it reads (except in a loop), with what fills its
 parameters, what it gives, and what the folder lacks to reduce it:
 
-    loki-masks: Pixel masks
-      needs    detector: detector of loki-calibrated-detector
-               mask_files
-      gives    masks
-      batches  masks
-      missing  detector: no row of detector has a result yet
+    loki-subtract: Subtract background
+      needs    sample: iofq of loki-iofq
+               background: iofq of loki-iofq
+      gives    iofq
+      sources  subtracted
+      batches  subtracted
+      missing  sample: no row of iofq has a result yet
 
 needs    the parameters that hold a reference to a result or a file. A
          parameter that outputs may fill has a line per position in it
@@ -627,7 +628,7 @@ def _map_text(mapped: WorkflowMap) -> str:
 
 
 def _giver(giver: Giver) -> str:
-    """``giver`` as in a line of needs: ``'masks of loki-masks'``."""
+    """``giver`` as in a line of needs: ``'centre of loki-beam-centre'``."""
     return f'{giver.output}{"[]" if giver.element else ""} of {giver.spec}'
 
 

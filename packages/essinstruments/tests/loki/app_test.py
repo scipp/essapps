@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The application through its widgets, in the order a person uses it: detector,
-masks, beam centre, an angle mask around it, I(Q) of a can and of a sample, and
-the sample minus the can.
+The application through its widgets, in the order a person uses it: beam centre,
+I(Q) of a can and of a sample, and the sample minus the can.
 """
 
 import subprocess
@@ -22,10 +21,7 @@ from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.specs import (
     BEAM_CENTRE,
-    CALIBRATED_DETECTOR,
-    CREATE_MASK,
     IOFQ,
-    MASKS,
     SUBTRACT,
 )
 from ess.instruments.loki.views import VIEWS
@@ -43,19 +39,14 @@ TWO_BANKS = ['loki_detector_0', 'loki_detector_1']
 @dataclass
 class Session:
     app: App
-    detector: Record
-    masks: Record
     centre: Record
-    angles: Record
     can: Record
     sample: Record
     subtracted: Record
 
 
 @pytest.fixture
-def session(
-    files: FolderFiles, mask_file: Path, direct_beam: Path
-) -> Iterator[Session]:
+def session(files: FolderFiles, direct_beam: Path) -> Iterator[Session]:
     """The app with every step, up to I(Q) of a sample minus a can, computed."""
     with local(proposal='p1', files=files, bind=BINDINGS) as client:
         app = App(client, views=VIEWS)
@@ -70,26 +61,10 @@ def session(
             return record
 
         # Run 3 counts a beam on the rear bank.
-        detector = submit('Calibrated detector', {'run': file(run=3)})
-        image = detector.ref('detector')
-        masks = submit(
-            'Pixel masks',
-            {'detector': image, 'mask_files': [file(path=mask_file)]},
-        )
-        centre = submit('Beam centre', {'detector': image, 'masks': masks.ref('masks')})
-        angles = submit(
-            'Create mask',
-            {
-                'detector': image,
-                'beam_centre': centre.ref('centre'),
-                'base': masks.ref('masks'),
-                'shapes': [{'start': 0.0, 'stop': 0.2}],
-            },
-        )
+        centre = submit('Beam centre', {'run': file(run=3)})
         settings = {
             'empty_beam': file(run=1),
             'direct_beam': file(path=direct_beam),
-            'masks': angles.ref('masks'),
             'beam_centre': centre.ref('centre'),
             'wavelength': {'start': 3.0, 'stop': 10.0, 'num_bins': 35},
             'q': {'start': 0.01, 'stop': 0.3, 'num_bins': 100},
@@ -112,42 +87,27 @@ def session(
             'Subtract background',
             {'sample': sample.ref('iofq'), 'background': can.ref('iofq')},
         )
-        yield Session(app, detector, masks, centre, angles, can, sample, subtracted)
+        yield Session(app, centre, can, sample, subtracted)
 
 
-def test_masks_then_centre_then_angles_then_a_can_and_a_sample_are_computed(
+def test_centre_then_a_can_and_a_sample_are_computed(
     session: Session,
 ) -> None:
     client = session.app.client
 
     for record in (
-        session.detector,
-        session.masks,
         session.centre,
-        session.angles,
         session.can,
         session.sample,
         session.subtracted,
     ):
         assert client.failure(record) is None
-    assert session.angles.request.params['beam_centre'] == session.centre.ref('centre')
     assert session.sample.request.params['beam_centre'] == session.centre.ref('centre')
-    assert session.sample.request.params['masks'] == session.angles.ref('masks')
     assert session.sample.request.params['banks'] == TWO_BANKS
     assert session.subtracted.request.params == {
         'sample': session.sample.ref('iofq'),
         'background': session.can.ref('iofq'),
     }
-
-
-def by_title(figure: Any) -> dict[str, Any]:
-    """The axes of a figure that have a title, by title."""
-    return {axes.get_title(): axes for axes in figure.axes if axes.get_title()}
-
-
-def counts(axes: Any) -> float:
-    """The sum of the counts that an image shows, without the masked pixels."""
-    return float(np.nansum(axes.images[0].get_array()))
 
 
 def test_the_views_of_loki_in_the_app_draw_the_outputs_of_real_records(
@@ -156,10 +116,7 @@ def test_the_views_of_loki_in_the_app_draw_the_outputs_of_real_records(
     outputs = session.app.outputs
     drawn = {}
     for record, name, view in [
-        (session.detector, 'detector', 'Detector image'),
-        (session.masks, 'masks', 'Masks on image'),
         (session.centre, 'centre', 'Centre on image'),
-        (session.angles, 'masks', 'Masks on image'),
         (session.sample, 'iofq', 'I(Q)'),
         (session.sample, 'iofq', 'I(Q) by band'),
         (session.sample, 'transmission_fraction', 'Transmission'),
@@ -171,22 +128,10 @@ def test_the_views_of_loki_in_the_app_draw_the_outputs_of_real_records(
         assert isinstance(pane, pn.pane.Matplotlib), pane.object
         drawn[record.id, view] = pane.object
 
-    def of_bank(record: Record, view: str, bank: str) -> float:
-        return counts(by_title(drawn[record.id, view])[bank])
-
-    image = by_title(drawn[session.detector.id, 'Detector image'])
-    assert list(image) == [f'loki_detector_{i}' for i in range(9)]
-    # The mask file masks a layer of bank 1; the beam is outside its masks of bank 0.
-    bank1 = 'loki_detector_1'
-    detector_counts = of_bank(session.detector, 'Detector image', bank1)
-    assert 0 < of_bank(session.masks, 'Masks on image', bank1) < detector_counts
-    rear = 'loki_detector_0'
-    file_masks = of_bank(session.masks, 'Masks on image', rear)
-    assert 0 < of_bank(session.angles, 'Masks on image', rear) < file_masks
     (centre,) = (
         a for a in drawn[session.centre.id, 'Centre on image'].axes if a.images
     )
-    assert counts(centre) == file_masks
+    assert centre.images[0].get_array().shape[:2] == (128, 128)
     (cross,) = (line for line in centre.lines if line.get_marker() == '+')
     found = session.app.client.output(session.centre, 'centre')
     assert (cross.get_xdata()[0], cross.get_ydata()[0]) == (found.x, found.y)
@@ -268,54 +213,10 @@ def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
     image, cross = centre['Centre on image']['data']
     found = client.output(session.centre, 'centre')
     assert (cross['x'], cross['y']) == ([found.x], [found.y])
-    rear = 'loki_detector_0'
-    detector = client.output(session.detector, 'detector').banks[rear]
-    masks = client.output(session.masks, 'masks').masks[rear]
-    # every pixel of the bank on the image, without the masked ones
     counts = np.array(image['customdata'], dtype=float)
-    assert np.nansum(counts) == pytest.approx(detector.assign_masks(masks).sum().value)
-
-
-def test_the_detector_views_of_the_batch_page_of_loki_draw_an_image_per_bank(
-    session: Session,
-) -> None:
-    client = session.app.client
-
-    def by_bank(
-        spec: WorkflowSpec[Any, Any], record: Record, title: str
-    ) -> dict[str, Any]:
-        """The heatmap of each bank in the only view of ``spec``, called ``title``."""
-        (view,) = LOKI.views[spec.name]
-        assert view.title == title
-        return {
-            figure['layout']['meta']['label']: figure['data'][0]
-            for figure in figures(view, spec, record, client)
-        }
-
-    def counts(image: dict[str, Any]) -> float:
-        return float(np.nansum(np.array(image['customdata'], dtype=float)))
-
-    def blank(image: dict[str, Any]) -> int:
-        return sum(value is None for row in image['z'] for value in row)
-
-    detector = by_bank(CALIBRATED_DETECTOR, session.detector, 'Detector image')
-    masks = by_bank(MASKS, session.masks, 'Masks on image')
-    angles = by_bank(CREATE_MASK, session.angles, 'Masks on image')
-
-    banks = client.output(session.detector, 'detector').banks
-    assert list(detector) == list(masks) == list(angles) == list(banks)
-    assert len(banks) == 9
-    file_masks = client.output(session.masks, 'masks').masks
-    for bank, pixels in banks.items():
-        assert counts(detector[bank]) == pytest.approx(pixels.sum().value)
-        unmasked = pixels.assign_masks(file_masks[bank]).sum().value
-        assert counts(masks[bank]) == pytest.approx(unmasked)
-    # The mask file masks a layer of bank 1; the angle mask adds pixels of bank 0.
-    bank1, rear = 'loki_detector_1', 'loki_detector_0'
-    assert blank(masks[bank1]) > blank(detector[bank1])
-    assert counts(masks[bank1]) < counts(detector[bank1])
-    assert blank(angles[rear]) > blank(masks[rear])
-    assert counts(angles[rear]) < counts(masks[rear])
+    assert np.nansum(counts) == pytest.approx(
+        client.output(session.centre, 'image').sum().value
+    )
 
 
 def test_the_view_by_band_of_an_iofq_without_bands_says_so(session: Session) -> None:
