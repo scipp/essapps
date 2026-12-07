@@ -24,10 +24,11 @@ const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, roo
 
 // What the page stores in `sessionStorage`, so that a reload, or a return to
 // a batch, shows the same: for the workspace, the view, the tab of the right
-// pane and the axes; for each batch, the filter, the selection and the sort.
+// pane and the axes; for each batch, the filter, the selection, the sort and
+// the title of the view of the results chosen ('' for the first).
 const WORKSPACE = ['page', 'tab', 'log'];
-const BATCH = ['filter', 'selected', 'sort'];
-const batchView = () => ({filter: 'all', selected: [], sort: [], ...remembered(location.pathname, BATCH)});
+const BATCH = ['filter', 'selected', 'sort', 'resultView'];
+const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', ...remembered(location.pathname, BATCH)});
 
 const view = {
   state: null,
@@ -38,7 +39,7 @@ const view = {
   ...batchView(),
   plotted: null, // what the plot shows, to fetch it again only on a change
   zoom: 1, // a new value forgets the zoom of the plot; Plotly ignores 0
-  colors: {}, // the colour of each curve drawn, by key
+  legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
   detail: '', // what the row tab shows, to draw it again only on a change
   dismissed: '', // the submit errors whose message was closed
   runs: 0, // the revision of the runs shown
@@ -530,7 +531,7 @@ async function show(url, page, how) {
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
   here = location.href;
-  Object.assign(view, batchView(), {state: null, plotted: null, zoom: view.zoom + 1, colors: {}, detail: '', dismissed: ''});
+  Object.assign(view, batchView(), {state: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, detail: '', dismissed: ''});
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   closeAdd();
@@ -1298,21 +1299,49 @@ function axis(given, log) {
   return {...rest, ...AXIS, type: 'linear', exponentformat: 'e'};
 }
 
+// The title of the view of the results shown: the one chosen, if the
+// batch's spec still has it, else the first; null if the spec has no view.
+function shownView() {
+  const views = view.state.views;
+  return views.includes(view.resultView) ? view.resultView : (views[0] ?? null);
+}
+
+// The choice of the view of the results, if the spec has more than one.
+function renderViewChoice() {
+  const choice = $('plot-view');
+  const views = view.state.views;
+  choice.hidden = views.length < 2;
+  if (choice.dataset.views !== JSON.stringify(views)) {
+    choice.replaceChildren(...views.map((title) => h('option', {value: title, text: title})));
+    choice.dataset.views = JSON.stringify(views);
+  }
+  choice.value = shownView() ?? '';
+}
+
 async function renderPlot() {
+  renderViewChoice();
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
   const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.name]);
-  const what = JSON.stringify([view.selected, drawn, view.log, view.zoom]);
+  const shown = shownView();
+  const what = JSON.stringify([view.selected, drawn, view.log, view.zoom, shown]);
   renderLegend();
   if (what === view.plotted) return;
   view.plotted = what;
-  const answer = await request('plot', {body: {keys: view.selected}, kind: 'plot'});
+  const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figure, note, colors} = answer;
-  view.colors = colors;
+  const {figures, note, colors, row} = answer;
+  // One figure for now; a view that draws rows apart may later give several.
+  const figure = figures[0] ?? null;
+  view.legend = {colors, row};
   renderLegend();
   const quantity = figure?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
-  $('plot-title').textContent = n ? `${quantity} of the ${count(n)} selected` : `${quantity} of the rows done`;
+  const one = view.state.rows.find((r) => r.key === row);
+  $('plot-title').textContent = one
+    ? `${quantity} of ${one.name}`
+    : n
+      ? `${quantity} of the ${count(n)} selected`
+      : `${quantity} of the rows done`;
   if (!figure) $('plot-title').textContent = 'Results';
   document.querySelector('.axes').hidden = !figure;
   $('plot-note').textContent = figure ? note : '';
@@ -1333,12 +1362,19 @@ async function renderPlot() {
   Plotly.react($('plot'), figure.data, layout, PLOT_CONFIG);
 }
 
-// The legend: a line per row, with the colour of its curve, dashed if
-// outdated, and its status unless done. Above it, a count per status, with
-// the reason if all its rows share it. For `settings changed`, that is the
-// settings that changed, since the full reason is long.
+// The legend. For a view that draws a curve per row: a line per row, with the
+// colour of its curve, dashed if outdated, and its status unless done. For a
+// view that draws one row: that row with its status, then a line per label
+// with the colour of its curve. Above it, a count per status, with the reason
+// if all its rows share it. For `settings changed`, that is the settings that
+// changed, since the full reason is long.
 function renderLegend() {
-  const shown = view.selected.length ? selectedRows() : view.state.rows.filter((row) => row.key in view.colors);
+  const {colors, row: one} = view.legend;
+  const shown = one !== null
+    ? view.state.rows.filter((row) => row.key === one)
+    : view.selected.length
+      ? selectedRows()
+      : view.state.rows.filter((row) => row.key in colors);
   const groups = Map.groupBy(shown.filter((row) => row.status !== 'done'), (row) => row.status);
   $('legend-summary').replaceChildren(
     ...[...groups].map(([status, group]) => {
@@ -1348,18 +1384,24 @@ function renderLegend() {
       return h('span', {text});
     }),
   );
+  const swatch = (color, dashed) =>
+    h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
+  const outdated = (row) => row.result === 'outdated';
   $('legend').replaceChildren(
-    ...shown.map((row) => {
-      const color = view.colors[row.key];
-      const dashed = row.result === 'outdated' ? ' dashed' : '';
-      return h(
+    ...shown.map((row) =>
+      h(
         'li',
         {title: [row.name, row.reason].filter(Boolean).join(': ')},
-        h('span', {class: `swatch${color ? dashed : ' none'}`, style: color ? `--color: ${color}` : null}),
+        one === null && swatch(colors[row.key], outdated(row)),
         h('span', {class: 'name', text: row.name}),
         row.status !== 'done' && h('span', {class: `pill ${statusClass(row.status)}`, text: row.status}),
-      );
-    }),
+      ),
+    ),
+    ...(one === null || !shown.length
+      ? []
+      : Object.entries(colors).map(([label, color]) =>
+          h('li', {title: label}, swatch(color, outdated(shown[0])), h('span', {class: 'name', text: label})),
+        )),
   );
 }
 
@@ -1551,6 +1593,12 @@ function wire() {
 
   document.querySelectorAll('[data-view]').forEach((button) => (button.onclick = () => showPage(button.dataset.view)));
   document.querySelectorAll('[data-tab]').forEach((button) => (button.onclick = () => showTab(button.dataset.tab)));
+  $('plot-view').onchange = (event) => {
+    view.resultView = event.target.value;
+    view.zoom += 1;
+    remember();
+    renderPlot();
+  };
   document.querySelectorAll('[data-axis]').forEach((button) => {
     button.setAttribute('aria-pressed', String(view.log[button.dataset.axis]));
     button.onclick = () => {

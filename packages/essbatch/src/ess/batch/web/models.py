@@ -257,7 +257,9 @@ class State(BaseModel):
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
     ``may_be_columns`` are the parameters without a column whose cell the
-    page can edit. ``notice`` is what the request that returns this state did.
+    page can edit. ``views`` are the titles of the views of the results, the
+    first the default. ``notice`` is what the request that returns this state
+    did.
     """
 
     revision: int
@@ -282,6 +284,7 @@ class State(BaseModel):
     follow: Following
     files_problem: str | None
     output: OutputShown
+    views: list[str]
     notice: str = ''
 
 
@@ -402,13 +405,19 @@ class BatchCounts(BaseModel):
 
 class Plot(BaseModel):
     """
-    A Plotly figure of results. ``note`` describes what it shows, and
-    ``colors`` maps the key of each row drawn to the colour of its curve.
+    Plotly figures of results, none if there is nothing to draw. ``note``
+    describes what they show.
+
+    ``colors`` maps the name of each curve in the legend to its colour. That is
+    the key of its row, for a view that draws a curve per row. A view that
+    draws one row in several curves sets ``row`` to the key of that row, and
+    names each curve by its label.
     """
 
-    figure: dict[str, Any] | None
+    figures: list[dict[str, Any]]
     note: str
     colors: dict[str, str] = {}
+    row: str | None = None
 
 
 # Requests
@@ -420,6 +429,12 @@ class Key(BaseModel):
 
 class Keys(BaseModel):
     keys: list[str] = []
+
+
+class PlotView(Keys):
+    """The rows ``keys`` to draw in the view titled ``view``, or the first view."""
+
+    view: str | None = None
 
 
 class Cells(BaseModel):

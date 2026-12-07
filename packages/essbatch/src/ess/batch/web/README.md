@@ -69,7 +69,7 @@ Each piece of state has one owner, and only the owner writes it:
 | `Runs` | the listing of the files; corrections of runs (through `CorrectedFiles`) | the listing only |
 | `LastStep` | the outcome of the last step of Follow | yes |
 | `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
-| the browser | view, tab, selection, filter, sort, plot axes, the draft of the output options | yes |
+| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the output options | yes |
 
 The browser holds the draft of the output options, but the server holds the settings draft.
 A partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
@@ -111,7 +111,7 @@ A request returns what the page needs next:
 | any request that fails | 422 `{message}` (`errors.Rejected`), or 404 for a label without a batch (`errors.NotFound`) |
 
 How an exception becomes a message is in `errors.py`.
-Code of the application, such as a row source, the file source or a drawing, may raise anything: the page shows the message and keeps working.
+Code of the application, such as a row source, the file source or a view of the results, may raise anything: the page shows the message and keeps working.
 
 ## Threads and the lock
 
@@ -204,7 +204,7 @@ The poll, the counts and the other reads (`api/runs`, `api/sources`, `api/plot`,
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and the plot axes (`WORKSPACE` in `app.js`), per batch the filter, the selection and the sort (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and the plot axes (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort and the view of the results (`BATCH`).
 
 ## The map of the workflows
 

@@ -601,6 +601,7 @@ body[inert] main { opacity: 0.6; transition: opacity 0.1s 0.3s; }
 
 #tab-result { overflow: hidden; }
 .plot-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+#plot-view { height: 24px; padding: 0 4px; font-weight: 400; }
 .axes { display: flex; gap: 4px; font-weight: 400; }
 .axes button { color: var(--muted); }
 .axes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }

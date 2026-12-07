@@ -125,4 +125,5 @@ def test_the_page_of_raw_runs_draws_a_histogram_per_run(tmp_path: Path) -> None:
 
     assert spec == BANK_HISTOGRAM
     assert [r['status'] for r in state['rows']] == ['done', 'done']
-    assert [curve['name'] for curve in plot['figure']['data']] == ['1', '2']
+    (figure,) = plot['figures']
+    assert [curve['name'] for curve in figure['data']] == ['1', '2']

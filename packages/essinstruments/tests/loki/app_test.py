@@ -14,11 +14,17 @@ from typing import Any
 import numpy as np
 import panel as pn
 import pytest
+from ess.batch import plots
+from ess.batch.plots import Shown
+from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.plots import PLOTS
+from ess.instruments.loki.specs import IOFQ, SUBTRACT
 
 from ess.apps import FolderFiles, Listing, Record, file, local
 from ess.apps.panel import App
+from ess.apps.plotting import evaluate
+from ess.spec import WorkflowSpec
 
 pn.extension('tabulator')
 
@@ -172,3 +178,40 @@ def test_the_plots_of_loki_draw_the_outputs_of_real_records(session: Session) ->
     (transmission,) = drawn[session.sample.id, 'Transmission'].axes
     assert transmission.get_title() == 'Transmission'
     assert transmission.get_legend() is None  # the one curve of the run
+
+
+def test_the_views_of_the_batch_page_of_loki_draw_the_outputs_of_real_records(
+    session: Session,
+) -> None:
+    client = session.app.client
+
+    def shown(spec: WorkflowSpec[Any, Any], record: Record) -> dict[str, Any]:
+        """The figure of each view of ``spec`` of ``record``, by title."""
+        return {
+            view.title: plots.drawn(
+                [
+                    Shown(
+                        'k',
+                        'row',
+                        0,
+                        False,
+                        evaluate(view, client, record, spec.outputs),
+                    )
+                ]
+            )[0]
+            for view in LOKI.views[spec.name]
+        }
+
+    sample, subtracted = (
+        shown(IOFQ, session.sample),
+        shown(SUBTRACT, session.subtracted),
+    )
+
+    assert list(sample) == ['I(Q)', 'Transmission']
+    assert list(subtracted) == ['I(Q)']
+    iofq = client.output(session.sample, 'iofq').intensity
+    (curve,) = sample['I(Q)']['data']
+    assert np.allclose(np.array(curve['y'], dtype=float), iofq.values, equal_nan=True)
+    assert sample['Transmission']['layout']['xaxis']['title']['text'] == (
+        'wavelength [Å]'
+    )
