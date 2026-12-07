@@ -57,20 +57,25 @@
               <button type="button" data-reduce="selected">Reduce selected <small id="n-selected"></small></button>
             </div>
           </div>
-          <button type="button" id="cancel">Cancel</button>
+          <button type="button" class="danger" id="cancel" hidden>Cancel</button>
           <span class="spacer"></span>
-          <span class="status-line bad" id="files-problem" hidden></span>
           <span class="status-line" id="follow-status"></span>
           <button type="button" class="quiet" id="follow" hidden>Follow</button>
           <button type="button" class="quiet" id="stop-follow" hidden>Stop following</button>
-          <button type="button" class="quiet" id="relist" title="List the runs again. No row changes.">↻ List runs again</button>
+          <span class="status-line bad" id="files-problem" hidden></span>
+          <button type="button" class="quiet" id="relist" aria-label="List runs again" title="List the runs again. No row changes."><span aria-hidden="true">↻</span><span class="label" hidden> List runs again</span></button>
         </div>
         <div class="chips" id="chips" role="group" aria-label="Show rows that are"></div>
         <div class="grid" id="rows"></div>
         <div class="table-foot">
           <button type="button" class="quiet" id="add-row">+ Add row</button>
-          <button type="button" class="quiet" id="add-rows-open" hidden>+ Add rows from the source</button>
-          <button type="button" class="quiet" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now" hidden>↻ Replace rows</button>
+          <div class="menu" id="add-menu" hidden>
+            <button type="button" class="quiet menu-button" aria-haspopup="true">+ Add rows <span class="caret">▾</span></button>
+            <div class="menu-items" role="menu" hidden>
+              <button type="button" id="add-rows-open">From the source…</button>
+              <button type="button" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now">Replace changed rows…</button>
+            </div>
+          </div>
           <form class="add-form" id="add-form" hidden>
             <input type="text" name="key" placeholder="Key" aria-label="Key of the new row" aria-describedby="add-key-hint" required>
             <button type="submit">Add</button>

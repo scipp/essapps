@@ -255,6 +255,8 @@ function render(state) {
   renderFollow(state.follow);
   $('files-problem').hidden = !state.files_problem;
   $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
+  // The button that may end the problem shows its label beside it.
+  $('relist').querySelector('.label').hidden = !state.files_problem;
   renderSettings(state);
   renderBatch(state);
   renderOutput(state);
@@ -887,8 +889,7 @@ function renderAction(action, settingsChanged) {
   button.classList.toggle('running', running);
   button.disabled = running || action.remaining === 0 || Boolean(action.blocked);
   button.title = action.blocked ? `${action.blocked}. See the Settings tab.` : '';
-  $('cancel').disabled = action.running === 0;
-  $('cancel').classList.toggle('danger', action.running > 0);
+  $('cancel').hidden = action.running === 0;
   $('n-remaining').textContent = action.remaining;
   $('n-again').textContent = action.again;
   $('n-settings-changed').textContent = settingsChanged;
@@ -961,7 +962,7 @@ function renderSubmitErrors(errors) {
 }
 
 function renderFollow(follow) {
-  $('add-rows-open').hidden = $('replace-rows-open').hidden = follow.row_source === null;
+  placeAddRow(follow.row_source !== null);
   $('follow').hidden = follow.row_source === null || follow.on;
   $('follow-status').hidden = $('stop-follow').hidden = !follow.on;
   const status = $('follow-status');
@@ -970,6 +971,27 @@ function renderFollow(follow) {
   status.textContent = follow.failure ?? `Following, every ${follow.interval} s${incomplete}`;
   status.title = status.textContent;
   rows.empty.textContent = follow.on ? 'No rows yet. Follow adds the rows of the runs that arrive.' : NO_ROWS;
+}
+
+// With a row source, the footer adds rows by the menu "Add rows", whose first
+// item is the button "Add row"; without one, that button stands alone.
+function placeAddRow(inMenu) {
+  const [button, menu] = [$('add-row'), $('add-menu')];
+  if (menu.contains(button) !== inMenu) {
+    if (inMenu) menu.querySelector('.menu-items').prepend(button);
+    else menu.before(button);
+    button.textContent = inMenu ? 'Empty row…' : '+ Add row';
+    button.classList.toggle('quiet', !inMenu);
+  }
+  showAddRow();
+}
+
+// The button or the menu that adds rows shows unless the form of the key does.
+function showAddRow() {
+  const inMenu = $('add-menu').contains($('add-row'));
+  const closed = $('add-form').hidden;
+  $('add-row').hidden = !inMenu && !closed;
+  $('add-menu').hidden = !inMenu || !closed;
 }
 
 function startFollowing() {
@@ -1520,7 +1542,7 @@ function when(iso) {
 
 function closeAdd() {
   $('add-form').hidden = true;
-  $('add-row').hidden = false;
+  showAddRow();
 }
 
 function openMenu(menu) {
@@ -1622,10 +1644,13 @@ function wire() {
     hideMessage();
   };
 
+  const addMenu = $('add-menu');
+  addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
+  addMenu.querySelector('.menu-items').addEventListener('click', () => (addMenu.querySelector('.menu-items').hidden = true));
   const addForm = $('add-form');
   $('add-row').onclick = () => {
     addForm.hidden = false;
-    $('add-row').hidden = true;
+    showAddRow();
     addForm.key.value = '';
     addForm.key.focus();
   };

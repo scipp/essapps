@@ -312,8 +312,115 @@ def test_the_selection_and_the_plot_stay_put_while_rows_run(
     page.wait_for_selector('.chip.st-done')
 
 
-def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
+def add_rows(page: Any, item: str) -> None:
+    """Click ``item`` of the menu "Add rows" of the footer of the rows."""
+    page.click('#add-menu .menu-button')
+    page.click(item)
+
+
+def test_cancel_shows_only_while_rows_run(page: Any, client: Client, gate: Gate) -> None:
+    idle = page.is_hidden('#cancel')
+    gate.close()
+    page.click('#reduce')
+
+    page.wait_for_selector('#cancel:visible')
+    page.click('#cancel')
+
+    page.wait_for_selector('#cancel', state='hidden')
+    assert idle
+    gate.open()
+    client.wait(client.records())
+
+
+def test_a_batch_of_a_source_adds_rows_by_a_menu(page: Any) -> None:
+    alone = page.is_visible('#add-row')
+
+    page.click('#add-menu .menu-button')
+
+    items = page.locator('#add-menu .menu-items button').all_inner_texts()
+    assert not alone
+    assert items == ['Empty row…', 'From the source…', 'Replace changed rows…']
+    assert [page.is_visible(f'#{i}') for i in ADD_ITEMS] == [True, True, True]
+
+
+ADD_ITEMS = ['add-row', 'add-rows-open', 'replace-rows-open']
+
+
+def test_a_batch_without_a_source_adds_a_row_by_one_button(page: Any) -> None:
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    page.select_option('#new-source', label='none: no rows')
+    page.fill('#new-title', 'Plain')
+    page.click('#new-batch [type=submit]')
+    page.wait_for_selector('#title:has-text("Plain")')
+
+    page.wait_for_selector('#add-row:visible:text-is("+ Add row")')
+    assert page.is_hidden('#add-menu')
     page.click('#add-row')
+    page.wait_for_selector('#add-form:visible')
+    assert page.is_hidden('#add-row')
+
+
+def test_the_menu_to_add_rows_gives_way_to_the_form_of_the_key_and_returns(
+    page: Any,
+) -> None:
+    add_rows(page, '#add-row')
+    page.wait_for_selector('#add-form:visible')
+    closed = page.is_hidden('#add-menu')
+    page.wait_for_timeout(1500)
+    stays = page.is_hidden('#add-menu')
+
+    page.keyboard.press('Escape')
+
+    page.wait_for_selector('#add-menu .menu-button:visible')
+    assert closed
+    assert stays
+    assert page.is_hidden('#add-menu .menu-items')
+
+
+def test_escape_closes_the_menu_to_add_rows(page: Any) -> None:
+    page.click('#add-menu .menu-button')
+    page.wait_for_selector('#add-menu .menu-items:visible')
+
+    page.keyboard.press('Escape')
+
+    page.wait_for_selector('#add-menu .menu-items', state='hidden')
+
+
+def test_the_footer_of_the_rows_fits_a_narrow_window_with_rows_selected(
+    page: Any,
+) -> None:
+    page.set_viewport_size({'width': 1000, 'height': 800})
+    select(page, 'sds')
+    page.wait_for_selector('#remove:visible')
+
+    wide, shown = page.eval_on_selector(
+        '.table-foot', 'foot => [foot.scrollWidth, foot.clientWidth]'
+    )
+
+    assert wide <= shown
+
+
+def test_the_button_to_list_the_runs_again_has_its_label_beside_a_problem(
+    page: Any, fake: FakeFiles
+) -> None:
+    named = page.get_attribute('#relist', 'aria-label')
+    icon = page.is_hidden('#relist .label')
+
+    with toys.unreachable(fake, 'list'):
+        page.click('#relist')
+        page.wait_for_selector('#files-problem:visible')
+        labelled = page.is_visible('#relist .label')
+    page.click('#relist')
+
+    page.wait_for_selector('#relist .label', state='hidden')
+    assert named == 'List runs again'
+    assert icon
+    assert labelled
+
+
+def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
+    add_rows(page, '#add-row')
     page.keyboard.type('blank')
     page.keyboard.press('Enter')
 
@@ -334,7 +441,7 @@ def test_typing_in_a_run_cell_replaces_what_it_shows(page: Any, batch: Batch) ->
 def test_an_empty_run_cell_left_writes_nothing_and_tab_goes_on(
     page: Any, batch: Batch
 ) -> None:
-    page.click('#add-row')
+    add_rows(page, '#add-row')
     page.keyboard.type('blank')
     page.keyboard.press('Enter')
     page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
@@ -355,7 +462,7 @@ def test_an_empty_run_cell_left_writes_nothing_and_tab_goes_on(
 def test_an_option_clicked_in_an_empty_run_cell_is_written(
     page: Any, batch: Batch
 ) -> None:
-    page.click('#add-row')
+    add_rows(page, '#add-row')
     page.keyboard.type('blank')
     page.keyboard.press('Enter')
     page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
@@ -1031,7 +1138,7 @@ HTML = '<img src=x onerror="window.__xss = 1">'
 
 
 def test_html_in_the_name_of_a_row_shows_as_text_in_its_tooltip(page: Any) -> None:
-    page.click('#add-row')
+    add_rows(page, '#add-row')
     page.keyboard.type(HTML)
     page.keyboard.press('Enter')
     name = page.locator('#rows .tabulator-cell[tabulator-field=name]', has_text='<img')
@@ -1622,7 +1729,7 @@ def test_a_change_closes_the_menus_dialogs_and_forms_of_the_batch_before(
     to_batch(page, 'Other')
     page.click('[data-tab=batch]')
     page.fill('#batch-title', 'Typed')
-    page.click('#add-row')
+    add_rows(page, '#add-row')
     page.keyboard.type('typed')
     page.click('#files .menu-button')
     page.go_back()
@@ -1631,7 +1738,7 @@ def test_a_change_closes_the_menus_dialogs_and_forms_of_the_batch_before(
     assert page.input_value('#batch-title') == 'Scan'
     assert page.is_hidden('#add-form')
     assert page.is_hidden('#files .menu-items')
-    page.click('#add-rows-open')
+    add_rows(page, '#add-rows-open')
     page.wait_for_selector('#add-rows[open]')
 
     page.go_forward()
@@ -2058,7 +2165,7 @@ def test_rows_picked_in_the_dialog_are_added_from_the_runs(
     sample(4, 'ethanol')
     sample(5, 'acetone', partner=False)
 
-    page.click('#add-rows-open')
+    add_rows(page, '#add-rows-open')
     page.wait_for_selector(
         '#add-rows-list tr:has-text("acetone") .pill:text-is("incomplete")'
     )
@@ -2150,7 +2257,7 @@ def test_a_row_replaced_from_the_runs_after_a_newer_result_is_outdated(
     reduce_again(manager, 'find', '1')
     chained.wait_for_selector('#rows .status .newer')
 
-    chained.click('#replace-rows-open')
+    add_rows(chained, '#replace-rows-open')
     chained.check('#replace-rows-list input[aria-label=sds]')
     chained.click('#replace-rows [value=replace]')
 

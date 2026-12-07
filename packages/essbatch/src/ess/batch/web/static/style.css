@@ -438,6 +438,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
   border-top: 1px solid var(--line);
   color: var(--muted);
 }
+/* The menu "Add rows" opens upwards, from its left edge. */
+.table-foot .menu-items { top: auto; right: auto; bottom: calc(100% + 4px); left: 0; }
 .add-form { display: flex; align-items: center; gap: 4px; }
 .add-form input { width: 220px; }
 
@@ -666,6 +668,8 @@ main.wide .right { display: none; }
 .status .changed { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .status-line { margin-right: 12px; color: var(--muted); font-size: 12px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-line.bad { color: var(--bad); }
+#files-problem { margin-right: 0; }
+#relist { padding: 0 8px; }
 /* A line across the Settings tab that says how the settings stand. */
 .settings-bar {
   display: flex;
