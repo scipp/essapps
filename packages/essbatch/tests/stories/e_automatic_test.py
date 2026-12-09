@@ -4,11 +4,11 @@
 
 # ruff: noqa: F821
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, FileInfo, RowSource, rows_of
+from ess.batch import Batch, RowSource, rows_of
 from ess.batch.auto import step
 from pydantic import BaseModel
 
@@ -21,12 +21,9 @@ from . import toys
 NO_PUBLISH = 'Client.publish and FakeFiles.add_published do not exist'
 
 
-def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
+def per_run(files: pd.DataFrame) -> pd.DataFrame:
     """A row per file the source's selector matches: every raw file."""
-    return pd.DataFrame(
-        {'sample': [f.ref.file for f in files]},
-        index=[str(f.metadata['run']) for f in files],
-    )
+    return pd.DataFrame({'sample': files.index}, index=files['run'].map(str))
 
 
 class RunFills(BaseModel):
@@ -41,7 +38,7 @@ class SeriesNotes(BaseModel):
     sample: str
 
 
-PER_RUN = RowSource(per_run, fills=RunFills)
+PER_RUN = RowSource(per_run, fills=RunFills, metadata=('run',))
 
 
 def iofq_batch(client: Client) -> Batch:
@@ -55,25 +52,19 @@ def iofq_batch(client: Client) -> Batch:
     )
 
 
-def angles(files: Sequence[FileInfo]) -> pd.DataFrame:
+def angles(files: pd.DataFrame) -> pd.DataFrame:
     """
     A row per sample: its runs so far, in run order, keyed by the sample and
     the runs, so that a list that grows is a new row, whatever the order the
     runs are listed in.
     """
-    runs: dict[str, list[FileInfo]] = {}
-    for f in sorted(files, key=lambda f: f.metadata['run']):
-        if f.metadata.get('role') == 'sample':
-            runs.setdefault(f.metadata['sample'], []).append(f)
+    samples = files[files['role'] == 'sample'].sort_values('run')
+    runs = dict(iter(samples.groupby('sample', sort=False)))
     keys = [
-        f'{sample}@{",".join(str(f.metadata["run"]) for f in found)}'
-        for sample, found in runs.items()
+        f'{sample}@{",".join(map(str, found["run"]))}' for sample, found in runs.items()
     ]
     return pd.DataFrame(
-        {
-            'sample': list(runs),
-            'runs': [[f.ref.file for f in found] for found in runs.values()],
-        },
+        {'sample': list(runs), 'runs': [list(found.index) for found in runs.values()]},
         index=keys,
     )
 
@@ -82,7 +73,12 @@ def test_e1_series_grows_reduction_follows(
     client: Client, connect: Callable[..., Client], measure: toys.Measure
 ) -> None:
     reference = measure(1, [1.0, 1.0], role='reference')
-    source = RowSource(angles, fills=SeriesFills, notes=SeriesNotes)
+    source = RowSource(
+        angles,
+        fills=SeriesFills,
+        notes=SeriesNotes,
+        metadata=('run', 'role', 'sample'),
+    )
     batch = Batch(
         client,
         toys.STITCH,

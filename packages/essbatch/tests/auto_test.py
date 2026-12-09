@@ -5,7 +5,7 @@ Automatic reduction: which rows a step adds and reduces, and why a row did not
 run; what a source makes.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -18,7 +18,6 @@ from ess.batch import (
     BatchManager,
     CorrectedFiles,
     DefinitionWriteError,
-    FileInfo,
     FolderDefinitions,
     Intake,
     RowFunction,
@@ -103,13 +102,13 @@ def _loop(
 ) -> Stepping:
     """A loop on ``client``, which may be a fake that wraps a client."""
     batch = Batch(client, PLAIN, label='scan', table=rows(client))
-    return Stepping(batch, RowSource(make, fills=fills, notes=PairNotes))
+    return Stepping(batch, replace(PAIRS, rows=make, fills=fills))
 
 
 def _changed(make: RowFunction, **cells: Any) -> RowFunction:
     """``make``, with ``cells`` set in each row that it makes, by key."""
 
-    def changed(files: Sequence[FileInfo]) -> pd.DataFrame:
+    def changed(files: pd.DataFrame) -> pd.DataFrame:
         frame = make(files)
         for key, row in cells.items():
             for column, cell in row.items():
@@ -184,23 +183,23 @@ def test_a_row_waits_until_it_is_complete_and_is_not_in_the_table(
     assert list(loop.batch.table().index) == []
 
 
-def _per_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
+def _per_sample(files: pd.DataFrame) -> pd.DataFrame:
     """
     A row per sample, with its sample and transmission runs so far, in run
     order; ``trans_runs`` is empty until a transmission run arrives.
     """
     runs: dict[str, dict[str, list[str]]] = {}
-    for f in sorted(files, key=lambda f: f.metadata['run']):
-        column = 'trans_runs' if f.metadata['role'] == 'transmission' else 'sample_runs'
-        runs.setdefault(f.metadata['sample'], {}).setdefault(column, []).append(
-            str(f.ref)
-        )
+    for f in files.sort_values('run').itertuples():
+        column = 'trans_runs' if f.role == 'transmission' else 'sample_runs'
+        runs.setdefault(f.sample, {}).setdefault(column, []).append(f.Index)
     frame = pd.DataFrame.from_dict(runs, orient='index')
     return frame.rename_axis(KEY)
 
 
 def _repeated(client: Client) -> Stepping:
-    source = RowSource(_per_sample, fills=RepeatedFills)
+    source = RowSource(
+        _per_sample, fills=RepeatedFills, metadata=('run', 'role', 'sample')
+    )
     table = rows_of(client, source)
     batch = Batch(
         client,
@@ -324,19 +323,19 @@ def test_a_new_loop_of_any_submitter_reduces_only_the_rows_without_a_result(
     assert list(restarted.step()) == ['2']
 
 
-def _with_first_transmission(files: Sequence[FileInfo]) -> pd.DataFrame:
+def _with_first_transmission(files: pd.DataFrame) -> pd.DataFrame:
     """A row per sample run, each with the first transmission run."""
-    transmission = next(f.ref for f in files if f.metadata['role'] == 'transmission')
+    transmission = files.index[files['role'] == 'transmission'][0]
     return (
         pd.DataFrame.from_records(
             [
-                {KEY: str(f.metadata['run']), 'sample': str(f.ref)}
-                for f in files
-                if f.metadata['role'] == 'sample'
+                {KEY: str(f.run), 'sample': f.Index}
+                for f in files.itertuples()
+                if f.role == 'sample'
             ]
         )
         .set_index(KEY)
-        .assign(transmission=str(transmission))
+        .assign(transmission=transmission)
     )
 
 
@@ -451,7 +450,7 @@ def test_a_row_added_by_a_person_is_reduced_by_the_next_step(
 def test_a_row_whose_key_changes_is_added_and_reduced_under_its_new_key(
     client: Client, sample: Measure, files: CorrectedFiles
 ) -> None:
-    def by_name(files: Sequence[FileInfo]) -> pd.DataFrame:
+    def by_name(files: pd.DataFrame) -> pd.DataFrame:
         return pair(files).set_index('name', drop=False).rename_axis(KEY)
 
     loop = _loop(client, by_name)
@@ -506,7 +505,7 @@ def test_a_row_reads_the_record_of_its_row_in_a_batch_stepped_before(
 ) -> None:
     find = Batch(client, FIND, label='find', table=rows_of(client, SAMPLES))
 
-    def with_offset(files: Sequence[FileInfo]) -> pd.DataFrame:
+    def with_offset(files: pd.DataFrame) -> pd.DataFrame:
         found = {k: s.record for k, s in find.state().items() if s.record}
         offsets = {k: {'offset': cell_of(r.ref('offset'))} for k, r in found.items()}
         return _changed(pair, **offsets)(files)
@@ -728,6 +727,7 @@ def test_a_cell_of_another_type_than_its_source_column_is_named_with_the_source(
         _changed(pair, **{'1': {'thickness': 'thick'}}),
         fills=ThickFills,
         notes=PairNotes,
+        metadata=PAIRS.metadata,
     )
     intake = Intake(
         BatchManager(client, definitions=definitions), sources={'pairs': thick}

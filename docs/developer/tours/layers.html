@@ -179,11 +179,12 @@ app = App(client)` },
 
 def angles(files):
     runs = {}
-    for f in sorted(files, key=lambda f: f.metadata['run']):
-        runs.setdefault(f.metadata['sample'], []).append(str(f.ref))
+    for f in files.sort_values('run').itertuples():
+        runs.setdefault(f.sample, []).append(f.Index)
     return pd.DataFrame({'runs': runs.values()}, index=list(runs))
 
-source = RowSource(angles, fills=Angles, selector=Selector(role='sample'))
+source = RowSource(angles, fills=Angles, metadata=('run', 'sample'),
+                   selector=Selector(role='sample'))
 intake = Intake(BatchManager(client, definitions=FolderDefinitions(folder)),
                 sources={'angles': source})
 intake.create('stitch', title='reflectivity', source='angles', follow=True,

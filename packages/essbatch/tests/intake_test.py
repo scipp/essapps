@@ -15,6 +15,7 @@ from ess.batch import (
     Intake,
     Range,
     RowSource,
+    rows_of,
 )
 from ess.batch.auto import Step
 from ess.batch.definition import (
@@ -581,6 +582,23 @@ def test_why_a_source_does_not_fit_names_each_column_and_its_problem() -> None:
     ]
 
 
+def test_a_row_function_receives_a_column_per_field_of_metadata_and_no_other(
+    client: Client, fake: FakeFiles
+) -> None:
+    run = fake.measure(1, 1.0, role='sample', sample='water')
+    received = []
+
+    def recording(files: pd.DataFrame) -> pd.DataFrame:
+        received.append(files)
+        return pd.DataFrame()
+
+    rows_of(client, RowSource(recording, fills=NoFills, metadata=('run', 'can')))
+
+    (files,) = received
+    assert files.index.name == 'file'
+    assert files.to_dict('index') == {str(run): {'run': 1, 'can': None}}
+
+
 def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
     intake: Intake, fake: FakeFiles, sample: Measure
 ) -> None:
@@ -588,11 +606,16 @@ def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
         thickness: float
 
     def thick(files: Any) -> pd.DataFrame:
-        given = {str(f.metadata['run']): f.metadata.get('thickness') for f in files}
+        given = {str(f.run): f.thickness for f in files.itertuples()}
         rows = pair(files)
         return rows.assign(thickness=[given[k] for k in rows.index])
 
-    source = RowSource(thick, fills=ThickFills, notes=PairNotes)
+    source = RowSource(
+        thick,
+        fills=ThickFills,
+        notes=PairNotes,
+        metadata=(*PAIRS.metadata, 'thickness'),
+    )
     filling = Intake(intake.manager, sources={'thick': source})
     filling.create('plain', title='A', source='thick', label='a', follow=True)
     fake.measure(1, 1.0, role='sample', sample='water', thickness=2.0)

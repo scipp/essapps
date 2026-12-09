@@ -2,14 +2,14 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Row sources: code of an application that makes rows of a batch table from
-the files, and from the results of another batch.
+the files table, and from the results of another batch.
 
 A source links to specs in two relations: each field of its ``fills`` to the
 parameter of a spec with the same name, if its cells fill that parameter
 (:func:`unfit`), and each field of its ``reads`` to the one output of the spec
 of the batch read whose type fits it (:func:`outputs_read`).
-:func:`rows_of` makes the rows, from the files and from what a chain row
-function receives of the batch read (:func:`read_of`).
+:func:`rows_of` makes the rows, from the files table (:func:`files_table`)
+and from what the row function receives of the batch read (:func:`read_of`).
 
 Guide: ``packages/essbatch/docs/batch.md``, "Writing a row source".
 """
@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from functools import cached_property
-from typing import Any, cast
+from typing import Any
 
 import pandas as pd
 from pydantic import BaseModel, create_model
@@ -32,37 +32,44 @@ from ess.spec.field_types import FieldShape, FileKind, List
 
 from .table import KEY, dtypes, typed
 
-
-@dataclass(frozen=True)
-class FileInfo:
-    """A file and its metadata, as a :data:`RowFunction` receives it."""
-
-    ref: FileRef
-    metadata: Mapping[str, Any]
+FILE = 'file'
+"""The name of the index of the files table: the file of each row."""
 
 
-def _file_infos(client: Client, selector: Selector | None = None) -> list[FileInfo]:
-    """The files ``selector`` matches, raw files if not given, with their metadata."""
-    refs = client.files.list(Selector() if selector is None else selector)
-    return [
-        FileInfo(*pair) for pair in zip(refs, client.files.metadata(refs), strict=True)
-    ]
+def files_table(
+    files: Mapping[FileRef, Mapping[str, Any]], metadata: Sequence[str]
+) -> pd.DataFrame:
+    """
+    The files table that a :data:`RowFunction` receives: a row per file of
+    ``files``, with the file as index, as a cell holds it, and a column per
+    field of ``metadata``, ``None`` where a file lacks the field::
+
+        files_table({FileRef(file='run:1'): {'run': 1, 'role': 'sample'}},
+                    ['run', 'can'])
+        #        run   can
+        # file
+        # run:1    1  None
+    """
+    index = pd.Index([str(ref) for ref in files], name=FILE, dtype='string')
+    columns = {
+        field: pd.Series([m.get(field) for m in files.values()], index, dtype=object)
+        for field in metadata
+    }
+    return pd.DataFrame(columns, index=index)
 
 
-type RowFunction = Callable[[Sequence[FileInfo]], pd.DataFrame]
+type RowFunction = (
+    Callable[[pd.DataFrame], pd.DataFrame]
+    | Callable[[pd.DataFrame, pd.DataFrame], pd.DataFrame]
+)
 """
-A function from the files to the rows of a source.
+A function from the tables that a source reads to its rows.
 
+It receives the files table (:func:`files_table`) and, if the source has
+:attr:`RowSource.reads`, the outputs read of another batch (:func:`read_of`).
 It returns the key of each row as index, as text, and a column per field of
-:attr:`RowSource.fills` and :attr:`RowSource.notes`, a file as its name
-(:func:`~.table.cell_of`). A field without a column is an empty column.
-"""
-
-type ChainRowFunction = Callable[[Sequence[FileInfo], pd.DataFrame], pd.DataFrame]
-"""
-A function from the files and the outputs read of another batch
-(:func:`read_of`) to the rows of a source, returned as by a
-:data:`RowFunction`.
+:attr:`RowSource.fills` and :attr:`RowSource.notes`. A field without a column
+is an empty column.
 """
 
 
@@ -73,26 +80,27 @@ class NoNotes(BaseModel):
 @dataclass(frozen=True)
 class RowSource:
     """
-    A :data:`RowFunction` or :data:`ChainRowFunction`, the models of its
-    rows, and the files it receives.
+    A :data:`RowFunction`, the models of its rows, and what it receives.
 
     Parameters
     ----------
     rows:
-        A :data:`ChainRowFunction` if ``reads`` is given, else a
-        :data:`RowFunction`.
+        Has a second parameter if ``reads`` is given.
     fills:
         The source columns: the parameters that a row fills, of the specs
         that the source can fill (:func:`unfit`). A row is complete once it has
         a value in each.
     notes:
         The other columns of a row, such as a name; never part of a request.
+    metadata:
+        The fields of the metadata of a file that ``rows`` receives, each as a
+        column of the files table.
     reads:
         What ``rows`` receives of each row of the batch read, each field
         typed ``Referenced[T]``. Which batch is read is chosen when a batch is
         made from the source (:meth:`~.intake.Intake.create`).
     selector:
-        The files that ``rows`` receives. Raw files if ``None``.
+        The files that are the rows of the files table. Raw files if ``None``.
     description:
         For a person: what a row is and how ``rows`` pairs the files.
         ``essbatch sources`` shows it.
@@ -105,10 +113,11 @@ class RowSource:
         or ``reads`` has no field or a field not typed ``Referenced[T]``.
     """
 
-    rows: RowFunction | ChainRowFunction
+    rows: RowFunction
     _: KW_ONLY
     fills: type[BaseModel]
     notes: type[BaseModel] = NoNotes
+    metadata: tuple[str, ...] = ()
     reads: type[BaseModel] | None = None
     selector: Selector | None = None
     description: str = ''
@@ -281,7 +290,7 @@ def can_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> bool:
 
 def read_of(results: pd.DataFrame, outputs: Mapping[str, str]) -> pd.DataFrame:
     """
-    What a :data:`ChainRowFunction` receives of a batch, from its results as
+    What a :data:`RowFunction` receives of a batch, from its results as
     :func:`~.frames.with_results` returns them: a row per row whose status is
     ``done``, by key, with a cell per item of ``outputs``
     (:func:`outputs_read`) that refers to that output of the row's record::
@@ -319,11 +328,12 @@ def rows_of(
     """
     if (read is None) != (source.reads is None):
         raise ValueError('give what is read exactly for a source that reads a batch')
-    files = _file_infos(client, source.selector)
-    if read is None:
-        frame = cast(RowFunction, source.rows)(files)
-    else:
-        frame = cast(ChainRowFunction, source.rows)(files, read)
+    refs = client.files.list(source.selector or Selector())
+    listed = dict(zip(refs, client.files.metadata(refs), strict=True))
+    tables = [files_table(listed, source.metadata)]
+    if read is not None:
+        tables.append(read)
+    frame = source.rows(*tables)
     fields = source._row.model_fields
     if extra := [c for c in frame.columns if c not in fields]:
         raise ValueError(

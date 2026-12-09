@@ -4,7 +4,7 @@
 
 import json
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -16,7 +16,6 @@ from ess.batch import (
     BatchManager,
     CorrectedFiles,
     DefinitionWriteError,
-    FileInfo,
     FolderDefinitions,
     Header,
     Intake,
@@ -43,19 +42,19 @@ from ess.spec import Binding, RunFile
 from .toys import PLAIN, Measure, edit, rows
 
 
-def first_transmission(files: Sequence[FileInfo]) -> pd.DataFrame:
+def first_transmission(files: pd.DataFrame) -> pd.DataFrame:
     """A row per sample run, each with the first transmission run listed."""
-    transmissions = [str(f.ref) for f in files if f.metadata['role'] == 'transmission']
+    transmissions = files.index[files['role'] == 'transmission']
     return pd.DataFrame.from_records(
         [
             {
-                KEY: str(f.metadata['run']),
-                'run': str(f.metadata['run']),
-                'sample': str(f.ref),
+                KEY: str(f.run),
+                'run': str(f.run),
+                'sample': f.Index,
                 'transmission': transmissions[0],
             }
-            for f in files
-            if f.metadata['role'] == 'sample'
+            for f in files.itertuples()
+            if f.role == 'sample'
         ]
     ).set_index(KEY)
 
@@ -69,7 +68,12 @@ class FirstNotes(BaseModel):
     run: str
 
 
-FIRST_TRANSMISSION = RowSource(first_transmission, fills=FirstFills, notes=FirstNotes)
+FIRST_TRANSMISSION = RowSource(
+    first_transmission,
+    fills=FirstFills,
+    notes=FirstNotes,
+    metadata=('run', 'role'),
+)
 
 type Opened = Callable[[], AbstractContextManager[tuple[Intake, CorrectedFiles]]]
 

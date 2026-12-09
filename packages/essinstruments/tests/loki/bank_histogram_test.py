@@ -12,16 +12,16 @@ import h5py
 import pytest
 import scipp as sc
 from ess.batch import (
-    FileInfo,
     Header,
     WorkspaceHeader,
     create_workspace,
     file_sources,
+    files_table,
     open_workspace,
 )
 from ess.batch.web import create_app, pages_of
 from ess.instruments.loki.app import LOKI
-from ess.instruments.loki.batch import per_run
+from ess.instruments.loki.batch import RAW_RUNS, per_run
 from ess.instruments.loki.bindings import BINDINGS, bank_histogram_binding
 from ess.instruments.loki.specs import BANK_HISTOGRAM, BankHistogramParams
 from fastapi.testclient import TestClient
@@ -77,10 +77,12 @@ def test_refuses_a_bank_that_the_file_lacks_or_without_events(tmp_path: Path) ->
 
 
 def test_a_row_per_raw_run_in_the_order_measured() -> None:
-    def info(run: int, **metadata: object) -> FileInfo:
-        return FileInfo(FileRef(file=f'pid:p/{run}'), {'run': str(run), **metadata})
+    files = {
+        FileRef(file='pid:p/2'): {'run': '2', 'title': 'second'},
+        FileRef(file='pid:p/1'): {'run': '1', 'title': 'first', 'sample': 'water'},
+    }
 
-    rows = per_run([info(2, title='second'), info(1, title='first', sample='water')])
+    rows = per_run(files_table(files, RAW_RUNS.metadata))
 
     assert rows.index.tolist() == ['1', '2']
     assert rows['run'].tolist() == ['pid:p/1', 'pid:p/2']
@@ -89,13 +91,13 @@ def test_a_row_per_raw_run_in_the_order_measured() -> None:
 
 
 def test_a_run_of_two_files_is_a_row_per_file_keyed_by_its_identity() -> None:
-    files = [
-        FileInfo(FileRef(file='pid:p/a'), {'run': '1'}),
-        FileInfo(FileRef(file='pid:p/b'), {'run': '1'}),
-        FileInfo(FileRef(file='pid:p/c'), {'run': '2'}),
-    ]
+    files = {
+        FileRef(file=f'pid:p/{f}'): {'run': run}
+        for f, run in zip('abc', '112', strict=True)
+    }
+    rows = per_run(files_table(files, RAW_RUNS.metadata))
 
-    assert per_run(files).index.tolist() == ['pid:p/a', 'pid:p/b', '2']
+    assert rows.index.tolist() == ['pid:p/a', 'pid:p/b', '2']
 
 
 def test_the_page_of_raw_runs_draws_a_histogram_per_run(tmp_path: Path) -> None:

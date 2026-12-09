@@ -10,8 +10,9 @@ import pytest
 from ess.batch import (
     Batch,
     BatchManager,
-    FileInfo,
     FolderDefinitions,
+    RowSource,
+    files_table,
     frames,
     read_of,
     rows_of,
@@ -33,9 +34,16 @@ from ess.instruments.loki.specs import (
 from ess.apps import Client, FolderFiles, Template, file, local
 from ess.spec import FileRef
 
+type Info = tuple[FileRef, dict[str, object]]
 
-def info(run: int, **metadata: object) -> FileInfo:
-    return FileInfo(FileRef(file=f'uuid:{run}'), {'run': run, **metadata})
+
+def info(run: int, **metadata: object) -> Info:
+    return FileRef(file=f'uuid:{run}'), {'run': run, **metadata}
+
+
+def table(files: list[Info], source: RowSource = MEASURED_RUNS) -> pd.DataFrame:
+    """The files table that ``source`` receives of ``files``."""
+    return files_table(dict(files), source.metadata)
 
 
 def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
@@ -55,12 +63,14 @@ def test_a_column_of_iofq_has_the_dtype_of_its_parameter() -> None:
 
 def test_a_sample_run_pairs_with_the_last_transmission_run_of_its_sample() -> None:
     rows = pair_by_sample(
-        [
-            info(1, role='sample', sample='water'),
-            info(2, role='transmission', sample='water'),
-            info(3, role='transmission', sample='water'),
-            info(4, role='transmission', sample='sds'),
-        ]
+        table(
+            [
+                info(1, role='sample', sample='water'),
+                info(2, role='transmission', sample='water'),
+                info(3, role='transmission', sample='water'),
+                info(4, role='transmission', sample='sds'),
+            ]
+        )
     )
 
     assert rows.to_dict('index') == {
@@ -82,7 +92,7 @@ def test_measured_runs_are_samples_and_cans_with_their_role() -> None:
         info(5, role='transmission'),
     ]
 
-    assert MEASURED_RUNS.rows(files).to_dict('index') == {
+    assert MEASURED_RUNS.rows(table(files)).to_dict('index') == {
         '1': {
             'name': 'can',
             'role': 'background',
@@ -106,18 +116,20 @@ def test_the_rows_do_not_depend_on_the_order_the_files_are_listed_in() -> None:
         info(2, role='sample', sample='water'),
     ]
 
-    rows = pair_by_sample(files)
+    rows = pair_by_sample(table(files))
 
-    pd.testing.assert_frame_equal(rows, pair_by_sample(files[::-1]))
+    pd.testing.assert_frame_equal(rows, pair_by_sample(table(files[::-1])))
     assert rows['transmission'].to_dict() == {'2': 'uuid:11', '10': 'uuid:11'}
 
 
 def test_a_row_is_keyed_by_its_run_or_by_its_file_without_one() -> None:
     rows = pair_by_sample(
-        [
-            info(342, role='sample', sample='water'),
-            FileInfo(FileRef(file='uuid:x'), {'role': 'sample', 'sample': 'oil'}),
-        ]
+        table(
+            [
+                info(342, role='sample', sample='water'),
+                (FileRef(file='uuid:x'), {'role': 'sample', 'sample': 'oil'}),
+            ]
+        )
     )
 
     assert list(rows.index) == ['342', 'uuid:x']
@@ -125,7 +137,7 @@ def test_a_row_is_keyed_by_its_run_or_by_its_file_without_one() -> None:
 
 def test_a_sample_measured_twice_has_two_rows() -> None:
     rows = pair_by_sample(
-        [info(1, role='sample', sample='w'), info(2, role='sample', sample='w')]
+        table([info(1, role='sample', sample='w'), info(2, role='sample', sample='w')])
     )
 
     assert list(rows.index) == ['1', '2']
@@ -139,13 +151,13 @@ def test_a_sample_measured_twice_has_two_rows() -> None:
     ],
 )
 def test_a_sample_run_without_a_partner_has_an_empty_cell(
-    files: list[FileInfo],
+    files: list[Info],
 ) -> None:
-    assert pd.isna(pair_by_sample(files).at['1', 'transmission'])
+    assert pd.isna(pair_by_sample(table(files)).at['1', 'transmission'])
 
 
 def test_other_runs_make_no_row() -> None:
-    assert pair_by_sample([info(1, role='transmission'), info(2)]).empty
+    assert pair_by_sample(table([info(1, role='transmission'), info(2)])).empty
 
 
 def iofq_read(*done: str) -> pd.DataFrame:
@@ -162,7 +174,7 @@ def test_subtracted_pairs_each_sample_done_with_the_iofq_of_its_can() -> None:
         info(5, role='sample', sample='sds', can='1'),
         info(7, role='sample', sample='dmso', can='1'),
     ]
-    rows = SUBTRACTED.rows(files, iofq_read('1', '4', '5'))
+    rows = SUBTRACTED.rows(table(files, SUBTRACTED), iofq_read('1', '4', '5'))
 
     assert rows.to_dict('index') == {
         '4': {
@@ -186,7 +198,7 @@ def test_subtracted_leaves_the_background_empty_until_the_can_is_done(
     sample = {} if can is None else {'can': can}
     files = [info(1, role='background'), info(4, role='sample', **sample)]
 
-    rows = SUBTRACTED.rows(files, iofq_read(*done))
+    rows = SUBTRACTED.rows(table(files, SUBTRACTED), iofq_read(*done))
 
     assert rows.at['4', 'sample'] == 'r4.iofq'
     assert pd.isna(rows.at['4', 'background'])
@@ -196,15 +208,19 @@ def test_subtracted_reads_the_role_and_the_can_from_the_files_now() -> None:
     read = iofq_read('1', '2', '4')
     files = [info(1), info(2), info(4, role='sample', can='2')]
 
-    assert SUBTRACTED.rows(files, read).at['4', 'background'] == 'r2.iofq'
-    assert SUBTRACTED.rows([info(4, role='background')], read).empty
+    assert (
+        SUBTRACTED.rows(table(files, SUBTRACTED), read).at['4', 'background']
+        == 'r2.iofq'
+    )
+    only_a_can = table([info(4, role='background')], SUBTRACTED)
+    assert SUBTRACTED.rows(only_a_can, read).empty
 
 
 def test_a_subtracted_result_is_described_by_the_runs_of_the_sample_and_the_can(
     tmp_path: Path,
 ) -> None:
     files = [info(1, role='background'), info(4, role='sample', can='1')]
-    rows = SUBTRACTED.rows(files, iofq_read('1', '4'))
+    rows = SUBTRACTED.rows(table(files, SUBTRACTED), iofq_read('1', '4'))
     with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
         manager = BatchManager(client, definitions=FolderDefinitions(tmp_path))
         batch = manager.create(SUBTRACT.name, title='Subtracted', table=rows)

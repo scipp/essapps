@@ -202,10 +202,10 @@ Every row complete now is then seen, and none is reduced again.
 
 ## Writing a row source
 
-A row source is a function from files to rows, a model of the parameters that a row fills, and a model of its notes:
+A row source is a function from the files table to rows, a model of the parameters that a row fills, and a model of its notes:
 
 ```python
-from ess.batch import FileInfo, RowSource
+from ess.batch import RowSource
 from ess.spec import RunFile, TransmissionRunFile
 
 class SampleFills(BaseModel):
@@ -215,25 +215,36 @@ class SampleFills(BaseModel):
 class SampleNotes(BaseModel):
     name: str | None
 
-def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
-    samples = [f for f in files if f.metadata.get('role') == 'sample']
-    records = [
-        {'key': str(f.metadata['run']), 'name': f.metadata.get('name'),
-         'run': str(f.ref),
-         'transmission': partner(f, files)}   # None if none is listed
-        for f in samples
-    ]
-    columns = ['key', 'name', 'run', 'transmission']
-    return pd.DataFrame.from_records(records, columns=columns).set_index('key')
+def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
+    # files: a row per file, and a column per field of metadata
+    #            run    role          name
+    # file
+    # run:60339  60339  sample        water
+    # run:60340  60340  transmission  water
+    transmissions = files[files['role'] == 'transmission']
+    transmission = dict(zip(transmissions['name'], transmissions.index))
+    samples = files[files['role'] == 'sample']
+    rows = pd.DataFrame(
+        {'name': samples['name'], 'run': samples.index,
+         'transmission': samples['name'].map(transmission)},   # empty if none is listed
+        index=samples.index,
+    )
+    return rows.set_axis(samples['run'].map(str)).rename_axis('key')
 
-SAMPLE_RUNS = RowSource(pair_by_sample, fills=SampleFills, notes=SampleNotes)
+SAMPLE_RUNS = RowSource(
+    pair_by_sample,
+    fills=SampleFills,
+    notes=SampleNotes,
+    metadata=('run', 'role', 'name'),
+)
 ```
 
+- The function receives the files table. Its index is the file as a cell holds it, such as `'run:60339'`.
+- The files table has a column per field of `metadata`, and no other. A cell is `None` where a file lacks the field, also in a field that only a correction sets.
 - Each field of `fills` is a source column: here `run` and `transmission`. A row is complete once it has a value in each, and Follow adds it only then.
 - A field of `fills` is not typed `| None`: a cell may be empty until its value exists, so `RowSource` rejects `| None` there.
 - Each field of `notes` is a note column, here `name`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in a published dataset.
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
-- A file is its name, `str(f.ref)`, such as `'run:60339'`.
 - The columns are the fields of `fills` and `notes`. A field without a column is an empty column, and a column without a field is rejected.
 - Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
@@ -272,7 +283,7 @@ class SubtractedFills(BaseModel):
 class SubtractedReads(BaseModel):
     iofq: Referenced[IofQ]
 
-def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
     # read: a row per row of the batch read whose status is done, by key, and
     # a cell per field of SubtractedReads that refers to the output that fits it
     #        iofq
@@ -280,18 +291,24 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     # 70001  r1.iofq
     # 70004  r4.iofq
     iofq = read['iofq'].to_dict()
-    rows = [
-        {'key': key, 'sample': iofq[key],
-         'background': iofq.get(str(f.metadata.get('can')))}   # None until the can is done
-        for f in files
-        if f.metadata.get('role') == 'sample' and (key := str(f.metadata['run'])) in iofq
-    ]
-    return pd.DataFrame.from_records(rows, columns=['key', 'sample', 'background']).set_index('key')
+    files = files.set_axis(files['run'].map(str)).rename_axis('key')
+    samples = files[(files['role'] == 'sample') & files.index.isin(read.index)]
+    return pd.DataFrame(
+        {'sample': samples.index.map(iofq),
+         'background': samples['can'].map(iofq)},   # empty until the can is done
+        index=samples.index,
+    )
 
-SUBTRACTED = RowSource(subtracted, fills=SubtractedFills, reads=SubtractedReads)
+SUBTRACTED = RowSource(
+    subtracted,
+    fills=SubtractedFills,
+    metadata=('run', 'role', 'can'),
+    reads=SubtractedReads,
+)
 ```
 
-- `read` holds no notes of the batch read. Read the metadata, such as `role` and `can`, from the files.
+- `read` is the second parameter of the function, after the files table.
+- `read` holds no notes of the batch read. Read the metadata, such as `role` and `can`, from the files table.
 - A row whose row in the batch read is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
 - The function joins the rows read to its own rows by key. So the batch read must be keyed as the function expects: `subtracted` expects run numbers, as `measured-runs` keys its rows. A batch of `loki-iofq` with other keys gives no rows.
 - Without an `Intake`, `rows_of(client, SUBTRACTED, read_of(results, outputs_read(SUBTRACTED, IOFQ)))` lists the rows from `results`, a table that `frames.reduce_table` returns.
@@ -836,7 +853,7 @@ A folder read with the wrong meaning would reduce rows with wrong values, and no
 
 ## Testing an application
 
-- Test the source on a list of `FileInfo`, without a workspace.
+- Test the source on a files table, without a workspace: `files_table({FileRef(file='run:1'): {'run': 1, 'role': 'sample'}}, SOURCE.metadata)`.
 - Test the batch on `ess.apps.local()` or a folder workspace with fake workflows (`ess.apps.testing`). They start in milliseconds, and reject and fail as real ones do.
 - Use `FolderDefinitions(tmp_path)`, and make the manager and the `Intake` again to test a restart.
 - `packages/essbatch/tests/toys.py` and `conftest.py` show the pattern.

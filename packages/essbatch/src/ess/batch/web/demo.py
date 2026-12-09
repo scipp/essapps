@@ -49,7 +49,6 @@ from ess.spec import (
 from .. import (
     App,
     CorrectedFiles,
-    FileInfo,
     FirstBatch,
     FolderDefinitions,
     Header,
@@ -61,7 +60,7 @@ from .. import (
     write_workspace_header,
 )
 from ..demo_experiment import AT_START, SAMPLES, Run, measurements, scattering
-from ..table import KEY, cell_of
+from ..table import KEY
 from ..workspaces import WORKSPACE_FILE
 from . import create_app, pages_of, serve
 from .api import every
@@ -253,32 +252,27 @@ class SubtractedReads(BaseModel):
     iofq: Referenced[IofQ]
 
 
-def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
+def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
     """
     A row per sample run and can run, keyed by its run number, with the
     transmission run of the same sample or can. The name and the role are notes.
     """
-    transmission = {
-        f.metadata.get('sample'): cell_of(f.ref)
-        for f in files
-        if f.metadata.get('role') == 'transmission'
-    }
-    rows = [
+    transmissions = files[files['role'] == 'transmission']
+    transmission = dict(zip(transmissions['sample'], transmissions.index, strict=True))
+    measured = files[files['role'].isin(['sample', 'background'])]
+    rows = pd.DataFrame(
         {
-            KEY: str(f.metadata['run']),
-            'name': str(f.metadata.get('sample')),
-            'role': role,
-            'run': cell_of(f.ref),
-            'transmission': transmission.get(f.metadata.get('sample')),
-        }
-        for f in files
-        if (role := f.metadata.get('role')) in ('sample', 'background')
-    ]
-    columns = [KEY, 'name', 'role', 'run', 'transmission']
-    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+            'name': measured['sample'].map(str),
+            'role': measured['role'],
+            'run': measured.index,
+            'transmission': measured['sample'].map(transmission),
+        },
+        index=measured.index,
+    )
+    return rows.set_axis(pd.Index(measured['run'].map(str), name=KEY))
 
 
-def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
     """
     A row per sample run whose I(Q) is in ``read``, the I(Q) of the rows done
     of a batch of I(Q), keyed by its run number, with its I(Q) and that of the
@@ -288,23 +282,18 @@ def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
     ``background`` is empty while the can has no row in ``read``.
     """
     iofq = read['iofq'].to_dict()
-    rows = []
-    for f in files:
-        key = str(f.metadata['run'])
-        if f.metadata.get('role') != 'sample' or key not in iofq:
-            continue
-        can = f.metadata.get('can') or None
-        rows.append(
-            {
-                KEY: key,
-                'name': str(f.metadata.get('sample')),
-                'can': can,
-                'sample': iofq[key],
-                'background': iofq.get(can),
-            }
-        )
-    columns = [KEY, 'name', 'can', 'sample', 'background']
-    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+    files = files.set_axis(pd.Index(files['run'].map(str), name=KEY))
+    samples = files[(files['role'] == 'sample') & files.index.isin(list(iofq))]
+    can = samples['can'].map(lambda can: can or None)
+    return pd.DataFrame(
+        {
+            'name': samples['sample'].map(str),
+            'can': can,
+            'sample': samples.index.map(iofq),
+            'background': can.map(iofq),
+        },
+        index=samples.index,
+    )
 
 
 def _iofq(outputs: IofQOutputs | SubtractOutputs) -> Curve:
@@ -334,12 +323,16 @@ DEMO_APP = App(
     bindings=[StagedFunction(IOFQ, _reduce), function_binding(SUBTRACT, _subtract)],
     sources={
         'measured-runs': RowSource(
-            pair_by_sample, fills=MeasuredFills, notes=MeasuredNotes
+            pair_by_sample,
+            fills=MeasuredFills,
+            notes=MeasuredNotes,
+            metadata=('run', 'role', 'sample'),
         ),
         'subtracted': RowSource(
             subtracted,
             fills=SubtractedFills,
             notes=SubtractedNotes,
+            metadata=('run', 'role', 'sample', 'can'),
             reads=SubtractedReads,
         ),
     },

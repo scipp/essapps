@@ -3,7 +3,7 @@
 """The loop of ``follow`` of ``essbatch``, its signals and its steps."""
 
 import signal
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +15,6 @@ from ess.batch import (
     Batch,
     BatchManager,
     CorrectedFiles,
-    FileInfo,
     FolderDefinitions,
     Intake,
 )
@@ -56,7 +55,7 @@ def test_a_step_that_raises_is_said_while_it_changes_and_the_steps_go_on(
 ) -> None:
     raising: list[Exception] = []
 
-    def rows(files: Sequence[FileInfo]) -> pd.DataFrame:
+    def rows(files: pd.DataFrame) -> pd.DataFrame:
         if raising:
             raise raising[0]
         return toys.pair(files)
@@ -93,7 +92,7 @@ def test_each_batch_that_follows_steps_and_one_that_raises_holds_back_no_other(
 ) -> None:
     raising: list[Exception] = []
 
-    def rows(files: Sequence[FileInfo]) -> pd.DataFrame:
+    def rows(files: pd.DataFrame) -> pd.DataFrame:
         if raising:
             raise raising[0]
         return toys.pair(files)

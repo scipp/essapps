@@ -14,11 +14,10 @@ from .intake import Intake
 from .manager import BatchManager
 from .reduction import Batch
 from .source import (
-    ChainRowFunction,
-    FileInfo,
     Range,
     RowFunction,
     RowSource,
+    files_table,
     read_of,
     rows_of,
 )
@@ -47,11 +46,9 @@ __all__ = [
     'App',
     'Batch',
     'BatchManager',
-    'ChainRowFunction',
     'CorrectedFiles',
     'DefinitionStore',
     'DefinitionWriteError',
-    'FileInfo',
     'FileSources',
     'FirstBatch',
     'FolderDefinitions',
@@ -64,6 +61,7 @@ __all__ = [
     'WorkspaceHeader',
     'create_workspace',
     'file_sources',
+    'files_table',
     'left_to_reduce',
     'not_reduced',
     'open_workspace',
