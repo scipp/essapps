@@ -17,8 +17,9 @@
     <h1 id="title">Batch reduction</h1>
     <nav class="views" aria-label="View">
       <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
-      <button type="button" data-view="rows" aria-pressed="true">Rows <span class="n" id="n-rows"></span></button>
       <button type="button" data-view="runs" aria-pressed="false">Runs <span class="n" id="n-runs"></span></button>
+      <span class="within" aria-hidden="true">›</span>
+      <button type="button" class="batch" data-view="rows" aria-pressed="true"><span class="batch-title" id="shown-batch"></span> <span class="n"><span id="n-rows"></span> <span id="n-rows-unit"></span></span></button>
     </nav>
     <span class="spacer"></span>
     <span class="folder" id="folder" title="Data folder"></span>
@@ -32,9 +33,6 @@
         <div class="menu-heading">Settings</div>
         <button type="button" data-file="load-settings">Load settings… <small>YAML</small></button>
         <button type="button" data-file="settings.yaml">Download settings</button>
-        <div class="menu-heading">Results</div>
-        <button type="button" data-file="results-selected">Download selected <small id="n-results-selected"></small></button>
-        <button type="button" data-file="results-all">Download all <small id="n-results-all"></small></button>
       </div>
       <input type="file" id="pick-table" accept=".csv,.tsv,.xlsx" hidden>
       <input type="file" id="pick-settings" accept=".yaml,.yml,.json" hidden>
@@ -59,20 +57,25 @@
               <button type="button" data-reduce="selected">Reduce selected <small id="n-selected"></small></button>
             </div>
           </div>
-          <button type="button" id="cancel">Cancel</button>
+          <button type="button" class="danger" id="cancel" hidden>Cancel</button>
           <span class="spacer"></span>
-          <span class="status-line bad" id="files-problem" hidden></span>
           <span class="status-line" id="follow-status"></span>
           <button type="button" class="quiet" id="follow" hidden>Follow</button>
           <button type="button" class="quiet" id="stop-follow" hidden>Stop following</button>
-          <button type="button" class="quiet" id="relist" title="List the runs again. No row changes.">↻ List runs again</button>
+          <span class="status-line bad" id="files-problem" hidden></span>
+          <button type="button" class="quiet" id="relist" aria-label="List runs again" title="List the runs again. No row changes."><span aria-hidden="true">↻</span><span class="label" hidden> List runs again</span></button>
         </div>
         <div class="chips" id="chips" role="group" aria-label="Show rows that are"></div>
         <div class="grid" id="rows"></div>
         <div class="table-foot">
           <button type="button" class="quiet" id="add-row">+ Add row</button>
-          <button type="button" class="quiet" id="add-rows-open" hidden>+ Add rows from the source</button>
-          <button type="button" class="quiet" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now" hidden>↻ Replace rows</button>
+          <div class="menu" id="add-menu" hidden>
+            <button type="button" class="quiet menu-button" aria-haspopup="true">+ Add rows <span class="caret">▾</span></button>
+            <div class="menu-items" role="menu" hidden>
+              <button type="button" id="add-rows-open">From the source…</button>
+              <button type="button" id="replace-rows-open" title="Replace rows of the batch by the rows that the source makes now">Replace changed rows…</button>
+            </div>
+          </div>
           <form class="add-form" id="add-form" hidden>
             <input type="text" name="key" placeholder="Key" aria-label="Key of the new row" aria-describedby="add-key-hint" required>
             <button type="submit">Add</button>
@@ -92,8 +95,9 @@
           <span class="spacer"></span>
           <button type="button" class="quiet" id="clear-all" title="Delete the outputs of every batch, removed ones too, to free disk space.">Clear all outputs</button>
         </div>
-        <!-- The fields Title and Description of both forms: headerFields of list.js -->
+        <!-- The fields Title and Description of both forms: headerFields of list.js. They come last in this form. -->
         <form class="new-batch header-form" id="new-batch" hidden>
+          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
           <div class="field"><label for="new-source">Rows</label><select id="new-source" name="source"></select><small id="new-rows"></small></div>
           <div class="field" id="new-reads"><label for="new-upstream">Reads</label><select id="new-upstream" name="upstream"></select><small id="new-reads-hint"></small></div>
           <div class="field" id="new-range">
@@ -104,15 +108,14 @@
             </div>
             <div class="source-rows" id="new-source-rows"></div>
           </div>
+          <div class="field" id="new-file"><label for="new-table">Table file</label><input type="file" id="new-table" name="table" accept=".csv,.tsv,.xlsx" title="The column &quot;key&quot; names the rows. A column with the name of a parameter fills it. Any other column is a note."><small>CSV, TSV or XLSX, with a column "key".</small></div>
           <div class="field" id="new-follow"><span>Follow</span><label><input type="checkbox" name="follow"> Add the rows that arrive later, and reduce them</label><small id="new-follow-other"></small></div>
-          <div class="field" id="new-file"><label for="new-table">Table file</label><input type="file" id="new-table" name="table" accept=".csv,.tsv,.xlsx"><small>Its column "key" names the rows; a column named as no parameter is a note.</small></div>
-          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
-          <div class="field" id="new-settings"><span>Settings</span><label><input type="checkbox" name="like" checked> <span id="new-like"></span></label></div>
           <div class="field" id="new-columns-field">
-            <span>Columns</span>
+            <span title="A parameter ticked is a column, with a value per row. The others are settings, shared by every row. Without rows from a source, the references and files that the workflow requires start ticked.">Columns</span>
             <div class="columns" id="new-columns"></div>
-            <small>The others are settings, shared by every row. Without rows from a source, the references and files that the workflow requires start ticked.</small>
+            <small>The others are settings, shared by every row.</small>
           </div>
+          <div class="field" id="new-settings"><span>Settings</span><label><input type="checkbox" name="like" checked> <span id="new-like"></span></label></div>
           <p class="problem" id="new-problem"></p>
           <div class="buttons">
             <button type="submit" class="primary">Make</button>
@@ -120,7 +123,12 @@
           </div>
         </form>
         <details class="map-box" open>
-          <summary>Workflows <small class="hint">An arrow: an output of one may fill a parameter of the other. Dashed: the parameter also accepts a value. Blue: a row source fills it in each row.</small></summary>
+          <summary>Workflows</summary>
+          <ul class="map-legend" aria-label="Arrows of the map">
+            <li title="An arrow: an output of one may fill a parameter of the other."><svg class="map-edge" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>may fill a parameter</li>
+            <li title="Dashed: the parameter also accepts a value."><svg class="map-edge optional" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>or a value</li>
+            <li title="Blue: a row source fills it in each row."><svg class="map-edge filled" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>filled in each row</li>
+          </ul>
           <div class="map" id="map"></div>
         </details>
         <div class="list">
@@ -141,11 +149,11 @@
 
     <aside class="right">
       <div class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="result" aria-selected="true">Result</button>
         <button type="button" role="tab" data-tab="settings" aria-selected="false">Settings <span class="badge" id="settings-badge" hidden>!</span><span class="badge settings-changed" id="settings-changed-badge" hidden></span></button>
+        <button type="button" role="tab" data-tab="result" aria-selected="true">Result</button>
         <button type="button" role="tab" data-tab="row" aria-selected="false" id="tab-row-label">Row</button>
-        <button type="button" role="tab" data-tab="batch" aria-selected="false">Batch</button>
         <button type="button" role="tab" data-tab="output" aria-selected="false">Output</button>
+        <button type="button" role="tab" data-tab="batch" aria-selected="false">Batch</button>
       </div>
       <div class="tab" id="tab-result">
         <div class="plot-head">
@@ -164,7 +172,7 @@
         <ul class="legend" id="legend" aria-label="Legend"></ul>
       </div>
       <div class="tab" id="tab-settings" hidden>
-        <p class="hint" id="settings-hint">Shared by every row, but at a column a row may give its own value in its cell. A change is in force after Apply, for the rows not reduced yet.</p>
+        <p class="hint" id="settings-hint" title="At a column, a row may give its own value in its cell. A change is in force for the rows not reduced yet.">Shared by every row. A change is in force after Apply.</p>
         <div class="settings-bar settings-changed" id="settings-changed" hidden>
           <span class="settings-bar-state" id="settings-changed-state"></span>
           <button type="button" id="reduce-settings-changed">Reduce them again</button>
@@ -178,23 +186,23 @@
       </div>
       <div class="tab" id="tab-row" hidden></div>
       <div class="tab" id="tab-batch" hidden>
-        <section class="param">
-          <h3>Fixed when the batch was made</h3>
-          <dl class="summary" id="batch-fixed"></dl>
-        </section>
         <form class="param header-form" id="batch-form">
           <h3>Title and description</h3>
           <p class="problem" id="batch-problem"></p>
           <div class="buttons"><button type="submit" class="primary">Save</button></div>
         </form>
         <section class="param">
+          <h3>About this batch</h3>
+          <dl class="summary" id="batch-fixed"></dl>
+        </section>
+        <section class="param">
           <h3>Outputs</h3>
-          <p class="hint">Deletes the outputs of every row of the batch, to free disk space. The rows stay, and Reduce computes the outputs again.</p>
+          <p class="hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
           <button type="button" id="clear-batch">Clear outputs</button>
         </section>
         <section class="param">
           <h3>Remove</h3>
-          <p class="hint">Removes the title, description, settings and batch table of the batch, and whether it follows. Its results stay in the workspace, unless you clear them too.</p>
+          <p class="hint" title="Removes the title, description, settings, output options and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
           <p><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
           <button type="button" id="remove-batch">Remove this batch</button>
         </section>
@@ -207,7 +215,6 @@
         </div>
         <form class="param header-form" id="output-form">
           <h3>The results of this batch</h3>
-          <p class="hint">Download writes each row's result in this format, in a folder named by its key.</p>
           <div class="field"><label for="output-format">Format</label><select id="output-format" name="format"></select><small class="hint" id="output-format-description"></small></div>
           <fieldset class="field" id="output-outputs-field"><legend>Outputs</legend><div id="output-outputs"></div></fieldset>
           <div class="field"><label for="output-name">Name</label><input type="text" id="output-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
@@ -218,9 +225,18 @@
           <div class="field"><label for="output-email">Contact email</label><input type="email" id="output-email" name="contact_email"></div>
           <p class="problem" id="output-problem"></p>
         </form>
+        <section class="param" id="results-download">
+          <h3>Download</h3>
+          <p class="hint">A zip file with each row's result in the format above, in a folder named by its key.</p>
+          <div class="buttons">
+            <button type="button" data-file="results-selected">Download selected <small id="n-results-selected"></small></button>
+            <button type="button" data-file="results-all">Download all <small id="n-results-all"></small></button>
+          </div>
+          <p class="hint" id="download-hint" hidden></p>
+        </section>
         <section class="param" id="publishing" hidden>
           <h3>Publish</h3>
-          <p class="hint">Each row is published as one derived dataset of the catalogue, with the files that the output options specify. Its inputs, proposal and software are filled in from its result.</p>
+          <p class="hint" title="With the files that the output options specify. Its inputs, proposal and software are filled in from its result.">Each row is published as one derived dataset of the catalogue.</p>
           <p class="hint" id="publish-hint"></p>
           <button type="button" class="primary" id="publish">Publish</button>
         </section>
@@ -231,7 +247,7 @@
   <dialog class="dialog" id="add-rows">
     <form method="dialog">
       <h3>Add rows from the source</h3>
-      <p class="hint">The rows of the source that the batch lacks: those left out when it was made, those removed, those incomplete (marked), and, if the batch does not follow, those that arrived since. A row added here is not added by Follow again once removed.</p>
+      <p class="hint" title="Those left out when the batch was made, those removed, those incomplete (marked), and, if the batch does not follow, those that arrived since.">The rows of the source that the batch lacks. A row added here is not added by Follow again once removed.</p>
       <div class="source-rows" id="add-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="add" disabled>Add</button>
@@ -242,7 +258,7 @@
   <dialog class="dialog" id="replace-rows">
     <form method="dialog">
       <h3>Replace rows from the source</h3>
-      <p class="hint">The rows of the batch that the source now makes with other cells, such as after a run is corrected, or after a result that a row reads is reduced again. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
+      <p class="hint" title="Such as after a run is corrected, or after a result that a row reads is reduced again.">The rows of the batch that the source now makes with other cells. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
       <div class="source-rows" id="replace-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="replace" disabled>Replace</button>

@@ -235,9 +235,11 @@ function render(state) {
   }
   const named = [state.title, state.application].filter(Boolean);
   document.title = named.join(' · ');
-  $('title').textContent = named.reverse().join(' · ');
+  if (state.application) $('title').textContent = state.application;
   $('folder').textContent = state.folder;
+  $('shown-batch').textContent = $('shown-batch').parentElement.title = state.title;
   $('n-rows').textContent = state.counts.all;
+  $('n-rows-unit').textContent = state.counts.all === 1 ? 'row' : 'rows';
   renderAction(state.action, state.counts['settings changed']);
   renderChips(state.counts);
   if (old?.action.running && !state.action.running) {
@@ -253,6 +255,8 @@ function render(state) {
   renderFollow(state.follow);
   $('files-problem').hidden = !state.files_problem;
   $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
+  // The button that may end the problem shows its label beside it.
+  $('relist').querySelector('.label').hidden = !state.files_problem;
   renderSettings(state);
   renderBatch(state);
   renderOutput(state);
@@ -265,8 +269,8 @@ function gridColumns(state) {
   const named = {
     title: 'Name',
     field: 'name',
-    minWidth: 120,
-    widthGrow: 2,
+    minWidth: 160,
+    widthGrow: 1.7,
     tooltip: (event, cell) => cell.getValue(),
   };
   const notes = state.notes.map((c) => ({title: c.title, field: `notes.${c.name}`, minWidth: 96, headerSort: false}));
@@ -349,7 +353,7 @@ function batchesOfRuns() {
   return of;
 }
 
-// The batches of a run, as links that behave as the titles in the list of
+// The batches of a run, as links that behave as the rows of the list of
 // batches (see `onChoose` in list.js).
 const batchLinks = (cell) =>
   h(
@@ -357,7 +361,7 @@ const batchLinks = (cell) =>
     {class: 'batch-links'},
     cell.getValue().map(({label, title}, i) => [
       i ? ', ' : '',
-      h('a', {href: batchUrl(label), text: title, onclick: onChoose((onTitle) => choose(label, onTitle))}),
+      h('a', {href: batchUrl(label), text: title, onclick: onChoose(() => choose(label))}),
     ]),
   );
 const batchTitles = (batches) => batches.map((b) => b.title).join(', ');
@@ -464,7 +468,7 @@ function drawBatches() {
     listRow(
       {name: batch.label, title: batch.title, description: batch.description},
       batchUrl(batch.label),
-      (onTitle) => choose(batch.label, onTitle),
+      () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
@@ -487,7 +491,7 @@ function drawBatches() {
     drawMap($('map'), view.map, {
       batch: {
         href: batchUrl,
-        open: (label) => choose(label, true),
+        open: choose,
         pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
       },
       create: openNewBatch,
@@ -497,19 +501,19 @@ function drawBatches() {
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
-// A click on a batch in the list (see `onChoose` in list.js) shows that
-// batch: a click on its title in the Rows view, a click elsewhere in its row
-// in the view shown. The titles in the Batches column of the Runs view behave
-// the same.
-function choose(label, onTitle) {
-  const page = onTitle ? 'rows' : view.page;
-  if (label === shownLabel()) showPage(page);
-  else show(batchUrl(label), page, 'pushState');
+// A click on a batch in the list (see `onChoose` in list.js), in the Batches
+// column of the Runs view or on the map shows the rows of that batch. Back
+// then returns to the view left, also if the batch was the one shown.
+function choose(label) {
+  if (label !== shownLabel()) return show(batchUrl(label), 'rows', 'pushState');
+  history.pushState(null, '', location.href);
+  showPage('rows');
 }
 
 // Shows the page at `url`, of a batch or the root, in place of the page
 // shown, in the view `page`, or the view shown if none. `how` is the
-// `history` method that records it; none for Back and Forward. The root
+// `history` method that records it; none for Back and Forward, which show the
+// view of their entry of the history. The root
 // shows the batch that the server redirects it to, else the page without a
 // batch. The grids stay and get the rows of the batch, as `render` draws a
 // first state. An action sent before goes to the batch it was made for,
@@ -542,24 +546,24 @@ async function show(url, page, how) {
   $('batch-problem').textContent = '';
   $('output-form').shown = null;
   $('output-problem').textContent = '';
-  if (page) showPage(page);
+  showPage(page ?? view.page);
   drawBatches();
   if (shownLabel()) poll();
   else showWorkspace();
 }
 
-// The form "New batch". api/sources lists what a batch can be made from. The
-// server validates the batch, and an error shows at the form. Opened on the
-// page of a batch, the form starts with that batch's source, workflow,
-// columns and settings, so that the next batch needs only a range that starts
-// later. Opened for a workflow of the map, the form offers the sources that
-// fit it, and chooses it. Follow is off unless ticked, since it reduces rows
-// at once, and a batch of the same source that follows reduces each new run a
-// second time.
+// The form "New batch". api/sources lists what a batch can be made from, by
+// row source; the form asks for the workflow first, and offers the sources
+// that fit it. The server validates the batch, and an error shows at the
+// form. Opened on the page of a batch, the form starts with that batch's
+// workflow, source, columns and settings, so that the next batch needs only a
+// range that starts later. Opened for a workflow of the map, the form chooses
+// it. Follow is off unless ticked, since it reduces rows at once, and a batch
+// of the same source that follows reduces each new run a second time.
 let choices = []; // what a new batch can be made with, as last loaded
-let wanted = null; // the name of the workflow the form was opened for
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
+let sourcePicked = false; // whether a person chose the source: a change of workflow then keeps it
 const FILE = 'file'; // the value of the choice "from a table file"
 
 async function openNewBatch(spec = null) {
@@ -567,27 +571,24 @@ async function openNewBatch(spec = null) {
   const loaded = await request('sources', {kind: 'sources'});
   if (!loaded) return;
   choices = loaded;
-  wanted = spec;
   none = choices.findIndex((c) => c.name === null);
-  const offered = (c) => c.name !== null && (spec === null || c.specs.some((s) => s.name === spec));
+  sourcePicked = false;
   form.reset();
-  form.elements.source.replaceChildren(
-    ...choices.flatMap((c, i) => (offered(c) ? [h('option', {value: i, text: `from ${c.name}`})] : [])),
-    h('option', {value: FILE, text: 'from a table file'}),
-    h('option', {value: none, text: 'none: no rows'}),
-  );
-  // The source of the batch shown, else the first source offered, except
-  // that the form opened on the page of a batch without a source has none.
-  const at = choices.findIndex((c) => offered(c) && c.name === view.state?.follow.row_source);
-  if (at >= 0) form.elements.source.value = at;
-  else if ((view.state && spec === null) || !choices.some(offered)) form.elements.source.value = none;
-  chooseSource();
+  form.elements.source.replaceChildren();
+  // The choice without a source lists every workflow.
+  const workflows = choices[none].specs;
+  form.elements.spec.replaceChildren(...workflows.map((s) => h('option', {value: s.name, text: s.title})));
+  const first = spec ?? view.state?.header.spec;
+  if (workflows.some((s) => s.name === first)) form.elements.spec.value = first;
+  // The general button on the page of a batch without a source starts
+  // without one.
+  chooseWorkflow(Boolean(view.state) && spec === null && view.state.follow.row_source === null);
   drawFollowChoice();
   $('new-problem').textContent = '';
   form.querySelector('[type=submit]').disabled = false;
   form.hidden = false;
   $('new-batch-open').hidden = true;
-  form.elements.title.focus();
+  form.elements.spec.focus();
 }
 
 function closeNewBatch() {
@@ -600,22 +601,47 @@ const way = () => {
   return chosen === FILE ? FILE : choices[chosen].name === null ? 'none' : 'source';
 };
 const chosenSource = () => choices[way() === FILE ? none : $('new-batch').elements.source.value];
-const chosenSpec = () => chosenSource().specs[$('new-batch').elements.spec.value];
+// The workflow chosen, as the source chosen offers it: the parameters that
+// may be columns depend on the source.
+const chosenSpec = () => chosenSource().specs.find((s) => s.name === $('new-batch').elements.spec.value);
+// The title of the workflow chosen, which is the title of a batch made
+// without one.
+const chosenTitle = () => $('new-batch').elements.spec.selectedOptions[0]?.textContent ?? '';
+const fits = (choice, spec) => choice.name !== null && choice.specs.some((s) => s.name === spec);
 // The label of the batch whose results the source chosen reads; null if it
 // reads none, or there is no batch to read.
 const chosenUpstream = () => (way() === 'source' && chosenSource().reads !== null && $('new-batch').elements.upstream.value) || null;
 
-// Lists the workflows of the source chosen, and shows the fields of the way
-// chosen.
+// Lists the sources that fit the workflow chosen. The source a person chose
+// stays if it fits. Otherwise the source is that of the batch shown if it
+// fits, else the first that fits, else none; with `bare`, none. A source that
+// stays keeps its range.
+function chooseWorkflow(bare = false) {
+  const {elements} = $('new-batch');
+  const before = elements.source.value;
+  const offered = choices.flatMap((c, i) => (fits(c, elements.spec.value) ? [String(i)] : []));
+  elements.source.replaceChildren(
+    ...offered.map((i) => h('option', {value: i, text: `from ${choices[i].name}`})),
+    h('option', {value: FILE, text: 'from a table file'}),
+    h('option', {value: none, text: 'none: no rows'}),
+  );
+  elements.title.placeholder = chosenTitle();
+  const kept = sourcePicked && [...offered, FILE, String(none)].includes(before);
+  const shown = offered.find((i) => choices[i].name === view.state?.follow.row_source);
+  elements.source.value = kept ? before : bare ? none : (shown ?? offered[0] ?? none);
+  sourcePicked = kept;
+  if (elements.source.value === before && way() === 'source') chooseSpec();
+  else chooseSource();
+}
+
+// Shows the fields of the way chosen, and the columns of the workflow.
 function chooseSource() {
   const source = chosenSource();
   const kind = way();
   const {elements} = $('new-batch');
-  elements.spec.replaceChildren(...source.specs.map((s, i) => h('option', {value: i, text: s.title})));
-  const same = source.specs.findIndex((s) => s.name === (wanted ?? view.state?.header.spec));
-  if (same >= 0) elements.spec.value = same;
+  const unfilled = choices.some((c) => fits(c, elements.spec.value)) ? '' : `No row source fits ${chosenTitle()}. `;
   $('new-rows').textContent = {
-    none: 'The batch starts without rows: add them, or load a table.',
+    none: `${unfilled}The batch starts without rows: add them, or load a table.`,
     [FILE]: 'The batch gets the rows and the columns of the file.',
     source: '',
   }[kind];
@@ -789,8 +815,10 @@ async function makeBatch(event) {
   if (button.disabled) return;
   const {elements} = form;
   const say = (text) => ($('new-problem').textContent = text);
+  const {title, description} = headerOf(form);
   const header = {
-    ...headerOf(form),
+    title: title || chosenTitle(),
+    description,
     spec: chosenSpec()?.name ?? '',
     ...(!$('new-settings').hidden && elements.like.checked && {settings_from: view.state.label}),
   };
@@ -885,8 +913,7 @@ function renderAction(action, settingsChanged) {
   button.classList.toggle('running', running);
   button.disabled = running || action.remaining === 0 || Boolean(action.blocked);
   button.title = action.blocked ? `${action.blocked}. See the Settings tab.` : '';
-  $('cancel').disabled = action.running === 0;
-  $('cancel').classList.toggle('danger', action.running > 0);
+  $('cancel').hidden = action.running === 0;
   $('n-remaining').textContent = action.remaining;
   $('n-again').textContent = action.again;
   $('n-settings-changed').textContent = settingsChanged;
@@ -959,7 +986,7 @@ function renderSubmitErrors(errors) {
 }
 
 function renderFollow(follow) {
-  $('add-rows-open').hidden = $('replace-rows-open').hidden = follow.row_source === null;
+  placeAddRow(follow.row_source !== null);
   $('follow').hidden = follow.row_source === null || follow.on;
   $('follow-status').hidden = $('stop-follow').hidden = !follow.on;
   const status = $('follow-status');
@@ -968,6 +995,27 @@ function renderFollow(follow) {
   status.textContent = follow.failure ?? `Following, every ${follow.interval} s${incomplete}`;
   status.title = status.textContent;
   rows.empty.textContent = follow.on ? 'No rows yet. Follow adds the rows of the runs that arrive.' : NO_ROWS;
+}
+
+// With a row source, the footer adds rows by the menu "Add rows", whose first
+// item is the button "Add row"; without one, that button stands alone.
+function placeAddRow(inMenu) {
+  const [button, menu] = [$('add-row'), $('add-menu')];
+  if (menu.contains(button) !== inMenu) {
+    if (inMenu) menu.querySelector('.menu-items').prepend(button);
+    else menu.before(button);
+    button.textContent = inMenu ? 'Empty row…' : '+ Add row';
+    button.classList.toggle('quiet', !inMenu);
+  }
+  showAddRow();
+}
+
+// The button or the menu that adds rows shows unless the form of the key does.
+function showAddRow() {
+  const inMenu = $('add-menu').contains($('add-row'));
+  const closed = $('add-form').hidden;
+  $('add-row').hidden = !inMenu && !closed;
+  $('add-menu').hidden = !inMenu || !closed;
 }
 
 function startFollowing() {
@@ -988,7 +1036,7 @@ function renderSettings(state) {
   $('settings-changed').hidden = counts['settings changed'] === 0;
   $('settings-changed-state').textContent = `${count(counts['settings changed'])} with changed settings.`;
   $('reduce-settings-changed').disabled = Boolean(action.blocked);
-  renderDraft($('draft'), changed, problem ? `${problem}.` : '', 'These settings are in force.');
+  renderDraft($('draft'), changed, problem ? `${problem}.` : '');
   // The file holds the settings in force, so it waits for Apply or Discard.
   const download = document.querySelector('[data-file="settings.yaml"]');
   download.disabled = changed;
@@ -1110,12 +1158,12 @@ function renderResultFiles() {
   };
   $('n-results-selected').textContent = said(doneSelected);
   $('n-results-all').textContent = said(done);
-  const held = outputChanged() ? 'Apply or discard the changes of the output form first.' : view.state.output.problem;
+  const held = outputChanged() ? 'Apply or discard the changes of the form first.' : view.state.output.problem;
   for (const [name, results] of [['results-selected', doneSelected], ['results-all', done]]) {
-    const item = document.querySelector(`[data-file="${name}"]`);
-    item.disabled = Boolean(held) || results.length === 0;
-    item.title = held;
+    document.querySelector(`[data-file="${name}"]`).disabled = Boolean(held) || results.length === 0;
   }
+  $('download-hint').textContent = held || (done.length ? '' : 'No row has a result yet.');
+  $('download-hint').hidden = !$('download-hint').textContent;
 }
 
 // The output
@@ -1123,7 +1171,7 @@ function renderResultFiles() {
 const publishedColumn = {
   title: 'Published',
   field: 'published',
-  minWidth: 120,
+  width: 100,
   headerSort: false,
   tooltip: (event, cell) => cell.getValue(),
 };
@@ -1206,7 +1254,7 @@ function outputChanged(form = view.state?.output.options) {
 // A format with outputs of its own (`format.outputs`) ignores the outputs
 // chosen, so the choice is hidden.
 function renderOutputDraft() {
-  renderDraft($('output-draft'), outputChanged(), view.state.output.problem, 'These output options are in force.');
+  renderDraft($('output-draft'), outputChanged(), view.state.output.problem);
   const format = view.state.output.formats.find((f) => f.name === $('output-format').value);
   $('output-outputs-field').hidden = format?.outputs != null;
   $('output-format-description').textContent = format?.description ?? '';
@@ -1215,11 +1263,10 @@ function renderOutputDraft() {
 }
 
 // The bar above the Settings and the Output form: whether the form holds a
-// change not applied, and `said`, such as why the form is invalid, else
-// `idle`.
-function renderDraft(bar, changed, said, idle) {
+// change not applied, and `said`, such as why the form is invalid.
+function renderDraft(bar, changed, said) {
   bar.classList.toggle('changed', changed);
-  bar.querySelector('.settings-bar-state').textContent = changed ? `Changed, not applied yet. ${said}`.trim() : said || idle;
+  bar.querySelector('.settings-bar-state').textContent = changed ? `Changed, not applied yet. ${said}`.trim() : said || 'No change to apply.';
 }
 
 function toPublish() {
@@ -1243,7 +1290,9 @@ function renderPublishButton() {
   const blocked = publishBlocked();
   $('publish').disabled = Boolean(blocked);
   $('publish').textContent = n ? `Publish ${n} selected` : 'Publish';
-  $('publish-hint').textContent = blocked || 'Publishes the result of each selected row that is done or settings changed and not published, with the output options in force.';
+  const skipped = view.selected.length - n;
+  $('publish-hint').textContent = blocked || (skipped ? `Leaves out ${count(skipped)} selected: a row is published once, and only if it is done or settings changed.` : '');
+  $('publish-hint').hidden = !$('publish-hint').textContent;
 }
 
 function sayOutput(text) {
@@ -1518,7 +1567,7 @@ function when(iso) {
 
 function closeAdd() {
   $('add-form').hidden = true;
-  $('add-row').hidden = false;
+  showAddRow();
 }
 
 function openMenu(menu) {
@@ -1528,17 +1577,22 @@ function openMenu(menu) {
   items.hidden = !open;
 }
 
-// Shows the view `page`. A `chosen` view becomes `view.page` and is stored.
+// Shows the view `page`. A `chosen` view becomes `view.page` and is stored,
+// also in the entry of the history, for Back and Forward. The Batches and the
+// Runs view are of the workspace and use the full width; the right pane and
+// the Files menu are of the batch and show with its rows.
 function showPage(page, chosen = true) {
   if (chosen) {
     view.page = page;
     remember();
+    history.replaceState({page}, '');
   }
   document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === page)));
   $('view-rows').hidden = page !== 'rows';
   $('view-runs').hidden = page !== 'runs';
   $('view-batches').hidden = page !== 'batches';
-  document.querySelector('main').classList.toggle('wide', page === 'runs');
+  document.querySelector('main').classList.toggle('wide', page !== 'rows');
+  $('files').hidden = page !== 'rows';
   if (page === 'runs') drawRuns();
   if (page === 'batches' || page === 'runs') countBatches();
   const grid = {rows, runs}[page];
@@ -1549,7 +1603,7 @@ function showTab(tab) {
   view.tab = tab;
   remember();
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  for (const name of ['result', 'settings', 'row', 'batch', 'output']) $(`tab-${name}`).hidden = name !== tab;
+  for (const name of ['settings', 'result', 'row', 'output', 'batch']) $(`tab-${name}`).hidden = name !== tab;
   if (tab === 'row' && view.state) loadRow();
   if (tab === 'result' && !$('plot').hidden) plots().forEach((plot) => Plotly.Plots.resize(plot));
 }
@@ -1578,12 +1632,16 @@ function wire() {
   $('reduce-settings-changed').onclick = reduceSettingsChanged;
   $('relist').onclick = () => act('relist');
   const newBatch = $('new-batch');
-  newBatch.prepend(...headerFields('new'));
+  $('new-problem').before(...headerFields('new'));
+  newBatch.elements.title.title = 'A batch made without a title has the title of its workflow.';
   $('batch-form').querySelector('h3').after(...headerFields('batch'));
   $('new-batch-open').onclick = () => openNewBatch();
   newBatch.onsubmit = makeBatch;
-  newBatch.elements.source.onchange = chooseSource;
-  newBatch.elements.spec.onchange = chooseSpec;
+  newBatch.elements.spec.onchange = () => chooseWorkflow();
+  newBatch.elements.source.onchange = () => {
+    sourcePicked = true;
+    chooseSource();
+  };
   newBatch.elements.upstream.onchange = () => loadSourceRows(chosenSource().name);
   newBatch.elements.first.onchange = () => {
     chooseFollow();
@@ -1603,6 +1661,8 @@ function wire() {
   };
   $('output-discard').onclick = discardOutput;
   $('publish').onclick = publish;
+  document.querySelector('[data-file="results-selected"]').onclick = () => downloadResults(selectedRows(), 'results-selected.zip');
+  document.querySelector('[data-file="results-all"]').onclick = () => downloadResults(view.state.rows, 'results-all.zip');
   $('remove-batch').onclick = removeBatch;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);
@@ -1613,10 +1673,13 @@ function wire() {
     hideMessage();
   };
 
+  const addMenu = $('add-menu');
+  addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
+  addMenu.querySelector('.menu-items').addEventListener('click', () => (addMenu.querySelector('.menu-items').hidden = true));
   const addForm = $('add-form');
   $('add-row').onclick = () => {
     addForm.hidden = false;
-    $('add-row').hidden = true;
+    showAddRow();
     addForm.key.value = '';
     addForm.key.focus();
   };
@@ -1663,8 +1726,6 @@ function wire() {
     'table.csv': () => download('table.csv', 'table.csv'),
     'table.xlsx': () => download('table.xlsx', 'table.xlsx'),
     'settings.yaml': () => download('settings.yaml', 'settings.yaml'),
-    'results-selected': () => downloadResults(selectedRows(), 'results-selected.zip'),
-    'results-all': () => downloadResults(view.state.rows, 'results-all.zip'),
   };
   files.querySelectorAll('[data-file]').forEach((item) => {
     item.onclick = () => {
@@ -1690,7 +1751,11 @@ function wire() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   });
-  window.addEventListener('popstate', () => show(location.href));
+  window.addEventListener('popstate', (event) => {
+    const page = event.state?.page;
+    if (location.href !== here || !view.state) show(location.href, page);
+    else if (page) showPage(page);
+  });
   document.addEventListener('visibilitychange', countBatches);
 }
 
