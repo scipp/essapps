@@ -77,6 +77,9 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 button.quiet:hover:not(:disabled) { border-color: var(--line); background: var(--panel); }
 button.danger { border-color: var(--bad); background: var(--bad); color: #fff; font-weight: 600; }
 button.small { height: 24px; min-width: 24px; padding: 0 6px; }
+/* A button that shows another view, as a link among text. */
+button.view-link { height: auto; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
+button.view-link:hover { text-decoration: underline; }
 
 input[type="text"], input[type="email"], input[type="number"], input[type="datetime-local"], select {
   height: 28px;
@@ -461,8 +464,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .list a:hover, .batch-links a:hover, .summary a:hover { text-decoration: underline; }
 .list td small { margin-left: 8px; }
 .list td .pill { margin: 0 4px 2px 0; }
-.list tr.item { cursor: pointer; }
-.list tr.item:not([aria-current]):hover { background: #f5f8fc; }
+.list tr.item, .list tr.runs-table { cursor: pointer; }
+.list tr.item:not([aria-current]):hover, .list tr.runs-table:hover { background: #f5f8fc; }
 .list tr.item .text { cursor: text; }
 .list tr[aria-current="page"] { background: var(--accent-soft); }
 .list tr[aria-current="page"] a { font-weight: 600; }

@@ -2549,15 +2549,57 @@ def new_batch_of(page: Any, title: str) -> None:
 
 def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> None:
     listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
-    assert listed.locator('.rows-from').inner_text() == 'subtracted of I(Q)'
+    assert listed.locator('.rows-from').inner_text() == 'subtracted of Runs and I(Q)'
     to_batch(demo_page, 'Subtracted')
     demo_page.click('[data-tab=batch]')
-    assert 'Rows from\nsubtracted of I(Q)' in demo_page.inner_text('#batch-fixed')
+    from_runs_and_iofq = 'Rows from\nsubtracted of Runs and I(Q)'
+    assert from_runs_and_iofq in demo_page.inner_text('#batch-fixed')
 
     demo_page.click('#batch-fixed a:text-is("I(Q)")')
 
     shows(demo_page, 'I(Q)')
-    assert 'Rows from\nmeasured-runs' in demo_page.inner_text('#batch-fixed')
+    assert 'Rows from\nmeasured-runs of Runs' in demo_page.inner_text('#batch-fixed')
+
+
+def test_the_list_of_batches_starts_with_the_runs_that_every_source_reads(
+    demo_page: Any,
+) -> None:
+    first = demo_page.locator('#batches tbody tr').first
+    demo_page.wait_for_selector('#batches .runs-table .n:has-text("runs")')
+    listed = demo_page.inner_text('#n-runs')
+    assert first.locator('td').nth(0).locator('button').inner_text() == 'Runs'
+    assert first.locator('td').nth(1).inner_text() == f'{listed} runs'
+    assert first.locator('.rows-from').inner_text() == 'the files'
+
+    demo_page.click('#batches tr:has-text("Subtracted") .rows-from button')
+
+    demo_page.wait_for_selector('#view-runs:not([hidden])')
+    assert demo_page.get_attribute('[data-view=runs]', 'aria-pressed') == 'true'
+
+
+def test_a_click_on_the_row_of_the_runs_shows_the_runs_view(demo_page: Any) -> None:
+    demo_page.click('#batches .runs-table td.n')
+
+    demo_page.wait_for_selector('#view-runs:not([hidden])')
+
+
+def test_a_page_without_a_runs_view_lists_no_runs(
+    browser: Any, manager: BatchManager, sample: Measure
+) -> None:
+    sample(1, 'water')
+    intake = Intake(manager, sources=CHAINED)
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    with serve(create_app(Pages(intake))) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/find/')
+        page.wait_for_selector('#rows .tabulator-row')
+        page.click('[data-view=batches]')
+        page.wait_for_selector('#batches tbody tr:has-text("Find")')
+
+        assert page.locator('#batches .runs-table').count() == 0
+        assert page.inner_text('#batches .rows-from') == 'samples'
+        page.close()
+    assert page.errors == []
 
 
 def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
