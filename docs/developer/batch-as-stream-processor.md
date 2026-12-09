@@ -8,58 +8,64 @@ The example is LoKI's two batches: "I(Q)", of the row source `measured-runs`, an
 
 ## The same shape
 
-A `StreamProcessor` receives chunks and pushes what it computes from each chunk into accumulators.
+A `StreamProcessor` receives chunks of events and adds each chunk to its accumulators.
 It computes its targets from what the accumulators hold.
-A workspace does the same with files in place of chunks.
-A cylinder holds everything received so far, as an accumulator does, and an arrow is a provider:
+In a workspace, the tables are the accumulators.
+A file or a row is an event, and a chunk is what arrives between two steps of Follow.
 
 ```mermaid
 flowchart LR
     files[("files table")]
     iofq[("batch table of I(Q)")]
-    done[("records of I(Q)")]
+    done["records of I(Q)"]
     subtracted[("batch table of Subtracted")]
-    out[("records of Subtracted")]
+    out["records of Subtracted"]
     files -->|"measured-runs"| iofq
-    iofq -->|"loki-iofq, per row"| done
+    iofq -->|"loki-iofq, mapped over the rows"| done
     files -->|"subtracted"| subtracted
     done -->|"subtracted"| subtracted
-    subtracted -->|"loki-subtract, per row"| out
+    subtracted -->|"loki-subtract, mapped over the rows"| out
 ```
+
+A cylinder is a table, which holds everything received so far, as an accumulator does.
+An arrow into a table is its row source: how rows are accumulated into it.
+An arrow out of a table is a provider: a spec mapped over the rows.
+A box is what that provider returns.
 
 | `StreamProcessor` | Batch layer |
 |---|---|
-| chunk | a file listed, or a row of the batch read with status `done` |
-| accumulator | the files table, a batch table with its `seen_keys`, the records of a label |
-| provider | a row source, or a spec |
-| dynamic key | a parameter column: a blank of `Batch.template()` |
-| context key | a setting: a value of `Batch.template()` |
-| what is computed once from the context | the stage of a staged batch |
+| event | a file, or a row |
+| chunk | the files, or the rows, that arrive between two steps |
+| accumulator | a table: the files table, or a batch table with its `seen_keys` |
+| how an accumulator adds a chunk | the row source of the table, then `auto.add` |
+| provider | a spec mapped over the rows of a batch table |
+| dynamic key | a parameter column: each row has its own value |
+| context key | a setting: one value for every row, until it is changed |
 | `accumulate`, then `finalize` | `auto.add`, then `auto.reduce` |
 | where reading starts | `Range`, the `choose` of `Intake.create` |
-| target | an output of the spec |
+| target | the records of a batch: the outputs of each row |
 
-A staged batch of a spec bound to a pipeline, and a `StreamProcessor`, both cut their pipeline with `sciline.Stage`.
-Both cut it between what depends only on the context and what depends on a chunk.
+## A row source and a mapped spec
 
-## Two kinds of provider
-
-| | Row source | Spec |
+| | Row source | Spec mapped over the rows |
 |---|---|---|
-| reads | every row of its tables | one row |
-| returns | any number of rows | one record |
+| reads | every row of the tables before its own | every row of its batch table |
+| returns | every row that it makes now | a record per row |
 | runs in | the controller, at each step | the workspace |
-| on a new row | runs again on every row | runs on the rows without a result |
+| on a new chunk | runs again on every row | reduces the rows without a result |
 
-**A row source receives every file at each step, not the new ones.**
+**A row source receives every file at each step, not the new chunk.**
 A pairing needs the earlier files, such as the can of a sample ([automatic-reduction.md](automatic-reduction.md#why-a-step-reads-every-file)).
-So a batch table reads the whole of the accumulator before it.
+So a batch table accumulates from the whole of the table before it.
 `StreamProcessor` rejects an accumulator that depends on another one, so one `StreamProcessor` has no such chain.
 
-**A spec is the operation on one row, as a provider that reads one event.**
-`Batch.reduce` is the loop over the rows.
-Since a spec reads one row, reducing each row once gives the same records as reducing every row after each new one.
-A step of Follow therefore reduces only the rows without a result.
+**A spec is not a provider: it is the operation on one row, as an operation on one event.**
+The provider is the spec mapped over the rows, and `Batch.reduce` is that loop.
+The records of a batch are what this provider returns.
+They are no accumulator, although the workspace stores them.
+
+**A step reduces only the rows without a result, where `finalize` computes its targets again from everything accumulated.**
+Since the spec reads one row, a new row changes no record of the rows before it.
 
 ## What a batch has and a `StreamProcessor` lacks
 
@@ -70,12 +76,13 @@ A step of Follow therefore reduces only the rows without a result.
 
 ## Three levels of accumulation
 
-| Level | A chunk is | Held by | Guide |
+| Level | An event is | A chunk is | Accumulated by |
 |---|---|---|---|
-| in a run | the events of a time interval | the accumulators of a `StreamProcessor` | essreduce |
-| in a request | a row of a table of the spec, such as a run | the driver of an accumulator | [accumulators.md](accumulators.md) |
-| in a workspace | a file, or a row with status `done` | a batch table | [batch.md](../../packages/essbatch/docs/batch.md) |
+| in a run | a neutron | the neutrons of a time interval | the accumulators of a `StreamProcessor` |
+| in a request | a row of a table of the spec, such as a run | the rows of one push | the driver of an accumulator |
+| in a workspace | a file, or a row of a batch table | what arrives between two steps | a table |
 
-"Accumulator", "table", "row" and "push" in [accumulators.md](accumulators.md) belong to the middle level: its rows are combined into one record, and a row of a batch table is one record each.
+[accumulators.md](accumulators.md) is the guide of the middle level, and [batch.md](../../packages/essbatch/docs/batch.md) that of the workspace.
+"Accumulator", "table", "row" and "push" in accumulators.md belong to the middle level: its rows are combined into one record, and a row of a batch table is one record each.
 A batch does not use the middle level.
 A spec that reads several runs receives them as a list in one cell, and a list that grows is a new row, reduced from all its runs ([batch.md, "Follow"](../../packages/essbatch/docs/batch.md#follow)).
