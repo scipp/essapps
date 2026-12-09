@@ -267,6 +267,7 @@ class Pages:
                     title=header.title,
                     description=header.description,
                     follows=label in self.intake.following,
+                    **self._made_from(label),
                 )
                 for label, header in self.intake.manager.headers().items()
             ]
@@ -275,6 +276,18 @@ class Pages:
                 runs=self.runs.revision,
                 rows=rows,
             )
+
+    def _made_from(self, label: str) -> dict[str, str | None]:
+        """The row source of the batch of ``label`` and the batch that it reads."""
+        # The page of the batch shows why its source.json cannot be read. The
+        # list of every page must not fail with it.
+        try:
+            return {
+                'row_source': self.intake.row_source(label),
+                'upstream': self.intake.upstream(label),
+            }
+        except ValueError:
+            return {}
 
     def sources(self) -> list[SourceChoice]:
         """

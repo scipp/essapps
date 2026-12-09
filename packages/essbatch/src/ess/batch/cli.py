@@ -685,6 +685,7 @@ def _batches(given: _Context) -> pd.DataFrame:
             'rows': len(states),
             'reduced': sum(s.result_readable for s in states),
             'row_source': intake.row_source(batch.label),
+            'upstream': intake.upstream(batch.label),
         }
 
     read, failed = intake.manager.read_each(counted)
@@ -695,7 +696,16 @@ def _batches(given: _Context) -> pd.DataFrame:
         | {'follows': label in intake.following}
         for label, header in intake.manager.headers().items()
     ]
-    columns = ['label', 'title', 'spec', 'rows', 'reduced', 'row_source', 'follows']
+    columns = [
+        'label',
+        'title',
+        'spec',
+        'rows',
+        'reduced',
+        'row_source',
+        'upstream',
+        'follows',
+    ]
     return pd.DataFrame(listed, columns=columns).astype(
         {'rows': 'Int64', 'reduced': 'Int64'}
     )

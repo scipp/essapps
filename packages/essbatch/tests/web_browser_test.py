@@ -2547,6 +2547,19 @@ def new_batch_of(page: Any, title: str) -> None:
     page.wait_for_selector('#new-batch:not([hidden])')
 
 
+def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> None:
+    listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
+    assert listed.locator('.rows-from').inner_text() == 'subtracted of I(Q)'
+    to_batch(demo_page, 'Subtracted')
+    demo_page.click('[data-tab=batch]')
+    assert 'Rows from\nsubtracted of I(Q)' in demo_page.inner_text('#batch-fixed')
+
+    demo_page.click('#batch-fixed a:text-is("I(Q)")')
+
+    shows(demo_page, 'I(Q)')
+    assert 'Rows from\nmeasured-runs' in demo_page.inner_text('#batch-fixed')
+
+
 def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
     demo_page: Any,
 ) -> None:

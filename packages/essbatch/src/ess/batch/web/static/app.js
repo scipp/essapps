@@ -458,6 +458,21 @@ async function countBatches() {
   nextCount = setTimeout(countBatches, 2000);
 }
 
+// Where the rows of `batch` come from, as nodes: the name of its row source,
+// and a link to the batch of `batches` whose results that source reads. None
+// for a batch made without a row source.
+function rowsFrom(batch, batches) {
+  if (!batch?.row_source) return [];
+  if (!batch.upstream) return [batch.row_source];
+  const read = batches.find((b) => b.label === batch.upstream);
+  if (!read) return [`${batch.row_source} of a removed batch`];
+  const open = (event) => {
+    event.stopPropagation(); // a click on the row would show the batch of the row
+    onChoose(() => choose(read.label))(event);
+  };
+  return [`${batch.row_source} of `, h('a', {href: batchUrl(read.label), text: read.title, onclick: open})];
+}
+
 // The list of batches and the map, with their counts or why a count failed.
 // The rows are rebuilt only when the list changes. A count updates the cells
 // in place, so that the keyboard focus, a text selection and a click are not
@@ -471,6 +486,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
+      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
   for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
@@ -1070,12 +1086,15 @@ function renderSettings(state) {
 // so that a typed value stays while the page polls.
 function renderBatch(state) {
   const {header, label} = state;
+  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches);
   const fixed = {
-    Workflow: header.workflow,
-    Columns: state.columns.map((c) => c.title).join(', '),
-    Label: label,
+    Workflow: [header.workflow],
+    'Rows from': from,
+    Columns: [state.columns.map((c) => c.title).join(', ')],
+    Label: [label],
   };
-  $('batch-fixed').replaceChildren(...Object.entries(fixed).flatMap(([name, text]) => [h('dt', {text: name}), h('dd', {text})]));
+  const shownFixed = Object.entries(fixed).filter(([, nodes]) => nodes.length > 0);
+  $('batch-fixed').replaceChildren(...shownFixed.flatMap(([name, nodes]) => [h('dt', {text: name}), h('dd', {}, ...nodes)]));
   const form = $('batch-form');
   const shown = JSON.stringify([state.title, header]);
   if (shown === form.shown) return;

@@ -392,6 +392,15 @@ class Intake:
         made = self._from(label)
         return None if made is None else made.row_source
 
+    def upstream(self, label: str) -> str | None:
+        """
+        The label of the batch whose results the source of the batch of
+        ``label`` reads, ``None`` if its source reads none or it was made
+        without a source. Raises ``KeyError`` if no batch has the label.
+        """
+        made = self._from(label)
+        return None if made is None else made.upstream
+
     def step(self) -> dict[str, Step | Exception]:
         """
         One step of Follow (:func:`~.auto.step`) on each batch that follows,

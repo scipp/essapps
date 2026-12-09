@@ -235,6 +235,7 @@ def test_a_batch_made_without_a_source_has_none(intake: Intake) -> None:
     intake.manager.create('plain', title='A', label='a')
 
     assert intake.row_source('a') is None
+    assert intake.upstream('a') is None
 
 
 def _not_registered(name: str, registered: str) -> str:

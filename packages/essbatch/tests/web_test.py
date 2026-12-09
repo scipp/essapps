@@ -33,6 +33,7 @@ from ess.batch import (
 )
 from ess.batch.definition import (
     SETTINGS,
+    SOURCE,
     TABLE,
     DefinitionWriteError,
     Key,
@@ -2489,8 +2490,17 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'title': 'Other',
             'description': 'The second series',
             'follows': True,
+            'row_source': 'pairs',
+            'upstream': None,
         },
-        {'label': 'scan', 'title': 'Scan', 'description': '', 'follows': False},
+        {
+            'label': 'scan',
+            'title': 'Scan',
+            'description': '',
+            'follows': False,
+            'row_source': 'pairs',
+            'upstream': None,
+        },
     ]
 
 
@@ -3786,6 +3796,33 @@ def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     assert unread.status_code == 422
     assert unread.json()['message'].startswith('The batch was not made: the source')
     assert [r['key'] for r in state(opened(chained, made['label']))['rows']] == ['2']
+
+
+def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(
+    chained: Pages, chain: TestClient
+) -> None:
+    listed = {b['title']: b for b in chain.get('/api/batches').json()['rows']}
+
+    assert (listed['Find']['row_source'], listed['Find']['upstream']) == (
+        'samples',
+        None,
+    )
+    assert (listed['Chain']['row_source'], listed['Chain']['upstream']) == (
+        'offset-by',
+        'find',
+    )
+
+
+def test_a_source_json_that_cannot_be_read_leaves_the_list_of_batches(
+    chained: Pages, chain: TestClient, definitions: FolderDefinitions
+) -> None:
+    kept = definitions.load(SOURCE.key('find'), dict)
+    definitions.save(SOURCE.key('find'), {**kept, 'fills': ['sample']})
+
+    listed = {b['title']: b for b in chain.get('/api/batches').json()['rows']}
+
+    assert (listed['Find']['row_source'], listed['Find']['upstream']) == (None, None)
+    assert listed['Chain']['upstream'] == 'find'
 
 
 def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(

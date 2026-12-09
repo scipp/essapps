@@ -193,6 +193,7 @@ The axes of curves have the scales the view's author set, as the `type` of each 
 The header follows the hierarchy: the link to the launch page, the application, the views of the workspace (**Batches**, **Runs**), then the batch shown, as the button of the Rows view.
 The Batches and the Runs view use the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
 A click on a batch, in the list, on the map or in the Runs view, shows its rows.
+The list and the tab Batch show where the rows of a batch come from: its row source, and a link to the batch whose results that source reads.
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
