@@ -13,6 +13,7 @@ After reading you know the components of the framework, the ideas that client co
 | automatic reduction | [automatic-reduction.md](automatic-reduction.md) |
 | which process holds what | [deployments.md](deployments.md) |
 | how to build an application that reduces many samples | [packages/essbatch/docs/batch.md](../../packages/essbatch/docs/batch.md) |
+| how a batch compares to `StreamProcessor` | [batch-as-stream-processor.md](batch-as-stream-processor.md) |
 | what each call of a workspace guarantees and raises | [`ess.apps.protocol`](../../packages/essapps/src/ess/apps/protocol.py) |
 | the shapes and shortcuts of the client | the docstrings of `ess.apps.client` |
 | how the code is built | the module docstrings |

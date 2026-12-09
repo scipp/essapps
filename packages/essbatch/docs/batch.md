@@ -6,6 +6,7 @@ It is built on the client of `ess.apps`; [the client guide](../../../docs/develo
 Publishing results to SciCat (`ess.batch.publish`) needs the extra `essbatch[scicat]` (scitacean).
 The decisions behind it are [ADR 0012](../../../docs/developer/adr/0012-a-batch-is-a-table.md) (a batch is a template and a table) and [ADR 0013](../../../docs/developer/adr/0013-follow-adds-the-rows-not-considered.md) (Follow adds the rows not seen).
 The command `essbatch` (`ess.batch.cli`, see `essbatch --help`) and the page ([`web/README.md`](../src/ess/batch/web/README.md)) are two applications of this layer.
+[batch-as-stream-processor.md](../../../docs/developer/batch-as-stream-processor.md) compares the parts of this layer with those of `StreamProcessor`.
 
 ## The system on one page
 
@@ -529,6 +530,7 @@ intake.row_source(batch.label)           # 'sample-runs'; None for a batch made 
 subtract = intake.create('loki-subtract', title='Subtracted', source='subtracted',
                          upstream=batch.label)   # a source with reads: the label of the batch read
 intake.rows_of('subtracted', upstream=batch.label)
+intake.upstream(subtract.label)          # batch.label; None for a batch whose source reads none
 ```
 
 The batch stores `upstream`, and every later listing of its source reads the results of that batch as they are then.
