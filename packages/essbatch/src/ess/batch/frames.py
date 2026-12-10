@@ -11,7 +11,8 @@ with what came of each row::
     # 60340  run:60340  sds    failed  81c0...  refused: ...
 
 A table file written from the result reads back as the batch table:
-:func:`~.table.read_table` drops the columns of :data:`~.table.RESULT`.
+:func:`~.table.read_table` drops the columns of :data:`~.table.RESULT` and of
+the plain outputs.
 """
 
 from __future__ import annotations
@@ -147,10 +148,9 @@ def with_results(
 ) -> pd.DataFrame:
     """
     The rows of ``keys`` of the batch table, or all rows, with the columns of
-    :data:`RESULT` set from ``states``, then a column per output of the spec
-    of text, a number, or true or false (:func:`~.export.plain_outputs`) that
-    is no parameter column. Those replace a column of the table of the same
-    name, as a table that this function returned holds.
+    :data:`RESULT` set from ``states``, then a column per plain output of the
+    spec (:func:`~.export.plain_outputs`), except one named like a column of
+    :data:`RESULT`.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
     row's result, ``failure`` why that result failed, and ``newer`` the
@@ -172,8 +172,7 @@ def with_results(
     found = [r for r in records if r is not None]
     failure = dict(zip((r.id for r in found), client.failure(found), strict=True))
     title = stored_title(kept)
-    params = {*batch.parameter_columns, *RESULT}
-    names = [n for n in plain_outputs(batch.spec) if n not in params]
+    names = [n for n in plain_outputs(batch.spec) if n not in RESULT]
     states_of = [states[key] for key in keys]
     texts = [
         output_texts(client, s.record, names)

@@ -1277,6 +1277,32 @@ def test_a_table_loaded_replaces_the_rows_the_columns_and_so_the_forms(
     assert thickness(http, ['a'], 3) == {'message': 'There is no column thickness.'}
 
 
+def test_a_table_downloaded_with_its_outputs_loads_back_unchanged(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    before = state(http)
+    content = http.get('/api/table.csv').content
+
+    loaded = http.post('/api/table', params={'name': 'rows.csv'}, content=content)
+
+    assert loaded.status_code == 200, loaded.json()
+    assert 'total' in content.decode().splitlines()[0].split(',')
+    assert without_notes(loaded.json()) == without_notes(before)
+
+
+def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    The rows of a state without the cells of its notes, which a table file
+    reads back as text, and the names of the notes.
+    """
+    notes = [n['name'] for n in shown['notes']]
+    return [
+        {**r, 'cells': {c: v for c, v in r['cells'].items() if c not in notes}}
+        for r in shown['rows']
+    ] + [{'notes': notes}]
+
+
 def test_a_table_the_batch_refuses_is_not_loaded_and_the_rows_stay(
     http: TestClient,
 ) -> None:
@@ -2139,6 +2165,37 @@ def form(fake: FakeFiles, definitions: DefinitionStore) -> Iterator[TestClient]:
         rows = pd.DataFrame(columns=['sample'])
         label = pages.intake.manager.create(FORMS.name, title='Forms', table=rows).label
         yield opened(pages, label)
+
+
+class NamedParams(BaseModel):
+    name: str = ''
+    factor: float = 1.0
+
+
+NAMED = WorkflowSpec(
+    name='named',
+    version=1,
+    title='Named',
+    description='A toy with a parameter name.',
+    params=NamedParams,
+    outputs=BaseModel,
+)
+
+
+def test_a_parameter_name_of_an_ordinary_spec_is_an_editable_column(
+    fake: FakeFiles, definitions: DefinitionStore
+) -> None:
+    bind = [function_binding(NAMED, lambda _: BaseModel())]
+    with local(proposal='p1', files=fake, bind=bind) as client:
+        pages = started(client, definitions)
+        rows = pd.DataFrame({'name': ['alpha']}, index=pd.Index(['1'], name='key'))
+        label = pages.intake.manager.create(NAMED.name, title='N', table=rows).label
+
+        shown = state(opened(pages, label))
+
+    (column,) = [c for c in shown['columns'] if c['name'] == 'name']
+    assert column['editor'] is not None
+    assert [r['name'] for r in shown['rows']] == ['alpha']
 
 
 def settings(form: TestClient, edit: dict[str, Any]) -> dict[str, Any]:

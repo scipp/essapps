@@ -405,8 +405,9 @@ class Page:
                     default_full_text=shown_defaults.get(c, _NO_TEXT).full_text,
                 )
                 for c in columns
-                # The column Name shows the parameter name of an export spec.
-                if c != NAME
+                # The column Name shows the parameter that the row source of an
+                # export spec fills.
+                if c != NAME or export_method(batch.spec) is None
             ],
             output_columns=[
                 Column(
@@ -1055,7 +1056,7 @@ class Page:
         self._settled()
         try:
             spec = self.batch.spec
-            outputs = tuple(spec.outputs.model_fields)
+            outputs = plain_outputs(spec)
             table = read_file(
                 name, content, lambda path: read_table(path, spec.params, outputs)
             )

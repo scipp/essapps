@@ -41,7 +41,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from . import definition, state
 from .definition import DefinitionStore
-from .export import is_export_spec, runs_once
+from .export import is_export_spec, plain_outputs, runs_once
 from .state import RowState
 from .table import as_request, cell_of, data_of, row_names, typed
 
@@ -282,13 +282,24 @@ class Batch:
         cleared, so that a file that gained a catalogue identifier resolves to
         it.
 
-        Raises ``ValueError`` if :func:`~.table.typed` rejects ``table`` or it
-        lacks a column of :attr:`source_columns`. Raises
+        Raises ``ValueError`` if :func:`~.table.typed` rejects ``table``, it
+        lacks a column of :attr:`source_columns`, or it has a note with the
+        name of a plain output of the spec (:func:`~.export.plain_outputs`),
+        which a table file of the batch holds as a column. Raises
         :class:`~.definition.DefinitionWriteError` if the definitions reject the
         write. Nothing changes in either case.
         """
         table = typed(table, self.spec.params)
         self._keeps_source_columns(table.columns)
+        outputs = plain_outputs(self.spec)
+        if clashes := [c for c in table.columns if c in outputs]:
+            raise ValueError(
+                '; '.join(
+                    f'{name}: a note with the name of an output of '
+                    f'{self.spec.name}; rename the note'
+                    for name in clashes
+                )
+            )
         self._resolved.clear()
         data = data_of(table)
         if to_json(data) == to_json(data_of(self._table)):

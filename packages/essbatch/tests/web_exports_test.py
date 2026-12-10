@@ -434,3 +434,18 @@ def test_a_spec_with_a_plain_output_has_a_column_of_it_in_the_table_file(
     text = page.get('/api/table.csv').text
 
     assert text.splitlines()[0].endswith(',pid')
+
+
+def test_a_table_file_with_the_column_published_of_earlier_versions_loads_without_it(
+    pages: Pages,
+) -> None:
+    page = page_of(pages, 'Runs')
+    text = page.get('/api/table.csv').text.splitlines()
+    text = [f'{text[0]},published', *(f'{line},pid:x' for line in text[1:])]
+
+    loaded = page.post(
+        '/api/table', params={'name': 'rows.csv'}, content='\n'.join(text)
+    )
+
+    assert loaded.status_code == 200, loaded.json()
+    assert 'published' not in [n['name'] for n in loaded.json()['notes']]

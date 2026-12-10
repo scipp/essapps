@@ -34,6 +34,7 @@ from ..export import (
     export_spec_name,
     export_title,
     is_export_spec,
+    plain_outputs,
 )
 from ..intake import Intake
 from ..manager import BatchManager
@@ -592,7 +593,7 @@ class Pages:
             if file is not None:
                 name, content = file
                 spec = manager.spec_named(new.spec)
-                outputs = tuple(spec.outputs.model_fields)
+                outputs = plain_outputs(spec)
                 try:
                     rows = read_file(
                         name, content, lambda p: read_table(p, spec.params, outputs)

@@ -63,6 +63,7 @@ from .export import (
     exports_root,
     is_export_spec,
     not_cleared,
+    plain_outputs,
 )
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
@@ -807,7 +808,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
     else:
         spec = manager.spec_named(template.spec.name)
     if args.table is not None:
-        rows = read_table(args.table, spec.params, tuple(spec.outputs.model_fields))
+        rows = read_table(args.table, spec.params, plain_outputs(spec))
     elif batch is not None:
         rows = batch.table()
     elif args.source is None:
