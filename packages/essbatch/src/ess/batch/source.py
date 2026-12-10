@@ -33,6 +33,7 @@ from ess.apps.files import Selector, offered
 from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types, outputs_fitting
 from ess.spec.field_types import FieldShape, FileKind, List
 
+from .state import RowStatus
 from .table import dtypes, typed
 
 FILE = 'file'
@@ -88,6 +89,22 @@ class FilesTable:
 
 
 @dataclass(frozen=True)
+class FromBatch:
+    """
+    A model of what a row source reads of a batch, and the statuses of the
+    rows whose results it reads.
+
+    A field typed ``Referenced[T]`` refers to the result of a row with one
+    of ``statuses``, and is empty for the other rows. A model in
+    :attr:`RowSource.reads` without this wrapper reads the results of the
+    rows with status ``done``.
+    """
+
+    model: type[BaseModel]
+    statuses: tuple[RowStatus, ...] = ('done',)
+
+
+@dataclass(frozen=True)
 class RowSource:
     """
     A :data:`RowFunction`, the models of its rows, and the tables it reads.
@@ -105,11 +122,12 @@ class RowSource:
     reads:
         The tables that ``rows`` receives, by the name of its parameter: a
         :class:`FilesTable`, or a model of what it receives of each row of a
-        batch. A field of the model typed ``Referenced[T]`` reads the output
-        of the spec of the batch whose type fits (:func:`outputs_read`). A
-        field of any other type reads the column of the batch table with its
-        name. Which batch is read is chosen when a batch is made from the
-        source (:meth:`~.intake.Intake.create`).
+        batch, alone or in a :class:`FromBatch`. A field of the model typed
+        ``Referenced[T]`` reads the output of the spec of the batch whose type
+        fits (:func:`outputs_read`). A field of any other type reads the column
+        of the batch table with its name; one with a default is empty where
+        the batch table lacks the column. Which batch is read is chosen when
+        a batch is made from the source (:meth:`~.intake.Intake.create`).
     description:
         For a person: what a row is and how ``rows`` pairs the files.
         ``essbatch sources`` shows it.
@@ -128,7 +146,7 @@ class RowSource:
     _: KW_ONLY
     fills: type[BaseModel]
     notes: type[BaseModel] = NoNotes
-    reads: Mapping[str, FilesTable | type[BaseModel]]
+    reads: Mapping[str, FilesTable | FromBatch | type[BaseModel]]
     description: str = ''
 
     def __post_init__(self) -> None:
@@ -180,8 +198,21 @@ class RowSource:
     @property
     def batches_read(self) -> dict[str, type[BaseModel]]:
         """The models of :attr:`reads` that read a batch, by name."""
+        return {name: read.model for name, read in self._from_batches.items()}
+
+    @property
+    def statuses_read(self) -> dict[str, tuple[RowStatus, ...]]:
+        """
+        By name of each batch read, the statuses of the rows whose results
+        the source reads (:class:`FromBatch`).
+        """
+        return {name: read.statuses for name, read in self._from_batches.items()}
+
+    @property
+    def _from_batches(self) -> dict[str, FromBatch]:
+        """Each table of :attr:`reads` that is a batch, as a :class:`FromBatch`."""
         return {
-            name: read
+            name: read if isinstance(read, FromBatch) else FromBatch(read)
             for name, read in self.reads.items()
             if not isinstance(read, FilesTable)
         }
@@ -369,11 +400,17 @@ def unreadable(
     as ``model``, a reason per field; empty if it can.
 
     A batch can be read if its batch table has each column of
-    :func:`columns_read`, and its spec one output for each other field
-    (:func:`outputs_read`).
+    :func:`columns_read` whose field has no default, and its spec one output
+    for each other field (:func:`outputs_read`).
     """
-    lacking = [name for name in columns_read(model) if name not in columns]
+    lacking = [name for name in _required_columns(model) if name not in columns]
     return [*map(_no_column, lacking), *_outputs(model, spec)[1]]
+
+
+def _required_columns(model: type[BaseModel]) -> list[str]:
+    """The fields of :func:`columns_read` without a default."""
+    fields = model.model_fields
+    return [name for name in columns_read(model) if fields[name].is_required()]
 
 
 def can_read(
@@ -399,7 +436,8 @@ def read_of(
 
     A field of :func:`columns_read` has the cells of its column of ``table``,
     with a number as its text for a text field, and the text of a number as
-    the number for a number field.
+    the number for a number field. A field with a default is empty where
+    ``table`` lacks its column.
     Each other field refers to its output in ``outputs``
     (:func:`outputs_read`) of the record of the row, and is empty for a row
     without a record in ``done``, which holds the ID of the record of each row
@@ -411,16 +449,19 @@ def read_of(
         # 70001  sample  r1.iofq
         # 70004  sample  <NA>
 
-    Raises ``ValueError`` if ``table`` lacks a column read, or has a cell
-    there that does not fit the type of its field.
+    Raises ``ValueError`` if ``table`` lacks a column read whose field has no
+    default, or has a cell there that does not fit the type of its field.
     """
     outputs, done = outputs or {}, done or {}
     columns = columns_read(model)
-    if lacking := [name for name in columns if name not in table.columns]:
+    lacking = [name for name in _required_columns(model) if name not in table]
+    if lacking:
         raise ValueError('; '.join(map(_no_column, lacking)))
     types = dtypes(model)
+    empty = pd.Series(None, index=table.index, dtype=object)
     cells: dict[str, Any] = {
-        name: _as_field(table[name], types[name]) for name in columns
+        name: _as_field(table[name], types[name]) if name in table else empty
+        for name in columns
     }
     for name in _output_types(model):
         cells[name] = [

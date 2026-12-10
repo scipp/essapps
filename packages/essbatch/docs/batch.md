@@ -346,6 +346,7 @@ MEASURED_RUNS = RowSource(
 - Of a batch, the function receives every row of its batch table with its cells now, by key.
 - A field of the model typed `Referenced[T]` reads an output of the batch (below). Any other field reads the column of that name of the batch table, with the dtype of the field.
 - A batch whose batch table lacks a column read cannot be read: `intake.create` raises and names the column. A cell that does not fit its field raises `ValueError` naming the row and the column.
+- A field with a default, such as `name: str | None = None`, reads its column if the batch table has it. Where it has none, the cells are empty and the batch can be read.
 - Which batch is read under each name is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
 
 A person edits a note cell of the batch of the runs on the page, with the editor of its field in `notes`, such as the role of a run tagged wrongly.
@@ -355,6 +356,7 @@ A person who removes the row of a run from the batch of the runs keeps the run o
 
 A field typed `Referenced[T]`, with no union and no `| None`, reads an output of the batch: its cell refers to that output of the result of the row, such as `'r1.iofq'`.
 The cell is empty until the row has status `done`.
+A source that reads the results of other statuses wraps its model in `FromBatch`: `reads={'results': FromBatch(ResultsRead, statuses=('done', 'settings changed'))}`.
 The source can read a batch of a spec that has exactly one whole output whose type fits each such field.
 A spec with no such output, or with several, cannot be read, and `intake.create` raises.
 If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.

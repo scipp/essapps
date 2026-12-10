@@ -689,11 +689,12 @@ def _reads(given: _Context, source: RowSource) -> list[dict[str, Any]] | str:
                 {'name': name, 'table': 'files', 'metadata': list(read.metadata)}
             )
             continue
-        columns = columns_read(read)
+        model = source.batches_read[name]
+        columns = columns_read(model)
         specs: dict[str, None] = {}
         for binding in given.app.bindings:
             with suppress(ValueError):
-                if outputs_read(read, binding.spec):
+                if outputs_read(model, binding.spec):
                     specs[binding.spec.name] = None
         tables.append(
             {
@@ -701,7 +702,7 @@ def _reads(given: _Context, source: RowSource) -> list[dict[str, Any]] | str:
                 'table': 'batch',
                 'specs': list(specs),
                 'columns': list(columns),
-                'outputs': [n for n in read.model_fields if n not in columns],
+                'outputs': [n for n in model.model_fields if n not in columns],
             }
         )
     return tables if given.args.json else '; '.join(map(_read_text, tables))
