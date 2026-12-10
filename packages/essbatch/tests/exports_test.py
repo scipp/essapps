@@ -362,6 +362,17 @@ def test_a_files_export_writes_a_folder_per_row_under_the_exports_root(
     )
 
 
+def test_title_in_the_about_is_the_title_of_the_batch_even_beside_a_column_title(
+    world: World,
+) -> None:
+    scaled = world.manager.batch('scaled')
+    scaled.set_table(scaled.table().assign(title=['Night', 'Night']))
+
+    batch = world.export('files')
+
+    assert batch.table().loc['1', 'about'] == 'Morning, run 1: water'
+
+
 def test_a_files_export_without_a_template_has_no_about(tmp_path: Path) -> None:
     with _world(tmp_path, None, app=PLAIN) as world:
         batch = world.export('files', export_label='files')
@@ -444,6 +455,19 @@ def test_a_catalogue_export_publishes_the_result_of_each_row(
     assert dataset.description == 'Morning, run 1: water'
     assert dataset.owner == 'Ada Lovelace'
     assert len(scicat.datasets) == 2
+
+
+def test_an_input_that_the_catalogue_lacks_is_named_among_the_other_inputs(
+    world: World, scicat: FakeClient
+) -> None:
+    batch = world.export('catalogue')
+
+    assert world.run(batch, ['2'])['2'] == 'done'
+
+    pid = world.output(batch, '2', 'pid')
+    dataset = scicat.get_dataset(pid.removeprefix('pid:'))
+    assert dataset.input_datasets == []
+    assert dataset.meta['other_inputs'] == ['uuid:run-2']
 
 
 def test_the_principal_investigator_is_the_one_the_catalogue_names(

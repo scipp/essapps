@@ -1303,6 +1303,19 @@ def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:
     ] + [{'notes': notes}]
 
 
+def test_a_row_whose_outputs_are_cleared_shows_no_output_read_before(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    before = rows(http)['1']['outputs']
+
+    cleared = http.post('/api/clear', json={'keys': ['1']})
+
+    assert cleared.status_code == 200, cleared.json()
+    assert 'total' in before
+    assert rows(http)['1']['outputs'] == {}
+
+
 def test_a_table_the_batch_refuses_is_not_loaded_and_the_rows_stay(
     http: TestClient,
 ) -> None:

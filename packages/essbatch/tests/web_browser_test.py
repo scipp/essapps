@@ -3137,9 +3137,13 @@ def test_the_button_of_an_export_batch_and_its_menu_say_export(
     button = page.inner_text('#reduce .label')
     page.click('#reduce-more')
     entries = page.locator('#reduce-split [data-reduce]').all_inner_texts()
+    page.click('#reduce-more')
+    page.click('[data-tab=row]')
+    hint = page.inner_text('#tab-row')
 
     assert button.startswith('Export ')
     assert [entry.split(' ')[0] for entry in entries] == ['Export'] * 4
+    assert hint == 'Select a row to see what it was exported with, or why it failed.'
 
 
 def exported_by_menu(page: Any, method: str) -> None:
