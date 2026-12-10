@@ -3,7 +3,7 @@
 `ess.batch` reduces one spec for many samples: a table of rows, settings shared by all rows, and the result of each row.
 This page is for someone who uses `ess.batch` from Python, or wants to understand how a batch works.
 It is built on the client of `ess.apps`; [the client guide](../../../docs/developer/roles/client-authors.ipynb) explains specs, records, labels and stages.
-Publishing results to SciCat (`ess.batch.publish`) needs the extra `essbatch[scicat]` (scitacean).
+Exporting results to SciCat ([Exports](#exports)) needs the extra `essbatch[scicat]` (scitacean).
 The decisions behind it are [ADR 0012](../../../docs/developer/adr/0012-a-batch-is-a-table.md) (a batch is a template and a table), [ADR 0013](../../../docs/developer/adr/0013-follow-adds-the-rows-not-considered.md) (Follow adds the rows not seen) and [ADR 0016](../../../docs/developer/adr/0016-the-runs-are-a-batch.md) (the runs are a batch, and a row source reads tables).
 The command `essbatch` (`ess.batch.cli`, see `essbatch --help`) and the page ([`web/README.md`](../src/ess/batch/web/README.md)) are two applications of this layer.
 [batch-as-stream-processor.md](../../../docs/developer/batch-as-stream-processor.md) compares the parts of this layer with those of `StreamProcessor`.
@@ -51,7 +51,7 @@ flowchart TD
 
 Not drawn: the manager finds the specs bound through the client.
 `table` and `state` are functions on plain data, which any part may use.
-`writing` and `publish` write the results of a batch to files and to SciCat.
+`export` takes the results of a batch to files and to SciCat, as an export batch.
 
 ### Terms
 
@@ -278,7 +278,7 @@ RUNS = RowSource(
 - `selector` of a `FilesTable`, such as `Selector(role='sample')`, picks the files that are rows; raw files if not given.
 - Each field of `fills` is a source column: here `run`. A row is complete once it has a value in each, and Follow adds it only then.
 - A field of `fills` is not typed `| None`: a cell may be empty until its value exists, so `RowSource` rejects `| None` there.
-- Each field of `notes` is a note column, here `role`, `sample` and `can`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in a published dataset.
+- Each field of `notes` is a note column, here `role`, `sample` and `can`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in an exported dataset.
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
 - The columns are the fields of `fills` and `notes`. A field without a column is an empty column, and a column without a field is rejected.
 - Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(can)` for a can that the metadata states as a number. A model whose field no column can hold is rejected when the `RowSource` is made.
@@ -575,7 +575,7 @@ A cell refers to a record, not to a row of another batch, so it keeps referring 
 `RowState.newer` lists each reference of the row whose record has a newer result: the newest record of its label and member is another one, completed and with its outputs.
 A newest record that is running, failed or cancelled, or whose outputs are cleared, is not listed. A record without a label or member has none.
 The references are those in the cells and in the settings outside the columns, which every row lists since every row uses them.
-A newer result is not a problem and changes no status: the row is reduced, followed and published as before.
+A newer result is not a problem and changes no status: the row is reduced, followed and exported as before.
 `frames.with_results`, and so `essbatch show`, writes it in the column `newer`:
 
 ```
@@ -791,7 +791,8 @@ key,run,thickness,binning,name
 
 - `table.write_table(table, path)` writes a table file, and `table.read_table(path, spec.params)` reads it as a batch table. `table.read_text(path)` reads a table file as text, without a spec.
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
-- `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure`, `published` and `newer`, which `frames.with_results` adds.
+- `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `newer`, which `frames.with_results` adds.
+- `frames.with_results` also adds a column per output of text, a number, or true or false (`export.plain_outputs`), such as `pid` of an export to SciCat; `read_table` drops those that are not parameters.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
@@ -903,14 +904,15 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 ```
 
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
-`description_templates` holds the description template of the results of a spec, filled per row: `{title}`, `{name}` and `{key}` as in the name of the export options, and each column of the batch.
-A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the description of the export options.
+`writers` holds the file formats of the results of a spec besides scipp HDF5, the default first: the formats of its export specs and of the downloads of the page.
+`description_templates` holds the description template of the results of a spec: the `about` of each row of its export batches ([Exports](#exports)).
+It is filled per row from `{title}`, the title of the batch read, `{name}`, the name of the row, `{key}`, and each column of the batch read.
+A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the `description` of the export batch.
 A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r4.iofq`, not the name of the sample.
-The page shows the description template above the description, and `essbatch export-options` as a comment.
 A local workspace gets "Runs" first, and it follows, so that each run listed gets a row.
 The `reads` of a first batch gives, for each batch that its source reads, the title of a first batch made before it in the same list: "Subtracted" reads "Runs" as `runs` and "I(Q)" as `iofq`.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
-What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
+What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to export to (`pages_of(..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
 
 `views` holds what the tab Result offers for the results of a spec, by spec name; the first view is the default.
@@ -958,37 +960,39 @@ from ess.apps.scicat import principal_investigator
 pi = principal_investigator(catalogue, '12345')    # Person(name=..., email=...)
 export = create_export(intake, 'afternoon', 'catalogue', contact=pi)
 export.table()
-#        result    row
+#        result    name
 # key
 # 60339  r17.iofq  water
 # 60340  r18.iofq  sample A
 export.settings
-# {'dataset_name': 'Afternoon {row}', 'description': '', 'owner': 'Ada Lovelace',
+# {'dataset_name': 'Afternoon {name}', 'description': '', 'owner': 'Ada Lovelace',
 #  'contact_email': 'ada@example.org'}
 export.reduce(['60339', '60340'])                  # one dataset per row
 ```
 
 The batch layer makes an export spec per export method of each spec bound with an output of a group type that no other output of it has, such as `loki-iofq` with `iofq`: `export-files-loki-iofq` and `export-catalogue-loki-iofq`.
 Its row source `export-loki-iofq` reads the batch exported as `results`, and makes a row per row with status `done` or `settings changed`, keyed alike.
-It fills `result`, a reference to the result; `row`, the note `name` of the row, else its key; and `about`, the description template of the spec filled per row, or empty.
+It fills `result`, a reference to the result; `name`, the note `name` of the row read, or empty; and `about`, the description template of the spec filled per row, or empty.
+The parameter `name` names the row on the page (`table.row_names`), so the grid shows it as Name and not as a column; an empty `name` names a row by its key.
 A column that the template refers to is required of the batch read: `intake.create` raises `ValueError` naming it if the batch lacks it.
 The other parameters are settings, or columns where a person makes them so (ADR 0012):
 
 | Parameter | Default |
 |---|---|
-| `dataset_name` | `'{row}'`, with the placeholders `{row}` and `{key}` |
+| `dataset_name` | `'{name}'`, with the placeholders `{name}` and `{key}` |
 | `description` | `''`, after `about` |
 | `format` | the first writer of the spec, else scipp HDF5 |
 | `outputs` | every output |
 | `keywords` | none |
 | `owner`, `contact_email` | required by the catalogue export spec |
 
-`create_export` gives the batch its first settings: the title of the batch read before `{row}`, its description, and the owner and contact given.
+`create_export` gives the batch its first settings: the title of the batch read before `{name}`, its description, and the owner and contact given; `settings` replaces any of them.
 It titles the batch after the batch read, "Afternoon: SciCat" or "Afternoon: files".
 `intake.create(export_spec_name('loki-iofq', 'files'), source='export-loki-iofq', upstream={'results': 'afternoon'}, ...)` makes the same batch with other settings.
 An export batch may follow, and exports each result once its row is `done`.
 
 A row with status `done` is exported, and the outputs of its record state where: `pid` for the catalogue, `folder` and `files` for files.
+The page shows `pid` and `folder` as columns after Status, and the tab Result lists the outputs of the row selected, `files` one per line.
 A failed upload is a failed row.
 If the catalogue rejects the dataset, the files are removed, and reducing the row again uploads again.
 If it fails otherwise after the transfer, the files stay, and reducing the row again fails and names the record to look for in the catalogue.
@@ -998,7 +1002,7 @@ The exports root is `exports` in the workspace folder, and removing an export ba
 
 A result is exported to the catalogue once, since a dataset is not replaced.
 A row is final if its record completed and refers to the result that the row refers to now: `RowState.final` is true, whatever the status.
-A final row is not reduced again: `batch.reduce` raises "it ran already", and the rules, the counts and the menus of the page leave it out.
+A final row has status `done`, whatever changed since, and is not reduced again: `batch.reduce` raises "it ran already", and the rules, the counts and the menus of the page leave it out.
 So a row whose dataset name a person edited after the export stays as it is.
 `batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of a catalogue export spec.
 The binding refuses a result that a completed record of a catalogue export spec exported already, and names the PID, such as in a second export batch of the afternoon.
@@ -1010,7 +1014,9 @@ Every place where the workspace is opened binds the export specs: `App.bind(expo
 The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
 `ess.batch.export.runs_once` tells the batch, the manager and the page which specs export once; the `Intake` registers `App.row_sources`, the row sources and the export sources.
 The form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
-On the command line, `essbatch reduce TEMPLATE --source export-loki-iofq --upstream results=afternoon` makes an export batch.
+On the command line, `essbatch export-batch -l afternoon --to catalogue` makes the export batch `afternoon-catalogue` with the first settings of `create_export`, and exports each row; `--set NAME=VALUE` changes a setting, `--as LABEL` names the batch, and `--to catalogue` needs `-c`.
+`essbatch reduce -l afternoon-catalogue` then exports the rows left, such as a failed upload.
+`essbatch export -l afternoon DIR` writes the results to `DIR` in a format of the spec, and makes no export batch.
 
 ## What is stored on disk
 
@@ -1020,14 +1026,13 @@ On the command line, `essbatch reduce TEMPLATE --source export-loki-iofq --upstr
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
 | `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
 | `definitions/labels/<label>/source.json` | `{"row_source": "measured-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": {"runs": "runs"}}` | `Intake` |
-| `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
-| `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
 | `definitions/format.json` | `{"format": 2}`: the format of the files above | `FolderDefinitions`, before its first write |
 | `store/`, the log | the records | the workspace |
 | `exports/<label>/<key>/` | the files of a row of an export batch to files | its binding |
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
 
-`source.json` exists only for a batch made from a row source, `output_options.json` once export options are set, and `publish.json` once a result is published.
+`source.json` exists only for a batch made from a row source.
+Earlier versions stored `output_options.json` and `publish.json` of a batch; nothing reads them now, and `manager.remove` deletes them with the label.
 Each file of `definitions/` has one writer, and `FolderDefinitions` writes it whole through a temporary file.
 `write_workspace_header` writes `workspace.json` whole through a temporary file; nothing changes it once it is written.
 `settings.json` has the shape of a template file of the client, and `table.json` that of pandas' `to_json(orient='table')`.
