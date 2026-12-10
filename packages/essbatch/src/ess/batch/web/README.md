@@ -188,6 +188,7 @@ A note is not part of a request, so its edit changes the status of no row.
 
 A cell of a parameter column shows only what tells it from the other cells of its column; the header states the rest.
 A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).
+An empty cell shows in grey the value it takes, the setting or the default, by the same rule.
 The full label is the cell's tooltip and the `title` in the tab **Row**, and the editor lists the full labels.
 
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.

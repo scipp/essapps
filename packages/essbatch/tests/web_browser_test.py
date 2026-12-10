@@ -2416,7 +2416,7 @@ def test_a_batch_that_reads_another_is_made_on_the_form_and_names_the_rows_read(
 ) -> None:
     make_chain(chained)
 
-    assert cell(chained, 'sds', 'offset').inner_text() == '1'
+    assert cell(chained, 'sds', 'offset').inner_text() == 'row 1 of Find'
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Chain')
     assert list(manager.batch(label).table().index) == ['2']
 
@@ -2446,7 +2446,7 @@ def test_the_row_tab_shows_a_cell_of_an_output_as_the_grid_with_its_label_as_tit
     shown = chained.locator('#tab-row dt:text-is("Offset") + dd')
     shown.wait_for()
 
-    assert shown.inner_text().split('\n')[0] == '1'
+    assert shown.inner_text().split('\n')[0] == 'row 1 of Find'
     assert (shown.get_attribute('title') or '').startswith('row 1 of Find: Offset (')
 
 
@@ -2459,7 +2459,7 @@ def test_an_output_of_a_row_with_a_newer_result_shows_the_time_of_its_record(
 
     reduce_again(manager, 'find', '1')
 
-    old = f'1 ({record.created.astimezone():%H:%M})'
+    old = f'row 1 of Find ({record.created.astimezone():%H:%M})'
     cell(chained, 'sds', 'offset').locator(f'.text:text-is("{old}")').wait_for()
 
 
@@ -2524,6 +2524,38 @@ def test_a_column_made_a_setting_and_a_column_again_keeps_its_cell_editors(
         3.0,
         2.5,
     )
+
+
+def test_an_empty_cell_shows_the_run_number_of_the_setting_and_edits_from_its_label(
+    browser: Any, manager: BatchManager, fake: FakeFiles
+) -> None:
+    one, two = (fake.measure(n, float(n), role='sample') for n in (1, 2))
+    setting, filled = (fake.measure(n, 1.0, role='transmission') for n in (1001, 1002))
+    table = pd.DataFrame(
+        {
+            'name': ['water', 'sds'],
+            'sample': [str(one), str(two)],
+            'transmission': [None, str(filled)],
+        },
+        index=pd.Index(['1', '2']),
+    )
+    settings = {'transmission': setting}
+    made = manager.create(STAGED.name, title='T', table=table, settings=settings)
+    with serve(create_app(Pages(Intake(manager, sources=SOURCES)))) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/{made.label}/')
+        page.wait_for_selector('#rows .tabulator-row')
+
+        empty = cell(page, 'water', 'transmission')
+        shown = (empty.inner_text(), cell(page, 'sds', 'transmission').inner_text())
+        empty.click()
+        start = editor(page).input_value()
+        editor(page).press('Escape')
+        page.close()
+
+    assert shown == ('1001', '1002')
+    assert start.startswith('run 1001')
+    assert page.errors == []
 
 
 def test_a_column_that_the_source_fills_has_no_setting_and_another_goes_to_default(

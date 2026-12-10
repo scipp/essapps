@@ -286,7 +286,7 @@ function gridColumns(state) {
 function showColumns(state) {
   // Options are not compared: an editor reads them when it opens (`current`).
   const shown = JSON.stringify(
-    [state.notes, state.columns].map((columns) => columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.from_source])),
+    [state.notes, state.columns].map((columns) => columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source])),
   );
   if (shown === view.columns) return;
   const first = view.columns === '';
@@ -901,7 +901,7 @@ async function makeSetting(column) {
   if (values.length < 2) return act('columns/setting', {name: column.name});
   const dialog = $('make-setting');
   dialog.querySelector('h3').textContent = `Make ${column.title} a setting`;
-  const empty = column.default ? `empty: the default, ${column.default}` : 'empty';
+  const empty = column.default_full_text ? `empty: the default, ${column.default_full_text}` : 'empty';
   $('setting-values').replaceChildren(
     ...values.map(({key, text}, i) =>
       h('label', {}, h('input', {type: 'radio', name: 'value', value: key, checked: i === 0}), text || empty),
@@ -1547,8 +1547,9 @@ function renderRow(detail) {
       'dl',
       {class: 'summary'},
       view.state.columns.map((c) => {
-        const {text, label, outputs} = row.cells[c.name];
-        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—', title: label || null},outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
+        const {text, full_text, outputs} = row.cells[c.name];
+        const title = full_text || c.default_full_text || null;
+        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—', title}, outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
       }),
     ),
     row.reason && h('div', {class: `reason ${reasonClass ?? ''}`, text: row.reason}),

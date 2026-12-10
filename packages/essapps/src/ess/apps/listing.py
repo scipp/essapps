@@ -67,6 +67,7 @@ class Listing:
     ) -> None:
         self._client = client
         self._metadata: dict[FileRef, dict[str, Any]] = {}
+        self._unknown: set[FileRef] = set()
         self._listed: dict[str, list[FileRef]] = {}
         self._files: dict[File, dict[str, FileRef]] = {}
         changes = client.changes(after=0 if previous is None else previous.cursor)
@@ -196,9 +197,15 @@ class Listing:
         return self._listed[key]
 
     def _known(self, ref: FileRef) -> dict[str, Any]:
-        """The metadata of a file, looked up once."""
+        """The metadata of a file, looked up once; ``KeyError`` if unknown."""
+        if ref in self._unknown:
+            raise KeyError(ref)
         if ref not in self._metadata:
-            self._metadata[ref] = self._client.files.metadata(ref)
+            try:
+                self._metadata[ref] = self._client.files.metadata(ref)
+            except KeyError:
+                self._unknown.add(ref)
+                raise
         return self._metadata[ref]
 
     def file_label(self, ref: FileRef) -> str:
@@ -243,19 +250,19 @@ class Listing:
 
     def column_texts(self, values: Sequence[Any], info: FieldInfo) -> list[str]:
         """
-        The text of each of ``values``, the cells of a column of the field with
-        ``info``, without what the column's header states for each of them.
+        The short text of each cell of one column.
 
-        A file shows its run number in a column of runs, else its label. An
-        output of a row's record shows the row's ``member``. It adds what tells
-        it from the other cells, and its label replaces it if two references
-        would still show alike::
+        ``info`` is the field of the column. A file shows its run number in a
+        column of runs, else its label. An output of a row's record shows the
+        row's ``member``. It adds what tells it from the other cells, and its
+        label replaces it if two references would still show alike::
 
             run 60301                          60301
             row 60303 of I(Q): IofQ (11:45)    60303
-              if the column refers to more batches     row 60303 of I(Q)
-              if another output of the spec fits too   60303: Sample
-              if the row has a newer record            60303 (11:45)
+              if the column refers to rows of more than one batch   row 60303 of I(Q)
+              if the field also accepts a value, such as a number   row 60303 of I(Q)
+              if another output of the spec fits too                60303: Sample
+              if the row has a newer record                         60303 (11:45)
 
         Any other value shows its :meth:`text`.
         """
@@ -272,10 +279,13 @@ class Listing:
             self._by_id.get(ref.record) for ref in refs if isinstance(ref, OutputRef)
         ]
         labels = {r.label for r in rows if r is not None and r.member is not None}
+        # A bare key could be read as a value of the field, such as the number 2.
+        valued = field.inline is not None and not isinstance(field.inline, FileKind)
+        one_batch = len(labels) == 1 and not valued
         short = {
             ref: (self._run_text(ref) if runs else self.file_label(ref))
             if isinstance(ref, FileRef)
-            else self._short_output(ref, tp, one_batch=len(labels) == 1)
+            else self._short_output(ref, tp, one_batch=one_batch)
             for ref in refs
         }
         twice = {t for t, n in Counter(short.values()).items() if n > 1}
@@ -291,10 +301,11 @@ class Listing:
         it has no run.
         """
         try:
-            run = self._known(ref).get('run')
+            metadata = self._known(ref)
         except KeyError:
-            run = None
-        return self.file_label(ref) if run is None else str(run)
+            return str(ref)
+        run = metadata.get('run')
+        return str(ref) if run is None else str(run)
 
     def _short_output(self, ref: OutputRef, tp: Any, *, one_batch: bool) -> str:
         """

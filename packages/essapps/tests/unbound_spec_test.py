@@ -233,6 +233,21 @@ def test_a_listing_shows_a_record_of_an_unbound_spec_by_its_spec_and_output_name
     assert listing.fitting(Centre) == {}
 
 
+def test_a_column_shows_an_output_of_a_row_of_an_unbound_spec_by_its_label(
+    folder: Path,
+) -> None:
+    with open_folder(folder, WRITTEN) as client:
+        record = client.submit(CENTRE, params={}, label='c', member='1', persist=True)
+        client.wait(record)
+    with open_folder(folder, []) as client:
+        listing = Listing(client, origin=lambda r: f'row {r.member} of {r.label}')
+        ref = record.ref('centre')
+
+        shown = listing.column_texts([ref], UseParams.model_fields['centre'])
+
+        assert shown == [listing.output_label(ref)]
+
+
 def test_a_spec_whose_title_and_description_changed_stays_the_bound_spec(
     folder: Path, written: str
 ) -> None:

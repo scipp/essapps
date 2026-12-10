@@ -90,9 +90,10 @@ class Column(BaseModel):
     ``description`` is that of its parameter or of its field in the notes of
     the row source. ``default`` is the text of the value of an empty cell of
     a parameter column: the batch's setting, else the parameter's default.
-    ``from_source`` is true for a column that the row source fills. There an
-    empty cell means that the row is incomplete, and the page does not offer
-    "Make this a setting".
+    It is shortened as :class:`Cell` ``text`` is; ``default_full_text`` is its
+    full label. ``from_source`` is true for a column that the row source
+    fills. There an empty cell means that the row is incomplete, and the page
+    does not offer "Make this a setting".
     """
 
     name: str
@@ -100,22 +101,22 @@ class Column(BaseModel):
     description: str | None = None
     editor: Editor | None = None
     default: str = ''
+    default_full_text: str = ''
     from_source: bool = False
 
 
 class Cell(BaseModel):
     """
     One cell. ``value`` is where its editor starts, ``text`` is what it shows.
-    ``label`` is the text with what the column's header states, such as
-    ``'row 60303 of I(Q): IofQ (11:45)'`` for ``'60303'``, empty if it is
-    ``text``. ``problem`` is why the row cannot be reduced, if the reason is
-    at this cell. ``outputs`` are the outputs that it refers to, as
-    ``RECORD.OUTPUT``.
+    ``full_text`` is the full label, ``'row 60303 of I(Q): IofQ (11:45)'``
+    where ``text`` is ``'60303'``. ``problem`` is why the row cannot be
+    reduced, if the reason is at this cell. ``outputs`` are the outputs that
+    it refers to, as ``RECORD.OUTPUT``.
     """
 
     value: Any = None
     text: str = ''
-    label: str = ''
+    full_text: str = ''
     problem: str | None = None
     outputs: list[str] = []
 

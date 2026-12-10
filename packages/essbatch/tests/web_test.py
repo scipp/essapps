@@ -274,7 +274,6 @@ def test_the_page_lists_the_rows_with_their_names_notes_and_why_one_is_incomplet
     }
     assert [c['name'] for c in state(http)['notes']] == ['run']
     assert shown['1']['cells']['run']['text'] == '1'
-    assert shown['1']['cells']['sample']['text'] == '1'
     assert statuses(http) == {'1': 'ready', '2': 'ready', '3': 'incomplete'}
     assert shown['3']['cells']['transmission']['problem'] == 'Transmission is missing'
     assert state(http)['action']['label'] == 'Reduce 2 remaining'
@@ -285,7 +284,7 @@ def test_a_cell_of_a_run_shows_its_number_and_has_its_label_for_the_tooltip(
 ) -> None:
     cell = rows(http)['1']['cells']['sample']
 
-    assert (cell['text'], cell['label']) == ('1', 'run 1')
+    assert (cell['text'], cell['full_text']) == ('1', 'run 1')
     assert cell['value'].startswith('run 1')  # the option of the editor
 
 
@@ -456,7 +455,7 @@ def test_a_note_cell_is_edited_and_the_table_holds_its_value(
     assert row['cells']['sample'] == {
         'value': 'H2O buffer',
         'text': 'H2O buffer',
-        'label': '',
+        'full_text': 'H2O buffer',
         'problem': None,
         'outputs': [],
     }
@@ -968,6 +967,26 @@ def test_the_setting_of_a_column_without_a_default_can_be_reset_to_none(
     assert sample['value'] is not None
     assert 'sample' not in manager.batch(label).settings
     assert [r['status'] for r in applied['rows']] == ['incomplete']
+
+
+def test_an_empty_cell_shows_the_setting_of_its_column_as_a_filled_cell_is_shown(
+    manager: BatchManager, pages: Pages, fake: FakeFiles
+) -> None:
+    one, two = (fake.measure(n, float(n), role='sample') for n in (1, 2))
+    setting, filled = (fake.measure(n, 1.0, role='transmission') for n in (1001, 1002))
+    table = pd.DataFrame(
+        {'sample': [str(one), str(two)], 'transmission': [None, str(filled)]},
+        index=pd.Index(['a', 'b']),
+    )
+    settings = {'transmission': setting}
+    label = manager.create(STAGED.name, title='T', table=table, settings=settings).label
+
+    shown = state(opened(pages, label))
+
+    column = column_of(shown, 'transmission')
+    cell = shown['rows'][1]['cells']['transmission']
+    assert (column['default'], cell['text']) == ('1001', '1002')
+    assert column['default_full_text'].startswith('run 1001')
 
 
 def test_a_changed_setting_leaves_the_rows_reduced_reading_settings_changed(
@@ -4090,7 +4109,7 @@ def test_a_source_json_that_cannot_be_read_leaves_the_list_of_batches(
     assert listed['Chain']['upstream'] == {'find': 'find'}
 
 
-def test_a_cell_that_refers_to_an_output_shows_its_row_and_its_label_the_batch_now(
+def test_a_cell_of_an_output_shows_its_row_and_its_full_text_has_the_new_batch_title(
     chained: Pages, chain: TestClient
 ) -> None:
     record = chained.intake.manager.batch('find').state()['1'].record
@@ -4099,10 +4118,11 @@ def test_a_cell_that_refers_to_an_output_shows_its_row_and_its_label_the_batch_n
 
     opened(chained, 'find').post('/api/batch', json={'title': 'Offsets'})
 
-    assert before['text'] == '1'
-    assert before['label'].startswith('row 1 of Find: Offset (')
+    assert before['text'] == 'row 1 of Find'
+    assert before['full_text'].startswith('row 1 of Find: Offset (')
     assert before['outputs'] == [f'{record.id}.offset']
-    assert rows(chain)['2']['cells']['offset']['label'].startswith('row 1 of Offsets')
+    after = rows(chain)['2']['cells']['offset']
+    assert after['full_text'].startswith('row 1 of Offsets')
 
 
 def test_a_choice_from_a_result_names_its_row_and_batch_and_sets_the_setting(

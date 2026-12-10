@@ -15,6 +15,7 @@ from ess.apps.testing import CountingClient, FakeFiles, read_file
 from ess.spec import (
     File,
     FileRef,
+    OutputRef,
     Referenced,
     RunFile,
     WorkflowSpec,
@@ -309,6 +310,7 @@ class Columns(BaseModel):
     runs: list[RunFile]
     mask: Annotated[Path, File(kind='mask')]
     centre: Referenced[BeamCentre]
+    factor: float | Referenced[float]
 
 
 class TwoCentres(BaseModel):
@@ -410,14 +412,10 @@ def test_an_output_of_a_row_with_a_newer_record_shows_its_time(
 def test_outputs_whose_short_texts_are_equal_show_their_labels(
     client: Client, run: FileRef
 ) -> None:
-    first, second, _ = (
-        client.compute(FIND, params={'run': run}, label='Cans', member='2')
-        for _ in range(3)
-    )
-    if first.created.minute != second.created.minute:
-        pytest.skip('a short text holds the minute, and it changed between records')
-    listing = Listing(client, origin=of_batch)
-    refs = [first.ref('centre'), second.ref('centre')]
+    can = client.compute(FIND, params={'run': run}, label='Cans', member='2')
+    sample = client.compute(FIND, params={'run': run}, label='Samples', member='2')
+    listing = Listing(client, origin=lambda r: f'row {r.member}')
+    refs = [can.ref('centre'), sample.ref('centre')]
 
     assert column(listing, 'centre', *refs) == [listing.text(r) for r in refs]
 
@@ -431,3 +429,55 @@ def test_an_output_of_a_record_of_no_row_shows_its_label(
     assert column(listing, 'centre', record.ref('centre')) == [
         listing.text(record.ref('centre'))
     ]
+
+
+def test_an_output_with_a_key_shows_its_label(client: Client, run: FileRef) -> None:
+    record = client.compute(FIND, params={'run': run}, label='Cans', member='2')
+    keyed = OutputRef(record=record.id, output='centre', key='x')
+    listing = Listing(client, origin=of_batch)
+
+    assert column(listing, 'centre', keyed) == [listing.text(keyed)]
+
+
+class Scaled(BaseModel):
+    factor: float
+
+
+SCALE: Spec = WorkflowSpec(
+    name='scale',
+    version=1,
+    title='Scale',
+    description='The factor of a run.',
+    params=FindParams,
+    outputs=Scaled,
+)
+
+
+def test_a_reference_in_a_column_that_also_takes_a_number_shows_its_batch_too(
+    files: FakeFiles, run: FileRef
+) -> None:
+    bind = [function_binding(SCALE, lambda _: Scaled(factor=1.0))]
+    with local(proposal='p1', files=files, bind=bind) as c:
+        record = c.compute(SCALE, params={'run': run}, label='Cans', member='1')
+        listing = Listing(c, origin=of_batch)
+
+        shown = column(listing, 'factor', 1, record.ref('factor'))
+
+    assert shown == ['1', 'row 1 of Cans']
+
+
+def test_a_file_that_the_source_no_longer_has_is_looked_up_once(
+    files: FakeFiles,
+) -> None:
+    gone = FileRef(file='uuid:run-404')
+    workspace = Workspace(
+        proposal='p1', files=files, bind=[function_binding(FIND, find)]
+    )
+    counting = CountingMetadata(workspace)
+    listing = Listing(Client(counting, submitter='anna'))
+
+    shown = column(listing, 'runs', [gone])
+
+    assert (shown, listing.text(gone)) == (['uuid:run-404'], 'uuid:run-404')
+    assert counting.calls == [[gone]]
+    workspace.close()

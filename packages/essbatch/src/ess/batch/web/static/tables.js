@@ -92,7 +92,7 @@ function cellEditor(column, options, say) {
   const {type} = column.editor;
   return (cell, onRendered, success, cancel) => {
     const held = cell.getData().cells[column.name];
-    const start = (type === 'select' ? held.value : held.text) || column.default || '';
+    const start = (type === 'select' ? held.value : held.full_text) || column.default_full_text || '';
     const input = h('input', {
       type: 'text',
       class: 'cell-editor',
@@ -172,24 +172,19 @@ function cellFormatter(column) {
   };
 }
 
-// The label of a cell, with what the header of its column states, and the
-// outputs it refers to as `RECORD.OUTPUT`, the form in which a cell can be set
-// to them elsewhere.
-const withOutputs = (c) => {
-  const label = c.label || c.text;
-  return c.outputs?.length ? `${label}\n${c.outputs.join(', ')}` : label;
-};
-
+// The tooltip of a cell: its full label, then the outputs it refers to as
+// `RECORD.OUTPUT`.
 function cellTooltip(column) {
   return (event, cell) => {
     const c = cell.getData().cells[column.name] ?? {};
-    return c.problem || withOutputs(c);
+    const label = c.full_text || column.default_full_text;
+    return c.problem || (c.outputs?.length ? `${label}\n${c.outputs.join(', ')}` : label);
   };
 }
 
 // Tabulator columns for the columns {name, title, description, editor,
-// default} that the server sends. `current()` returns the columns of the state
-// shown, whose options an editor lists. `menu(column)`, if given, returns the
+// default, default_full_text} that the server sends. `current()` returns the
+// columns of the state shown, whose options an editor lists. `menu(column)`, if given, returns the
 // items of the header menu, in the form of Tabulator's `headerMenu`.
 // A column gets a share of the free width by the width of its header, so
 // that the title shows whole where the grid has room.
