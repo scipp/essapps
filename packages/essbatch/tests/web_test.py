@@ -3815,6 +3815,24 @@ def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
     }
 
 
+def test_the_map_states_the_batches_that_the_sources_of_the_batches_of_a_workflow_read(
+    chain: TestClient,
+) -> None:
+    mapped = chain.get('/api/map').json()
+
+    reads = {n['name']: n['reads'] for n in mapped['nodes']}
+    assert reads[PLAIN.name] == [
+        {
+            'source': 'offset-by',
+            'batch': {'label': 'find', 'title': 'Find'},
+            'spec': FIND.name,
+            'columns': [],
+            'outputs': ['offset'],
+        }
+    ]
+    assert reads[FIND.name] == reads[STAGED.name] == []
+
+
 def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     chained: Pages,
 ) -> None:

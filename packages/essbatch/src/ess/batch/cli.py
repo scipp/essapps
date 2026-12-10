@@ -281,8 +281,8 @@ another process holds, such as a page or a follow. Messages go to stderr.
 
 
 _MAP_HELP = """Write the map of the specs of the folder: a block per spec bound, after
-the specs whose outputs it reads (except in a loop), with what fills its
-parameters, what it gives, and what the folder lacks to reduce it:
+the specs whose outputs or batches it reads (except in a loop), with what
+fills its parameters, what it gives, and what the folder lacks to reduce it:
 
     loki-subtract: Subtract background
       needs    sample: iofq of loki-iofq
@@ -290,6 +290,8 @@ parameters, what it gives, and what the folder lacks to reduce it:
       gives    iofq
       sources  subtracted
       batches  subtracted
+      reads    runs of loki-run-summary by subtracted
+               iofq of loki-iofq by subtracted
       missing  sample: no row of iofq has a result yet
 
 needs    the parameters that hold a reference to a result or a file. A
@@ -300,6 +302,8 @@ needs    the parameters that hold a reference to a result or a file. A
 gives    the outputs.
 sources  the row sources that make rows for it (see sources).
 batches  the labels of its batches.
+reads    the batches that the row sources of its batches read, as LABEL of
+         SPEC by SOURCE.
 missing  required parameters that no result in the folder can fill yet,
          with why: no spec here gives it, there is no batch of a spec that
          gives it, or no row of such a batch has a result.
@@ -593,11 +597,11 @@ def _map(given: _Context) -> str:
     The map of the workflows: as text, as DOT with ``--dot``, or as JSON. A
     batch that cannot be read is reported on stderr, except with ``--dot``.
     """
-    manager = given.manager
+    intake = given.intake()
     if given.args.dot:
-        return dot(manager.specs()) + '\n'
-    _report_failed(manager.read_each(lambda batch: batch.spec)[1])
-    mapped = workspace_map(manager, given.app.sources)
+        return dot(intake.manager.specs()) + '\n'
+    _report_failed(intake.manager.read_each(lambda batch: batch.spec)[1])
+    mapped = workspace_map(intake)
     if given.args.json:
         return mapped.model_dump_json(indent=2) + '\n'
     return _map_text(mapped)
@@ -621,6 +625,7 @@ def _map_text(mapped: WorkflowMap) -> str:
             'gives': [', '.join(o.name for o in node.gives)],
             'sources': [', '.join(node.sources)],
             'batches': [', '.join(b.label for b in node.batches)],
+            'reads': [f'{r.batch.label} of {r.spec} by {r.source}' for r in node.reads],
             'missing': [_missing(unmet) for unmet in node.unmet],
         }
         block = [f'{node.name}: {node.title}']

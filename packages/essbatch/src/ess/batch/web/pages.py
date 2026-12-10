@@ -349,7 +349,7 @@ class Pages:
         each (:func:`~ess.batch.workflow_map.workspace_map`).
         """
         with self.lock:
-            return workspace_map(self.intake.manager, self.intake.sources)
+            return workspace_map(self.intake)
 
     def givers(self, name: str) -> dict[str, list[str]]:
         """

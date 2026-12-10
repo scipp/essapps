@@ -935,6 +935,7 @@ An output is read when the function first uses it, so a view reads only the outp
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.
 The app of `ess.apps.panel` offers the same views, `App(client, views=LOKI.views)`, for the record of the output selected, and draws them with plopp (`ess.apps.panel.figures`).
 The page draws the specs bound as a map of workflows ([`web/README.md`](../src/ess/batch/web/README.md), "The map of the workflows"), with an arrow where an output of one may fill a parameter of another, and the row sources that fit each.
+It also draws an arrow from a workflow to another once a batch of the other is made from a source that reads a batch of the first. So the workflow of the batch of the runs is drawn left of the workflows whose batches read it. Before those batches are made, the map has no such arrow.
 A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
 It shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
 

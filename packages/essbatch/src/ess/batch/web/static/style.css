@@ -513,10 +513,17 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .map-edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .map-edge.optional path { stroke-dasharray: 5 4; }
 .map-edge.filled path { stroke: var(--accent); stroke-width: 2; }
+/* Two lines of 1.5 px: a wide path and a gap of the background along it */
+.map-edge.rows path { stroke: var(--done); stroke-width: 4.5; }
+.map-edge.rows path.gap { stroke: var(--panel); stroke-width: 1.5; }
+.map-edge.rows path.head { stroke: none; }
 .map-edge path.hit { stroke: transparent; stroke-width: 10; stroke-dasharray: none; pointer-events: stroke; }
 .map-graph svg g { pointer-events: auto; }
 .arrow-plain path { fill: var(--muted); }
 .arrow-filled path { fill: var(--accent); }
+.arrow-rows path { fill: var(--done); }
+.map-node .hint a { color: var(--accent); text-decoration: none; }
+.map-node .hint a:hover { text-decoration: underline; }
 
 .new-batch, .new-workspace {
   display: flex;

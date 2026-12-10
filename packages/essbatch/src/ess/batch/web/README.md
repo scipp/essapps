@@ -246,23 +246,40 @@ WorkflowNode(name='iofq', needs=[
 ```
 
 A giver is `filled` if a row source that can fill the workflow fills the parameter, and reads this output as a whole from a batch of the giver's workflow.
+So givers are what the specs and sources allow, whether or not a batch exists.
+
+A node also holds the batches that the row sources of its batches read (`Intake.upstream`), each once:
+
+```python
+WorkflowNode(name='demo-iofq', ..., reads=[
+    RowsRead(source='measured-runs', batch=BatchChoice(label='...', title='Runs'),
+             spec='demo-run', columns=['run', 'role', 'sample'], outputs=[])])
+```
+
+These follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
+So a workspace without batches has no such arrow.
 The server places each node in a column:
 
 ```python
-# links: a pair (producer, consumer) per edge between two workflows, in the
-# order of ess.spec.edges; a link that would close a cycle with the links
-# before it is left out
+# links: a pair (producer, consumer) per batch read, then per edge of
+# ess.spec.edges, between two workflows; a link that would close a cycle with
+# the links before it is left out
 column[w] = 0                                  # if no link reaches w
 column[w] = max(column[p] + 1 for p -> w)      # otherwise
 column[w] = 1 + max(every column)              # w is joined by no link
 ```
 
-`map.js` derives an arrow per pair of workflows that a giver joins.
+Without the links of the batches read, the workflow of the batch of the runs would be joined by no link, and so last.
+In a column, the workflows whose batches are read come first, so that LoKI's "Run summary" is above "Beam centre".
+
+`map.js` derives an arrow per pair of workflows that a giver or a batch read joins.
 It stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
 An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
-An arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
+An arrow of a batch read is two green lines ("gives the rows"), unless the source reads only outputs and a giver joins the same pair: the batch "Subtracted" reads the I(Q) of "I(Q)", which the blue arrow already shows.
+Any other arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
+The line "Rows from" of a node names each row source as the list of batches does, as in "measured-runs of Runs".
 
 A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
 A position inside a parameter, such as `samples[].transmission`, is not checked.
@@ -276,10 +293,10 @@ Those that the same workflows give share one line:
 
 A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
 
-The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), and which givers are filled.
-The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs.
+The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), which givers are filled, and which batches are read.
+The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs and the batches read.
 The page fetches the map with each count, so a line goes once a row of a batch has a result.
-The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
+The nodes are a list in column order and state in words what each needs, gives and reads, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.
 
 ## Mounting under a prefix

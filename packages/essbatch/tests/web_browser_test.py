@@ -1507,6 +1507,7 @@ def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
 def test_the_legend_of_the_map_shows_while_the_map_is_open(page: Any) -> None:
     page.click('[data-view=batches]')
     assert page.locator('.map-legend li').all_inner_texts() == [
+        'gives the rows',
         'may fill a parameter',
         'or a value',
         'filled in each row',
@@ -2473,11 +2474,60 @@ def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
 ) -> None:
     nodes = demo_page.locator('#map .map-node h3')
 
-    assert nodes.all_inner_texts() == ['I(Q) demo', 'Subtract the can', 'Run summary']
+    assert nodes.all_inner_texts() == ['Run summary', 'I(Q) demo', 'Subtract the can']
     iofq, subtract = node(demo_page, 'I(Q) demo'), node(demo_page, 'Subtract the can')
     assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
     assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
     assert demo_page.locator('#map svg g.map-edge.filled').count() == 1
+
+
+def left_of(page: Any, title: str) -> float:
+    """The left edge of the node of ``title``, in pixels."""
+    return node(page, title).bounding_box()['x']
+
+
+def test_the_runs_are_the_first_node_with_an_arrow_of_rows_to_each_that_reads_them(
+    demo_page: Any,
+) -> None:
+    rows = demo_page.locator('#map svg g.map-edge.rows title')
+    rows.first.wait_for(state='attached')
+
+    said = [t.split('\n')[0] for t in rows.all_text_contents()]
+    assert said == ['Run summary → I(Q) demo', 'Run summary → Subtract the can']
+    runs = left_of(demo_page, 'Run summary')
+    assert (
+        runs < left_of(demo_page, 'I(Q) demo') < left_of(demo_page, 'Subtract the can')
+    )
+
+
+def test_a_batch_read_only_for_its_outputs_adds_no_arrow_of_rows_to_the_filled_one(
+    demo_page: Any,
+) -> None:
+    filled = demo_page.locator('#map svg g.map-edge.filled title')
+
+    assert filled.text_content().split('\n') == [
+        'I(Q) demo → Subtract the can',
+        'iofq → sample',
+        'iofq → background',
+        'subtracted reads I(Q): iofq',
+        'A row source fills it in each row.',
+    ]
+    assert demo_page.locator('#map svg g.map-edge').count() == 3
+
+
+def test_a_node_states_in_words_the_batches_that_its_rows_come_from(
+    demo_page: Any,
+) -> None:
+    subtract = node(demo_page, 'Subtract the can')
+    said = subtract.locator('p', has_text='Rows from')
+
+    assert said.inner_text() == 'Rows from subtracted of Runs and I(Q)'
+    assert (
+        'Rows from runs; measured-runs of Runs'
+        in node(demo_page, 'I(Q) demo').inner_text()
+    )
+    said.locator('a:text-is("Runs")').click()
+    shows(demo_page, 'Runs')
 
 
 def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
