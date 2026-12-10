@@ -16,6 +16,7 @@ from ess.batch import (
     BatchManager,
     CorrectedFiles,
     DefinitionWriteError,
+    FilesTable,
     FolderDefinitions,
     Header,
     Intake,
@@ -72,7 +73,7 @@ FIRST_TRANSMISSION = RowSource(
     first_transmission,
     fills=FirstFills,
     notes=FirstNotes,
-    metadata=('run', 'role'),
+    reads={'files': FilesTable(metadata=('run', 'role'))},
 )
 
 type Opened = Callable[[], AbstractContextManager[tuple[Intake, CorrectedFiles]]]
@@ -382,9 +383,7 @@ def test_a_header_that_cannot_be_read_is_refused_naming_the_file_and_the_entry(
 
 def test_the_source_of_a_batch_is_kept_with_its_keys_sorted(folder: Path) -> None:
     store = FolderDefinitions(folder)
-    made = SourceEntry(
-        'pairs', frozenset({'60340', '0342', '60339'}), follows=True, upstream='iofq'
-    )
+    made = SourceEntry('pairs', frozenset({'60340', '0342', '60339'}), follows=True)
     key = SOURCE.key('a')
 
     store.save(key, SOURCE.dump(made))
@@ -398,6 +397,35 @@ def test_the_source_of_a_batch_is_kept_with_its_keys_sorted(folder: Path) -> Non
         store.load(key, SOURCE.read)
     store.save(key, {'row_source': 'pairs', 'seen_keys': ['60339']})
     with pytest.raises(ValueError, match=r'source\.json: follows: Field required'):
+        store.load(key, SOURCE.read)
+
+
+def test_source_json_stores_the_label_of_each_batch_read_by_its_name(
+    folder: Path,
+) -> None:
+    store = FolderDefinitions(folder)
+    read = {'runs': 'runs', 'iofq': 'morning'}
+    made = SourceEntry('subtracted', frozenset(), follows=False, upstream=read)
+
+    SOURCE.save(store, 'a', made)
+
+    stored = json.loads(store.path(SOURCE.key('a')).read_text())
+    assert stored['upstream'] == {'runs': 'runs', 'iofq': 'morning'}
+    assert SOURCE.load(store, 'a') == made
+    assert SOURCE.dump(SourceEntry('pairs', frozenset(), False))['upstream'] == {}
+
+
+@pytest.mark.parametrize('upstream', ['iofq', None, ['iofq'], {'iofq': None}])
+def test_a_source_json_whose_batches_read_are_not_labels_by_name_is_refused(
+    folder: Path, upstream: object
+) -> None:
+    store = FolderDefinitions(folder)
+    key = SOURCE.key('a')
+    data = {'row_source': 'pairs', 'seen_keys': [], 'follows': False}
+
+    store.save(key, {**data, 'upstream': upstream})
+
+    with pytest.raises(ValueError, match=r'source\.json: upstream'):
         store.load(key, SOURCE.read)
 
 

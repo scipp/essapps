@@ -49,6 +49,7 @@ from ess.spec import (
 from .. import (
     App,
     CorrectedFiles,
+    FilesTable,
     FirstBatch,
     FolderDefinitions,
     Header,
@@ -274,14 +275,13 @@ def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
 
 def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
     """
-    A row per sample run whose I(Q) is in ``read``, the I(Q) of the rows done
-    of a batch of I(Q), keyed by its run number, with its I(Q) and that of the
-    can that its column ``can`` names by run number. The name and the can are
-    notes.
+    A row per sample run whose I(Q) is in ``read``, the rows of a batch of
+    I(Q), keyed by its run number, with its I(Q) and that of the can that its
+    column ``can`` names by run number. The name and the can are notes.
 
-    ``background`` is empty while the can has no row in ``read``.
+    ``background`` is empty while the can has no I(Q) in ``read``.
     """
-    iofq = read['iofq'].to_dict()
+    iofq = read['iofq'].dropna().to_dict()
     files = files.set_axis(pd.Index(files['run'].map(str), name=KEY))
     samples = files[(files['role'] == 'sample') & files.index.isin(list(iofq))]
     can = samples['can'].map(lambda can: can or None)
@@ -326,14 +326,16 @@ DEMO_APP = App(
             pair_by_sample,
             fills=MeasuredFills,
             notes=MeasuredNotes,
-            metadata=('run', 'role', 'sample'),
+            reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
         ),
         'subtracted': RowSource(
             subtracted,
             fills=SubtractedFills,
             notes=SubtractedNotes,
-            metadata=('run', 'role', 'sample', 'can'),
-            reads=SubtractedReads,
+            reads={
+                'files': FilesTable(metadata=('run', 'role', 'sample', 'can')),
+                'read': SubtractedReads,
+            },
         ),
     },
     staged={IOFQ.name},
@@ -345,7 +347,12 @@ DEMO_APP = App(
                 title='I(Q)',
                 parameter_columns=['thickness'],
             ),
-            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted'),
+            FirstBatch(
+                source='subtracted',
+                spec=SUBTRACT,
+                title='Subtracted',
+                reads={'read': 'I(Q)'},
+            ),
         ]
     },
     marks=Marks,

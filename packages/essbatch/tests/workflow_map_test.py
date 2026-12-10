@@ -10,7 +10,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
-from ess.batch import RowSource
+from ess.batch import FilesTable, RowSource
 from ess.batch.workflow_map import (
     BatchChoice,
     WorkflowMap,
@@ -91,9 +91,16 @@ class ReadMasks(BaseModel):
     masks: Referenced[Masks]
 
 
-MASKED_RUNS = RowSource(
-    lambda files, read: pd.DataFrame(), fills=MaskedRuns, reads=ReadMasks
-)
+def _no_rows(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame()
+
+
+def _reading(fills: type[BaseModel], read: type[BaseModel]) -> RowSource:
+    """A source that fills ``fills`` from the files table and a batch, ``read``."""
+    return RowSource(_no_rows, fills=fills, reads={'files': FilesTable(), 'read': read})
+
+
+MASKED_RUNS = _reading(MaskedRuns, ReadMasks)
 """A source of I(Q) that fills its masks from a batch of masks, of either workflow."""
 
 
@@ -199,7 +206,7 @@ def test_a_giver_is_filled_by_a_source_that_fills_its_parameter_from_its_batch(
 def test_a_source_that_reads_a_batch_but_fills_another_parameter_fills_no_giver() -> (
     None
 ):
-    runs = RowSource(lambda files, read: pd.DataFrame(), fills=Runs, reads=ReadMasks)
+    runs = _reading(Runs, ReadMasks)
 
     mapped = workflow_map(SPECS, {'runs': runs}, [], set())
 
@@ -230,11 +237,56 @@ def test_a_giver_is_filled_only_if_the_source_reads_its_output() -> None:
     class Reads(BaseModel):
         a: Referenced[A]
 
-    source = RowSource(lambda files, read: pd.DataFrame(), fills=Fills, reads=Reads)
+    source = _reading(Fills, Reads)
 
     mapped = workflow_map([producer, consumer], {'s': source}, [], set())
 
     assert filled(mapped) == ['a of producer -> consumer:x']
+
+
+def test_a_giver_is_filled_by_a_source_that_reads_its_output_of_any_batch() -> None:
+    first = _spec('first', {}, {'a': (A, ...)})
+    second = _spec('second', {}, {'b': (B, ...)})
+    consumer = _spec(
+        'consumer',
+        {'x': (Referenced[A], ...), 'y': (Referenced[B], ...)},
+        {'n': (int, ...)},
+    )
+
+    class Fills(BaseModel):
+        x: Referenced[A]
+        y: Referenced[B]
+
+    class ReadsA(BaseModel):
+        a: Referenced[A]
+
+    class ReadsB(BaseModel):
+        b: Referenced[B]
+        note: str | None
+
+    source = RowSource(
+        lambda one, two: pd.DataFrame(),
+        fills=Fills,
+        reads={'one': ReadsA, 'two': ReadsB},
+    )
+
+    mapped = workflow_map([first, second, consumer], {'s': source}, [], set())
+
+    assert filled(mapped) == ['a of first -> consumer:x', 'b of second -> consumer:y']
+
+
+def test_a_source_that_reads_only_columns_of_a_batch_fills_no_giver() -> None:
+    class Notes(BaseModel):
+        note: str | None
+
+    source = RowSource(
+        lambda runs: pd.DataFrame(), fills=MaskedRuns, reads={'runs': Notes}
+    )
+
+    mapped = workflow_map(SPECS, {'s': source}, [], set())
+
+    assert node(mapped, 'iofq').sources == ['s']
+    assert filled(mapped) == []
 
 
 def test_a_giver_that_is_one_element_of_an_output_is_not_filled() -> None:
@@ -247,7 +299,7 @@ def test_a_giver_that_is_one_element_of_an_output_is_not_filled() -> None:
     class Reads(BaseModel):
         many: Referenced[list[A]]
 
-    source = RowSource(lambda files, read: pd.DataFrame(), fills=Fills, reads=Reads)
+    source = _reading(Fills, Reads)
 
     mapped = workflow_map([producer, consumer], {'s': source}, [], set())
 

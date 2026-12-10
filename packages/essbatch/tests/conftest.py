@@ -293,7 +293,7 @@ from typing import Annotated
 from dataclasses import replace
 
 import pandas as pd
-from ess.batch import App, RowSource
+from ess.batch import App, FilesTable, RowSource
 from ess.apps.testing import StagedFunction, read_file
 from ess.spec import RunFile, WorkflowSpec, function_binding
 from pydantic import AfterValidator, BaseModel
@@ -441,36 +441,58 @@ class FoundReads(BaseModel):
     offset: Referenced[Offset]
 
 
+FILES = FilesTable(metadata=('run', 'role'))
 PAIRS = RowSource(
     pair,
     fills=PairFills,
     notes=PairNotes,
-    metadata=('run', 'role'),
+    reads={'files': FILES},
     description='A row per sample run.',
 )
 BROKEN = RowSource(
     lambda files: files['nope'],
     fills=PairFills,
     notes=PairNotes,
+    reads={'files': FilesTable()},
 )
 SOURCES = {'pairs': PAIRS, 'broken': BROKEN}
 
 
-def found(files, read):
+def found(files, find):
+    offset = find['offset'].dropna()
     rows = pair(files)
-    rows = rows[rows.index.isin(list(read.index))]
-    return rows.assign(offset=[read.at[k, 'offset'] for k in rows.index])
+    rows = rows[rows.index.isin(offset.index)]
+    return rows.assign(offset=offset.reindex(rows.index))
 
 
 FOUND = RowSource(
     found,
     fills=FoundFills,
     notes=PairNotes,
-    metadata=('run', 'role'),
-    reads=FoundReads,
+    reads={'files': FILES, 'find': FoundReads},
     description='A row per sample run whose offset is found.',
 )
 CHAINED = {'pairs': PAIRS, 'found': FOUND}
+
+
+class RunsRead(BaseModel):
+    run: int | None
+    sample: RunFile
+
+
+def chosen(runs, find):
+    offset = find['offset'].dropna()
+    rows = runs[runs.index.isin(offset.index)]
+    return rows.assign(offset=offset.reindex(rows.index))
+
+
+CHOSEN = RowSource(
+    chosen,
+    fills=FoundFills,
+    notes=PairNotes,
+    reads={'runs': RunsRead, 'find': FoundReads},
+    description='A row per row of a batch of runs whose offset is found.',
+)
 
 
 class Metadata(BaseModel):
@@ -487,6 +509,7 @@ APP = App(title='Toy', bindings=BINDINGS, sources=SOURCES)
 WRITING = replace(APP, writers=WRITERS)
 DESCRIBED = replace(APP, description_templates={SPEC.name: 'Row {key} of {sample}'})
 CHAINED_APP = replace(APP, sources=CHAINED)
+TWO_READ_APP = replace(APP, sources={**CHAINED, 'chosen': CHOSEN})
 FIND_TWICE = replace(
     CHAINED_APP,
     bindings=[

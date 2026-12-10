@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -22,7 +23,7 @@ from pydantic import BaseModel
 from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import Edge, field_references
 
-from .source import RowSource, can_fill, outputs_read
+from .source import RowSource, can_fill, can_read, outputs_read
 
 if TYPE_CHECKING:
     from .manager import BatchManager
@@ -217,9 +218,7 @@ def _needs(
         at.setdefault((by_key[e.consumer].name, e.param), []).append(e)
 
     def needs(spec: WorkflowSpec[Any, Any]) -> list[Need]:
-        fillers = [
-            s for s in sources.values() if s.reads is not None and can_fill(s, spec)
-        ]
+        fillers = [s for s in sources.values() if s.batches_read and can_fill(s, spec)]
 
         def giver(param: str, e: Edge) -> Giver:
             producer = by_key[e.producer]
@@ -255,11 +254,15 @@ def _needs(
 
 
 def _outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> set[str]:
-    """The outputs of ``spec`` that ``source`` reads; none if it cannot read it."""
-    try:
-        return set(outputs_read(source, spec).values())
-    except ValueError:
-        return set()
+    """
+    The outputs of ``spec`` that ``source`` reads of a batch, under any name
+    of its reads; none where ``spec`` lacks an output that the name reads.
+    """
+    found: set[str] = set()
+    for model in source.batches_read.values():
+        with suppress(ValueError):
+            found.update(outputs_read(model, spec).values())
+    return found
 
 
 def _key(spec: WorkflowSpec[Any, Any]) -> str:
@@ -290,11 +293,35 @@ def workspace_map(
 
 
 def batch_choices(
-    manager: BatchManager,
-) -> list[tuple[BatchChoice, WorkflowSpec[Any, Any]]]:
-    """Each batch of ``manager`` with its spec, except those that cannot load."""
-    specs, _ = manager.read_each(lambda batch: batch.spec)
-    return _choices(manager, specs)
+    manager: BatchManager, sources: Mapping[str, RowSource]
+) -> dict[str, dict[str, list[BatchChoice]]]:
+    """
+    The batches of ``manager`` that each of ``sources`` can read
+    (:func:`~.source.can_read`), by the name of the source, then by the name
+    of each batch that it reads (:attr:`~.source.RowSource.batches_read`)::
+
+        batch_choices(manager, {'pairs': PAIRS, 'subtracted': SUBTRACTED})
+        # {'pairs': {},
+        #  'subtracted': {'runs': [BatchChoice(label='runs', title='Runs')],
+        #                 'iofq': []}}
+
+    A batch that cannot load is left out.
+    """
+    read, _ = manager.read_each(
+        lambda batch: (batch.spec, tuple(batch.table().columns))
+    )
+    headers = manager.headers()
+    return {
+        name: {
+            read_as: [
+                BatchChoice(label=label, title=headers[label].title)
+                for label, (spec, columns) in read.items()
+                if can_read(model, spec, columns)
+            ]
+            for read_as, model in source.batches_read.items()
+        }
+        for name, source in sources.items()
+    }
 
 
 def _choices(

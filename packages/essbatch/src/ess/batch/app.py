@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -21,10 +21,7 @@ from ess.apps.writers import Writer
 from ess.spec import Binding, WorkflowSpec
 
 from .intake import Intake
-from .source import RowSource, can_read
-
-if TYPE_CHECKING:
-    from .reduction import Batch
+from .source import RowSource, columns_read, outputs_read, unreadable
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,6 +35,11 @@ class FirstBatch:
     follow: bool = False
     parameter_columns: Sequence[str] = ()
     """Parameters of ``spec`` that become columns, besides the source columns."""
+    reads: Mapping[str, str] = field(default_factory=dict)
+    """
+    The title of the first batch that the row source reads, made before this
+    one in the same list, by its name in :attr:`~.source.RowSource.reads`.
+    """
 
 
 FILE_SOURCE_KINDS = ('local', 'scicat')
@@ -49,12 +51,14 @@ class App:
     """
     What a batch application gives the page and ``essbatch``.
 
-    Raises ``ValueError`` if a source reads a batch and can read a batch of no
-    spec bound, a key of ``first`` is no kind of file source, a first batch
-    has no row source in ``sources`` or its source reads a batch and can read
-    none made before it, a spec named in ``first``, ``staged``, ``views``,
-    ``writers`` or ``description_templates`` is not bound in ``bindings``, or a
-    spec in ``views`` has no view or two views of one title.
+    Raises ``ValueError`` if a source reads outputs of a batch that no spec
+    bound gives, a key of ``first`` is no kind of file source, a first batch
+    has no row source in ``sources``, the ``reads`` of a first batch do not
+    name, for each batch that its source reads, one first batch made before
+    it that the source can read (:func:`~.source.unreadable`), a spec named in
+    ``first``, ``staged``, ``views``, ``writers`` or ``description_templates``
+    is not bound in ``bindings``, or a spec in ``views`` has no view or two
+    views of one title.
     """
 
     title: str
@@ -67,9 +71,7 @@ class App:
     first: Mapping[str, Sequence[FirstBatch]] = field(default_factory=dict)
     """
     The batches that a workspace opened with no batch gets, in the order they
-    are made, by the kind of its file source (:data:`FILE_SOURCE_KINDS`). A
-    first batch whose row source reads a batch reads the last one made before
-    it that the source can read (:func:`~.source.can_read`).
+    are made, by the kind of its file source (:data:`FILE_SOURCE_KINDS`).
     """
     marks: type[BaseModel] | None = None
     """The fields of a run that a person may correct in the Runs view."""
@@ -110,57 +112,93 @@ class App:
                     f'views: {name} has two views titled {", ".join(twice)}'
                 )
         for name, source in self.sources.items():
-            if source.reads is not None and not any(
-                can_read(source, binding.spec) for binding in self.bindings
-            ):
-                raise ValueError(
-                    f'sources: {name} reads a batch, and no spec bound has exactly '
-                    f'one output that fits each field of {source.reads.__name__}'
-                )
+            for read, model in source.batches_read.items():
+                reads_outputs = set(model.model_fields) - set(columns_read(model))
+                if reads_outputs and not any(
+                    _gives_outputs(binding.spec, model) for binding in self.bindings
+                ):
+                    raise ValueError(
+                        f'sources: {name} reads outputs of a batch as {read}, and '
+                        'no spec bound has exactly one output that fits each '
+                        f'field of {model.__name__} typed Referenced[T]'
+                    )
         for kind, batches in self.first.items():
             if kind not in FILE_SOURCE_KINDS:
                 raise ValueError(
                     f'first: {kind!r} is no kind of file source, such as '
                     f'{" or ".join(map(repr, FILE_SOURCE_KINDS))}'
                 )
-            made: list[WorkflowSpec[Any, Any]] = []
-            for batch in batches:
-                if (source := self.sources.get(batch.source)) is None:
-                    raise ValueError(f'first[{kind!r}]: no row source {batch.source!r}')
-                if source.reads is not None and _last_read(source, made) is None:
-                    raise ValueError(
-                        f'first[{kind!r}]: {batch.source} reads a batch, and it can '
-                        'read none made before it'
-                    )
-                made.append(batch.spec)
+            for position, batch in enumerate(batches):
+                try:
+                    self._check_first(batch, batches[:position])
+                except ValueError as error:  # noqa: PERF203
+                    raise ValueError(f'first[{kind!r}]: {error}') from None
+
+    def _check_first(self, batch: FirstBatch, before: Sequence[FirstBatch]) -> None:
+        """
+        Raise ``ValueError`` unless ``batch`` has a row source, and its
+        ``reads`` name, for each batch that the source reads, one of
+        ``before`` that the source can read.
+        """
+        if (source := self.sources.get(batch.source)) is None:
+            raise ValueError(f'no row source {batch.source!r}')
+        models = source.batches_read
+        for name in batch.reads:
+            if name not in models:
+                raise ValueError(
+                    f'{batch.title!r} reads a batch as {name}, and its source '
+                    f'{batch.source} reads no batch of that name'
+                )
+        for name, model in models.items():
+            if name not in batch.reads:
+                raise ValueError(
+                    f'{batch.title!r}: its source {batch.source} reads a batch as '
+                    f'{name}: give the title of that batch in reads'
+                )
+            title = batch.reads[name]
+            read = [b for b in before if b.title == title]
+            if len(read) != 1:
+                found = 'several first batches' if read else 'no first batch'
+                raise ValueError(
+                    f'{batch.title!r} reads {title!r} as {name}, and {found} made '
+                    f'before it {"have" if read else "has"} that title'
+                )
+            (first,) = read
+            made = self.sources[first.source]
+            columns = {*made.fills.model_fields, *made.notes.model_fields}
+            if why := unreadable(
+                model, first.spec, columns | set(first.parameter_columns)
+            ):
+                raise ValueError(
+                    f'{batch.title!r} cannot read {title!r} as {name}: {"; ".join(why)}'
+                )
 
 
-def _last_read(
-    source: RowSource, specs: Sequence[WorkflowSpec[Any, Any]]
-) -> int | None:
-    """The position of the last of ``specs`` whose batch ``source`` can read."""
-    readable = [i for i, spec in enumerate(specs) if can_read(source, spec)]
-    return readable[-1] if readable else None
+def _gives_outputs(spec: WorkflowSpec[Any, Any], model: type[BaseModel]) -> bool:
+    """Whether ``spec`` has one output for each field of ``model`` that reads one."""
+    try:
+        outputs_read(model, spec)
+    except ValueError:
+        return False
+    return True
 
 
 def create_first(intake: Intake, batches: Sequence[FirstBatch]) -> None:
     """
     Make ``batches`` with the rows that are complete now, in order, each
-    reading the batch that :attr:`App.first` states.
+    reading the batches that its :attr:`FirstBatch.reads` state.
     """
-    made: list[Batch] = []
+    made: dict[str, str] = {}
     for first in batches:
-        upstream = _last_read(intake.sources[first.source], [b.spec for b in made])
-        made.append(
-            intake.create(
-                first.spec.name,
-                title=first.title,
-                source=first.source,
-                follow=first.follow,
-                parameter_columns=first.parameter_columns,
-                upstream=None if upstream is None else made[upstream].label,
-            )
+        batch = intake.create(
+            first.spec.name,
+            title=first.title,
+            source=first.source,
+            follow=first.follow,
+            parameter_columns=first.parameter_columns,
+            upstream={name: made[title] for name, title in first.reads.items()},
         )
+        made[first.title] = batch.label
 
 
 def imported(name: str) -> Any:

@@ -18,6 +18,7 @@ from ess.batch import (
     BatchManager,
     CorrectedFiles,
     DefinitionWriteError,
+    FilesTable,
     FolderDefinitions,
     Intake,
     RowFunction,
@@ -198,7 +199,9 @@ def _per_sample(files: pd.DataFrame) -> pd.DataFrame:
 
 def _repeated(client: Client) -> Stepping:
     source = RowSource(
-        _per_sample, fills=RepeatedFills, metadata=('run', 'role', 'sample')
+        _per_sample,
+        fills=RepeatedFills,
+        reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
     )
     table = rows_of(client, source)
     batch = Batch(
@@ -727,7 +730,7 @@ def test_a_cell_of_another_type_than_its_source_column_is_named_with_the_source(
         _changed(pair, **{'1': {'thickness': 'thick'}}),
         fills=ThickFills,
         notes=PairNotes,
-        metadata=PAIRS.metadata,
+        reads=PAIRS.reads,
     )
     intake = Intake(
         BatchManager(client, definitions=definitions), sources={'pairs': thick}

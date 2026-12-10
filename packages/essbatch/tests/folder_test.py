@@ -5,7 +5,7 @@
 from pathlib import Path
 
 import pandas as pd
-from ess.batch import Batch, RowSource, rows_of
+from ess.batch import Batch, FilesTable, RowSource, rows_of
 from ess.batch.auto import step
 from ess.batch.frames import with_results
 from ess.batch.table import KEY
@@ -30,7 +30,9 @@ def _runs(files: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({'sample': files.index}, index=keys)
 
 
-RUNS = RowSource(_runs, fills=toys.SampleFills, metadata=('run',))
+RUNS = RowSource(
+    _runs, fills=toys.SampleFills, reads={'files': FilesTable(metadata=('run',))}
+)
 """A row per run."""
 
 

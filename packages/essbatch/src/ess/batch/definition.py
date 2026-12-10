@@ -17,6 +17,7 @@ The entries, their content and their writers: guide
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import string
@@ -254,9 +255,9 @@ class SourceEntry:
     What a batch made from a row source stores of it, in ``source.json``.
 
     ``seen_keys`` are the keys of the rows of the source that the batch has
-    seen (guide, "Follow"). ``upstream`` is the label of the batch whose
-    results the source reads (:attr:`.source.RowSource.reads`), ``None`` for a
-    source that reads none.
+    seen (guide, "Follow"). ``upstream`` holds the label of each batch that
+    the source reads, by its name in :attr:`.source.RowSource.reads`; empty
+    for a source that reads no batch.
     """
 
     __pydantic_config__ = ConfigDict(extra='forbid')
@@ -264,7 +265,7 @@ class SourceEntry:
     row_source: str
     seen_keys: frozenset[str]
     follows: bool
-    upstream: str | None = None
+    upstream: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
 PLACEHOLDERS = ('title', 'name', 'key')
@@ -414,7 +415,7 @@ def _source_data(made: SourceEntry) -> dict[str, Any]:
         'row_source': made.row_source,
         'seen_keys': sorted(made.seen_keys),
         'follows': made.follows,
-        'upstream': made.upstream,
+        'upstream': dict(made.upstream),
     }
 
 

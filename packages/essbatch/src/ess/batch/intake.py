@@ -7,10 +7,10 @@ Rows of a row source into a batch, and which batches follow.
 each batch made from a source::
 
     source      the source, the keys seen, whether the batch follows, and the
-                label of the batch whose results the source reads
+                label of each batch that the source reads, by its name there
 
 :meth:`Intake.step` is one step of Follow on each batch that follows, a
-batch after the batch whose results its source reads. A step adds rows
+batch after every batch that its source reads. A step adds rows
 (``table.json``), stores the keys seen (``source.json``), then reduces.
 
 A process that stops between ``table.json`` and ``source.json`` leaves rows
@@ -31,15 +31,25 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import pandas as pd
+from pydantic import BaseModel
 
 from ess.apps.errors import Stopped, error_text
 
-from . import auto, frames
+from . import auto
 from .auto import Step
 from .definition import SOURCE, DefinitionStore, DefinitionWriteError, SourceEntry
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range, RowSource, complete, outputs_read, read_of, rows_of, unfit
+from .source import (
+    Range,
+    RowSource,
+    complete,
+    outputs_read,
+    read_of,
+    rows_of,
+    unfit,
+    unreadable,
+)
 from .table import KEY, data_of, typed
 
 
@@ -135,8 +145,8 @@ class Intake:
     def following(self) -> tuple[str, ...]:
         """
         The labels of the batches that follow, in the order that :meth:`step`
-        steps them: a batch after the batch whose results its source reads,
-        else by label. It is read from the definitions again only when
+        steps them: a batch after every batch that its source reads, else
+        by label. It is read from the definitions again only when
         :attr:`.manager.BatchManager.revision` moved, or after :meth:`follow`
         or :meth:`stop`.
         """
@@ -147,12 +157,12 @@ class Intake:
 
     def _kept_following(self) -> tuple[str, ...]:
         """The labels whose readable ``source.json`` states that they follow."""
-        upstream: dict[str, str | None] = {}
+        reads: dict[str, Collection[str]] = {}
         for label in self.manager.headers():
             with suppress(ValueError):
                 if (made := self._from(label)) is not None and made.follows:
-                    upstream[label] = made.upstream
-        return _upstream_first(upstream)
+                    reads[label] = tuple(made.upstream.values())
+        return _upstream_first(reads)
 
     def _write_follows(self, label: str, follows: bool) -> None:
         """Write whether the batch of ``label`` follows."""
@@ -189,63 +199,77 @@ class Intake:
             raise ValueError(not_registered(name, self.sources))
         return self.sources[name]
 
-    def _listing(self, source: str, upstream: str | None) -> Callable[[], pd.DataFrame]:
+    def _listing(
+        self, source: str, upstream: Mapping[str, str] | None
+    ) -> Callable[[], pd.DataFrame]:
         """
         A function that lists the rows that the source registered as
-        ``source`` makes then, from the files and the results of the batch of
-        ``upstream``. Raises ``ValueError`` now if no source is registered
-        so, or ``upstream`` does not fit it (:meth:`_upstream`).
+        ``source`` makes then, from the files and the batches of ``upstream``.
+        Raises ``ValueError`` now if no source is registered so, or
+        ``upstream`` does not fit it (:meth:`_upstream`).
         """
         found = self._source(source)
         client = self.manager.client
-        if (read := self._upstream(source, found, upstream)) is None:
-            return lambda: rows_of(client, found)
-        batch, outputs = read
-        # Listed when called, not now: the files and the results change between steps.
+        read = self._upstream(source, found, upstream or {})
+        # Listed when called, not now: the files and the batches change between steps.
         return lambda: rows_of(
-            client,
-            found,
-            read_of(frames.with_results(batch, batch.shown()[0]), outputs),
+            client, found, {name: _read_of(*batch) for name, batch in read.items()}
         )
 
     def _upstream(
-        self, source: str, found: RowSource, upstream: str | None
-    ) -> tuple[Batch, dict[str, str]] | None:
+        self, source: str, found: RowSource, upstream: Mapping[str, str]
+    ) -> dict[str, tuple[Batch, type[BaseModel], dict[str, str]]]:
         """
-        The batch of ``upstream``, whose results the registered source
-        ``source`` reads, and the output read for each field of its reads
-        (:func:`~.source.outputs_read`); ``None`` for a source that reads
-        none. Raises ``ValueError`` if ``upstream`` is given for a source that
-        reads none, is missing for one that reads one, has no batch, or has a
-        batch that the source cannot read.
-        """
-        if found.reads is None:
-            if upstream is not None:
-                raise ValueError(
-                    f'the source {source} reads no batch, so it cannot read {upstream}'
-                )
-            return None
-        if upstream is None:
-            raise ValueError(
-                f'the source {source} reads the results of a batch: give its label'
-            )
-        if upstream not in self.manager.headers():
-            raise ValueError(f'no batch has the label {upstream} to read')
-        read = self.manager.batch(upstream)
-        try:
-            return read, outputs_read(found, read.spec)
-        except ValueError as error:
-            raise ValueError(
-                f'the source {source} cannot read the batch {upstream}: {error}'
-            ) from None
+        By name of each batch that the registered source ``source`` reads,
+        the batch of its label in ``upstream``, the model that it is read as,
+        and the output read for each field of the model that reads one
+        (:func:`~.source.outputs_read`).
 
-    def rows_of(self, source: str, upstream: str | None = None) -> pd.DataFrame:
+        Raises ``ValueError`` if ``upstream`` has a name that the source does
+        not read as a batch or lacks one that it does, if a label has no
+        batch, or if the source cannot read a batch
+        (:func:`~.source.unreadable`).
+        """
+        batches = found.batches_read
+        for name, label in upstream.items():
+            if name not in batches:
+                said = (
+                    f'the source {source} reads no batch as {name}, so it cannot '
+                    f'read {label}'
+                )
+                if batches:
+                    said += f'; it reads a batch as {", ".join(batches)}'
+                raise ValueError(said)
+        read: dict[str, tuple[Batch, type[BaseModel], dict[str, str]]] = {}
+        for name, model in batches.items():
+            if name not in upstream:
+                raise ValueError(
+                    f'the source {source} reads a batch as {name}: give its label'
+                )
+            label = upstream[name]
+            if label not in self.manager.headers():
+                raise ValueError(
+                    f'the source {source} reads {label} as {name}, and no batch '
+                    f'has the label {label}'
+                )
+            batch = self.manager.batch(label)
+            if why := unreadable(model, batch.spec, batch.table().columns):
+                raise ValueError(
+                    f'the source {source} cannot read the batch {label} as {name}: '
+                    f'{"; ".join(why)}'
+                )
+            read[name] = batch, model, outputs_read(model, batch.spec)
+        return read
+
+    def rows_of(
+        self, source: str, upstream: Mapping[str, str] | None = None
+    ) -> pd.DataFrame:
         """
         The rows that the source registered as ``source`` makes now
-        (:func:`~.source.rows_of`), from the files and, for a source that
-        reads a batch, from the results of the batch of ``upstream``. Raises
-        ``ValueError`` if no source is registered so, or ``upstream`` does
-        not fit it.
+        (:func:`~.source.rows_of`), from the files and from the batches of
+        ``upstream``: the label of each batch that the source reads, by its
+        name in :attr:`~.source.RowSource.reads`. Raises ``ValueError`` if no
+        source is registered so, or ``upstream`` does not fit it.
         """
         return self._listing(source, upstream)()
 
@@ -253,7 +277,7 @@ class Intake:
         self,
         source: str,
         choose: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-        upstream: str | None = None,
+        upstream: Mapping[str, str] | None = None,
     ) -> pd.DataFrame:
         """
         The rows that the source registered as ``source`` makes now
@@ -283,14 +307,14 @@ class Intake:
         description: str = '',
         settings: Mapping[str, Any] | None = None,
         label: str | None = None,
-        upstream: str | None = None,
+        upstream: Mapping[str, str] | None = None,
     ) -> Batch:
         """
         Make a batch from the rows of ``source`` with the manager
         (:meth:`~.manager.BatchManager.create`), and store the keys seen;
         its ``Batch``. The source is listed once::
 
-            given = rows_of(client, source)  # and the results of upstream
+            given = rows_of(client, source)  # and the batches of upstream
             arrived = given[complete]        # a value in each of source.source_columns
             rows = arrived if choose is None else choose(arrived)
             seen_keys = arrived.index       # the rows taken and those left out
@@ -314,9 +338,9 @@ class Intake:
         follow:
             Whether the batch follows from its making.
         upstream:
-            For a source that reads a batch (:attr:`~.source.RowSource.reads`),
-            the label of the batch it reads; stored, so that every later
-            listing of the source reads that batch.
+            The label of each batch that the source reads, by its name in
+            :attr:`~.source.RowSource.reads`; stored, so that every later
+            listing of the source reads those batches.
 
         Raises
         ------
@@ -326,9 +350,9 @@ class Intake:
             if the source cannot fill a batch of the spec
             (:func:`~.source.unfit`); if
             ``choose`` returns a row that the source did not; if ``upstream``
-            is given for a source that reads no batch, is missing for one that
-            reads one, has no batch, or has a batch that the source cannot
-            read (:func:`~.source.outputs_read`); and as
+            has a name that the source does not read as a batch or lacks one
+            that it does, has a label without a batch, or has a batch that the
+            source cannot read (:func:`~.source.unreadable`); and as
             :meth:`~.manager.BatchManager.create` raises.
         DefinitionWriteError
             If the definitions reject a write. The batch is removed again.
@@ -345,8 +369,7 @@ class Intake:
             raise ValueError(
                 f'the source {source} cannot fill a batch of {spec}: {"; ".join(why)}'
             )
-        listing = self._listing(source, upstream)
-        given = listing()
+        given = self._listing(source, upstream)()
         arrived = given[complete(given, found.source_columns)]
         rows = arrived if choose is None else choose(arrived)
         _check_chosen(rows, arrived)
@@ -361,7 +384,10 @@ class Intake:
             label=label,
         )
         made = SourceEntry(
-            source, frozenset(arrived.index), follows=follow, upstream=upstream
+            source,
+            frozenset(arrived.index),
+            follows=follow,
+            upstream={name: (upstream or {})[name] for name in found.batches_read},
         )
         try:
             SOURCE.save(self.manager.definitions, batch.label, made)
@@ -392,14 +418,15 @@ class Intake:
         made = self._from(label)
         return None if made is None else made.row_source
 
-    def upstream(self, label: str) -> str | None:
+    def upstream(self, label: str) -> dict[str, str]:
         """
-        The label of the batch whose results the source of the batch of
-        ``label`` reads, ``None`` if its source reads none or it was made
-        without a source. Raises ``KeyError`` if no batch has the label.
+        The label of each batch that the source of the batch of ``label``
+        reads, by its name in :attr:`~.source.RowSource.reads`; empty if its
+        source reads no batch or it was made without a source. Raises
+        ``KeyError`` if no batch has the label.
         """
         made = self._from(label)
-        return None if made is None else made.upstream
+        return {} if made is None else dict(made.upstream)
 
     def step(self) -> dict[str, Step | Exception]:
         """
@@ -409,11 +436,12 @@ class Intake:
 
         A step that raises does not keep the next batch from its step. Its
         exception is ``ValueError`` if the source of the batch is not
-        registered, if the batch that it reads is removed, if the source
-        raises ``ValueError``, or if the batch rejects a row that the source
-        makes; the message names the source, the row and the column. Else it
-        is what the step raised. :class:`~ess.apps.errors.Stopped` is raised,
-        since no step can work on a workspace that stopped.
+        registered, if a batch that it reads is removed or cannot be read,
+        if the source raises ``ValueError``, or if the batch rejects a row
+        that the source makes; the message names the source, the row and the
+        column. Else it is what the step raised.
+        :class:`~ess.apps.errors.Stopped` is raised, since no step can work on
+        a workspace that stopped.
         """
         done: dict[str, Step | Exception] = {}
         for label in self.following:
@@ -446,8 +474,8 @@ class Intake:
         Raises ``KeyError`` if no batch has the label, and ``ValueError`` if
         it was not made from a source, if its source is not registered, or
         raises ``ValueError``, or no longer makes a source column of the batch
-        (:func:`~.source.complete`), or if the batch that the source reads is
-        removed.
+        (:func:`~.source.complete`), or if a batch that the source reads is
+        removed or cannot be read.
         """
         sourced = self._sourced(label)
         given, incomplete = sourced.listed()
@@ -511,10 +539,34 @@ class Intake:
         sourced.mark_seen(sourced.entry.seen_keys | set(keys))
 
 
-def _upstream_first(upstream: Mapping[str, str | None]) -> tuple[str, ...]:
+def _read_of(
+    batch: Batch, model: type[BaseModel], outputs: Mapping[str, str]
+) -> pd.DataFrame:
     """
-    The keys of ``upstream`` in their order, except that a key comes after the
-    key it maps to. Raises ``ValueError`` if keys map to each other in a cycle.
+    What a row function receives of ``batch`` read as ``model``
+    (:func:`~.source.read_of`), with ``outputs`` the output read for each
+    field of ``model`` that reads one.
+    """
+    done: dict[str, str] = {}
+    if outputs:
+        # Status done means reduced with the batch's present settings, so the
+        # rows read, such as a sample and its can, share those settings.
+        done = {
+            key: state.record.id
+            for key, state in batch.shown()[0].items()
+            if state.status == 'done' and state.record is not None
+        }
+    try:
+        return read_of(model, batch.table(), outputs, done)
+    except ValueError as error:
+        raise ValueError(f'the batch {batch.label}: {error}') from None
+
+
+def _upstream_first(reads: Mapping[str, Collection[str]]) -> tuple[str, ...]:
+    """
+    The keys of ``reads`` in their order, except that a key comes after each
+    key that it maps to. Raises ``ValueError`` if keys map to each other in a
+    cycle.
     """
     ordered: dict[str, None] = {}
 
@@ -523,11 +575,12 @@ def _upstream_first(upstream: Mapping[str, str | None]) -> tuple[str, ...]:
             cycle = ' -> '.join((*path[path.index(label) :], label))
             raise ValueError(f'the batches read each other in a cycle: {cycle}')
         if label not in ordered:
-            if (read := upstream[label]) in upstream:
-                visit(read, (*path, label))
+            for read in reads[label]:
+                if read in reads:
+                    visit(read, (*path, label))
             ordered[label] = None
 
-    for label in upstream:
+    for label in reads:
         visit(label, ())
     return tuple(ordered)
 

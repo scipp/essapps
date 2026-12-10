@@ -14,6 +14,7 @@ from .intake import Intake
 from .manager import BatchManager
 from .reduction import Batch
 from .source import (
+    FilesTable,
     Range,
     RowFunction,
     RowSource,
@@ -50,6 +51,7 @@ __all__ = [
     'DefinitionStore',
     'DefinitionWriteError',
     'FileSources',
+    'FilesTable',
     'FirstBatch',
     'FolderDefinitions',
     'Header',
