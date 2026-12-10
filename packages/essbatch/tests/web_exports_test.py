@@ -10,11 +10,12 @@ import pytest
 from ess.batch.export import create_export, exports_root, is_export_spec
 from ess.batch.web import Pages, demo, pages_of
 from fastapi.testclient import TestClient
+from scitacean import ScicatCommError
 
 from ess.apps import Client
 from ess.apps.scicat import principal_investigator
 
-from .web_test import opened, statuses
+from .web_test import opened, state, statuses
 
 
 @pytest.fixture
@@ -81,7 +82,7 @@ def test_an_export_batch_reduces_on_the_page_and_a_failed_upload_fails_its_row(
     page = opened(pages, batch.label)
     keys = sorted(statuses(page))
     scicat = catalogue(client.proposal).client
-    scicat.disabled['create_dataset_model'] = RuntimeError('SciCat is down')
+    scicat.disabled['create_dataset_model'] = ScicatCommError('SciCat is down')
     first = page.post('/api/reduce', json={'which': 'selected', 'keys': keys[:1]})
     assert first.status_code == 200, first.json()
     client.wait(client.records())
@@ -99,3 +100,37 @@ def test_an_export_batch_reduces_on_the_page_and_a_failed_upload_fails_its_row(
         ).status_code
         != 200
     )
+
+
+def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
+    pages: Pages,
+    catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
+) -> None:
+    client = pages.intake.manager.client
+    runs = pages.intake.manager.headers()
+    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
+    contact = principal_investigator(catalogue(client.proposal), client.proposal)
+    batch = create_export(pages.intake, label, 'catalogue', contact=contact)
+    page = opened(pages, batch.label)
+    reduce(page, client)
+    batch.settings = {**batch.settings, 'description': 'Changed.'}
+    datasets = len(catalogue(client.proposal).client.datasets)
+
+    shown = state(page)
+    answers = [
+        page.post('/api/reduce', json={'which': which}).json()
+        for which in ('all', 'settings changed', 'remaining')
+    ]
+    cleared = page.post('/api/clear', json={'keys': []}).json()
+
+    assert set(statuses(page).values()) == {'settings changed'}
+    assert all(row['final'] for row in shown['rows'])
+    action = shown['action']
+    assert (action['remaining'], action['again'], action['settings_changed']) == (
+        0,
+        0,
+        0,
+    )
+    assert all(a.get('notice', '') == '' for a in answers)
+    assert len(catalogue(client.proposal).client.datasets) == datasets
+    assert cleared['notice'].startswith('Nothing was cleared: a row of')

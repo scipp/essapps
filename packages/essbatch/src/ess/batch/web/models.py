@@ -133,7 +133,8 @@ class Row(BaseModel):
     if its result may be published and is not yet
     (:func:`~ess.batch.state.publishable`). ``newer`` names the records that
     the row reads whose rows have a newer result
-    (:func:`~ess.batch.frames.newer_text`), empty if none.
+    (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is
+    true if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
     """
 
     key: str
@@ -147,15 +148,16 @@ class Row(BaseModel):
     published: str = ''
     publishable: bool = False
     newer: str = ''
+    final: bool = False
 
 
 class Action(BaseModel):
     """
     The primary button: its ``label``, and ``blocked``, why it is disabled.
 
-    ``remaining`` and ``again`` count the rows that a :class:`Reduce` of
-    ``'remaining'`` and of ``'all'`` reduces. For ``'settings changed'``, the
-    count is ``State.counts['settings changed']``. ``progress`` is
+    ``remaining``, ``again`` and ``settings_changed`` count the rows that a
+    :class:`Reduce` of ``'remaining'``, ``'all'`` and ``'settings changed'``
+    reduces: a final row is in none. ``progress`` is
     ``[finished, total]`` of the rows submitted since the earliest one still
     running, ``None`` if none is running.
     """
@@ -164,6 +166,7 @@ class Action(BaseModel):
     blocked: str | None
     remaining: int
     again: int
+    settings_changed: int = 0
     running: int
     progress: tuple[int, int] | None
 

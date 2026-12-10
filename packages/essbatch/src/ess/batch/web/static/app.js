@@ -236,7 +236,7 @@ function render(state) {
   renderChain(state);
   $('n-rows').textContent = state.counts.all;
   $('n-rows-unit').textContent = state.counts.all === 1 ? 'row' : 'rows';
-  renderAction(state.action, state.counts['settings changed']);
+  renderAction(state.action, state.action.settings_changed);
   renderChips(state.counts);
   if (old?.action.running && !state.action.running) {
     const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
@@ -1043,9 +1043,10 @@ function stopFollowing() {
 // Apply and Discard are never disabled, since a click on them may first send
 // a typed value, at the blur.
 function renderSettings(state) {
-  const {action, counts, settings_unapplied: changed, settings_problem: problem} = state;
-  $('settings-changed').hidden = counts['settings changed'] === 0;
-  $('settings-changed-state').textContent = `${count(counts['settings changed'])} with changed settings.`;
+  const {action, settings_unapplied: changed, settings_problem: problem} = state;
+  // A row that runs once is not counted: it is not reduced again.
+  $('settings-changed').hidden = action.settings_changed === 0;
+  $('settings-changed-state').textContent = `${count(action.settings_changed)} with changed settings.`;
   $('reduce-settings-changed').disabled = Boolean(action.blocked);
   renderDraft($('draft'), changed, problem ? `${problem}.` : '');
   // The file holds the settings in force, so it waits for Apply or Discard.
@@ -1625,7 +1626,7 @@ function showTab(name) {
 }
 
 function reduceSettingsChanged() {
-  const n = view.state.counts['settings changed'];
+  const n = view.state.action.settings_changed;
   const question = `Reduce the ${count(n)} with changed settings again, with the settings now?`;
   if (confirm(question)) act('reduce', {which: 'settings changed'});
 }
