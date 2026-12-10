@@ -70,6 +70,10 @@ Not drawn: the manager finds the specs bound through the client.
 | complete, incomplete | a row of a source with, or without, a value in each source column |
 | seen, `seen_keys` | the keys of its source that a batch has added, left out, or held |
 | Follow, a batch that follows | a step every few seconds on each such batch: add new rows, reduce them |
+| export | the result of a row taken out of the workspace: files in a folder, or a dataset in the catalogue |
+| export method | where an export goes: `files` or `catalogue` |
+| export spec | a spec that the batch layer makes per export method for a spec whose results can be exported |
+| export batch | a batch of an export spec; a row per result of the batch read |
 
 The value and the request of a row are defined in [The request of a row](#the-request-of-a-row); its status in [The state of a row](#the-state-of-a-row-and-the-rules-over-it).
 The status `incomplete` of a row of the batch table covers any problem, not only an incomplete row of the source.
@@ -584,6 +588,7 @@ In a batch made from a source, replace the row as the source makes it now ([Foll
 ### Clearing outputs
 
 Clearing frees the disk space of stored outputs, which a reduction computes again from the raw files.
+A row of an export to the catalogue is the exception: clearing skips its records, so the PID of the dataset stays ([Exports](#exports)).
 `batch.clear(keys=None)` deletes the outputs of every record of the rows `keys`, or of every member of the batch, also of older records and of members no longer rows (`ess.apps.Client.clear`):
 
 ```python
@@ -941,6 +946,64 @@ It also draws an arrow from a workflow to another once a batch of the other is m
 A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
 It shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
 
+## Exports
+
+An export batch takes the results of a batch read out of the workspace, a row per result, by an export method.
+The afternoon of the [example](#one-example-followed-through) is exported to the catalogue:
+
+```python
+from ess.batch.export import create_export
+from ess.apps.scicat import principal_investigator
+
+pi = principal_investigator(catalogue, '12345')    # Person(name=..., email=...)
+export = create_export(intake, 'afternoon', 'catalogue', contact=pi)
+export.table()
+#        result    row
+# key
+# 60339  r17.iofq  water
+# 60340  r18.iofq  sample A
+export.settings
+# {'dataset_name': 'Afternoon {row}', 'description': '', 'owner': 'Ada Lovelace',
+#  'contact_email': 'ada@example.org'}
+export.reduce(['60339', '60340'])                  # one dataset per row
+```
+
+The batch layer makes an export spec per export method of each spec bound with an output of a group type that no other output of it has, such as `loki-iofq` with `iofq`: `export-files-loki-iofq` and `export-catalogue-loki-iofq`.
+Its row source `export-loki-iofq` reads the batch exported as `results`, and makes a row per row with status `done` or `settings changed`, keyed alike.
+It fills `result`, a reference to the result; `row`, the note `name` of the row, else its key; and `about`, the description template of the spec filled per row, if the application gives one.
+The other parameters are settings, or columns where a person makes them so (ADR 0012):
+
+| Parameter | Default |
+|---|---|
+| `dataset_name` | `'{row}'`, with the placeholders `{row}` and `{key}` |
+| `description` | `''`, after `about` |
+| `format` | the first writer of the spec, then scipp HDF5 |
+| `outputs` | every output |
+| `keywords` | none |
+| `owner`, `contact_email` | required by the catalogue export spec |
+
+`create_export` gives the batch its first settings: the title of the batch read before `{row}`, its description, and the owner and contact given.
+`intake.create(export_spec_name('loki-iofq', 'files'), source='export-loki-iofq', upstream={'results': 'afternoon'}, ...)` makes the same batch with other settings.
+An export batch may follow, and exports each result once its row is `done`.
+
+A row with status `done` is exported, and the outputs of its record state where: `pid` for the catalogue, `folder` and `files` for files.
+A failed upload is a failed row, and reducing the row again uploads again.
+A files export writes a row into `<exports root>/<label>/<key>/`, and replaces that folder whole, so it can be repeated.
+The exports root is `exports` in the workspace folder, and removing the export batch deletes its folder.
+
+A result is exported to the catalogue once, since a dataset is not replaced.
+A row whose catalogue export is `done`, `settings changed` or `cleared` is not reduced again: `RowState.final` is true, `batch.reduce` raises, and the rules leave it out.
+`batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of a catalogue export spec.
+The binding refuses a result that a completed record of its spec exported already, and names the PID: in a second export batch of the afternoon, or in a row whose dataset name a person edited.
+A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated`, and it is exported as a new dataset.
+Cancel does not stop an upload that has started: the dataset exists, the row is `cancelled`, and the log of the server names the PID.
+
+Every place where the workspace is opened binds the export specs: `App.bind(exports=..., catalogue=...)` returns the bindings of the application and of its export specs.
+The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
+The manager learns which specs export once from `App.once`, and the `Intake` registers `App.row_sources`, the row sources and the export sources.
+The form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
+On the command line, `essbatch reduce TEMPLATE --source export-loki-iofq --upstream results=afternoon` makes an export batch.
+
 ## What is stored on disk
 
 | File | Content | Writer |
@@ -953,6 +1016,7 @@ It shows a parameter or an output by its title, else by its name in words: an ou
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
 | `definitions/format.json` | `{"format": 2}`: the format of the files above | `FolderDefinitions`, before its first write |
 | `store/`, the log | the records | the workspace |
+| `exports/<label>/<key>/` | the files of a row of an export batch to files | its binding |
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
 
 `source.json` exists only for a batch made from a row source, `output_options.json` once export options are set, and `publish.json` once a result is published.

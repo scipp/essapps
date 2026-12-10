@@ -209,6 +209,7 @@ A clear is refused while the record runs, also after a cancel, or a pending reco
 Work whose outputs nothing would hold is cancelled.
 A cleared record keeps its request and status, so its provenance stays.
 A new record of the same request computes the outputs again.
+An export to the catalogue is the exception, since its workflow uploads a dataset: a second export of a result fails, and the batch layer clears no such record ([ADR 0017](adr/0017-an-export-is-a-batch.md)).
 [`ess.apps.protocol`](../../packages/essapps/src/ess/apps/protocol.py) states the rules.
 
 ```python
