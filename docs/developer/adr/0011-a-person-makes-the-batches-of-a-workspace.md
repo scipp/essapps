@@ -26,7 +26,7 @@ So this decision restricts a person as little as it can.
 - **The spec of a batch is fixed when the batch is made.** A person can change its title and description.
 - **A label is used once.** The manager rejects a label that has definitions or records, so the records of a removed batch never appear as results of another batch. Removing a batch removes its definitions, and its records stay, as all history does ([ADR 0004](0004-history-is-append-only-lists.md)).
 - **Batches are independent.** Two batches may hold the same row, and each reduces it under its own label. Nothing checks that the batches cover every row or do not overlap.
-- **Corrections of runs belong to the workspace.** Every batch reads the files through one file source, and a person corrects a run on the page of any batch, or of none.
+- **Corrections of runs belong to the workspace.** (Replaced by [ADR 0016](0016-the-runs-are-a-batch.md): the runs are a batch, and a person edits its cells.)
 - **At most one batch follows.** Making a batch that follows, or `intake.follow(label)`, first stops the batch that followed before. (Replaced by the amendment below.)
 - **The server owns the timer of Follow.** Whoever serves the pages calls the step, and without a page, `essbatch follow` does. `Intake` has no thread, timer or lock.
 - **A page shows one batch, named in its URL.** The server holds no current batch. Reductions are records of the workspace, and Follow runs in the server, so neither depends on what a browser shows.

@@ -58,7 +58,7 @@ A person thinks of a batch as a table: they edit its cells, remove and reduce it
 - A spec cannot make a person choose, for each row, between a value and `None`. In such a column, an empty cell means the setting, or `None` if there is none.
 - An empty cell depends on the settings, outside the table. So a table file needs the settings file to show what a row was reduced with.
 - A cell emptied after its row was reduced counts its value as a setting, and the row has status `settings changed`.
-- A row made from wrong metadata stays until a person removes it, and a correction of a run changes no batch.
+- A row made from wrong metadata stays until a person removes it. An edited cell of a batch that a row source reads, such as the role of a run ([ADR 0016](0016-the-runs-are-a-batch.md)), changes no row of another batch.
 - Removing a row leaves its records under the label. They show again if a row with that key is added.
 - `set_table` writes the whole table at each change.
 - A table file is the table, so the command and the page translate nothing.

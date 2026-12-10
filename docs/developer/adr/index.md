@@ -20,3 +20,4 @@ In reading order:
 - [ADR 0012: A batch is a template and a table](0012-a-batch-is-a-table.md). The parameter columns are the template's blanks, and only `set_table` changes the stored table.
 - [ADR 0013: Follow adds the rows that a batch has not seen](0013-follow-adds-the-rows-not-considered.md). A step adds the complete rows whose keys are not seen, and changes no row that the table has.
 - [ADR 0014: An application for science users is a distribution of its own](0014-applications-for-science-users-are-distributions-of-their-own.md). The batch application is `essbatch`, built on `essapps`; a single reduction is a batch of one row.
+- [ADR 0016: The runs are a batch, and a row source reads tables](0016-the-runs-are-a-batch.md). A row source reads the files table or batches, of a batch columns as well as outputs, and a person edits a run as a cell.
