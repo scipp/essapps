@@ -305,6 +305,14 @@ class ExportShown(BaseModel):
     unpublishable: str
 
 
+class Download(BaseModel):
+    """A format in which the page downloads results: its writer's ``name``."""
+
+    name: str
+    title: str
+    description: str
+
+
 class State(BaseModel):
     """
     What the page of a batch shows, except a row's details and the plot.
@@ -318,7 +326,9 @@ class State(BaseModel):
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
     ``may_be_columns`` are the parameters without a column whose cell the
-    page can edit. ``export_methods`` are those of "+ Export", none for a
+    page can edit. ``downloads`` are the formats of the menu Files, the
+    default first, none for an export batch (:meth:`~.pages.Pages.downloads`).
+    ``export_methods`` are those of "+ Export", none for a
     batch whose spec cannot be exported and for an export batch. ``views``
     are the titles of the views of the results, the first the default.
     ``notice`` is what the request that returns this state did.
@@ -348,6 +358,7 @@ class State(BaseModel):
     files_problem: str | None
     export: ExportShown
     export_methods: list[ExportChoice] = []
+    downloads: list[Download] = []
     views: list[str]
     notice: str = ''
 
@@ -491,6 +502,15 @@ class Key(BaseModel):
 
 class Keys(BaseModel):
     keys: list[str] = []
+
+
+class ResultsDownload(Keys):
+    """
+    The results of the rows ``keys``, or of all, written by the writer named
+    ``format``, else the default one.
+    """
+
+    format: str | None = None
 
 
 class PlotView(Keys):

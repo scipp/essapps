@@ -49,7 +49,6 @@ from ess.batch.web import (
     pages_of,
 )
 from ess.batch.web.api import STATIC
-from ess.batch.writing import Writing
 from fastapi import FastAPI
 
 from ess.apps import Client
@@ -3133,78 +3132,6 @@ def test_the_description_template_shows_read_only_and_only_if_the_app_gives_one(
     assert not editable
 
 
-def test_a_download_of_results_waits_for_the_export_form_and_writes_by_it(
-    export: Any,
-) -> None:
-    page = export
-    page.select_option('#export-format', 'scipp-hdf5')
-    page.wait_for_selector('#export-draft.changed')
-    held = page.is_disabled('[data-file="results-all"]')
-
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    with page.expect_download() as saved:
-        page.click('[data-file="results-all"]')
-
-    assert held
-    assert sorted(zipfile.ZipFile(saved.value.path()).namelist()) == [
-        'results/1/_record.json',
-        'results/1/total.h5',
-        'results/2/_record.json',
-        'results/2/total.h5',
-        'results/results.csv',
-    ]
-
-
-def test_the_tab_export_offers_the_downloads_of_results_and_the_files_menu_none(
-    export: Any,
-) -> None:
-    page = export
-    offered = page.locator('#tab-export [data-file^="results-"]:visible').count()
-    in_menu = page.locator('#files [data-file^="results-"]').count()
-    counted = page.inner_text('#n-results-all')
-
-    assert offered == 2
-    assert in_menu == 0
-    assert counted == '2'
-
-
-def test_the_downloads_of_results_say_why_only_while_they_are_held(
-    export: Any,
-) -> None:
-    page = export
-    idle = page.is_hidden('#download-hint')
-
-    page.select_option('#export-format', 'scipp-hdf5')
-    page.wait_for_selector('#download-hint:visible')
-    said = page.inner_text('#download-hint')
-    page.click('#export-discard')
-    page.wait_for_selector('#download-hint', state='hidden')
-
-    assert idle
-    assert said == 'Apply or discard the changes of the form first.'
-
-
-def test_a_kept_format_the_page_lacks_says_why_until_a_format_is_applied(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
-) -> None:
-    writing = Writing(intake.manager, {STAGED.name: [TEXT]})
-    writing.set_options(batch.label, writing.options(batch.label))
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    with export_tab(browser, Pages(intake), batch.label) as page:
-        said = page.inner_text('#export-draft .settings-bar-state')
-        held = page.is_disabled('[data-file="results-all"]')
-        unchanged = page.locator('#export-draft.changed').count() == 0
-
-        page.select_option('#export-format', 'scipp-hdf5')
-        page.click('#export-draft button.primary')
-        page.wait_for_selector('[data-file="results-all"]:enabled', state='attached')
-
-    assert 'no writer of the format text' in said
-    assert held
-    assert unchanged
-
-
 @pytest.fixture
 def publishing(
     browser: Any, intake: Intake, url: str, batch: Batch, client: Client
@@ -3404,6 +3331,50 @@ def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
     assert page.inner_text('#plot-title') == said
     assert terms == ['Folder', 'Files']
     assert '_record.json' in files
+
+
+def downloaded(page: Any, entry: str) -> list[str]:
+    """The folders in the zip that the entry ``entry`` of the menu Files saves."""
+    page.click('#files .menu-button')
+    with page.expect_download() as saved:
+        page.click(f'#results-downloads button:has-text("{entry}")')
+    names = zipfile.ZipFile(saved.value.path()).namelist()
+    return sorted({n.split('/')[1] for n in names} - {'results.csv'})
+
+
+def test_the_files_menu_downloads_the_results_of_every_row_done(
+    exporting: Any,
+) -> None:
+    page = exporting
+    keys = page.locator('#rows .tabulator-cell[tabulator-field=name]').all_inner_texts()
+    page.click('#files .menu-button')
+    entries = page.locator('#results-downloads button').all_inner_texts()
+    page.click('#files .menu-button')
+
+    assert entries == [f'Download results as scipp HDF5\n{len(keys)} all']
+    assert downloaded(page, 'scipp HDF5') == sorted(keys)
+
+
+def test_the_files_menu_downloads_the_results_of_the_rows_selected(
+    exporting: Any,
+) -> None:
+    page = exporting
+    first = page.locator('#rows .tabulator-row').first
+    key = first.locator('.tabulator-cell[tabulator-field=name]').inner_text()
+    first.locator('input').click()
+
+    assert downloaded(page, 'scipp HDF5') == [key]
+
+
+def test_the_files_menu_of_an_export_batch_offers_no_download_of_results(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exported_by_menu(page, 'files')
+    page.click('#files .menu-button')
+
+    assert page.is_hidden('#results-heading')
+    assert page.locator('#results-downloads button').count() == 0
 
 
 def test_the_chip_of_the_batch_read_returns_and_its_export_chip_goes_back(

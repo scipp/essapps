@@ -41,7 +41,6 @@ from ess.batch.web import Pages, create_app, demo, pages_of
 from ess.batch.web.chain import levels
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
-from ess.batch.writing import Writing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
@@ -3622,18 +3621,6 @@ def test_the_export_tab_shows_the_description_template_of_the_spec(
     assert shown['description_template'] == 'Run {key}'
 
 
-def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_writing(
-    intake: Intake, label: str, sample: Measure, client: Client
-) -> None:
-    pages = Pages(intake, description_templates={STAGED.name: 'Can {can}'})
-    http = with_rows(pages, label, sample, client)
-
-    problem = state(http)['export']['problem']
-
-    assert problem.endswith('which is no column of this batch: add a column can.')
-    assert http.post('/api/results.zip', json={'keys': ['1']}).status_code == 422
-
-
 def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     written: TestClient,
 ) -> None:
@@ -3651,29 +3638,20 @@ def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     assert export['options']['format'] == 'text'
 
 
-def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
-    intake: Intake, label: str, sample: Measure, client: Client
+def zipped_as(http: TestClient, keys: list[str], format: str) -> list[str]:
+    """The names in the zip of the results of the rows ``keys`` in ``format``."""
+    body = {'keys': keys, 'format': format}
+    content = http.post('/api/results.zip', json=body).content
+    return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
+
+
+def test_the_results_download_in_the_format_asked_and_else_in_the_first(
+    written: TestClient,
 ) -> None:
-    writing = Writing(intake.manager, {STAGED.name: [TEXT]})
-    writing.set_options(label, writing.options(label))
-    http = with_rows(Pages(intake), label, sample, client)
-    kept = state(http)['export']
-    refused = http.post('/api/results.zip', json={'keys': ['1']})
+    first = zipped(written, ['1', '3'])
+    as_hdf5 = zipped_as(written, ['1', '3'], 'scipp-hdf5')
 
-    http.post('/api/export/form', json=FORM)
-
-    assert kept['options']['format'] == 'text'
-    assert 'no writer of the format text' in kept['problem']
-    assert refused.status_code == 422
-    assert state(http)['export']['problem'] == ''
-
-
-def test_the_results_download_as_the_form_says(written: TestClient) -> None:
-    as_text = zipped(written, ['1', '3'])
-    written.post('/api/export/form', json=FORM)
-    as_hdf5 = zipped(written, ['1', '3'])
-
-    assert as_text == [
+    assert first == [
         'results/1/_record.json',
         'results/1/total.txt',
         'results/results.csv',
@@ -3683,6 +3661,28 @@ def test_the_results_download_as_the_form_says(written: TestClient) -> None:
         'results/1/total.h5',
         'results/results.csv',
     ]
+
+
+def test_the_page_offers_the_downloads_of_the_writers_of_its_spec(
+    written: TestClient,
+) -> None:
+    downloads = state(written)['downloads']
+
+    assert downloads == [
+        {'name': w.name, 'title': w.title, 'description': w.description}
+        for w in (TEXT, SCIPP_HDF5)
+    ]
+
+
+def test_a_download_in_a_format_the_page_lacks_is_refused(
+    written: TestClient,
+) -> None:
+    refused = written.post('/api/results.zip', json={'keys': [], 'format': 'nope'})
+
+    assert refused.status_code == 422
+    assert refused.json()['message'] == (
+        'Not downloaded: this page writes no format nope.'
+    )
 
 
 def test_a_published_row_shows_the_identifier_of_its_dataset(

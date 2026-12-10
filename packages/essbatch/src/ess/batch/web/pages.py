@@ -22,6 +22,7 @@ from ess.apps.client import Client
 from ess.apps.fields import Fields
 from ess.apps.listing import Listing
 from ess.apps.records import Record, Status
+from ess.apps.writers import SCIPP_HDF5
 from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
@@ -129,8 +130,9 @@ class Pages:
     folder:
         The location of the data shown in the header, such as a folder path.
     writers:
-        The writers that the tab "Export" offers, by spec name, in addition
-        to :data:`~ess.apps.writers.SCIPP_HDF5`.
+        The writers by which a page downloads results and an export spec
+        writes them, by spec name, in addition to
+        :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
     description_templates:
         The description template of the results of each spec, by spec name
         (:meth:`~ess.batch.writing.Writing.description_template`).
@@ -165,6 +167,7 @@ class Pages:
     ) -> None:
         self.intake = intake
         writers = {} if writers is None else writers
+        self._writers = writers
         self.publisher: Publisher | None = None
         self.catalogue = catalogue is not None
         self.contact: Person | None = None
@@ -195,6 +198,17 @@ class Pages:
         self._listing = SafeListing(intake.manager.client, origin=self._origin())
         self.last_step = LastStep(intake, interval)
         self._pages: dict[str, Page] = {}
+
+    def downloads(self, spec: WorkflowSpec[Any, Any]) -> list[Writer]:
+        """
+        The writers by which the page of a batch of ``spec`` downloads results,
+        the default first: those of the application, then
+        :data:`~ess.apps.writers.SCIPP_HDF5`. None for an export spec, whose
+        results are what it wrote.
+        """
+        if is_export_spec(spec):
+            return []
+        return [*self._writers.get(spec.name, ()), SCIPP_HDF5]
 
     def page(self, label: str) -> Page:
         """

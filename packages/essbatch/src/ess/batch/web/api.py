@@ -53,6 +53,7 @@ from .models import (
     PlotView,
     Reduce,
     RemoveBatch,
+    ResultsDownload,
     RowDetail,
     SourceChoice,
     SourceRows,
@@ -356,9 +357,12 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         return pages.remove(label, clear=body is not None and body.clear)
 
     @batch.post('/api/results.zip', response_class=Response)
-    def results_file(page: PageOfLabel, body: Keys) -> Response:
-        """The results of the done rows among ``keys``, or of all, as a zip."""
-        content = page.results_file(body.keys)
+    def results_file(page: PageOfLabel, body: ResultsDownload) -> Response:
+        """
+        The results of the done rows among ``keys``, or of all, as a zip, in
+        the format ``format``.
+        """
+        content = page.results_file(body.keys, body.format)
         return _download(content, 'results.zip', 'application/zip')
 
     # The routes of the workspace, the same for every label.

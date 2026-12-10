@@ -332,14 +332,14 @@ function build(state) {
   showTab(view.tab);
 }
 
-// Downloads the results of `rows` as a zip, after a confirmation if some are
-// outdated.
-function downloadResults(rows, name) {
+// Downloads the results of `rows` in `format` as a zip, after a confirmation
+// if some are outdated.
+function downloadResults(rows, format) {
   const done = rows.filter((row) => row.result);
   const old = done.filter((row) => row.result === 'outdated').length;
   const question = `${old} of the ${done.length} results are outdated: they may not match the settings, the cells or the workflow now. Download them anyway?`;
   if (old && !confirm(question)) return;
-  download('results.zip', name, {keys: done.map((row) => row.key)});
+  download('results.zip', `results-${format}.zip`, {keys: done.map((row) => row.key), format});
 }
 
 // `listed` comes with each state, or from api/batches on the page without a
@@ -1241,23 +1241,35 @@ function renderSelection() {
   renderPlot();
 }
 
-// The downloads of results use the export options in force, so they are
-// disabled while the Export form holds a change.
+// The entries "Download results as ..." of the menu Files, one per format:
+// the results of the rows selected, else of all rows.
 function renderResultFiles() {
-  const done = view.state.rows.filter((row) => row.result);
-  const doneSelected = selectedRows().filter((row) => row.result);
-  const said = (rows) => {
-    const old = rows.filter((row) => row.result === 'outdated').length;
-    return old ? `${rows.length}, ${old} outdated` : String(rows.length);
-  };
-  $('n-results-selected').textContent = said(doneSelected);
-  $('n-results-all').textContent = said(done);
-  const held = exportChanged() ? 'Apply or discard the changes of the form first.' : view.state.export.problem;
-  for (const [name, results] of [['results-selected', doneSelected], ['results-all', done]]) {
-    document.querySelector(`[data-file="${name}"]`).disabled = Boolean(held) || results.length === 0;
-  }
-  $('download-hint').textContent = held || (done.length ? '' : 'No row has a result yet.');
-  $('download-hint').hidden = !$('download-hint').textContent;
+  const rows = view.selected.length ? selectedRows() : view.state.rows;
+  const done = rows.filter((row) => row.result);
+  const old = done.filter((row) => row.result === 'outdated').length;
+  const which = view.selected.length ? 'selected' : 'all';
+  const said = `${done.length} ${which}${old ? `, ${old} outdated` : ''}`;
+  const formats = view.state.downloads;
+  $('results-heading').hidden = !formats.length;
+  $('results-downloads').replaceChildren(
+    ...formats.map((format) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          'data-format': format.name,
+          title: format.description,
+          disabled: done.length === 0,
+          onclick: () => {
+            $('files').querySelector('.menu-items').hidden = true;
+            downloadResults(rows, format.name);
+          },
+        },
+        `Download results as ${format.title} `,
+        h('small', {text: said}),
+      ),
+    ),
+  );
 }
 
 // The export
@@ -1352,7 +1364,6 @@ function renderExportDraft() {
   const format = view.state.export.formats.find((f) => f.name === $('export-format').value);
   $('export-outputs-field').hidden = format?.outputs != null;
   $('export-format-description').textContent = format?.description ?? '';
-  renderResultFiles();
   renderPublishButton();
 }
 
@@ -1770,8 +1781,6 @@ function wire() {
   };
   $('export-discard').onclick = discardExport;
   $('publish').onclick = publish;
-  document.querySelector('[data-file="results-selected"]').onclick = () => downloadResults(selectedRows(), 'results-selected.zip');
-  document.querySelector('[data-file="results-all"]').onclick = () => downloadResults(view.state.rows, 'results-all.zip');
   $('remove-batch').onclick = removeBatch;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);

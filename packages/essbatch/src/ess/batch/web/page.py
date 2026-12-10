@@ -54,7 +54,7 @@ from ess.apps.records import Status
 
 from .. import definition, frames, plots
 from ..definition import ExportOptions
-from ..export import export_table, output_texts, plain_outputs
+from ..export import by_writer, export_table, output_texts, plain_outputs
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
@@ -76,6 +76,7 @@ from .models import (
     Cell,
     CellEdit,
     Column,
+    Download,
     Edit,
     HeaderEdit,
     HeaderShown,
@@ -443,6 +444,10 @@ class Page:
                 self.pages.publisher is not None,
             ),
             export_methods=self.pages.export_methods(self.label),
+            downloads=[
+                Download(name=w.name, title=w.title, description=w.description)
+                for w in self.pages.downloads(batch.spec)
+            ],
             views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
             notice=notice,
         )
@@ -1143,13 +1148,18 @@ class Page:
         return f'The form shows the settings of {name}. Apply to use them.'
 
     @_locked
-    def results_file(self, keys: Sequence[str]) -> bytes:
+    def results_file(self, keys: Sequence[str], format: str | None = None) -> bytes:
         """
         A zip of the results of the done rows among ``keys``, or of all rows,
-        written with the export options (:meth:`~..writing.Writing.by_options`),
-        with the rows as ``results.csv``.
+        each written by the writer named ``format`` of
+        :meth:`~.pages.Pages.downloads`, else the first, into a folder named
+        by its key, with the rows as ``results.csv``.
         """
         batch = self.batch
+        offered = self.pages.downloads(batch.spec)
+        chosen = [w for w in offered if format in (None, w.name)]
+        if not chosen:
+            raise Rejected(f'Not downloaded: this page writes no format {format}.')
         table = batch.table()
         known = [k for k in keys if k in table.index]
         states, _ = self._states(known if keys else None)
@@ -1164,7 +1174,7 @@ class Page:
         with named_file('results') as folder:
             results = frames.with_results(batch, states, done)
             with reject_on_error('Not downloaded'):
-                write, _ = self.pages.writing.by_options(self.label)
+                write = by_writer(batch.client, chosen[0])
                 export_table(batch.client, results, folder, write)
             write_table(results, folder / 'results.csv')
             with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
