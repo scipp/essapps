@@ -1659,27 +1659,52 @@ def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
     assert header['height'] == 48
 
 
-VISIBLE_ENDS = """() => [...document.querySelectorAll('#chain ol > li')].map((step) => {
-  const drawn = step.querySelector('.link, .batch, .fork').getBoundingClientRect();
-  const box = step.getBoundingClientRect();
-  return getComputedStyle(step).overflowX === 'clip' ? Math.min(drawn.right, box.right)
-    : drawn.right;
-})"""
-"""The right edge of what each step of the chain shows, in pixels."""
+VISIBLE_ENDS = """() => {
+  const clips = (box) => getComputedStyle(box).overflowX === 'clip';
+  const chain = document.querySelector('#chain');
+  const edge = clips(chain) ? chain.getBoundingClientRect().right : Infinity;
+  return [...document.querySelectorAll('#chain ol > li')].map((step) => {
+    const drawn = step.querySelector('.link, .batch, .fork').getBoundingClientRect();
+    const box = step.getBoundingClientRect();
+    return Math.min(drawn.right, clips(step) ? box.right : Infinity, edge);
+  });
+}"""
+"""
+The right edge of what each step of the chain shows, in pixels: a step clips
+what it holds, and the chain clips its steps.
+"""
 
 
+@pytest.mark.parametrize('spacing', ['0', '1px'])
 def test_a_menu_of_the_chain_in_a_narrow_window_stays_left_of_the_folder(
-    browser: Any, chain_pages: Pages
+    browser: Any, chain_pages: Pages, spacing: str
 ) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
     again_of(chain_pages.intake, 'again', 'other', 'Other')
 
     with chain_page(browser, chain_pages, 'runs') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
         page.set_viewport_size({'width': 600, 'height': 700})
         page.wait_for_selector('#chain .fork', state='attached')
         folder = page.locator('#folder').bounding_box()
+        files = page.locator('#files').bounding_box()
         ends = page.evaluate(VISIBLE_ENDS)
+        page.evaluate("document.querySelector('#chain .fork .menu-button').click()")
+        on_top = page.evaluate(MENU_ON_TOP)
 
     assert max(ends) <= folder['x']
+    assert files['x'] + files['width'] <= 600
+    assert on_top
+
+
+MENU_ON_TOP = """() => {
+  const menu = document.querySelector('#chain .fork .menu-items');
+  const box = menu.getBoundingClientRect();
+  const first = document.elementFromPoint(box.left + 4, box.top + 4);
+  return box.width > 60 && menu.contains(first);
+}"""
+"""Whether the open menu of the fork is drawn, and not clipped by the chain."""
 
 
 def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
