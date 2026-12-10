@@ -24,13 +24,13 @@ Five problems followed:
 **An export is a batch of an export spec, which the workspace runs as any batch. For each spec whose results can be exported, the batch layer makes an export spec per export method, files in a folder of the server or a dataset in the catalogue, and an export row source that makes a row per result of a batch read. A row with status `done` is exported, and the outputs of its record state where. A result is exported to the catalogue once.**
 
 - **A binding may receive its record and a client instead of params**, and reads the result through the client. The workspace rejects such a binding if it also serves stages or accumulators. It must not submit, wait or compute through the client, which would deadlock with one worker.
-- **A result is exported to the catalogue once.** A row whose catalogue export is `done`, `settings changed` or `cleared` is not exported again, and clearing skips these records, so the PID stays. The binding refuses a result that a completed record of its spec has exported already, and names the PID: this covers a second export batch and an edited dataset name. A row that refers to a newer result is `outdated` and is exported as a new dataset.
-- **A files export can be repeated.** It writes a row into `<exports root>/<label>/<key>` and replaces that folder whole. The exports root belongs to the deployment, by default `exports` in the workspace folder. Removing the export batch deletes its folder.
-- **The parameters of an export spec are generated.** The export row source fills the result, the name of the row and, where the spec has a description template, that template filled per row. The dataset name, the description, the format, the outputs, the keywords, the owner and the contact are settings, or columns where a person makes them so. The catalogue export spec requires an owner and a contact.
+- **A result is exported to the catalogue once.** A row whose record completed and exported the result that the row refers to now is final: it is not reduced again, whatever its status, and clearing skips these records, so the PID stays. The binding refuses a result that a completed record of its spec has exported already, and names the PID: this covers a second export batch once the first has completed. Within one process, the uploads run one at a time and the binding also refuses a result it has uploaded. A row that refers to a newer result is `outdated` and is exported as a new dataset.
+- **A files export can be repeated.** It replaces the folder of the row whole. The exports root belongs to the deployment. Removing an export batch to files deletes its folder.
+- **The parameters of an export spec are generated.** The export row source fills the result, the name of the row and the description template of the spec filled per row, empty without one. The dataset name, the description, the format, the outputs, the keywords, the owner and the contact are settings, or columns where a person makes them so. The catalogue export spec requires an owner and a contact.
 - **The format and the outputs are text checked against the values offered**, and the form offers a picker and a box per value. The digest of an export spec does not change when an application adds a writer or an output.
 - **A spec can be exported if it has an output of a group type that no other output of it has.** The workspace accepts as the result any record whose output fits that type.
 - **A row source may read a column of a batch that the batch table lacks, as empty, and may state the statuses of the rows whose results it reads.** The export row source reads the results of rows with status `done` or `settings changed`. This amends a bullet of [ADR 0016](0016-the-runs-are-a-batch.md).
-- **The export specs are bound wherever a workspace opens**, the catalogue export specs also without a catalogue. Their records then fail and say that the server has no catalogue.
+- **The export specs are bound wherever a workspace opens**, the catalogue export specs also without a catalogue. Their records then fail and say that there is no catalogue.
 - **Whatever lists the specs and the row sources for a person to choose leaves out the export specs and the export sources**: the form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map`.
 - **The page makes an export batch from the batch shown**, shows the export batches of a batch after it in the header chain, and shows the plain outputs of a result, such as a PID, as columns.
 - **Download stays one click on every batch**, without an export batch: a zip of the rows selected, in a format of the spec.
@@ -48,13 +48,20 @@ Five problems followed:
 - **`Literal` types for the format and the outputs.** The digest of every export spec would follow the writers of the application, and earlier exports would become records of an unbound spec.
 - **The dataset name and the description as source columns.** A source column takes no setting, and replacing a changed row would undo a person's edit.
 - **Export to the catalogue again when a row is reduced again.** The catalogue keeps the wrong dataset, and a new result has its own way to the catalogue.
+- **Look up the dataset of a result in the catalogue by its record**, after an upload whose record did not complete. The fake client of scitacean cannot query, and the fake catalogue of the tests matches top-level fields only, so the lookup could not be tested.
 
 ## Consequences
 
 - A failed upload is a failed row, and the rows after it are exported.
 - An export batch can follow, and exports each result as it arrives.
-- Cancel does not stop an upload that has started: the dataset exists and the record is cancelled. The binding logs the PID, as it does for a process that stops between the upload and the end of its record. Such a row can be exported again, as a second dataset.
 - An upload no longer holds the lock of the page, but with one worker it delays the reductions behind it.
-- A catalogue export whose dataset name a person edits fails, naming the dataset that exists.
-- A result exported by an export batch that was removed is not exported again by a new one.
+- Cancel does not stop an upload that has started, and a process can stop during one. The dataset then exists without a completed record, the row never shows its PID, and the log of the server names it in a warning.
+- Reducing such a row again fails for good. In the same process the binding names the PID; after a restart, the file server refuses the files, and the binding names the record to look for in the catalogue.
+- If the catalogue rejects a dataset, the files are removed and reducing the row again uploads again. If it fails otherwise after the transfer, such as by a timeout, the files stay without a dataset, and the result cannot be exported until its row is reduced again.
+- Results published from the tab "Export" are unknown to the export batches, which export them again.
+- A person cannot export a result to the catalogue in a second format, nor correct its dataset name after the export.
+- A result reduced again without a change is a new result, and is exported as a second dataset once its row of the export batch is replaced.
+- Removing an export batch leaves its PIDs only in the records. A new export batch of the same results fails on every row, naming the PIDs.
+- On the command line, an export needs a template file and its own owner and contact, once `essbatch publish` goes.
+- The launch server binds no catalogue, so its catalogue exports fail.
 - A spec without an output of a group type of its own, such as a summary of a run that is one number, has no export batch. Its results are still downloaded.

@@ -970,37 +970,45 @@ export.reduce(['60339', '60340'])                  # one dataset per row
 
 The batch layer makes an export spec per export method of each spec bound with an output of a group type that no other output of it has, such as `loki-iofq` with `iofq`: `export-files-loki-iofq` and `export-catalogue-loki-iofq`.
 Its row source `export-loki-iofq` reads the batch exported as `results`, and makes a row per row with status `done` or `settings changed`, keyed alike.
-It fills `result`, a reference to the result; `row`, the note `name` of the row, else its key; and `about`, the description template of the spec filled per row, if the application gives one.
+It fills `result`, a reference to the result; `row`, the note `name` of the row, else its key; and `about`, the description template of the spec filled per row, or empty.
+A column that the template refers to is required of the batch read: `intake.create` raises `ValueError` naming it if the batch lacks it.
 The other parameters are settings, or columns where a person makes them so (ADR 0012):
 
 | Parameter | Default |
 |---|---|
 | `dataset_name` | `'{row}'`, with the placeholders `{row}` and `{key}` |
 | `description` | `''`, after `about` |
-| `format` | the first writer of the spec, then scipp HDF5 |
+| `format` | the first writer of the spec, else scipp HDF5 |
 | `outputs` | every output |
 | `keywords` | none |
 | `owner`, `contact_email` | required by the catalogue export spec |
 
 `create_export` gives the batch its first settings: the title of the batch read before `{row}`, its description, and the owner and contact given.
+It titles the batch after the batch read, "Afternoon: SciCat" or "Afternoon: files".
 `intake.create(export_spec_name('loki-iofq', 'files'), source='export-loki-iofq', upstream={'results': 'afternoon'}, ...)` makes the same batch with other settings.
 An export batch may follow, and exports each result once its row is `done`.
 
 A row with status `done` is exported, and the outputs of its record state where: `pid` for the catalogue, `folder` and `files` for files.
-A failed upload is a failed row, and reducing the row again uploads again.
+A failed upload is a failed row.
+If the catalogue rejects the dataset, the files are removed, and reducing the row again uploads again.
+If it fails otherwise after the transfer, the files stay, and reducing the row again fails and names the record to look for in the catalogue.
 A files export writes a row into `<exports root>/<label>/<key>/`, and replaces that folder whole, so it can be repeated.
-The exports root is `exports` in the workspace folder, and removing the export batch deletes its folder.
+The exports root is `exports` in the workspace folder, and removing an export batch to files deletes its folder.
+`essbatch files` skips `exports` when it scans the workspace folder for data files.
 
 A result is exported to the catalogue once, since a dataset is not replaced.
-A row whose catalogue export is `done`, `settings changed` or `cleared` is not reduced again: `RowState.final` is true, `batch.reduce` raises, and the rules leave it out.
+A row is final if its record completed and refers to the result that the row refers to now: `RowState.final` is true, whatever the status.
+A final row is not reduced again: `batch.reduce` raises "it ran already", and the rules, the counts and the menus of the page leave it out.
+So a row whose dataset name a person edited after the export stays as it is.
 `batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of a catalogue export spec.
-The binding refuses a result that a completed record of its spec exported already, and names the PID: in a second export batch of the afternoon, or in a row whose dataset name a person edited.
-A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated`, and it is exported as a new dataset.
-Cancel does not stop an upload that has started: the dataset exists, the row is `cancelled`, and the log of the server names the PID.
+The binding refuses a result that a completed record of a catalogue export spec exported already, and names the PID, such as in a second export batch of the afternoon.
+In one process the uploads run one at a time, and the binding also refuses a result that it uploaded.
+A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated` and not final, and it is exported as a new dataset.
+Cancel does not stop an upload that has started: the dataset exists, the row is `cancelled`, and the log of the server names the PID in a warning.
 
 Every place where the workspace is opened binds the export specs: `App.bind(exports=..., catalogue=...)` returns the bindings of the application and of its export specs.
 The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
-The manager learns which specs export once from `App.once`, and the `Intake` registers `App.row_sources`, the row sources and the export sources.
+`ess.batch.export.runs_once` tells the batch, the manager and the page which specs export once; the `Intake` registers `App.row_sources`, the row sources and the export sources.
 The form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
 On the command line, `essbatch reduce TEMPLATE --source export-loki-iofq --upstream results=afternoon` makes an export batch.
 

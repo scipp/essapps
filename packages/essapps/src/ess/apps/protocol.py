@@ -640,6 +640,11 @@ class RecordBinding(Protocol):
     records. It must not submit, wait or compute through it: with one
     worker, the call would wait for itself. While the binding runs, the
     outputs that the record references are held, so no clear removes them.
+
+    A referenced output that is held in memory and not stored can be
+    released by its submitter while the record waits. A record binding then
+    fails to read it, where an ordinary binding would complete. Reference
+    stored outputs.
     """
 
     @property
