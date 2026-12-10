@@ -87,14 +87,17 @@ class Column(BaseModel):
     """
     A column of a table.
 
-    ``default`` is the text of the value of an empty cell: the batch's
-    setting, else the parameter's default. ``from_source`` is true for a
-    column that the row source fills. There an empty cell means that the row
-    is incomplete, and the page does not offer "Make this a setting".
+    ``description`` is that of its parameter or of its field in the notes of
+    the row source. ``default`` is the text of the value of an empty cell of
+    a parameter column: the batch's setting, else the parameter's default.
+    ``from_source`` is true for a column that the row source fills. There an
+    empty cell means that the row is incomplete, and the page does not offer
+    "Make this a setting".
     """
 
     name: str
     title: str
+    description: str | None = None
     editor: Editor | None = None
     default: str = ''
     from_source: bool = False
@@ -117,8 +120,8 @@ class Row(BaseModel):
     """
     One row of the batch table.
 
-    ``name`` is the row's note ``name``, else its key. ``notes`` holds the
-    text of each other note, ``cells`` a cell per parameter column.
+    ``name`` is the row's note ``name``, else its key. ``cells`` holds a cell
+    per other note and per parameter column.
     For a row with status ``settings changed``, ``changed`` lists the settings
     changed since its result, such as ``'Binning changed'``. ``published`` is
     the catalogue identifier of its published result. ``publishable`` is true
@@ -130,7 +133,6 @@ class Row(BaseModel):
 
     key: str
     name: str
-    notes: dict[str, str]
     status: str
     reason: str
     changed: str = ''
@@ -241,7 +243,8 @@ class State(BaseModel):
     What the page of a batch shows, except a row's details and the plot.
 
     ``start`` changes when the server restarts, ``revision`` with each change.
-    ``notes`` are the note columns except ``name``.
+    ``notes`` are the note columns except ``name``, ``columns`` the
+    parameter columns.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.

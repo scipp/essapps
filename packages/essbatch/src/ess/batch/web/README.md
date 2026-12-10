@@ -92,7 +92,7 @@ def edit(page: PageOfLabel, body: CellEdit) -> State:
 with pages.lock:
     try:
         pages.check(label)          # NotFound (404) if the batch was removed
-        page._fit()                 # rebuild the forms if the parameter columns changed
+        page._fit()                 # rebuild the fields if the columns changed
         table = batch.table()       # a copy
         table.loc[keys, column] = value
         batch.set_table(table)      # the batch validates and writes to disk
@@ -178,6 +178,13 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 `static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
+
+The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
+A cell of a note or a parameter column is edited alike, with the editor of its field, and `api/cells` sets it.
+The field of a note is its field in the notes of the registered row source of the batch (`ess.batch.RowSource.notes`), with its title and editor: a `Literal` or an enum is a select of its values.
+A note whose field holds no text, number, `bool`, enum or `Literal`, such as a file, is not edited.
+A note of no such field, such as one of a table file, is a text.
+A note is not part of a request, so its edit changes the status of no row.
 
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
 A list of the values of an enum or a `Literal` is a box per value, and the boxes ticked are the list, in the order of the values.

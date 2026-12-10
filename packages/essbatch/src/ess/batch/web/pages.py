@@ -391,7 +391,8 @@ class Pages:
         with self.lock:
             with reject_on_error():
                 given = self.intake.marked(source, Range(first, last, later), upstream)
-            return view.listed(given, self.intake.sources[source].source_columns)
+            found = self.intake.sources[source]
+            return view.listed(given, found.source_columns, found.notes)
 
     def create(self, new: NewBatch, file: tuple[str, bytes] | None = None) -> Made:
         """

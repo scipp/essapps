@@ -164,7 +164,7 @@ SUBTRACT = WorkflowSpec(
 )
 
 
-type Role = Literal['sample', 'transmission', 'background']
+Role = Literal['sample', 'transmission', 'background']
 
 
 class RunParams(BaseModel):

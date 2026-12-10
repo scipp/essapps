@@ -183,10 +183,10 @@ function cellTooltip(column) {
   };
 }
 
-// Tabulator columns for the columns {name, title, editor, default} that the
-// server sends. `current()` returns the columns of the state shown, whose
-// options an editor lists. `menu(column)`, if given, returns the items of the
-// header menu, in the form of Tabulator's `headerMenu`.
+// Tabulator columns for the columns {name, title, description, editor,
+// default} that the server sends. `current()` returns the columns of the state
+// shown, whose options an editor lists. `menu(column)`, if given, returns the
+// items of the header menu, in the form of Tabulator's `headerMenu`.
 // A column gets a share of the free width by the width of its header, so
 // that the title shows whole where the grid has room.
 export function cellColumns(columns, {current, say, menu}) {
@@ -196,7 +196,7 @@ export function cellColumns(columns, {current, say, menu}) {
     const header = 7 * column.title.length + (items.length ? 52 : 16); // px, about
     return {
       title: column.title,
-      headerTooltip: column.title,
+      headerTooltip: [column.title, column.description].filter(Boolean).join('\n'),
       field: `cells.${column.name}.value`,
       minWidth: 96,
       widthGrow: Math.max(1, header / 96),

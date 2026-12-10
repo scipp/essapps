@@ -268,7 +268,7 @@ function gridColumns(state) {
     widthGrow: 1.7,
     tooltip: (event, cell) => cell.getValue(),
   };
-  const notes = state.notes.map((c) => ({title: c.title, field: `notes.${c.name}`, minWidth: 96, headerSort: false}));
+  const notes = cellColumns(state.notes, {current: () => view.state.notes, say: showMessage});
   const cells = cellColumns(state.columns, {
     current: () => view.state.columns,
     say: showMessage,
@@ -277,7 +277,7 @@ function gridColumns(state) {
   });
   return {
     columns: [named, ...notes, ...cells, statusColumn, ...(state.output.catalogue ? [publishedColumn] : [])],
-    edits: Object.fromEntries(state.columns.map((c) => [`cells.${c.name}.value`, c])),
+    edits: Object.fromEntries([...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c])),
   };
 }
 
@@ -285,7 +285,9 @@ function gridColumns(state) {
 // loaded. The first call only records them, since `build` sets them.
 function showColumns(state) {
   // Options are not compared: an editor reads them when it opens (`current`).
-  const shown = JSON.stringify([state.notes, state.columns.map((c) => [c.name, c.title, c.editor?.type, c.default, c.from_source])]);
+  const shown = JSON.stringify(
+    [state.notes, state.columns].map((columns) => columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.from_source])),
+  );
   if (shown === view.columns) return;
   const first = view.columns === '';
   view.columns = shown;

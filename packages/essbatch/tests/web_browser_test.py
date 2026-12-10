@@ -279,6 +279,20 @@ def test_an_edit_in_a_row_checked_with_others_writes_each(
     assert (list(thickness[['1', '3']]), pd.isna(thickness['2'])) == ([4.0, 4.0], True)
 
 
+def test_an_edit_of_a_note_in_a_row_checked_with_others_writes_each(
+    page: Any, batch: Batch
+) -> None:
+    for name in ['water', 'oil']:
+        select(page, name)
+
+    cell(page, 'oil', 'run').click()
+    editor(page).fill('9')
+    editor(page).press('Enter')
+
+    page.wait_for_selector('#toast:has-text("Run set on 2 rows")')
+    assert list(batch.table()['run']) == [9, 2, 9]
+
+
 def test_the_selection_and_the_plot_stay_put_while_rows_run(
     page: Any, client: Client, gate: Gate
 ) -> None:
@@ -2375,6 +2389,24 @@ def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> Non
 
     shows(demo_page, 'I(Q)')
     assert 'Rows from\nmeasured-runs of Runs' in demo_page.inner_text('#batch-fixed')
+
+
+def test_a_click_on_a_note_cell_offers_the_values_of_its_field_and_writes_one(
+    demo_page: Any,
+) -> None:
+    to_batch(demo_page, 'Runs')
+    header = demo_page.locator('.tabulator-col[tabulator-field="cells.sample.value"]')
+    role = cell(demo_page, '60302', 'role')
+
+    role.click()
+    offered = demo_page.locator('.choices [role=option]').all_inner_texts()
+    demo_page.locator('.choices [role=option]', has_text='background').click()
+
+    role.filter(has_text='background').wait_for()
+    assert offered == ['sample', 'transmission', 'background']
+    assert header.inner_text() == 'Sample name'
+    demo_page.reload()
+    role.filter(has_text='background').wait_for()
 
 
 def test_a_batch_whose_source_reads_no_batch_is_listed_with_its_source(

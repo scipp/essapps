@@ -227,6 +227,14 @@ def thickness(http: TestClient, keys: list[str], value: Any) -> dict[str, Any]:
     return http.post('/api/cells', json=edit).json()
 
 
+def note(
+    http: TestClient, keys: list[str], column: str, value: Any = None
+) -> dict[str, Any]:
+    """Set the note ``column`` of the rows ``keys``; the answer as JSON."""
+    edit = {'keys': keys, 'column': column, 'value': value}
+    return http.post('/api/cells', json=edit).json()
+
+
 def draft(http: TestClient, value: Any) -> dict[str, Any]:
     """Set the number of bins in the form only."""
     edit = {'path': BINS, 'op': 'set', 'value': value}
@@ -263,7 +271,7 @@ def test_the_page_lists_the_rows_with_their_names_notes_and_why_one_is_incomplet
         '3': 'oil',
     }
     assert [c['name'] for c in state(http)['notes']] == ['run']
-    assert shown['1']['notes'] == {'run': '1'}
+    assert shown['1']['cells']['run']['text'] == '1'
     assert shown['1']['cells']['sample']['text'] == 'run 1'
     assert statuses(http) == {'1': 'ready', '2': 'ready', '3': 'incomplete'}
     assert shown['3']['cells']['transmission']['problem'] == 'Transmission is missing'
@@ -317,10 +325,11 @@ def test_a_poll_sees_a_row_that_another_caller_put_without_a_record(
     'act',
     [
         lambda page: thickness(page, ['1'], 3),
+        lambda page: note(page, ['1'], 'run', 7),
         lambda page: draft(page, 3),
         lambda page: page.post('/api/rows/remove', json={'keys': ['1']}),
     ],
-    ids=['a cell', 'the settings form', 'a row removed'],
+    ids=['a cell', 'a note', 'the settings form', 'a row removed'],
 )
 def test_an_action_of_one_page_reaches_another_at_its_next_poll(
     http: TestClient, act: Callable[[TestClient], Any]
@@ -399,6 +408,157 @@ def test_a_cell_emptied_is_empty_in_the_table(http: TestClient, batch: Batch) ->
 
     assert statuses(http)['1'] == 'incomplete'
     assert pd.isna(batch.table().at['1', 'transmission'])
+
+
+@pytest.fixture
+def runs(tmp_path: Path) -> Iterator[tuple[FastAPI, Client]]:
+    """
+    The app of the demo on two groups of runs, whose run 60303 has no role
+    and no sample in the files table, and its client.
+    """
+    groups = demo_experiment.measurements()
+    measured = [
+        r._replace(role=None, sample=None, can=None) if r.number == 60303 else r
+        for r in groups[0] + groups[1]
+    ]
+    demo.measure(tmp_path, measured)
+    client, definitions, header = demo.open_demo(tmp_path)
+    with client:
+        yield demo_app(client, definitions, header), client
+
+
+def run_notes(app: FastAPI) -> pd.DataFrame:
+    """The notes of the batch "Runs" of the demo ``app``."""
+    table = app.state.pages.intake.manager.batch(labelled(app, 'Runs')).table()
+    return table[['role', 'sample', 'can']]
+
+
+def test_a_note_cell_is_edited_and_the_table_holds_its_value(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, _ = runs
+
+    shown = note(batch_page(app, 'Runs'), ['60301'], 'sample', 'H2O buffer')
+
+    assert run_notes(app).at['60301', 'sample'] == 'H2O buffer'
+    (row, *_) = shown['rows']
+    assert row['cells']['sample'] == {
+        'value': 'H2O buffer',
+        'text': 'H2O buffer',
+        'problem': None,
+        'outputs': [],
+    }
+
+
+def test_a_note_column_has_the_title_description_and_editor_of_its_field(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, _ = runs
+
+    notes = {c['name']: c for c in state(batch_page(app, 'Runs'))['notes']}
+
+    assert {n: c['title'] for n, c in notes.items()} == {
+        'role': 'Role',
+        'sample': 'Sample name',
+        'can': 'Can run',
+    }
+    assert notes['role']['editor'] == {
+        'type': 'select',
+        'options': ['sample', 'transmission', 'background'],
+    }
+    assert notes['sample']['editor']['type'] == 'text'
+    assert notes['can']['description'] == (
+        'For a sample run: the run number of the can to subtract.'
+    )
+
+
+def test_a_note_of_a_literal_field_rejects_another_value_by_its_title(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, _ = runs
+    before = run_notes(app)
+
+    rejected = batch_page(app, 'Runs').post(
+        '/api/cells', json={'keys': ['60301'], 'column': 'role', 'value': 'solvent'}
+    )
+
+    assert rejected.status_code == 422
+    assert rejected.json() == {'message': 'Role: solvent is not one of the options'}
+    pd.testing.assert_frame_equal(run_notes(app), before)
+
+
+def test_an_emptied_note_cell_is_empty_in_the_table(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, _ = runs
+
+    shown = note(batch_page(app, 'Runs'), ['60301'], 'role')
+
+    assert pd.isna(run_notes(app).at['60301', 'role'])
+    (row, *_) = shown['rows']
+    assert (row['cells']['role']['value'], row['cells']['role']['text']) == (None, '')
+
+
+def test_an_edit_of_a_note_on_several_rows_sets_each_and_says_how_many(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, _ = runs
+    keys = ['60301', '60302', '60304']
+
+    shown = note(batch_page(app, 'Runs'), keys, 'sample', 'Water')
+
+    assert list(run_notes(app).loc[keys, 'sample']) == ['Water'] * 3
+    assert shown['notice'] == 'Sample name set on 3 rows.'
+
+
+def test_a_note_of_a_batch_made_from_a_table_file_is_edited_as_text(
+    http: TestClient, pages: Pages, manager: BatchManager
+) -> None:
+    text = 'key,run,sample,transmission,comment\na,1,run:1,run:1001,\n'
+    made = from_table(http, text, settings_from='scan').json()
+    page = opened(pages, made['label'])
+
+    shown = note(page, ['a'], 'comment', 'cloudy')
+
+    (comment,) = [c for c in shown['notes'] if c['name'] == 'comment']
+    assert (comment['title'], comment['editor']) == (
+        'Comment',
+        {'type': 'text', 'options': []},
+    )
+    assert manager.batch(made['label']).table().at['a', 'comment'] == 'cloudy'
+
+
+def test_an_edit_of_a_note_changes_the_status_of_no_row(
+    http: TestClient, client: Client, batch: Batch
+) -> None:
+    reduced(http, client)
+    before = statuses(http)
+
+    note(http, ['1', '2'], 'run', 7)
+
+    assert statuses(http) == before == {'1': 'done', '2': 'done', '3': 'incomplete'}
+    assert list(batch.table().loc[['1', '2'], 'run']) == [7, 7]
+
+
+def test_the_role_and_sample_of_a_run_set_on_the_page_reach_iofq_at_the_next_step(
+    runs: tuple[FastAPI, Client],
+) -> None:
+    app, client = runs
+    page, iofq = batch_page(app, 'Runs'), batch_page(app, 'I(Q)')
+    iofq.post('/api/follow')
+
+    def step() -> list[str]:
+        app.state.pages.tick()
+        client.wait(client.records())
+        return [r['key'] for r in state(iofq)['rows']]
+
+    before = step()
+    note(page, ['60303'], 'role', 'sample')
+    note(page, ['60303'], 'sample', 'SDS 10 mM in D2O')
+    after = step()
+
+    assert before == ['60301']
+    assert after == ['60301', '60303']
 
 
 @pytest.mark.parametrize(

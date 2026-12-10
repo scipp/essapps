@@ -45,9 +45,10 @@ from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from pydantic import BaseModel
 
 from ess.apps.errors import FieldError, SubmitError, error_text
-from ess.apps.fields import UNSET, Fields
+from ess.apps.fields import UNSET, Field, Fields
 from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
@@ -56,6 +57,7 @@ from ..definition import OutputOptions
 from ..export import export_table
 from ..plots import Shown
 from ..reduction import Batch
+from ..source import NoNotes
 from ..state import RowState, publishable, to_reduce
 from ..table import KEY, NAME, cell_of, read_table, row_names, write_table
 from ..templates import checked_settings, load_template, settings_text
@@ -139,6 +141,11 @@ class Page:
         self.label = label
         pages.list_again()
         self._columns: tuple[str, ...] | None = None
+        # The revision of the batch that the notes were fit to.
+        self._fitted: int | None = None
+        self._note_columns: list[Column] = []
+        self._note_fields: dict[str, Field] = {}
+        self._note_titles: dict[str, str] = {}
         self._fit()
         # The errors of the last failed submission that a cell or setting shows.
         self._submit_errors: list[FieldError] = []
@@ -175,18 +182,40 @@ class Page:
     def _fit(self) -> None:
         """
         Rebuild the cell fields and the settings form if the parameter columns
-        changed, such as by "Load table". The form then shows the batch's
-        settings.
+        changed, such as by "Load table", and the note fields if the note
+        columns changed. The form then shows the batch's settings.
         """
         batch = self.batch
-        if batch.parameter_columns == self._columns:
+        if batch.parameter_columns != self._columns:
+            self._columns = batch.parameter_columns
+            self._cells = Fields(
+                batch.spec.params, self.pages.listing, fields=batch.parameter_columns
+            )
+            self.draft = Draft(batch, self.pages.listing)
+            self._titles = view.titles(batch.spec.params)
+        if batch.revision == self._fitted:
             return
-        self._columns = batch.parameter_columns
-        self._cells = Fields(
-            batch.spec.params, self.pages.listing, fields=batch.parameter_columns
-        )
-        self.draft = Draft(batch, self.pages.listing)
-        self._titles = view.titles(batch.spec.params)
+        self._fitted = batch.revision
+        notes = [
+            n
+            for n in batch.table().columns
+            if n not in batch.parameter_columns and n != NAME
+        ]
+        if notes != [c.name for c in self._note_columns]:
+            self._note_columns, self._note_fields = view.notes(
+                notes, self._notes_model(), self.pages.listing
+            )
+            self._note_titles = {c.name: c.title for c in self._note_columns}
+
+    def _notes_model(self) -> type[BaseModel]:
+        """The notes of the registered row source of the batch, else none."""
+        intake = self.pages.intake
+        try:
+            name = intake.row_source(self.label)
+        except ValueError:  # the page shows why source.json cannot be read
+            return NoNotes
+        source = intake.sources.get(name) if name is not None else None
+        return NoNotes if source is None else source.notes
 
     def _follows(self) -> bool:
         """Whether this batch follows."""
@@ -218,6 +247,8 @@ class Page:
         self.pages.list_again()
         self.draft.refresh(self.pages.listing)
         self._cells.refresh(self.pages.listing)
+        for field in self._note_fields.values():
+            field.refresh(self.pages.listing)
 
     def _show_settings(self) -> None:
         """Show the batch's settings in the form, which then holds no change."""
@@ -270,7 +301,6 @@ class Page:
         table = batch.table()
         requested = batch.cells()
         named = row_names(table, columns)
-        notes = [n for n in table.columns if n not in columns and n != NAME]
         titles = self._titles
         published = definition.published(
             self.pages.intake.manager.definitions, self.label
@@ -283,7 +313,6 @@ class Page:
                 cells,
                 requested[key],
                 named[key],
-                notes,
                 states[key],
                 unsubmitted.get(key, ''),
                 failures,
@@ -322,11 +351,12 @@ class Page:
             ),
             application=self.pages.title,
             folder=self.pages.folder,
-            notes=[view.note(n) for n in notes],
+            notes=self._note_columns,
             columns=[
                 Column(
                     name=c,
                     title=titles[c],
+                    description=batch.spec.params.model_fields[c].description,
                     editor=forms.editor(self._cells.fields[c]),
                     from_source=c in batch.source_columns,
                     # as a cell that holds it shows it
@@ -383,7 +413,6 @@ class Page:
         cells: Mapping[str, Any],
         requested: Mapping[str, Any],
         name: str,
-        notes: Sequence[str],
         state: RowState,
         unsubmitted: str,
         failures: Mapping[str, str],
@@ -403,7 +432,6 @@ class Page:
         return Row(
             key=key,
             name=name,
-            notes={n: '' if cells[n] is None else str(cells[n]) for n in notes},
             status=state.status,
             reason=reason,
             changed=changed,
@@ -413,15 +441,28 @@ class Page:
             publishable=may_publish and not pid,
             newer=frames.newer_text(state, title),
             cells={
-                c: Cell(
-                    value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
-                    text=view.text(self.pages.listing, given.get(c, UNSET)),
-                    problem=problems.get(c),
-                    outputs=view.outputs(given.get(c, UNSET)),
-                )
-                for c in self.batch.parameter_columns
+                **{
+                    c.name: self._note_cell(c.name, cells[c.name])
+                    for c in self._note_columns
+                },
+                **{
+                    c: Cell(
+                        value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
+                        text=view.text(self.pages.listing, given.get(c, UNSET)),
+                        problem=problems.get(c),
+                        outputs=view.outputs(given.get(c, UNSET)),
+                    )
+                    for c in self.batch.parameter_columns
+                },
             },
         )
+
+    def _note_cell(self, name: str, cell: Any) -> Cell:
+        """The cell of the note ``name`` that holds ``cell``."""
+        field = self._note_fields.get(name)
+        value = None if field is None else forms.note_cell(field, cell)
+        shown = cell if value is None else value
+        return Cell(value=value, text='' if shown is None else str(shown))
 
     def _placed(self, error: FieldError, keys: Iterable[str]) -> bool:
         """Whether a cell of a row of ``keys``, or a setting, can show ``error``."""
@@ -445,7 +486,11 @@ class Page:
     @_action
     def edit(self, edit: CellEdit) -> str:
         """Set one column of rows ``edit.keys`` to the value sent."""
-        value = view.read(self._cells, edit)
+        if edit.column in self._note_titles:
+            fields, titles = self._note_fields, self._note_titles
+        else:
+            fields, titles = self._cells.fields, self._cells.titles
+        value = view.read(fields, titles, edit)
         table = self._table(edit.keys)
         # As objects, so that the batch, not pandas, rejects an invalid cell.
         column = table[edit.column].astype(object)
@@ -456,8 +501,7 @@ class Page:
         self._forget(edit.keys, edit.column)
         if len(edit.keys) < 2:
             return ''
-        title = self._cells.titles[edit.column]
-        return f'{title} set on {_rows(len(edit.keys))}.'
+        return f'{titles[edit.column]} set on {_rows(len(edit.keys))}.'
 
     def _forget(self, keys: Sequence[str], column: str) -> None:
         """Drop the submit errors at ``column`` of the rows ``keys``."""
@@ -493,7 +537,7 @@ class Page:
         """
         with reject_on_error('The rows of the source cannot be listed'):
             given = self.pages.intake.available_rows(self.label)
-        return view.listed(given, self.batch.source_columns)
+        return view.listed(given, self.batch.source_columns, self._notes_model())
 
     @_action
     def add_rows(self, keys: Sequence[str]) -> str:
@@ -521,11 +565,15 @@ class Page:
         """
         with reject_on_error('The rows of the source cannot be listed'):
             given = self.pages.intake.changed_rows(self.label)
-        titles = self._titles
+        titles = {**self._note_titles, **self._titles}
         changed = given['changed'].map(
             lambda names: ', '.join(titles.get(n, n) for n in names.split(', '))
         )
-        return view.listed(given.assign(changed=changed), self.batch.source_columns)
+        return view.listed(
+            given.assign(changed=changed),
+            self.batch.source_columns,
+            self._notes_model(),
+        )
 
     @_action
     def replace_rows(self, keys: Sequence[str]) -> str:

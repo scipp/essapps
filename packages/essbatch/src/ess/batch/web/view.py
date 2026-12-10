@@ -19,7 +19,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from ess.apps.errors import FieldError
-from ess.apps.fields import UNSET, Fields
+from ess.apps.fields import UNSET, Field, Fields, ScalarField
 from ess.apps.listing import Listing
 from ess.apps.records import Status
 from ess.spec import OutputRef, field_types
@@ -64,13 +64,44 @@ def titles(params: type[BaseModel]) -> dict[str, str]:
 
 
 def note(name: str) -> Column:
-    """The column of the note ``name``."""
+    """The column of the note ``name``, of no field of the notes of a row source."""
     return Column(name=name, title=name.replace('_', ' ').capitalize())
 
 
-def listed(given: pd.DataFrame, source_columns: Collection[str]) -> SourceRows:
+def notes(
+    names: Iterable[str], model: type[BaseModel], listing: Listing
+) -> tuple[list[Column], dict[str, Field]]:
     """
-    The rows of a row source, as a dialog lists them.
+    The columns of the notes ``names``, and the field of each that a cell edits.
+
+    A note of a field of ``model``, the notes of a row source, has the title,
+    the description and the editor of that field (:func:`.forms.note_editor`).
+    Any other note is a text, with the title of :func:`note`.
+    """
+    known = Fields(model, listing, fields=[n for n in names if n in model.model_fields])
+    columns, edited = [], {}
+    for name in names:
+        if name in known.fields:
+            field, title = known.fields[name], known.titles[name]
+            description = model.model_fields[name].description
+        else:
+            title, description = note(name).title, None
+            field = ScalarField(title, str, UNSET)
+        editor = forms.note_editor(field)
+        if editor is not None:
+            edited[name] = field
+        columns.append(
+            Column(name=name, title=title, description=description, editor=editor)
+        )
+    return columns, edited
+
+
+def listed(
+    given: pd.DataFrame, source_columns: Collection[str], notes: type[BaseModel]
+) -> SourceRows:
+    """
+    The rows of a row source, as a dialog lists them; ``notes`` are the notes
+    of the source.
 
     ``given`` has a column ``incomplete`` and may have a column ``taken``.
     Every other column except ``NAME`` and ``source_columns`` is a note.
@@ -78,6 +109,7 @@ def listed(given: pd.DataFrame, source_columns: Collection[str]) -> SourceRows:
     named = row_names(given, ())
     marks = {'incomplete', 'taken'}
     shown = [c for c in given.columns if c not in {NAME, *source_columns, *marks}]
+    titled = titles(notes)
 
     def text(value: Any) -> str:
         return '' if pd.api.types.is_scalar(value) and pd.isna(value) else str(value)
@@ -90,7 +122,9 @@ def listed(given: pd.DataFrame, source_columns: Collection[str]) -> SourceRows:
         return 'taken' if row['taken'] else 'left out'
 
     return SourceRows(
-        columns=[note(c) for c in shown],
+        columns=[
+            Column(name=c, title=titled[c]) if c in titled else note(c) for c in shown
+        ],
         rows=[
             SourceRow(
                 key=key,
@@ -103,18 +137,19 @@ def listed(given: pd.DataFrame, source_columns: Collection[str]) -> SourceRows:
     )
 
 
-def read(fields: Fields, edit: CellEdit) -> Any:
+def read(fields: Mapping[str, Field], titles: Mapping[str, str], edit: CellEdit) -> Any:
     """
-    The value of ``edit``, read by the field of its column. Raises
-    :class:`Rejected` for an unknown column or a value the field rejects.
+    The value of ``edit``, read by the field of its column in ``fields``.
+    Raises :class:`Rejected` for a column without a field or a value the field
+    rejects.
     """
-    if edit.column not in fields.fields:
+    if edit.column not in fields:
         raise Rejected(f'There is no column {edit.column}.')
     try:
-        return forms.read(fields.fields[edit.column], edit.value)
+        return forms.read(fields[edit.column], edit.value)
     except (KeyError, ValueError) as error:
         raise Rejected(
-            titled_field_error(fields.titles[edit.column], request_error_text(error))
+            titled_field_error(titles[edit.column], request_error_text(error))
         ) from None
 
 
