@@ -412,12 +412,3 @@ def not_reduced(states: Mapping[str, RowState]) -> list[str]:
     ``changed`` is not read, so ``states`` may be compared or not.
     """
     return [k for k in ready(states) if states[k].record is None]
-
-
-def publishable(states: Mapping[str, RowState]) -> list[str]:
-    """The rows whose result may be published: ``done`` or ``settings changed``."""
-    return [
-        k
-        for k, s in states.items()
-        if s.status in ('done', 'settings changed') and s.record is not None
-    ]

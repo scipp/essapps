@@ -3540,7 +3540,7 @@ def test_a_batch_made_again_under_a_removed_label_gets_a_new_page(
     assert state(http)['title'] == 'Again'
 
 
-# Output
+# Downloads
 
 
 def with_rows(pages: Pages, label: str, sample: Measure, client: Client) -> TestClient:
@@ -3555,87 +3555,16 @@ def with_rows(pages: Pages, label: str, sample: Measure, client: Client) -> Test
 
 
 @pytest.fixture
-def scicat() -> Any:
-    from scitacean.testing.client import FakeClient
-    from scitacean.testing.transfer import FakeFileTransfer
-
-    return FakeClient.without_login(
-        url='https://scicat.invalid/api/v3', file_transfer=FakeFileTransfer()
-    )
-
-
-@pytest.fixture
-def publishing(
-    intake: Intake, scicat: Any, label: str, sample: Measure, client: Client
-) -> TestClient:
-    """The page of ``label`` with a catalogue, rows 1 and 2 done, 3 incomplete."""
-    from ess.apps.scicat import Catalogue
-
-    catalogue = Catalogue(client=scicat, instrument='loki')
-    return with_rows(Pages(intake, catalogue=catalogue), label, sample, client)
-
-
-@pytest.fixture
 def written(intake: Intake, label: str, sample: Measure, client: Client) -> TestClient:
     """The page of ``label`` with the format ``text``, rows 1 and 2 done."""
     pages = Pages(intake, writers={STAGED.name: [TEXT]})
     return with_rows(pages, label, sample, client)
 
 
-FORM = {
-    'format': 'scipp-hdf5',
-    'outputs': ['total'],
-    'owner': 'Anna',
-    'contact_email': 'anna@example.org',
-}
-
-
 def zipped(http: TestClient, keys: list[str]) -> list[str]:
     """The names in the zip of the results of the rows ``keys``."""
     content = http.post('/api/results.zip', json={'keys': keys}).content
     return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
-
-
-def test_without_a_catalogue_the_export_tab_has_the_form_but_no_publishing(
-    http: TestClient,
-) -> None:
-    export = state(http)['export']
-    applied = http.post('/api/export/form', json=FORM).json()
-
-    assert ([f['name'] for f in export['formats']], export['catalogue']) == (
-        ['scipp-hdf5'],
-        False,
-    )
-    assert export['outputs'] == [{'name': 'total', 'title': 'total'}]
-    assert applied['notice'] == 'Applied the export options.'
-    assert state(http)['export']['options']['owner'] == 'Anna'
-    assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
-
-
-def test_the_export_tab_shows_the_description_template_of_the_spec(
-    intake: Intake, label: str, sample: Measure, client: Client
-) -> None:
-    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
-    shown = state(with_rows(pages, label, sample, client))['export']
-
-    assert shown['description_template'] == 'Run {key}'
-
-
-def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
-    written: TestClient,
-) -> None:
-    export = state(written)['export']
-
-    assert export['formats'] == [
-        {
-            'name': w.name,
-            'title': w.title,
-            'description': w.description,
-            'outputs': None if w.outputs is None else list(w.outputs),
-        }
-        for w in (TEXT, SCIPP_HDF5)
-    ]
-    assert export['options']['format'] == 'text'
 
 
 def zipped_as(http: TestClient, keys: list[str], format: str) -> list[str]:
@@ -3683,65 +3612,6 @@ def test_a_download_in_a_format_the_page_lacks_is_refused(
     assert refused.json()['message'] == (
         'Not downloaded: this page writes no format nope.'
     )
-
-
-def test_a_published_row_shows_the_identifier_of_its_dataset(
-    publishing: TestClient, scicat: Any
-) -> None:
-    assert state(publishing)['export']['catalogue']
-    publishing.post('/api/export/form', json=FORM)
-
-    done = publishing.post('/api/publish', json={'keys': ['2']}).json()
-
-    [pid] = scicat.datasets
-    assert scicat.get_dataset(pid).name == 'Scan sds'
-    shown = {row['key']: row['published'] for row in done['rows']}
-    assert shown == {'1': '', '2': f'pid:{pid}', '3': ''}
-    assert done['notice'] == f'Published 1 row: pid:{pid}.'
-
-
-@pytest.mark.parametrize(
-    ('form', 'message'),
-    [
-        (FORM | {'outputs': ['nope']}, 'Not applied: staged has no output nope'),
-        (FORM | {'name': '{sample}'}, 'Not applied: name: a name may hold {title}'),
-    ],
-)
-def test_a_form_refused_says_why(
-    http: TestClient, form: dict[str, Any], message: str
-) -> None:
-    refused = http.post('/api/export/form', json=form)
-
-    assert refused.status_code == 422
-    assert message in refused.json()['message']
-
-
-@pytest.mark.parametrize(
-    ('form', 'keys', 'message'),
-    [
-        (FORM, ['3'], 'Not published: no result to publish, done and not outdated: 3'),
-        (FORM, [], 'Select the rows to publish'),
-        (
-            FORM | {'owner': ''},
-            ['1'],
-            'Not published: the export options name no owner',
-        ),
-    ],
-)
-def test_a_refused_publication_says_why_and_publishes_nothing(
-    publishing: TestClient,
-    scicat: Any,
-    form: dict[str, Any],
-    keys: list[str],
-    message: str,
-) -> None:
-    publishing.post('/api/export/form', json=form)
-
-    refused = publishing.post('/api/publish', json={'keys': keys})
-
-    assert refused.status_code == 422
-    assert message in refused.json()['message']
-    assert scicat.datasets == {}
 
 
 # A batch that reads another batch

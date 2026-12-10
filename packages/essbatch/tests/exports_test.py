@@ -37,7 +37,7 @@ from ess.apps.folder import FolderStore
 from ess.apps.log import Log
 from ess.apps.protocol import RecordBinding
 from ess.apps.records import Status
-from ess.apps.scicat import Catalogue
+from ess.apps.scicat import Catalogue, principal_investigator
 from ess.apps.testing import FakeFiles, FakeStore
 from ess.apps.writers import SCIPP_HDF5, Person
 from ess.spec import Binding, function_binding
@@ -411,11 +411,38 @@ def test_a_catalogue_export_publishes_the_result_of_each_row(
     dataset = scicat.get_dataset(pid.removeprefix('pid:'))
     result = world.manager.batch('scaled').state()['1'].record
     assert dataset.meta['record'] == result.id
+    assert dataset.type == 'derived'
     assert [str(p) for p in dataset.input_datasets] == ['20.500/s1']
+    assert dataset.meta['other_inputs'] == []  # every input is in the catalogue
+    assert dataset.proposal_ids == ['p1']
+    assert dataset.owner_group == 'p1'
+    assert dataset.meta['format'] == 'offset-text'
+    assert any(s.startswith('scitacean==') for s in dataset.used_software)
+    assert sorted(
+        f.remote_access_path(dataset.source_folder).name for f in dataset.files
+    ) == ['_record.json', 'offset.txt']
     assert dataset.name == 'Morning water'
     assert dataset.description == 'Morning, run 1: water'
     assert dataset.owner == 'Ada Lovelace'
     assert len(scicat.datasets) == 2
+
+
+def test_the_principal_investigator_is_the_one_the_catalogue_names(
+    scicat: FakeClient,
+) -> None:
+    assert principal_investigator(_catalogue(scicat)('p1'), 'p1') == ADA
+
+
+@pytest.mark.parametrize('unknown', ['proposal', 'catalogue'])
+def test_a_pi_the_catalogue_cannot_name_is_none(
+    scicat: FakeClient, unknown: str
+) -> None:
+    if unknown == 'proposal':
+        del scicat.proposals['p1']
+    else:  # as one that cannot be reached
+        scicat.disabled['get_proposal_model'] = OSError('unreachable')
+
+    assert principal_investigator(_catalogue(scicat)('p1'), 'p1') is None
 
 
 def test_a_row_without_a_name_names_its_dataset_by_its_key(

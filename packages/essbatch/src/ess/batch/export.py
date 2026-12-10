@@ -9,9 +9,9 @@ results of a batch (:func:`export_source`), and a binding per method that
 receives its record (:class:`FilesExport`, :class:`CatalogueExport`).
 :func:`create_export` makes an export batch.
 
-:func:`export_table` writes a folder per row by a :data:`RowWriter`, by the
-export options of the batch (:meth:`.writing.Writing.by_options`), or with one
-writer (:func:`by_writer`), such as scipp HDF5 for a table of no batch.
+:func:`export_table` writes a folder per row by a :data:`RowWriter`, such as
+one writer (:func:`by_writer`): what the page downloads and ``essbatch export``
+writes, outside any export batch.
 """
 
 from __future__ import annotations
@@ -606,14 +606,16 @@ def create_export(
     *,
     contact: Person | None = None,
     title: str | None = None,
+    settings: Mapping[str, Any] | None = None,
     follow: bool = False,
     export_label: str | None = None,
 ) -> Batch:
     """
     Make an export batch of the batch ``label`` by ``method``, with every row
-    that has a result now and the first settings of :func:`export_settings`;
-    its ``Batch``. The title is ``'<title of the batch>: files'`` or
-    ``'<title of the batch>: SciCat'`` unless given.
+    that has a result now and the first settings of :func:`export_settings`,
+    ``settings`` on top; its ``Batch``. The title is
+    ``'<title of the batch>: files'`` or ``'<title of the batch>: SciCat'``
+    unless given.
 
     Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
     spec cannot be exported, ``intake`` lacks its export source, or as
@@ -627,7 +629,7 @@ def create_export(
         title=export_title(header.title, method) if title is None else title,
         source=export_source_name(spec),
         upstream={'results': label},
-        settings=export_settings(manager, label, contact),
+        settings={**export_settings(manager, label, contact), **(settings or {})},
         follow=follow,
         label=export_label,
     )

@@ -54,7 +54,6 @@ from fastapi import FastAPI
 from ess.apps import Client
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
 from ess.apps.testing import FakeFiles
-from ess.apps.writers import SCIPP_HDF5
 
 from . import toys
 from .toys import (
@@ -64,7 +63,6 @@ from .toys import (
     READ_AGAIN,
     SOURCES,
     STAGED,
-    TEXT,
     Gate,
     Measure,
     Refusing,
@@ -337,7 +335,7 @@ def test_the_tabs_of_the_right_pane_are_in_the_order_of_the_work(page: Any) -> N
         '.tabs [data-tab]', 'tabs => tabs.map((tab) => tab.dataset.tab)'
     )
 
-    assert tabs == ['settings', 'result', 'row', 'export', 'batch']
+    assert tabs == ['settings', 'result', 'row', 'batch']
     assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
 
 
@@ -3060,149 +3058,6 @@ def test_another_page_of_a_removed_batch_shows_why_and_the_list(
     assert page.is_hidden('#new-batch')
     assert all('status of 404' in e for e in page.errors)
     page.errors.clear()
-
-
-@contextmanager
-def export_tab(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
-    """The page of ``label`` of ``pages``, at the tab "Export"."""
-    with serve(create_app(pages)) as root:
-        page = watched(browser)
-        page.goto(f'{root}batches/{label}/')
-        page.wait_for_selector('#rows .tabulator-row')
-        page.click('[data-tab=export]')
-        yield page
-        page.close()
-        assert page.errors == []
-
-
-@pytest.fixture
-def export(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
-) -> Iterator[Any]:
-    """
-    The page of ``url`` with the format ``text`` and no catalogue, rows 1 and
-    2 reduced, at the tab "Export".
-    """
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    pages = Pages(intake, writers={STAGED.name: [TEXT]})
-    with export_tab(browser, pages, batch.label) as page:
-        yield page
-
-
-def test_outputs_hide_for_a_format_of_its_own_and_publishing_without_a_catalogue(
-    export: Any,
-) -> None:
-    page = export
-    fixed = page.is_hidden('#export-outputs-field')
-
-    page.select_option('#export-format', 'scipp-hdf5')
-
-    page.wait_for_selector('#export-outputs-field', state='visible')
-    assert fixed
-    assert page.is_hidden('#publishing')
-    assert page.locator('#rows [tabulator-field=published]').count() == 0
-
-
-def test_the_format_select_shows_titles_and_the_description_of_the_format_picked(
-    export: Any,
-) -> None:
-    page = export
-    titles = page.locator('#export-format option').all_inner_texts()
-    first = page.inner_text('#export-format-description')
-
-    page.select_option('#export-format', 'scipp-hdf5')
-
-    assert titles == [TEXT.title, SCIPP_HDF5.title]
-    assert first == TEXT.description
-    assert page.inner_text('#export-format-description') == SCIPP_HDF5.description
-
-
-def test_the_description_template_shows_read_only_and_only_if_the_app_gives_one(
-    browser: Any, intake: Intake, url: str, batch: Batch, export: Any
-) -> None:
-    hidden = export.is_hidden('#export-template-field')
-    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
-
-    with export_tab(browser, pages, batch.label) as page:
-        shown = page.input_value('#export-template')
-        editable = page.is_editable('#export-template')
-
-    assert hidden
-    assert shown == 'Run {key}'
-    assert not editable
-
-
-@pytest.fixture
-def publishing(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
-) -> Iterator[Any]:
-    """The page of ``url`` with a catalogue in memory, every row reduced."""
-    from scitacean.testing.client import FakeClient
-    from scitacean.testing.transfer import FakeFileTransfer
-
-    from ess.apps.scicat import Catalogue
-
-    scicat = FakeClient.without_login(
-        url='https://scicat.invalid/api/v3', file_transfer=FakeFileTransfer()
-    )
-    catalogue = Catalogue(client=scicat, instrument='loki')
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    with export_tab(browser, Pages(intake, catalogue=catalogue), batch.label) as page:
-        yield page
-
-
-def test_the_export_form_is_in_force_after_apply_and_holds_publishing_back_till_then(
-    publishing: Any,
-) -> None:
-    page = publishing
-    select(page, 'water')
-    page.wait_for_selector('#publish:disabled')
-    unfilled = page.inner_text('#publish-hint')
-    page.check('#export-outputs input[value=total]')
-    page.fill('#export-owner', 'Anna')
-    page.fill('#export-email', 'anna@example.org')
-    page.wait_for_selector('#export-draft.changed')
-    held = page.is_disabled('#publish')
-
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    page.fill('#export-owner', 'Bob')
-    page.wait_for_selector('#export-draft.changed')
-    page.click('#export-discard')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    owner = page.input_value('#export-owner')
-    page.once('dialog', lambda dialog: dialog.accept())
-    page.click('#publish')
-    published = page.locator('#rows .tabulator-row', has_text='water').locator(
-        '[tabulator-field=published]'
-    )
-    published.filter(has_text='pid:').wait_for()
-
-    assert unfilled.startswith('The export options name no owner, no contact email')
-    assert held
-    assert owner == 'Anna'
-
-
-def test_publish_is_disabled_while_a_publication_runs(publishing: Any) -> None:
-    page = publishing
-    page.check('#export-outputs input[value=total]')
-    page.fill('#export-owner', 'Anna')
-    page.fill('#export-email', 'anna@example.org')
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    select(page, 'water')
-    kept = stop(page, 'publish')
-    page.once('dialog', lambda dialog: dialog.accept())
-
-    page.click('#publish')
-    page.wait_for_selector('#publish:disabled')
-    hint = page.inner_text('#publish-hint')
-    send(page, kept)
-
-    page.locator('#rows .tabulator-row', has_text='water').locator(
-        '[tabulator-field=published]'
-    ).filter(has_text='pid:').wait_for()
-    assert hint == 'Publishing…'
 
 
 # Export batches

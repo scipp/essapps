@@ -329,23 +329,6 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         """Change the title and description of the batch."""
         return page.change(body)
 
-    @batch.post('/api/export/form')
-    def set_export_form(
-        page: PageOfLabel, body: Annotated[dict[str, Any], Body()]
-    ) -> State:
-        """
-        Set the export options of the batch.
-
-        The body is a plain dict, so that :class:`~.page.Page` validates it and
-        an invalid value returns 422 with a message, as for other actions.
-        """
-        return page.set_export_form(body)
-
-    @batch.post('/api/publish')
-    def publish(page: PageOfLabel, body: Keys) -> State:
-        """Publish the results of the rows of ``keys`` to the catalogue."""
-        return page.publish(body.keys)
-
     @batch.post('/api/exports')
     def export(label: str, body: NewExport) -> Made:
         """Make an export batch of this batch by the method ``method``."""

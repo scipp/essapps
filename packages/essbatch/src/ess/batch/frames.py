@@ -5,9 +5,9 @@ A batch run as a command: reduce its rows, wait, and return its batch table
 with what came of each row::
 
     reduce_batch(batch)
-    #        sample     name   status  record   failure       published
+    #        sample     name   status  record   failure       total
     # key
-    # 60339  run:60339  water  done    3f2a...                pid:20.500/...
+    # 60339  run:60339  water  done    3f2a...                0.5
     # 60340  run:60340  sds    failed  81c0...  refused: ...
 
 A table file written from the result reads back as the batch table:
@@ -24,7 +24,6 @@ from ess.apps.client import Client
 from ess.apps.records import Status, Template
 from ess.spec.refs import loc_text
 
-from . import definition
 from .export import output_texts, plain_outputs
 from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
@@ -154,9 +153,9 @@ def with_results(
     name, as a table that this function returned holds.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
-    row's result, ``failure`` why that result failed, ``published`` its
-    catalogue identifier, and ``newer`` the records read whose rows have a
-    newer result (:attr:`~.state.RowState.newer`), such as::
+    row's result, ``failure`` why that result failed, and ``newer`` the
+    records read whose rows have a newer result
+    (:attr:`~.state.RowState.newer`), such as::
 
         background: row 70001 of iofq has a newer result 9f3a...
 
@@ -165,7 +164,6 @@ def with_results(
     """
     client = batch.client
     kept = batch.definitions
-    published = {} if kept is None else definition.published(kept, batch.label)
     frame = batch.table()
     if keys is not None:
         frame = frame.loc[list(keys)]
@@ -187,7 +185,6 @@ def with_results(
         status=[states[key].status for key in keys],
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
-        published=['' if r is None else published.get(r.id, '') for r in records],
         newer=[newer_text(states[key], title) for key in keys],
         **{n: [t.get(n, '') for t in texts] for n in names},
     )

@@ -45,7 +45,7 @@ KEY = 'key'
 
 NAME = 'name'
 """
-The column that names a row on the page and in a published dataset: a note,
+The column that names a row on the page and in an exported dataset: a note,
 or the parameter ``name`` of an export spec.
 """
 
@@ -419,7 +419,7 @@ def table_of(data: Any) -> pd.DataFrame:
     return pd.DataFrame(columns, index=index, columns=names)
 
 
-RESULT = ('status', 'record', 'failure', 'published', 'newer')
+RESULT = ('status', 'record', 'failure', 'newer')
 """The result columns, which a table file may hold."""
 
 _READERS: dict[str, Callable[..., pd.DataFrame]] = {

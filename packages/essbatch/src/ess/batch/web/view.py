@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import pandas as pd
 from pydantic import BaseModel
@@ -28,22 +28,16 @@ from ess.spec.refs import iter_refs
 from ..export import is_export_spec
 from ..state import RowState, left_to_reduce, ready, with_changed_settings
 from ..table import NAME, as_request, row_names
-from ..workflow_map import Output
 from . import forms
 from .errors import Rejected, request_error_text, titled_field_error
 from .models import (
     Action,
     CellEdit,
     Column,
-    ExportShown,
-    Format,
     SourceRow,
     SourceRows,
     SubmitProblem,
 )
-
-if TYPE_CHECKING:
-    from ..writing import Writing
 
 
 class Verb(NamedTuple):
@@ -391,51 +385,6 @@ def _progress(states: Mapping[str, RowState]) -> tuple[int, int] | None:
         s for s in states.values() if s.record is not None and s.record.created >= since
     ]
     return sum(s.record_status is not Status.PENDING for s in started), len(started)
-
-
-def export(
-    writing: Writing, label: str, columns: Collection[str], catalogue: bool
-) -> ExportShown:
-    """
-    The tab "Export" of ``label``, a batch with ``columns``; ``catalogue`` is
-    true if the page can publish.
-    """
-    options = writing.options(label)
-    formats = [
-        Format(
-            name=w.name,
-            title=w.title,
-            description=w.description,
-            outputs=None if w.outputs is None else list(w.outputs),
-        )
-        for w in writing.writers(label)
-    ]
-    problems = []
-    if not any(f.name == options.format for f in formats):
-        problems.append(
-            f'This application has no writer of the format {options.format} '
-            'that the export options name: pick a format and apply.'
-        )
-    if unfilled := writing.unfilled(label, columns):
-        problems.append(
-            f'The description template holds {{{unfilled[0]}}}, which is no '
-            f'column of this batch: add a column {unfilled[0]}.'
-        )
-    lacking = ', no '.join(options.lacking)
-    outputs = writing.manager.batch(label).spec.outputs.model_fields
-    return ExportShown(
-        options=options,
-        description_template=writing.description_template(label),
-        formats=formats,
-        outputs=[Output(name=n, title=f.title or n) for n, f in outputs.items()],
-        catalogue=catalogue,
-        problem=' '.join(problems),
-        unpublishable=(
-            f'The export options name no {lacking}: fill it in and apply it.'
-            if lacking
-            else ''
-        ),
-    )
 
 
 def _join(words: Sequence[str]) -> str:

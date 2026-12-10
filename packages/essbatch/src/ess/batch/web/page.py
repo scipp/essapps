@@ -52,13 +52,12 @@ from ess.apps.fields import UNSET, Field, Fields
 from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
-from .. import definition, frames, plots
-from ..definition import ExportOptions
+from .. import frames, plots
 from ..export import by_writer, export_table, output_texts, plain_outputs
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
-from ..state import RowState, publishable, to_reduce
+from ..state import RowState, to_reduce
 from ..table import (
     KEY,
     NAME,
@@ -329,10 +328,6 @@ class Page:
         outputs = [
             n for n in plain_outputs(batch.spec) if n not in {*table.columns, NAME}
         ]
-        published = definition.published(
-            self.pages.intake.manager.definitions, self.label
-        )
-        may = set(publishable(states))
         batches = self.pages.titles()
         # An empty cell is shown empty, not as the setting or default that the
         # request uses.
@@ -356,8 +351,6 @@ class Page:
                 states[key],
                 unsubmitted.get(key, ''),
                 failures,
-                published,
-                key in may,
                 lambda label: batches.get(label, label),
                 outputs,
             )
@@ -437,12 +430,6 @@ class Page:
             ],
             follow=self.pages.last_step.shown(self.label),
             files_problem=self.pages.listing.failure,
-            export=view.export(
-                self.pages.writing,
-                self.label,
-                table.columns,
-                self.pages.publisher is not None,
-            ),
             export_methods=self.pages.export_methods(self.label),
             downloads=[
                 Download(name=w.name, title=w.title, description=w.description)
@@ -524,8 +511,6 @@ class Page:
         state: RowState,
         unsubmitted: str,
         failures: Mapping[str, str],
-        published: Mapping[str, str],
-        may_publish: bool,
         title: Callable[[str], str],
         outputs: Sequence[str],
     ) -> Row:
@@ -536,7 +521,6 @@ class Page:
         reason, changed = view.reason(
             state, problems, unsubmitted, failure, titles, view.verb(self.batch.spec)
         )
-        pid = '' if record is None else published.get(record.id, '')
         texts = self._output_texts(state) if outputs else {}
         return Row(
             key=key,
@@ -546,8 +530,6 @@ class Page:
             changed=changed,
             record=None if record is None else record.id,
             result=view.result(state),
-            published=pid,
-            publishable=may_publish and not pid,
             newer=frames.newer_text(state, title),
             final=state.final,
             outputs={n: texts[n] for n in outputs if n in texts},
@@ -935,38 +917,6 @@ class Page:
                 f'The batch was not changed: {request_error_text(error)}.'
             ) from None
         return 'Saved.'
-
-    # The export
-
-    @_action
-    def set_export_form(self, fields: Mapping[str, Any]) -> str:
-        """
-        Set the export options of the batch from the fields of the tab
-        "Export" (:meth:`~..writing.Writing.set_options`).
-        """
-        with reject_on_error('Not applied'):
-            self.pages.writing.set_options(
-                self.label, ExportOptions.model_validate(fields)
-            )
-        return 'Applied the export options.'
-
-    @_action
-    def publish(self, keys: Sequence[str]) -> str:
-        """
-        Publish the result of each row of ``keys`` with the export options
-        (:meth:`~..publish.Publisher.publish`).
-
-        If the publisher rejects the request, nothing is published. If an
-        upload fails, the datasets published before it stay published, and
-        the message lists them.
-        """
-        if (publisher := self.pages.publisher) is None:
-            raise Rejected('This application publishes to no catalogue.')
-        if not keys:
-            raise Rejected('Select the rows to publish.')
-        with reject_on_error('Not published'):
-            pids = publisher.publish(self.label, keys)
-        return f'Published {_rows(len(pids))}: {", ".join(pids.values())}.'
 
     # One row
 

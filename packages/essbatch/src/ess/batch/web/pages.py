@@ -49,7 +49,6 @@ from ..workflow_map import (
     workspace_map,
 )
 from ..workspaces import WorkspaceHeader
-from ..writing import Writing
 from . import forms, view
 from .chain import levels
 from .errors import (
@@ -80,8 +79,6 @@ if TYPE_CHECKING:
     from ess.apps.plotting import View
     from ess.apps.scicat import Catalogue
     from ess.apps.writers import Person, Writer
-
-    from ..publish import Publisher
 
 
 _NO_PROPOSAL = 'local'
@@ -130,18 +127,12 @@ class Pages:
     folder:
         The location of the data shown in the header, such as a folder path.
     writers:
-        The writers by which a page downloads results and an export spec
-        writes them, by spec name, in addition to
-        :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
-    description_templates:
-        The description template of the results of each spec, by spec name
-        (:meth:`~ess.batch.writing.Writing.description_template`).
+        The writers by which a page downloads results, by spec name, in
+        addition to :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
     catalogue:
-        The catalogue to publish results to (:class:`~..publish.Publisher`).
-        Without it, the page has no button "Publish" and no column
-        "Published". With it, the default owner and contact of the export
-        options are the principal investigator of the proposal, read from
-        the catalogue once, here.
+        The catalogue of the proposal. With it, "+ Export" offers SciCat, and
+        an export batch made there has the principal investigator of the
+        proposal as owner and contact, read from the catalogue once, here.
 
     Attributes
     ----------
@@ -162,34 +153,17 @@ class Pages:
         views: Mapping[str, Sequence[View]] | None = None,
         folder: str = '',
         writers: Mapping[str, Sequence[Writer]] | None = None,
-        description_templates: Mapping[str, str] | None = None,
         catalogue: Catalogue | None = None,
     ) -> None:
         self.intake = intake
-        writers = {} if writers is None else writers
-        self._writers = writers
-        self.publisher: Publisher | None = None
+        self._writers = {} if writers is None else writers
         self.catalogue = catalogue is not None
         self.contact: Person | None = None
-        if catalogue is None:
-            self.writing = Writing(
-                intake.manager, writers, description_templates=description_templates
-            )
-        else:
+        if catalogue is not None:
             from ess.apps.scicat import principal_investigator  # needs the extra scicat
 
-            from ..publish import Publisher
-
             proposal = intake.manager.client.proposal
-            contact = principal_investigator(catalogue, proposal)
-            self.contact = contact
-            self.writing = Writing(
-                intake.manager,
-                writers,
-                contact,
-                description_templates=description_templates,
-            )
-            self.publisher = Publisher(self.writing, catalogue)
+            self.contact = principal_investigator(catalogue, proposal)
         self.interval = interval
         self.title = title
         self.views = {} if views is None else views
@@ -799,8 +773,8 @@ def pages_of(
     settings:
         The settings that a new batch starts with, by spec name.
     catalogue:
-        Returns the catalogue of the proposal of the workspace, to publish
-        results to (:class:`Pages`). ``None``: no publishing.
+        Returns the catalogue of the proposal of the workspace
+        (:class:`Pages`). ``None``: no export to SciCat.
     exports:
         The exports root that the workspace was bound with (:meth:`.App.bind`),
         whose folder of a batch goes when the batch is removed.
@@ -823,7 +797,6 @@ def pages_of(
         views=app.views,
         folder=header.header.title,
         writers=app.writers,
-        description_templates=app.description_templates,
         catalogue=None if catalogue is None else catalogue(client.proposal),
     )
 
