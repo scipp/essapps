@@ -577,6 +577,7 @@ def test_a_row_exported_stays_final_while_the_settings_are_rejected(
     assert ready(states) == []
 
 
+@pytest.mark.parametrize('method', ['files', 'catalogue'])
 @pytest.mark.parametrize(
     'clear',
     [
@@ -585,11 +586,12 @@ def test_a_row_exported_stays_final_while_the_settings_are_rejected(
     ],
     ids=['batch', 'manager'],
 )
-def test_clearing_a_catalogue_export_keeps_what_says_it_was_exported(
-    world: World, clear: Callable[[World, Batch], None]
+def test_clearing_an_export_batch_leaves_what_it_exported(
+    world: World, clear: Callable[[World, Batch], None], method: str
 ) -> None:
-    batch = world.export('catalogue')
+    batch = world.export(method, export_label='exported')
     world.run(batch)
+    records = [s.record for s in batch.state().values()]
 
     clear(world, batch)
 
@@ -597,7 +599,21 @@ def test_clearing_a_catalogue_export_keeps_what_says_it_was_exported(
         '1': 'done',
         '2': 'done',
     }
-    assert world.output(batch, '1', 'pid').startswith('pid:')
+    assert world.client.cleared(records) == [False, False]
+    if method == 'files':
+        folders = (world.exports / 'exported').iterdir()
+        assert sorted(f.name for f in folders) == ['1', '2']
+
+
+def test_clearing_every_record_clears_the_batch_that_an_export_reads(
+    world: World,
+) -> None:
+    world.run(world.export('files'))
+
+    world.manager.clear()
+
+    states = world.manager.batch('scaled').state()
+    assert {s.status for s in states.values()} == {'cleared'}
 
 
 def test_removing_a_catalogue_export_with_clear_keeps_its_outputs(

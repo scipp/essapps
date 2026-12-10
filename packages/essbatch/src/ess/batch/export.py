@@ -177,16 +177,36 @@ def export_method(spec: WorkflowSpec[Any, Any]) -> ExportMethod | None:
 
 
 def is_export_spec(spec: WorkflowSpec[Any, Any]) -> bool:
-    """Whether ``spec`` is an export spec, which an application does not write."""
+    """
+    Whether ``spec`` is an export spec, which an application does not write.
+
+    The records of an export spec are never cleared: their outputs are what
+    was exported (:func:`not_cleared`).
+    """
     return export_method(spec) is not None
 
 
 def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
     """
-    Whether a row of a batch of ``spec`` is reduced once, and its records are
-    never cleared: a catalogue export spec, since a dataset is not replaced.
+    Whether a row of a batch of ``spec`` is reduced once: a catalogue export
+    spec, since a dataset is not replaced.
     """
     return export_method(spec) == 'catalogue'
+
+
+def not_cleared(method: ExportMethod, label: str) -> str:
+    """
+    Why the outputs of the export batch ``label`` are not cleared::
+
+        its outputs are the files it exported, in exports/x; removing the batch
+        deletes them
+    """
+    if method == 'files':
+        return (
+            f'its outputs are the files it exported, in exports/{label}; '
+            'removing the batch deletes them'
+        )
+    return 'its outputs are the datasets it exported, which stay in SciCat'
 
 
 def exported_output(spec: WorkflowSpec[Any, Any]) -> str | None:

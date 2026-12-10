@@ -257,6 +257,7 @@ function render(state) {
   $('relist').querySelector('.label').hidden = !state.files_problem;
   renderSettings(state);
   renderBatch(state);
+  renderOutputsOf(state);
   renderSelection();
   if (view.tab === 'row') loadRow();
 }
@@ -1174,6 +1175,31 @@ function renderBatch(state) {
   form.elements.description.value = header.description;
 }
 
+// What the tab "Batch" says of the outputs of the batch shown: an export
+// batch offers no "Clear outputs", since its outputs are what it exported.
+function renderOutputsOf(state) {
+  const method = exportMethodOf(state);
+  $('clear-batch').hidden = Boolean(method);
+  $('remove-clear-choice').hidden = Boolean(method);
+  $('clear-hint').textContent = method ? `Its outputs are not cleared: ${KEPT[method](state.label)}.` : 'Deletes the outputs of every row, to free disk space. The rows stay.';
+  $('remove-hint').textContent = method ? REMOVED[method](state.label) : 'The results of the batch stay in the workspace, unless you clear them too.';
+}
+
+// The export method of the batch shown; none if it is no export batch.
+const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
+
+// Why the outputs of an export batch are not cleared, by its method.
+const KEPT = {
+  files: (label) => `they are the files it exported, in exports/${label}; removing the batch deletes them`,
+  catalogue: () => 'they are the datasets it exported, which stay in SciCat',
+};
+
+// What removing an export batch does to what it exported, by its method.
+const REMOVED = {
+  files: (label) => `The files it exported, in exports/${label}, are deleted.`,
+  catalogue: () => 'The datasets it exported stay in SciCat.',
+};
+
 function saveBatch(event) {
   event.preventDefault();
   const say = (text) => ($('batch-problem').textContent = text);
@@ -1181,19 +1207,25 @@ function saveBatch(event) {
   act('batch', headerOf($('batch-form')), say);
 }
 
-// Removes this batch, and its outputs if ticked, then shows the root in its
-// place in the history.
+// Removes this batch, and its outputs if ticked, then shows in its place in
+// the history the batch it read if it is an export batch, else the root.
 async function removeBatch() {
-  const clear = $('remove-clear').checked;
-  const results = clear
-    ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
-    : 'Its results stay in the workspace.';
-  const question = `Remove the batch "${view.state.title}"? Its title, description, settings and table are removed. ${results}`;
+  const {state} = view;
+  const method = exportMethodOf(state);
+  const clear = !method && $('remove-clear').checked;
+  const results = method
+    ? REMOVED[method](state.label)
+    : clear
+      ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
+      : 'Its results stay in the workspace.';
+  const question = `Remove the batch "${state.title}"? Its title, description, settings and table are removed. ${results}`;
   if (!confirm(question)) return;
+  const read = method && Object.values(state.batches.find((b) => b.label === state.label).upstream)[0];
+  const next = read && state.batches.some((b) => b.label === read) ? batchUrl(read) : root();
   const [page, at] = [here, changes];
   const done = await queued(() => request('batch/remove', {body: {clear}, page}));
   if (!done || at !== changes) return;
-  await show(root(), null, 'replaceState');
+  await show(next, null, 'replaceState');
   toast(done.notice);
 }
 
@@ -1208,7 +1240,7 @@ function clearOutputs(keys) {
 // Clears the outputs of every batch of the workspace, an action of the
 // workspace. The page of a batch then refreshes its state.
 function clearAll() {
-  if (!confirm(`Clear the outputs of every batch, removed ones too, to free disk space? ${REDUCED_AGAIN}`)) return;
+  if (!confirm(`Clear the outputs of every batch, removed ones too, to free disk space? The outputs of an export batch stay, since they are what it exported. ${REDUCED_AGAIN}`)) return;
   queued(async () => {
     const done = await request('outputs/clear', {body: {}});
     if (!done) return;
@@ -1229,7 +1261,7 @@ function renderSelection() {
   const n = view.selected.length;
   $('selection').textContent = n ? `${n} selected` : '';
   $('remove').hidden = n === 0;
-  $('clear').hidden = n === 0;
+  $('clear').hidden = n === 0 || Boolean(exportMethodOf(view.state));
   $('n-selected').textContent = n;
   document.querySelector('[data-reduce="selected"]').disabled = n === 0 || Boolean(view.state.action.blocked);
   renderResultFiles();

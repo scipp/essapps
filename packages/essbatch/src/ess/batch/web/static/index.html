@@ -197,13 +197,13 @@
         </section>
         <section class="param">
           <h3>Outputs</h3>
-          <p class="hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
+          <p class="hint" id="clear-hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
           <button type="button" id="clear-batch">Clear outputs</button>
         </section>
         <section class="param">
           <h3>Remove</h3>
-          <p class="hint" title="Removes the title, description, settings and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
-          <p><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
+          <p class="hint" id="remove-hint" title="Removes the title, description, settings and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
+          <p id="remove-clear-choice"><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
           <button type="button" id="remove-batch">Remove this batch</button>
         </section>
       </div>

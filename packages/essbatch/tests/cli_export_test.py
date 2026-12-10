@@ -140,6 +140,37 @@ def test_export_batch_to_files_makes_the_batch_and_writes_a_folder_per_row(
     assert (exports / 'row-0' / '_record.json').is_file()
 
 
+def test_clear_on_an_export_batch_to_files_clears_nothing_and_says_why(
+    found: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*found, 'export-batch', '-l', 'find', '--to', 'files']) == 0
+    capsys.readouterr()
+
+    code = main([*found, 'clear', '-l', 'find-files'])
+
+    assert code == 0
+    assert capsys.readouterr().err == (
+        'cleared nothing in find-files: its outputs are the files it exported, in '
+        'exports/find-files; removing the batch deletes them\n'
+    )
+    assert (folder / 'exports' / 'find-files' / 'row-0').is_dir()
+
+
+def test_removing_an_export_batch_to_files_deletes_its_folder_and_says_so(
+    found: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*found, 'export-batch', '-l', 'find', '--to', 'files']) == 0
+    capsys.readouterr()
+
+    code = main([*found, 'remove', '-l', 'find-files'])
+
+    assert code == 0
+    assert capsys.readouterr().err.startswith(
+        'removed find-files and the files it exported, in exports/find-files; '
+    )
+    assert not (folder / 'exports' / 'find-files').exists()
+
+
 def test_export_batch_to_the_catalogue_publishes_a_dataset_per_row_once(
     found: list[str], folder: Path, scicat: FakeClient
 ) -> None:

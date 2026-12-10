@@ -588,7 +588,8 @@ In a batch made from a source, replace the row as the source makes it now ([Foll
 ### Clearing outputs
 
 Clearing frees the disk space of stored outputs, which a reduction computes again from the raw files.
-A row of an export to the catalogue is the exception: clearing skips its records, so the PID of the dataset stays ([Exports](#exports)).
+What is exported is not cleared: `batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of an export batch, whose outputs are the PID of a dataset or the folder of the files written ([Exports](#exports)).
+Removing an export batch to files deletes those files.
 `batch.clear(keys=None)` deletes the outputs of every record of the rows `keys`, or of every member of the batch, also of older records and of members no longer rows (`ess.apps.Client.clear`):
 
 ```python
@@ -1004,7 +1005,6 @@ A result is exported to the catalogue once, since a dataset is not replaced.
 A row is final if its record completed and refers to the result that the row refers to now: `RowState.final` is true, whatever the status.
 A final row has status `done`, whatever changed since, and is not reduced again: `batch.reduce` raises "it ran already", and the rules, the counts and the menus of the page leave it out.
 So a row whose dataset name a person edited after the export stays as it is.
-`batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of a catalogue export spec.
 The binding refuses a result that a completed record of a catalogue export spec exported already, and names the PID, such as in a second export batch of the afternoon.
 In one process the uploads run one at a time, and the binding also refuses a result that it uploaded.
 A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated` and not final, and it is exported as a new dataset.

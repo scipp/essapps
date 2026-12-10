@@ -53,7 +53,14 @@ from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
 from .. import frames, plots
-from ..export import by_writer, export_table, output_texts, plain_outputs
+from ..export import (
+    by_writer,
+    export_method,
+    export_table,
+    not_cleared,
+    output_texts,
+    plain_outputs,
+)
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
@@ -791,13 +798,10 @@ class Page:
         if ``keys`` is empty (:meth:`~ess.batch.Batch.clear`).
         """
         self._table(keys)
+        if (method := export_method(self.batch.spec)) is not None:
+            return f'Nothing was cleared: {not_cleared(method, self.label)}.'
         with reject_on_error('Nothing was cleared'):
             self.batch.clear(keys or None)
-        if self.batch.once:
-            return (
-                f'Nothing was cleared: a row of {self.batch.spec.title} runs once, '
-                'so its outputs stay.'
-            )
         cleared = _rows(len(keys)) if keys else 'the batch'
         again = view.verb(self.batch.spec).base
         return f'Cleared the outputs of {cleared}. {again} computes them again.'

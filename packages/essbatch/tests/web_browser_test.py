@@ -3232,6 +3232,33 @@ def test_the_files_menu_of_an_export_batch_offers_no_download_of_results(
     assert page.locator('#results-downloads button').count() == 0
 
 
+def test_a_files_export_offers_no_clear_and_its_removal_says_the_files_go(
+    exporting: Any, tmp_path: Path
+) -> None:
+    page = exporting
+    page.click('#chain a.link:has-text("I(Q)")')
+    shows(page, 'I(Q)')
+    page.wait_for_selector('#reduce:not([disabled])')
+    page.click('#reduce')
+    page.wait_for_selector('#reduce .label:has-text("Nothing left to reduce")')
+    exported_by_menu(page, 'files')
+    label = page.url.rstrip('/').rsplit('/', 1)[-1]
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    page.click('[data-tab=batch]')
+    offered = page.is_visible('#clear-batch'), page.is_visible('#remove-clear')
+    hint = page.inner_text('#remove-hint')
+
+    page.click('#remove-batch')
+
+    shows(page, 'I(Q)')
+    page.wait_for_selector(f'#toast:has-text("in exports/{label}.")')
+    assert offered == (False, False)
+    assert hint == f'The files it exported, in exports/{label}, are deleted.'
+    assert f'The files it exported, in exports/{label}, are deleted.' in asked[0]
+    assert not (exports_root(tmp_path) / label).exists()
+
+
 def test_the_chip_of_the_batch_read_returns_and_its_export_chip_goes_back(
     exporting: Any,
 ) -> None:

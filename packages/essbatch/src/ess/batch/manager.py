@@ -39,7 +39,7 @@ from .definition import (
     Header,
     check_label,
 )
-from .export import export_method, runs_once
+from .export import ExportMethod, export_method, is_export_spec
 from .reduction import Batch, clear_records
 from .table import typed
 
@@ -264,6 +264,11 @@ class BatchManager:
             found[label] = value
         return found, failed
 
+    def exports(self) -> dict[str, ExportMethod]:
+        """The export method of each export batch that can be read, by label."""
+        found, _ = self.read_each(lambda batch: export_method(batch.spec))
+        return {label: method for label, method in found.items() if method}
+
     def _new_batch(
         self,
         label: str,
@@ -292,15 +297,15 @@ class BatchManager:
 
         Raises ``ValueError``, and clears nothing, if a record is running or
         another reads it, worded by :func:`~.reduction.clear_refusal`. The
-        records of a spec whose rows run once are not cleared
-        (:func:`~.export.runs_once`).
+        records of an export spec are not cleared
+        (:func:`~.export.is_export_spec`).
         """
         self._clear(self.client.records())
 
     def _clear(self, records: list[Record]) -> None:
         """Clear ``records``, naming the stage of each batch in a refusal."""
-        once = {spec.name for spec in self.specs() if runs_once(spec)}
-        records = [r for r in records if r.spec.name not in once]
+        exports = {spec.name for spec in self.specs() if is_export_spec(spec)}
+        records = [r for r in records if r.spec.name not in exports]
         stages = {b.stage: label for label, b in self._batches.items() if b.stage}
         clear_records(self.client, records, self.definitions, stages)
 

@@ -34,7 +34,6 @@ from ..export import (
     export_spec_name,
     export_title,
     is_export_spec,
-    runs_once,
 )
 from ..intake import Intake
 from ..manager import BatchManager
@@ -628,7 +627,8 @@ class Pages:
         Remove the batch ``label`` (:meth:`~ess.batch.BatchManager.remove`).
 
         Its definitions are deleted and its records stay. With ``clear``, the
-        outputs of its records are cleared first. If it follows, it stops. A
+        outputs of its records are cleared first. The files that an export
+        batch to files exported are deleted. If it follows, it stops. A
         :class:`~.page.Page` of the batch handed out before raises
         :class:`~.errors.NotFound` from then on.
 
@@ -640,16 +640,21 @@ class Pages:
             self.check(label)
             manager = self.intake.manager
             title = manager.headers()[label].title
-            kept = clear and _runs_once(manager, label)
+            method = self._export_method(label)
             with reject_on_error('The batch was not removed'):
                 manager.remove(label, clear=clear)
             self._pages.pop(label, None)
             self.last_step.forget(label)
-            if kept:
-                cleared = ', and kept its outputs: a row of it runs once'
+            if method == 'files':
+                notice = (
+                    f'Removed {title} and the files it exported, in exports/{label}.'
+                )
+            elif method == 'catalogue':
+                notice = f'Removed {title}. The datasets it exported stay in SciCat.'
             else:
                 cleared = ' and cleared its outputs' if clear else ''
-            return Notice(notice=f'Removed {title}{cleared}.')
+                notice = f'Removed {title}{cleared}.'
+            return Notice(notice=notice)
 
     def clear(self) -> Notice:
         """
@@ -661,11 +666,17 @@ class Pages:
         with self.lock, reject_on_error('Nothing was cleared'):
             manager = self.intake.manager
             manager.clear()
-            kept = any(runs_once(spec) for spec in manager.specs())
-        but = ', except the exports to the catalogue' if kept else ''
+            headers = manager.headers()
+            left = [headers[label].title for label in manager.exports()]
+        but = (
+            f' Left the outputs of the export batches, which are what they '
+            f'exported: {", ".join(left)}.'
+            if left
+            else ''
+        )
         return Notice(
-            notice=f'Cleared the outputs of every batch{but}. Reduce computes them '
-            'again.'
+            notice=f'Cleared the outputs of every batch. Reduce computes them again.'
+            f'{but}'
         )
 
     def close(self) -> None:
@@ -738,14 +749,6 @@ def _chip(export: BatchRow, batches: Sequence[BatchRow]) -> str:
         if b.export == export.export and list(b.upstream.values()) == read
     ]
     return export.title if len(siblings) > 1 else _CHIPS[export.export]  # type: ignore[index]
-
-
-def _runs_once(manager: BatchManager, label: str) -> bool:
-    """Whether a row of the batch ``label`` runs once; not if it cannot be read."""
-    try:
-        return manager.batch(label).once
-    except (ValueError, OSError):
-        return False
 
 
 def pages_of(

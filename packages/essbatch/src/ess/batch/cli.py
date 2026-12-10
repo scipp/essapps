@@ -57,11 +57,12 @@ from .export import (
     EXPORT_METHODS,
     by_writer,
     create_export,
+    export_method,
     export_spec_name,
     export_table,
     exports_root,
     is_export_spec,
-    runs_once,
+    not_cleared,
 )
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
@@ -1007,6 +1008,7 @@ def _remove(given: _Context) -> int:
     its records stay.
     """
     label = given.args.label
+    to_files = given.manager.exports().get(label) == 'files'
     try:
         given.manager.remove(label, clear=given.args.clear)
     except KeyError:
@@ -1014,8 +1016,9 @@ def _remove(given: _Context) -> int:
             f'{label}: no batch has the label; batches lists them'
         ) from None
     records = len(given.client.records(label=label))
+    deleted = f' and the files it exported, in exports/{label}' if to_files else ''
     sys.stderr.write(
-        f'removed {label}; '
+        f'removed {label}{deleted}; '
         + (
             f'its {_count(records, "record")} stay in the folder under the label, '
             'so a new batch takes another label\n'
@@ -1031,21 +1034,25 @@ def _clear(given: _Context) -> int:
     args = given.args
     if args.all:
         given.manager.clear()
-        kept = any(runs_once(spec) for spec in given.manager.specs())
-        but = ', except those of exports to the catalogue' if kept else ''
+        left = ', '.join(given.manager.exports())
+        but = (
+            f' except those of the export batches {left}, whose outputs are what '
+            'they exported'
+            if left
+            else ''
+        )
         sys.stderr.write(f'cleared the results of every record of the folder{but}\n')
         return 0
     batch = given.batch(args.label)
+    if (method := export_method(batch.spec)) is not None:
+        sys.stderr.write(
+            f'cleared nothing in {args.label}: {not_cleared(method, args.label)}\n'
+        )
+        return 0
     try:
         batch.clear(args.keys or None)
     except KeyError as error:
         raise ValueError(error.args[0]) from None
-    if batch.once:
-        sys.stderr.write(
-            f'cleared nothing: a row of {args.label} runs once, so its results '
-            'keep their outputs\n'
-        )
-        return 0
     rows = f'rows {" ".join(args.keys)} of ' if args.keys else ''
     sys.stderr.write(
         f'cleared the results of {rows}{args.label}; '

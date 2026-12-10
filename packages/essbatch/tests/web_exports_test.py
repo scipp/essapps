@@ -134,7 +134,52 @@ def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     )
     assert all(a.get('notice', '') == '' for a in answers)
     assert len(catalogue(client.proposal).client.datasets) == datasets
-    assert cleared['notice'].startswith('Nothing was cleared: a row of')
+    assert cleared['notice'] == (
+        'Nothing was cleared: its outputs are the datasets it exported, which stay '
+        'in SciCat.'
+    )
+
+
+def test_clear_outputs_on_a_files_export_says_why_nothing_was_cleared(
+    pages: Pages,
+) -> None:
+    batch = create_export(pages.intake, label_of(pages, 'Runs'), 'files')
+    page = opened(pages, batch.label)
+    reduce(page, pages.intake.manager.client)
+
+    cleared = page.post('/api/clear', json={'keys': []}).json()
+
+    assert set(statuses(page).values()) == {'done'}
+    assert cleared['notice'] == (
+        f'Nothing was cleared: its outputs are the files it exported, in '
+        f'exports/{batch.label}; removing the batch deletes them.'
+    )
+
+
+def test_clear_all_outputs_names_the_export_batches_it_left(pages: Pages) -> None:
+    batch = create_export(pages.intake, label_of(pages, 'Runs'), 'files')
+    reduce(opened(pages, batch.label), pages.intake.manager.client)
+
+    cleared = pages.clear()
+
+    assert cleared.notice == (
+        'Cleared the outputs of every batch. Reduce computes them again. Left the '
+        'outputs of the export batches, which are what they exported: Runs: files.'
+    )
+
+
+def test_removing_a_files_export_says_that_its_files_are_deleted(
+    pages: Pages, tmp_path: Path
+) -> None:
+    batch = create_export(pages.intake, label_of(pages, 'Runs'), 'files')
+    reduce(opened(pages, batch.label), pages.intake.manager.client)
+
+    removed = pages.remove(batch.label, clear=False)
+
+    assert removed.notice == (
+        f'Removed Runs: files and the files it exported, in exports/{batch.label}.'
+    )
+    assert not (exports_root(tmp_path) / batch.label).exists()
 
 
 def label_of(pages: Pages, title: str) -> str:
