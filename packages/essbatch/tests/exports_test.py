@@ -26,6 +26,7 @@ from ess.batch.export import (
 )
 from ess.batch.state import left_to_reduce, ready
 from ess.batch.web import forms
+from ess.batch.workflow_map import workspace_map
 from scitacean import ScicatCommError, model
 from scitacean.testing.client import FakeClient
 from scitacean.testing.transfer import FakeFileTransfer, FakeUploadConnection
@@ -221,6 +222,21 @@ def test_an_app_has_an_export_spec_per_method_of_each_spec_with_a_result() -> No
     assert all(is_export_spec(s) for s in specs.values())
     assert not is_export_spec(SCALE)
     assert [runs_once(s) for s in specs.values()] == [False, True]
+
+
+def test_the_map_leaves_out_the_export_specs_and_the_export_batches(
+    world: World,
+) -> None:
+    world.export('files', export_label='files')
+    world.export('catalogue', export_label='catalogue')
+
+    mapped = workspace_map(world.intake)
+
+    assert [n.name for n in mapped.nodes] == [SCALE.name]
+    (node,) = mapped.nodes
+    assert [b.label for b in node.batches] == ['scaled']
+    assert node.reads == []
+    assert node.sources == ['samples']
 
 
 def test_a_description_template_added_later_changes_no_export_spec() -> None:

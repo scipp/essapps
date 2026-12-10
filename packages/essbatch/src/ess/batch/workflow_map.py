@@ -375,7 +375,6 @@ def workspace_map(intake: Intake) -> WorkflowMap:
             any(s.result_readable for s in batch.state(compare=False).values()),
         )
     )
-    read = {label: r for label, r in read.items() if not is_export_spec(r[0])}
     made_from: dict[str, MadeFrom] = {}
     for label in read:
         with suppress(ValueError):
