@@ -11,6 +11,9 @@ objects, and adds shortcuts.
 
 The guides are ``docs/developer/README.md`` for requests, records and
 references, and ``docs/developer/accumulators.md`` for stages and accumulators.
+:class:`RecordBinding` is a binding that the workspace calls with the record
+and a client, for an application whose workflow is an effect on the record,
+such as an export.
 
 Lifetimes
 ---------
@@ -65,13 +68,18 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from pydantic import BaseModel
 
 from ess.spec import FileRef, WorkflowSpec
 
 from .errors import SubmitError
 from .files import Selector
 from .records import Changes, Record, RecordStatus, Request, Template
+
+if TYPE_CHECKING:
+    from .client import Client
 
 Selection = Mapping[str, int | slice]
 """Part of an array: an index or a slice for each dimension it names."""
@@ -613,5 +621,35 @@ class Store(Protocol):
         ``tp``, as a file changed or damaged outside the workspace would: a
         client's read of it then raises ``NotReadable``, as for a value that
         nothing holds, and a request that reads it fails.
+        """
+        ...
+
+
+@runtime_checkable
+class RecordBinding(Protocol):
+    """
+    A binding that receives its record and a client instead of params.
+
+    The workspace calls :meth:`compute_record` for a plain request of
+    :attr:`spec`, and never ``compute``. It types no params for it, so a
+    referenced output is read only if the binding reads it. The workspace
+    rejects a record binding that also serves stages or accumulators.
+
+    The client is one of the workspace, with the submitter of the record.
+    The binding reads through it: outputs, provenance, software and other
+    records. It must not submit, wait or compute through it: with one
+    worker, the call would wait for itself. While the binding runs, the
+    outputs that the record references are held, so no clear removes them.
+    """
+
+    @property
+    def spec(self) -> WorkflowSpec[Any, Any]:
+        """The spec whose requests the binding computes."""
+        ...
+
+    def compute_record(self, record: Record, client: Client) -> BaseModel:
+        """
+        The outputs of ``record``, an instance of the outputs model of
+        :attr:`spec`. What it raises fails the record.
         """
         ...

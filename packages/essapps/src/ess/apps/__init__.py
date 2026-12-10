@@ -13,7 +13,7 @@ from .errors import (
 )
 from .files import FolderFiles, Selector, file
 from .listing import Listing
-from .protocol import FileSource, Store, WorkspaceProtocol
+from .protocol import FileSource, RecordBinding, Store, WorkspaceProtocol
 from .records import (
     ArrayInfo,
     Changes,
@@ -40,6 +40,7 @@ __all__ = [
     'NotReadable',
     'Provenance',
     'Record',
+    'RecordBinding',
     'RecordFailed',
     'RecordStatus',
     'Request',

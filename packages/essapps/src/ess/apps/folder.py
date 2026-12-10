@@ -37,7 +37,7 @@ from . import hdf5
 from .client import Client
 from .files import FolderFiles, Selector, replace_at_once
 from .log import Log
-from .protocol import FileSource
+from .protocol import FileSource, RecordBinding
 from .workspace import Workspace
 
 
@@ -240,7 +240,7 @@ class ArrivingFiles:
 
 def open_folder(
     directory: Path,
-    bind: Sequence[Binding],
+    bind: Sequence[Binding | RecordBinding],
     *,
     files: FileSource | None = None,
     proposal: str = 'local',
