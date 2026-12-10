@@ -338,6 +338,7 @@ async function loadRuns() {
   view.runData = shown;
   $('n-runs').textContent = shown.rows.length;
   if (view.page === 'runs') drawRuns();
+  drawBatches();
 }
 
 // The batches that refer to each run, by run key, in the order of the list of
@@ -458,19 +459,48 @@ async function countBatches() {
   nextCount = setTimeout(countBatches, 2000);
 }
 
-// Where the rows of `batch` come from, as nodes: the name of its row source,
-// and a link to the batch of `batches` whose results that source reads. None
-// for a batch made without a row source.
-function rowsFrom(batch, batches) {
+// Where the rows of `batch` come from, as nodes: the name of its row source
+// and the tables that the source reads. These are the runs, unless the page
+// has no Runs view (`runs` is null), and the batch of `batches` whose results
+// it reads. None for a batch made without a row source.
+function rowsFrom(batch, batches, runs) {
   if (!batch?.row_source) return [];
-  if (!batch.upstream) return [batch.row_source];
-  const read = batches.find((b) => b.label === batch.upstream);
-  if (!read) return [`${batch.row_source} of a removed batch`];
+  const read = [];
+  if (runs !== null) read.push(runsLink());
+  if (batch.upstream) {
+    const upstream = batches.find((b) => b.label === batch.upstream);
+    const open = (event) => {
+      event.stopPropagation(); // a click on the row would show the batch of the row
+      onChoose(() => choose(upstream.label))(event);
+    };
+    read.push(upstream ? h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open}) : 'a removed batch');
+  }
+  return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+}
+
+// A button that shows the Runs view, as text among text.
+function runsLink() {
   const open = (event) => {
-    event.stopPropagation(); // a click on the row would show the batch of the row
-    onChoose(() => choose(read.label))(event);
+    event.stopPropagation(); // a click on a row of the list would show its batch
+    showPage('runs');
   };
-  return [`${batch.row_source} of `, h('a', {href: batchUrl(read.label), text: read.title, onclick: open})];
+  return h('button', {type: 'button', class: 'view-link', text: 'Runs', onclick: open});
+}
+
+// The row of the runs in the list of batches: the table that every row source
+// reads. It has no status and does not follow: the runs are listed again with
+// each poll.
+function runsRow() {
+  const hint = 'The files listed, with what a person corrected. Every row source reads them.';
+  return h(
+    'tr',
+    {class: 'runs-table', onclick: onChoose(() => showPage('runs'))},
+    h('td', {}, runsLink(), h('div', {class: 'hint text description', text: hint})),
+    h('td', {class: 'n'}),
+    h('td'),
+    h('td', {class: 'rows-from', text: 'the files'}),
+    h('td'),
+  );
 }
 
 // The list of batches and the map, with their counts or why a count failed.
@@ -486,7 +516,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
-      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
+      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows, view.batchData.runs)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
   for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
@@ -502,6 +532,13 @@ function drawBatches() {
     number.textContent = n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '';
     status.className = failed ? 'bad' : '';
     status.replaceChildren(failed ?? '', ...pills(n ?? {}));
+  }
+  if (view.batchData.runs !== null) {
+    const body = $('batches').tBodies[0];
+    // `fillList` replaces the rows when the list changes.
+    if (!body.querySelector('.runs-table')) body.prepend(runsRow());
+    const listed = view.runData?.rows.length;
+    body.querySelector('.runs-table .n').textContent = listed === undefined ? '' : `${listed} ${listed === 1 ? 'run' : 'runs'}`;
   }
   if (view.map) {
     drawMap($('map'), view.map, {
@@ -1086,7 +1123,7 @@ function renderSettings(state) {
 // so that a typed value stays while the page polls.
 function renderBatch(state) {
   const {header, label} = state;
-  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches);
+  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches, state.runs);
   const fixed = {
     Workflow: [header.workflow],
     'Rows from': from,

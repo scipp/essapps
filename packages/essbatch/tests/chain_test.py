@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """A batch whose rows come from the results of another batch: a chain."""
 
-from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,6 @@ import pandas as pd
 import pytest
 from ess.batch import (
     BatchManager,
-    FileInfo,
     FolderDefinitions,
     Intake,
     Range,
@@ -128,7 +126,7 @@ def test_a_source_receives_a_cell_per_output_read_of_each_row_done(
     chain.add_rows('find', ['3'])  # not reduced
     received = []
 
-    def recording(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+    def recording(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
         received.append(read)
         return offset_by(files, read)
 

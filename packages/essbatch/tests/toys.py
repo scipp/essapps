@@ -5,7 +5,7 @@ A toy reduction: a row is a sample run and its transmission run.
 """
 
 import threading
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
@@ -16,7 +16,6 @@ from ess.batch import (
     Batch,
     DefinitionStore,
     DefinitionWriteError,
-    FileInfo,
     Intake,
     RowSource,
     rows_of,
@@ -253,57 +252,66 @@ class OffsetReads(BaseModel):
     offset: Referenced[Offset]
 
 
-def pair(files: Sequence[FileInfo]) -> pd.DataFrame:
+def pair(files: pd.DataFrame) -> pd.DataFrame:
     """
     A row per sample run, keyed by run, with the sample's transmission run;
     the run and the name of the sample as notes.
+
+    Raises ``KeyError`` for a transmission run without a sample.
     """
-    partner = {
-        f.metadata['sample']: str(f.ref)
-        for f in files
-        if f.metadata.get('role') == 'transmission'
-    }
+    transmissions = files[files['role'] == 'transmission']
+    if transmissions['sample'].isna().any():
+        raise KeyError('sample')
+    partner = dict(zip(transmissions['sample'], transmissions.index, strict=True))
     rows = [
         {
-            KEY: str(f.metadata['run']),
-            'run': f.metadata['run'],
-            'name': f.metadata['sample'],
-            'sample': str(f.ref),
-            'transmission': partner.get(f.metadata['sample']),
+            KEY: str(f.run),
+            'run': f.run,
+            'name': f.sample,
+            'sample': f.Index,
+            'transmission': partner.get(f.sample),
         }
-        for f in files
-        if f.metadata.get('role') == 'sample' and not f.metadata.get('exclude')
+        for f in files.itertuples()
+        if f.role == 'sample' and not f.exclude
     ]
     columns = [KEY, 'run', 'name', 'sample', 'transmission']
     return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
 
 
-def samples(files: Sequence[FileInfo]) -> pd.DataFrame:
+def samples(files: pd.DataFrame) -> pd.DataFrame:
     """A row per sample run, keyed by run."""
     rows = [
-        {KEY: str(f.metadata['run']), 'sample': str(f.ref)}
-        for f in files
-        if f.metadata.get('role') == 'sample'
+        {KEY: str(f.run), 'sample': f.Index}
+        for f in files.itertuples()
+        if f.role == 'sample'
     ]
     return pd.DataFrame.from_records(rows, columns=[KEY, 'sample']).set_index(KEY)
 
 
-def offset_by(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+def offset_by(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
     """
     The rows of :func:`pair` whose key is in ``read``, the offsets of the rows
     done of a batch of :data:`FIND`, with the offset found for the run that the
     metadata ``by`` of the sample run names; empty if none is done.
     """
     found = read['offset'].to_dict()
-    by = {str(f.metadata['run']): f.metadata.get('by') for f in files}
+    by = {str(f.run): f.by for f in files.itertuples()}
     rows = pair(files)
     rows = rows[rows.index.isin(list(found))]
     return rows.assign(offset=[found.get(by[key]) for key in rows.index])
 
 
-PAIRS = RowSource(pair, fills=PairFills, notes=PairNotes)
-SAMPLES = RowSource(samples, fills=SampleFills)
-OFFSET_BY = RowSource(offset_by, fills=OffsetFills, notes=PairNotes, reads=OffsetReads)
+PAIR_READS = ('run', 'role', 'sample', 'exclude')
+"""The metadata that :func:`pair` reads."""
+PAIRS = RowSource(pair, fills=PairFills, notes=PairNotes, metadata=PAIR_READS)
+SAMPLES = RowSource(samples, fills=SampleFills, metadata=('run', 'role'))
+OFFSET_BY = RowSource(
+    offset_by,
+    fills=OffsetFills,
+    notes=PairNotes,
+    metadata=(*PAIR_READS, 'by'),
+    reads=OffsetReads,
+)
 SOURCES = {'pairs': PAIRS}
 CHAINED = {'pairs': PAIRS, 'samples': SAMPLES, 'offset-by': OFFSET_BY}
 """A source of a batch of :data:`FIND`, and one that reads such a batch."""

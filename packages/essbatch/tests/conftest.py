@@ -417,9 +417,9 @@ WRITERS = {'cli-toy': [TEXT]}
 
 def pair(files):
     rows = [
-        {'key': str(run := f.metadata['run']), 'run': int(run), 'sample': str(f.ref)}
-        for f in files
-        if f.metadata['role'] == 'sample'
+        {'key': str(f.run), 'run': int(f.run), 'sample': f.Index}
+        for f in files.itertuples()
+        if f.role == 'sample'
     ]
     columns = ['key', 'run', 'sample']
     return pd.DataFrame.from_records(rows, columns=columns).set_index('key')
@@ -442,10 +442,14 @@ class FoundReads(BaseModel):
 
 
 PAIRS = RowSource(
-    pair, fills=PairFills, notes=PairNotes, description='A row per sample run.'
+    pair,
+    fills=PairFills,
+    notes=PairNotes,
+    metadata=('run', 'role'),
+    description='A row per sample run.',
 )
 BROKEN = RowSource(
-    lambda files: [f.metadata['nope'] for f in files],
+    lambda files: files['nope'],
     fills=PairFills,
     notes=PairNotes,
 )
@@ -462,6 +466,7 @@ FOUND = RowSource(
     found,
     fills=FoundFills,
     notes=PairNotes,
+    metadata=('run', 'role'),
     reads=FoundReads,
     description='A row per sample run whose offset is found.',
 )

@@ -9,12 +9,11 @@ and one source by its name, such as ``essbatch -a ... rows measured-runs``.
 
 import sys
 from collections import Counter
-from collections.abc import Sequence
 from typing import Literal
 
 import pandas as pd
-from ess.batch import FileInfo, RowSource
-from ess.batch.table import KEY, NAME, cell_of
+from ess.batch import RowSource
+from ess.batch.table import KEY, NAME
 from pydantic import BaseModel
 
 from ess.spec import Referenced, RunFile, TransmissionRunFile
@@ -55,50 +54,46 @@ class SubtractedReads(BaseModel):
     iofq: Referenced[IofQ]
 
 
-def pair_by_sample(files: Sequence[FileInfo]) -> pd.DataFrame:
+def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
     """
     Returns a row per run of role sample or background, with its role and the
     last transmission run of its sample.
 
     Files with this metadata::
 
-        {'run': 1, 'role': 'sample', 'sample': 'water'}
-        {'run': 2, 'role': 'transmission', 'sample': 'water'}
-        {'run': 3, 'role': 'transmission', 'sample': 'water'}
+        #        run  role          sample
+        # file
+        # run:1    1  sample        water
+        # run:2    2  transmission  water
+        # run:3    3  transmission  water
 
     make one row, keyed by the run::
 
-        {'1': {'name': 'water', 'role': 'sample', 'run': <file of run 1>,
-               'transmission': <file of run 3>}}
+        #      name   role    run    transmission
+        # key
+        # 1    water  sample  run:1  run:3
 
     A can is a run of role ``background``, and its sample is the name of the can.
     """
     # A file source lists files in no promised order, and the last transmission
     # run must not depend on it.
-    files = sorted(files, key=_measured)
-    transmissions: dict[object, str] = {}
-    for f in files:
-        if f.metadata.get('role') == 'transmission' and 'sample' in f.metadata:
-            transmissions[f.metadata['sample']] = cell_of(f.ref)
-    rows = []
-    for f in files:
-        if (role := f.metadata.get('role')) not in ('sample', 'background'):
-            continue
-        name = f.metadata.get('sample')
-        rows.append(
-            {
-                KEY: _key(f),
-                'name': _text(name),
-                'role': role,
-                'run': cell_of(f.ref),
-                'transmission': transmissions.get(name),
-            }
-        )
-    columns = [KEY, 'name', 'role', 'run', 'transmission']
-    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+    files = _in_order_measured(files)
+    of_sample = files[(files['role'] == 'transmission') & files['sample'].notna()]
+    transmission = dict(zip(of_sample['sample'], of_sample.index, strict=True))
+    measured = files[files['role'].isin(['sample', 'background'])]
+    rows = pd.DataFrame(
+        {
+            'name': measured['sample'].map(_text),
+            'role': measured['role'],
+            'run': measured.index,
+            'transmission': measured['sample'].map(transmission),
+        },
+        index=measured.index,
+    )
+    return rows.set_axis(_keys(measured))
 
 
-def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
+def per_run(files: pd.DataFrame) -> pd.DataFrame:
     """
     Returns a row per raw run, in the order measured, with no role needed.
 
@@ -106,64 +101,59 @@ def per_run(files: Sequence[FileInfo]) -> pd.DataFrame:
     such as a run ingested twice. ``NAME``, shown on the page and in the plot,
     is the file's ``title``.
     """
-    runs = Counter(str(f.metadata['run']) for f in files if 'run' in f.metadata)
-
-    def key(f: FileInfo) -> str:
-        run = str(f.metadata.get('run'))
-        return run if runs[run] == 1 else f.ref.file
-
-    rows = [
-        {
-            KEY: key(f),
-            NAME: _text(f.metadata.get('title')),
-            'sample': _text(f.metadata.get('sample')),
-            'run': cell_of(f.ref),
-        }
-        for f in sorted(files, key=_measured)
+    files = _in_order_measured(files)
+    runs = Counter(files['run'].dropna().map(str))
+    keys = [
+        str(run) if runs[str(run)] == 1 else file for file, run in files['run'].items()
     ]
-    columns = [KEY, NAME, 'sample', 'run']
-    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+    rows = pd.DataFrame(
+        {
+            NAME: files['title'].map(_text),
+            'sample': files['sample'].map(_text),
+            'run': files.index,
+        },
+        index=files.index,
+    )
+    return rows.set_axis(pd.Index(keys, name=KEY))
 
 
-def subtracted(files: Sequence[FileInfo], read: pd.DataFrame) -> pd.DataFrame:
+def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
     """
     Returns a row per sample run whose I(Q) is in ``read``, the I(Q) of the
-    rows done of a batch of I(Q) (:data:`~ess.batch.ChainRowFunction`), with
-    its I(Q) and that of its can, for a batch of ``loki-subtract``.
+    rows done of a batch of I(Q), with its I(Q) and that of its can, for a
+    batch of ``loki-subtract``.
 
     The role, the sample and the can of a run are read from the files now. A
     file of role sample names its can by the can's run number::
 
-        {'run': 70004, 'role': 'sample', 'sample': 'water', 'can': '70001'}
+        #            run  role    sample  can
+        # file
+        # run:70004  70004  sample  water   70001
 
     with ``read`` holding ``'r4.iofq'`` at ``70004`` and ``'r1.iofq'`` at
     ``70001``, make one row, keyed by the run::
 
-        {'70004': {'name': 'water', 'can': '70001',
-                   'sample': 'r4.iofq', 'background': 'r1.iofq'}}
+        #        name   can    sample   background
+        # key
+        # 70004  water  70001  r4.iofq  r1.iofq
 
     ``background`` is empty while the can has no row in ``read``, and if the
     sample run names no can.
     """
     iofq = read['iofq'].to_dict()
-    rows = []
-    for f in sorted(files, key=_measured):
-        key = _key(f)
-        if f.metadata.get('role') != 'sample' or key not in iofq:
-            continue
-        can = f.metadata.get('can')
-        can = None if can in (None, '') else str(can)
-        rows.append(
-            {
-                KEY: key,
-                'name': _text(f.metadata.get('sample')),
-                'can': can,
-                'sample': iofq[key],
-                'background': iofq.get(can),
-            }
-        )
-    columns = [KEY, 'name', 'can', 'sample', 'background']
-    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+    files = _in_order_measured(files)
+    files = files.set_axis(_keys(files))
+    samples = files[(files['role'] == 'sample') & files.index.isin(list(iofq))]
+    can = samples['can'].map(lambda can: None if can in (None, '') else str(can))
+    return pd.DataFrame(
+        {
+            'name': samples['sample'].map(_text),
+            'can': can,
+            'sample': samples.index.map(iofq),
+            'background': can.map(iofq),
+        },
+        index=samples.index,
+    )
 
 
 def _text(value: object) -> str | None:
@@ -171,27 +161,28 @@ def _text(value: object) -> str | None:
     return None if value is None else str(value)
 
 
-def _key(f: FileInfo) -> str:
-    """The key of the row of a file: its run, else the file."""
-    return str(f.metadata.get('run', f.ref.file))
+def _keys(files: pd.DataFrame) -> pd.Index:
+    """The key of the row of each file: its run, else the file."""
+    keys = [file if run is None else str(run) for file, run in files['run'].items()]
+    return pd.Index(keys, name=KEY)
 
 
-def _run_number(f: FileInfo) -> int | None:
-    """The run number of a file, ``None`` if its run is not a number."""
-    run = str(f.metadata.get('run', ''))
-    return int(run) if run.isdigit() else None
+def _in_order_measured(files: pd.DataFrame) -> pd.DataFrame:
+    """``files`` by run number, then the files without one, by file."""
 
+    def position(item: tuple[str, object]) -> tuple[int, str]:
+        file, run = item
+        return (int(str(run)), '') if str(run).isdigit() else (sys.maxsize, file)
 
-def _measured(f: FileInfo) -> tuple[int, str]:
-    """The order measured: by run number, then files without one, by identity."""
-    run = _run_number(f)
-    return (sys.maxsize, f.ref.file) if run is None else (run, '')
+    ordered = sorted(files['run'].items(), key=position)
+    return files.loc[[file for file, _ in ordered]]
 
 
 RAW_RUNS = RowSource(
     per_run,
     fills=RawFills,
     notes=RawNotes,
+    metadata=('run', 'title', 'sample'),
     description='A row per raw run, keyed by its run number, with no pairing '
     'and no role needed; for the bank histogram.',
 )
@@ -200,6 +191,7 @@ MEASURED_RUNS = RowSource(
     pair_by_sample,
     fills=MeasuredFills,
     notes=MeasuredNotes,
+    metadata=('run', 'role', 'sample'),
     description='A row per run of role sample or background in files.csv, keyed '
     'by its run number, with its role. Its transmission is the run of role '
     'transmission whose sample in files.csv is that of the run; of several, the '
@@ -212,6 +204,7 @@ SUBTRACTED = RowSource(
     subtracted,
     fills=SubtractedFills,
     notes=SubtractedNotes,
+    metadata=('run', 'role', 'sample', 'can'),
     reads=SubtractedReads,
     description='For a batch of loki-subtract: a row per run of role sample in '
     'files.csv whose I(Q) is done in the batch of loki-iofq that it reads, such '

@@ -2,11 +2,10 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """A batch on a workspace folder that was moved."""
 
-from collections.abc import Sequence
 from pathlib import Path
 
 import pandas as pd
-from ess.batch import Batch, FileInfo, RowSource, rows_of
+from ess.batch import Batch, RowSource, rows_of
 from ess.batch.auto import step
 from ess.batch.frames import with_results
 from ess.batch.table import KEY
@@ -26,12 +25,12 @@ def _find(params: toys.FindParams) -> toys.FindOutputs:
 BINDINGS = [function_binding(toys.FIND, _find)]
 
 
-def _runs(files: Sequence[FileInfo]) -> pd.DataFrame:
-    keys = pd.Index([str(f.metadata['run']) for f in files], name=KEY)
-    return pd.DataFrame({'sample': [str(f.ref) for f in files]}, index=keys)
+def _runs(files: pd.DataFrame) -> pd.DataFrame:
+    keys = pd.Index(files['run'].map(str), name=KEY)
+    return pd.DataFrame({'sample': files.index}, index=keys)
 
 
-RUNS = RowSource(_runs, fills=toys.SampleFills)
+RUNS = RowSource(_runs, fills=toys.SampleFills, metadata=('run',))
 """A row per run."""
 
 
