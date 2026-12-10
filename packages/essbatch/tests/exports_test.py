@@ -652,13 +652,13 @@ def test_a_second_export_batch_to_the_catalogue_is_refused_naming_the_first(
     world: World,
 ) -> None:
     first = world.export('catalogue')
+    title = world.manager.headers()[first.label].title
 
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(ValueError, match='already') as refused:
         world.export('catalogue', export_label='second')
 
-    title = world.manager.headers()[first.label].title
-    assert (
-        str(refused.value) == f'Morning has an export batch to SciCat already: {title}'
+    assert str(refused.value) == (
+        f'Morning has an export batch to SciCat already: {title}'
     )
     assert 'second' not in world.manager.headers()
 

@@ -300,4 +300,20 @@ def test_export_batch_of_a_batch_whose_results_cannot_be_exported_is_refused(
     code = main([*command, 'export-batch', '-l', 'x', '--to', 'files'])
 
     assert code == 2
-    assert capsys.readouterr().err == 'x: its results cannot be exported\n'
+    assert capsys.readouterr().err == (
+        'x: cli-toy has no output of a group type of its own, which an export takes\n'
+    )
+
+
+def test_export_batch_of_an_export_batch_says_to_export_the_batch_it_reads(
+    found: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main([*found, 'export-batch', '-l', 'find', '--to', 'files']) == 0
+    capsys.readouterr()
+
+    code = main([*found, 'export-batch', '-l', 'find-files', '--to', 'files'])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        'find-files: an export batch; export the batch it reads\n'
+    )

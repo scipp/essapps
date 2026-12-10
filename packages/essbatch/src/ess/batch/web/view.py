@@ -292,19 +292,19 @@ def reason(
     if status == 'cleared':
         return f'Its outputs were cleared. "{verb.base}" computes them again.', ''
     if status == 'outdated' and state.outdated:
-        return _outdated(state, titles), ''
+        return _outdated(state, titles, verb), ''
     if status == 'outdated':
         return 'The settings cannot be used, so this result may not match them.', ''
     return '', ''
 
 
-def _outdated(state: RowState, titles: Mapping[str, str]) -> str:
+def _outdated(state: RowState, titles: Mapping[str, str], verb: Verb) -> str:
     """Why the result of a row is outdated: what changed since."""
     told = []
     if changed := _changed(state, titles):
         told.append(f'{changed} changed.')
     if state.spec_changed:
-        told.append('It was reduced by another version of the workflow.')
+        told.append(f'It was {verb.past} by another version of the workflow.')
     return ' '.join(told)
 
 

@@ -1028,6 +1028,10 @@ async function makeSetting(column) {
 // The verb of the primary button, as a running action shows it.
 const VERBING = {Reduce: 'Reducing', Export: 'Exporting'};
 
+// The verb of the primary button of the batch shown as the page says that a
+// row went through it: "reduced" or "exported".
+const verbed = () => ({Reduce: 'reduced', Export: 'exported'})[view.state.action.verb];
+
 // The reduce button, its menu, and the badges of the Settings tab.
 function renderAction(action, settingsChanged) {
   const button = $('reduce');
@@ -1110,8 +1114,7 @@ function renderSubmitErrors(errors) {
     return;
   }
   if (key === view.dismissed || key === shownMessage) return;
-  const done = view.state.action.verb === 'Export' ? 'exported' : 'reduced';
-  showMessage(`Nothing was ${done}.`, errors.map((e) => e.text), key);
+  showMessage(`Nothing was ${verbed()}.`, errors.map((e) => e.text), key);
 }
 
 function renderFollow(follow) {
@@ -1151,7 +1154,7 @@ function startFollowing() {
   const {title, follow} = view.state;
   const done = exportMethodOf(view.state) === 'catalogue'
     ? `its rows not exported yet and the rows that arrive are exported to SciCat. ${NOT_REMOVED}`
-    : 'its rows not reduced yet are reduced.';
+    : `its rows not ${verbed()} yet are ${verbed()}.`;
   const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and ${done}`;
   if (confirm(question)) act('follow');
 }
@@ -1552,7 +1555,7 @@ async function loadRow() {
     view.detail = '';
     const text = view.selected.length > 1
       ? 'Select only one row to see its details.'
-      : 'Select a row to see what it was reduced with, or why it failed.';
+      : `Select a row to see what it was ${verbed()} with, or why it failed.`;
     pane.replaceChildren(h('div', {class: 'empty', text}));
     return;
   }
@@ -1588,14 +1591,14 @@ function renderRow(detail) {
       ? h(
           'section',
           {class: 'reduced-with'},
-          h('h3', {text: `${tried ? 'Tried' : 'Reduced'} on ${when(detail.created)} with`}),
+          h('h3', {text: `${tried ? 'Tried' : capitalized(verbed())} on ${when(detail.created)} with`}),
           detail.differs.length > 0 &&
             h('p', {class: 'hint differs', text: `Differs from what the row takes now in ${detail.differs.map((n) => settingsNames[n] ?? n).join(', ')}.`}),
           summary(detail.reduced_with, detail.differs),
           detail.differs.length > 0 &&
             h('button', {type: 'button', text: 'Put these settings in the form', onclick: useSettings}),
         )
-      : !row.record && h('p', {class: 'hint', text: 'Not reduced yet.'}),
+      : !row.record && h('p', {class: 'hint', text: `Not ${verbed()} yet.`}),
   ];
   const pane = $('tab-row');
   const focused = pane.contains(document.activeElement) && document.activeElement.textContent;

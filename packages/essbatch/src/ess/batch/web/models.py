@@ -279,9 +279,9 @@ class State(BaseModel):
 
     ``start`` changes when the server restarts, ``revision`` with each change.
     ``notes`` are the note columns except ``name``, ``columns`` the
-    parameter columns except ``name``, and ``output_columns`` the outputs of
-    text, a number, or true or false (:func:`~ess.batch.export.plain_outputs`)
-    that are no column of the table.
+    parameter columns except the ``name`` of an export spec, and
+    ``output_columns`` the plain outputs
+    (:func:`~ess.batch.export.plain_outputs`) that are no column of the table.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.

@@ -360,7 +360,7 @@ TABLE = Entry('table', data_of, table_of)
 SOURCE = Entry('source', _source_data, partial(_checked, TypeAdapter(SourceEntry)))
 # What earlier versions stored of a batch, as output_options.json and
 # publish.json: nothing reads them, and removing the batch deletes them.
-_LEFT = tuple(Entry(part, _as_is, _as_is) for part in ('output_options', 'publish'))
+_LEGACY = tuple(Entry(part, _as_is, _as_is) for part in ('output_options', 'publish'))
 
-LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, *_LEFT)
+LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, *_LEGACY)
 """Every entry of a label, the header first, which removing a batch deletes."""

@@ -994,7 +994,7 @@ It refuses a second export batch of the afternoon to the catalogue, and names th
 An export batch may follow, and exports each result once its row is `done`.
 
 A row with status `done` is exported, and the outputs of its record state where: `pid` for the catalogue, `folder` and `files` for files.
-The page shows `pid` and `folder` as columns after Status, and the tab Result lists the outputs of the row selected, `files` one per line.
+How the page shows them is in the [README of the page](../src/ess/batch/web/README.md#the-browser).
 A failed upload is a failed row.
 If the catalogue rejects the dataset, the files are removed, and reducing the row again uploads again.
 If it fails otherwise after the transfer, the files stay, and reducing the row again fails and names the record to look for in the catalogue.

@@ -156,7 +156,7 @@ class Pages:
     ) -> None:
         self.intake = intake
         self._writers = {} if writers is None else writers
-        self.catalogue = catalogue is not None
+        self.has_catalogue = catalogue is not None
         self.contact: Person | None = None
         if catalogue is not None:
             from ess.apps.scicat import principal_investigator  # needs the extra scicat
@@ -377,7 +377,7 @@ class Pages:
         """The rows of the export batch ``label`` that are done, and all its rows."""
         try:
             states, _ = self.intake.manager.batch(label).shown()
-        except Exception:  # the page of the batch shows why
+        except (KeyError, ValueError, OSError):  # the page of the batch shows why
             return None
         done = sum(s.status == 'done' for s in states.values())
         return done, len(states)
@@ -417,7 +417,7 @@ class Pages:
             method
             for method in _METHODS
             if export_spec_name(spec.name, method) in bound
-            and (method != 'catalogue' or self.catalogue)
+            and (method != 'catalogue' or self.has_catalogue)
         ]
 
     def export(self, label: str, method: ExportMethod) -> Made:
@@ -694,12 +694,13 @@ class Pages:
             pending = client.status(client.records()).count(Status.PENDING)
             if pending == 1:
                 raise Rejected(
-                    'A reduction has not ended. Cancel it, or wait until it ends.'
+                    'A reduction or an export has not ended. Cancel it, or wait '
+                    'until it ends.'
                 )
             if pending:
                 raise Rejected(
-                    f'{pending} reductions have not ended. Cancel them, or wait '
-                    'until they end.'
+                    f'{pending} reductions or exports have not ended. Cancel them, '
+                    'or wait until they end.'
                 )
             self.lock.closed = True
 

@@ -57,6 +57,7 @@ from ..export import (
     by_writer,
     export_method,
     export_table,
+    is_export_spec,
     not_cleared,
     output_texts,
     plain_outputs,
@@ -790,6 +791,9 @@ class Page:
     @_action
     def cancel(self) -> str:
         self.batch.cancel()
+        if is_export_spec(self.batch.spec):
+            # An upload cannot be stopped once it has started.
+            return 'Cancelled the rows not started; a row being exported finishes.'
         return 'Cancelled the rows still running.'
 
     @_action
@@ -898,9 +902,8 @@ class Page:
         except ValueError as error:
             raise Rejected(f'{request_error_text(error)}.') from None
         self._fill(settings)
-        return (
-            f'The form shows the settings {name} was reduced with. Apply to use them.'
-        )
+        past = view.verb(self.batch.spec).past
+        return f'The form shows the settings {name} was {past} with. Apply to use them.'
 
     # The header
 

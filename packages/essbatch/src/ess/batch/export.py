@@ -551,8 +551,8 @@ def _record_of(reference: Any) -> str | None:
 
 def output_text(value: Any) -> str:
     """
-    An output ``value`` as text: a list one item per line. An output of a
-    record of a spec no longer bound reads as a ``DataGroup`` of its value.
+    An output ``value`` as text: a list as one item per line. An output of a
+    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
     """
     if isinstance(value, sc.DataGroup) and 'value' in value:
         value = value['value']
@@ -568,10 +568,10 @@ def plain_outputs(
     spec: WorkflowSpec[Any, Any], *, lists: bool = False
 ) -> tuple[str, ...]:
     """
-    The outputs of ``spec`` of text, a number, or true or false, such as the
-    ``pid`` of a catalogue export: those that a column can show. With
-    ``lists``, also those of a list of such, such as the ``files`` of a files
-    export.
+    The plain outputs of ``spec``: its outputs of text, a number, or true or
+    false, such as the ``pid`` of a catalogue export, which a column can show.
+    With ``lists``, also those of a list of such, such as the ``files`` of a
+    files export.
     """
     names = []
     for name, info in spec.outputs.model_fields.items():

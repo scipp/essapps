@@ -277,8 +277,8 @@ Exit status:
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
          file, or a row that cannot be reduced or exported
-    3    reduce, export-batch or follow left a row not done, such as one that failed; or
-         --print-record found no row that is done
+    3    reduce, export-batch or follow left a row not done, such as one that
+         failed; or --print-record found no row that is done
     130  follow ended at once by a second SIGINT (143: SIGTERM, 129: SIGHUP)
 
 One process works on a folder at a time: a command fails on a folder that
@@ -961,13 +961,19 @@ def _export_batch(given: _Context) -> pd.DataFrame:
         from ess.apps.scicat import principal_investigator
 
         catalogue = _the_catalogue(given, client.proposal)
-        assert catalogue is not None  # noqa: S101 (the check asks for -c)
+        if catalogue is None:
+            raise ValueError('export-batch --to catalogue needs -c/--catalogue')
         contact = principal_investigator(catalogue, client.proposal)
-    name = export_spec_name(manager.batch(label).spec.name, args.to)
+    read = manager.batch(label).spec
+    if is_export_spec(read):
+        raise ValueError(f'{label}: an export batch; export the batch it reads')
     try:
-        spec = manager.spec_named(name)
+        spec = manager.spec_named(export_spec_name(read.name, args.to))
     except (KeyError, ValueError):
-        raise ValueError(f'{label}: its results cannot be exported') from None
+        raise ValueError(
+            f'{label}: {read.name} has no output of a group type of its own, '
+            'which an export takes'
+        ) from None
     settings = None
     if args.set:
         template = _with_set(Template(spec, params={}), spec, dict(args.set))
@@ -1604,9 +1610,9 @@ def _export_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         '--format',
         metavar='FORMAT',
-        help='with -l, the name of the format to write, as template lists the '
-        'formats of an export spec; else the first that -a gives for the spec, '
-        'or scipp-hdf5',
+        help='with -l, the format to write, one that template lists for the '
+        'export spec to files; the first that -a gives for the spec, or '
+        'scipp-hdf5, if not given. The rows of TABLE are written as scipp-hdf5',
     )
 
 
@@ -1623,8 +1629,8 @@ def _export_batch_arguments(command: argparse.ArgumentParser) -> None:
         '--as',
         dest='as_label',
         metavar='LABEL',
-        help='the label of the export batch; LABEL-files or LABEL-catalogue if '
-        'not given',
+        help='the label of the export batch; that of -l with -files or '
+        '-catalogue added, if not given',
     )
     command.add_argument(
         '--set',
