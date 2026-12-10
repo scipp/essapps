@@ -21,7 +21,7 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
@@ -610,13 +610,27 @@ def export_settings(
     return settings
 
 
-_TITLES: dict[ExportMethod, str] = {'files': 'files', 'catalogue': 'SciCat'}
+_TITLES: dict[ExportMethod, str] = {
+    'files': 'Files export',
+    'catalogue': 'SciCat export',
+}
 """The end of the title of an export batch, by its method."""
 
 
-def export_title(title: str, method: ExportMethod) -> str:
-    """The title of an export batch by ``method`` of a batch titled ``title``."""
-    return f'{title}: {_TITLES[method]}'
+def export_title(title: str, method: ExportMethod, taken: Collection[str] = ()) -> str:
+    """
+    The title of an export batch by ``method`` of a batch titled ``title``,
+    with the first number that no title of ``taken`` has with it::
+
+        export_title('I(Q)', 'files', ['I(Q): Files export'])
+        # 'I(Q): Files export 2'
+    """
+    first = f'{title}: {_TITLES[method]}'
+    n, free = 1, first
+    while free in taken:
+        n += 1
+        free = f'{first} {n}'
+    return free
 
 
 def create_export(
@@ -633,20 +647,24 @@ def create_export(
     """
     Make an export batch of the batch ``label`` by ``method``, with every row
     that has a result now and the first settings of :func:`export_settings`,
-    ``settings`` on top; its ``Batch``. The title is
-    ``'<title of the batch>: files'`` or ``'<title of the batch>: SciCat'``
-    unless given.
+    ``settings`` on top; its ``Batch``. The title is that of
+    :func:`export_title` unless given.
 
     Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
     spec cannot be exported, ``intake`` lacks its export source, or as
     :meth:`.intake.Intake.create` raises.
     """
     manager = intake.manager
-    header = manager.headers()[label]
+    headers = manager.headers()
+    header = headers[label]
     spec = manager.batch(label).spec.name
     return intake.create(
         export_spec_name(spec, method),
-        title=export_title(header.title, method) if title is None else title,
+        title=(
+            export_title(header.title, method, [h.title for h in headers.values()])
+            if title is None
+            else title
+        ),
         source=export_source_name(spec),
         upstream={'results': label},
         settings={**export_settings(manager, label, contact), **(settings or {})},

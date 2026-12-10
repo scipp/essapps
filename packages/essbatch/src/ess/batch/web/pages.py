@@ -32,7 +32,6 @@ from ..export import (
     create_export,
     export_method,
     export_spec_name,
-    export_title,
     is_export_spec,
     plain_outputs,
 )
@@ -416,9 +415,6 @@ class Pages:
         (:func:`~ess.batch.export.create_export`), with the principal
         investigator as owner and contact if the pages have a catalogue.
 
-        Its title is that of :func:`~ess.batch.export.create_export`, with a
-        number after it if another batch has that title.
-
         Raises :class:`~.errors.NotFound` if no batch has ``label``, and
         :class:`~.errors.Rejected` if "+ Export" does not offer ``method``
         (:meth:`export_methods`) or the batch layer raises.
@@ -437,18 +433,8 @@ class Pages:
                     label,
                     method,
                     contact=self.contact,
-                    title=self._free_title(export_title(self.titles()[label], method)),
                 )
             return Made(label=batch.label)
-
-    def _free_title(self, title: str) -> str:
-        """``title``, or ``title`` and the first number that no batch has with it."""
-        taken = set(self.titles().values())
-        n, free = 1, title
-        while free in taken:
-            n += 1
-            free = f'{title} {n}'
-        return free
 
     def _reads_files(self, label: str) -> bool:
         """Whether the row source of the batch of ``label`` reads the files table."""
@@ -730,11 +716,6 @@ _METHODS: dict[ExportMethod, str] = {
 }
 """The title of each export method in the menu "+ Export"."""
 
-_CHIPS: dict[ExportMethod, str] = {
-    'files': 'Files export',
-    'catalogue': 'SciCat export',
-}
-
 
 def _exports_of(label: str, batches: Sequence[BatchRow]) -> list[BatchRow]:
     """The export batches among ``batches`` that read the batch ``label``."""
@@ -742,14 +723,19 @@ def _exports_of(label: str, batches: Sequence[BatchRow]) -> list[BatchRow]:
 
 
 def _chip(export: BatchRow, batches: Sequence[BatchRow]) -> str:
-    """The text of the chip of ``export``, an export batch (:attr:`.Linked.chip`)."""
-    read = list(export.upstream.values())
-    siblings = [
-        b
-        for b in batches
-        if b.export == export.export and list(b.upstream.values()) == read
-    ]
-    return export.title if len(siblings) > 1 else _CHIPS[export.export]  # type: ignore[index]
+    """
+    The text of the chip of ``export``, an export batch (:attr:`.Linked.chip`):
+    its title without the title of the batch read before it, if it has that::
+
+        'I(Q): Files export 2'  # chip 'Files export 2'
+        'Published set'         # chip 'Published set'
+    """
+    titles = {b.label: b.title for b in batches}
+    for label in export.upstream.values():
+        prefix = f'{titles.get(label, label)}: '
+        if export.title.startswith(prefix) and export.title != prefix:
+            return export.title.removeprefix(prefix)
+    return export.title
 
 
 def pages_of(

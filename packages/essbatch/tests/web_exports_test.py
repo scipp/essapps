@@ -164,7 +164,8 @@ def test_clear_all_outputs_names_the_export_batches_it_left(pages: Pages) -> Non
 
     assert cleared.notice == (
         'Cleared the outputs of every batch. Reduce computes them again. Left the '
-        'outputs of the export batches, which are what they exported: Runs: files.'
+        'outputs of the export batches, which are what they exported: Runs: Files '
+        'export.'
     )
 
 
@@ -177,7 +178,8 @@ def test_removing_a_files_export_says_that_its_files_are_deleted(
     removed = pages.remove(batch.label, clear=False)
 
     assert removed.notice == (
-        f'Removed Runs: files and the files it exported, in exports/{batch.label}.'
+        f'Removed Runs: Files export and the files it exported, in '
+        f'exports/{batch.label}.'
     )
     assert not (exports_root(tmp_path) / batch.label).exists()
 
@@ -224,16 +226,33 @@ def test_the_fork_of_the_chain_counts_no_export_batch(pages: Pages) -> None:
     assert downstream == [[label_of(pages, 'Subtracted')]]
 
 
-def test_two_files_exports_of_one_batch_show_their_titles(pages: Pages) -> None:
+def test_two_files_exports_of_one_batch_are_numbered_and_chips_leave_out_the_read(
+    pages: Pages,
+) -> None:
     label = label_of(pages, 'Runs')
     first = opened(pages, label).post('/api/exports', json={'method': 'files'})
     second = opened(pages, label).post('/api/exports', json={'method': 'files'})
 
+    titles = pages.intake.manager.headers()
     chips = [e['chip'] for e in chain(pages, label)['exports']]
 
     assert first.status_code == second.status_code == 200
-    assert chips == ['Runs: files', 'Runs: files 2']
-    assert chain(pages, second.json()['label'])['shown']['chip'] == 'Runs: files 2'
+    assert titles[second.json()['label']].title == 'Runs: Files export 2'
+    assert chips == ['Files export', 'Files export 2']
+    assert chain(pages, second.json()['label'])['shown']['chip'] == 'Files export 2'
+
+
+def test_a_renamed_export_batch_shows_its_whole_title_on_its_chip(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+    made = create_export(pages.intake, label, 'files')
+    pages.intake.manager.change(made.label, title='Published set')
+
+    (chip,) = [e['chip'] for e in chain(pages, label)['exports']]
+
+    assert chip == 'Published set'
+    assert chain(pages, made.label)['shown']['chip'] == 'Published set'
 
 
 def test_the_chip_of_an_export_batch_counts_its_rows_exported(
@@ -295,7 +314,7 @@ def test_an_export_batch_made_on_the_page_has_the_pi_as_owner_and_contact(
     made = opened(pages, label).post('/api/exports', json={'method': 'catalogue'})
 
     batch = pages.intake.manager.batch(made.json()['label'])
-    assert pages.intake.manager.headers()[batch.label].title == 'Runs: SciCat'
+    assert pages.intake.manager.headers()[batch.label].title == 'Runs: SciCat export'
     assert (batch.settings['owner'], batch.settings['contact_email']) == (
         'Ada Lovelace',
         'ada.lovelace@example.org',

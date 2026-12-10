@@ -988,7 +988,7 @@ The other parameters are settings, or columns where a person makes them so (ADR 
 | `owner`, `contact_email` | required by the catalogue export spec |
 
 `create_export` gives the batch its first settings: the title of the batch read before `{name}`, its description, and the owner and contact given; `settings` replaces any of them.
-It titles the batch after the batch read, "Afternoon: SciCat" or "Afternoon: files".
+It titles the batch after the batch read, "Afternoon: SciCat export" or "Afternoon: Files export", then "Afternoon: Files export 2".
 `intake.create(export_spec_name('loki-iofq', 'files'), source='export-loki-iofq', upstream={'results': 'afternoon'}, ...)` makes the same batch with other settings.
 An export batch may follow, and exports each result once its row is `done`.
 

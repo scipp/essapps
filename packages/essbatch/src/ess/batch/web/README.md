@@ -209,12 +209,12 @@ A batch whose row source reads the files table states the proposal of the worksp
 The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
 A click on a batch, in the list, on the map or in the chain, shows its rows.
-After the batch shown, the header has a chip per export batch of it, "SciCat export" or "Files export" with its rows done of all, and the control **+ Export**.
-A chip shows the title of its batch where two export batches of one batch have one method.
+After the batch shown, the header has a chip per export batch of it, with the count of its rows done, such as 5/9, and the control **+ Export**.
+A chip shows the title of its batch without the title of the batch read before it, such as "Files export 2" for "I(Q): Files export 2", and the whole title otherwise; so does the header of the export batch.
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
 The levels and the fork of the chain leave out export batches; an export batch shows the chain of its batch read, then its own chip, and no **+ Export**.
-In a narrow window the chips and **+ Export** shrink before the chain does.
+More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**. A chip ends its title in an ellipsis and keeps its count.
 The list of batches puts each export batch after its batch read, marked, and states its method.
 
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.

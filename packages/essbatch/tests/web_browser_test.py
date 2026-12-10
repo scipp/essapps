@@ -18,7 +18,7 @@ import socket
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
@@ -3143,10 +3143,15 @@ def test_the_button_of_an_export_batch_and_its_menu_say_export(
 
 
 def exported_by_menu(page: Any, method: str) -> None:
-    """Make an export batch of the batch shown by ``method``, and export its rows."""
+    """
+    Make an export batch of the batch shown by ``method``, and export its rows,
+    with a yes to the question before an export to SciCat.
+    """
     export_by_menu(page, method)
     page.wait_for_selector('#exports', state='hidden')
     page.wait_for_selector('#reduce:not([disabled])')
+    if method == 'catalogue':
+        page.once('dialog', lambda dialog: dialog.accept())
     page.click('#reduce')
     page.wait_for_selector('#reduce .label:has-text("Nothing left to export")')
 
@@ -3353,35 +3358,62 @@ def test_without_a_catalogue_export_offers_files_only(
     assert offered == ['Files on the server']
 
 
-def test_in_a_narrow_window_the_exports_give_way_before_the_batches_read(
+def exports_of_iofq(page: Any, methods: Sequence[str]) -> None:
+    """Show I(Q), with an export batch of it by each of ``methods``."""
+    labels = {
+        h.title: label for label, h in page.pages.intake.manager.headers().items()
+    }
+    for method in methods:
+        page.pages.export(labels['I(Q)'], method)
+    page.click('#chain a.link:has-text("I(Q)")')
+    shows(page, 'I(Q)')
+
+
+def test_in_a_narrow_window_the_chips_fold_into_one_menu_and_come_back(
     exporting: Any,
 ) -> None:
     page = exporting
-    page.click('#chain a.link:has-text("I(Q)")')
-    shows(page, 'I(Q)')
-    for method in ('files', 'files', 'catalogue'):
-        export_by_menu(page, method)
-        page.wait_for_selector('#exports', state='hidden')
-        page.click('#chain a.link:has-text("I(Q)")')
-        shows(page, 'I(Q)')
+    exports_of_iofq(page, ['catalogue', 'files', 'files'])
+    wide = page.locator('#exports .export-chips > a').all_inner_texts()
 
     page.set_viewport_size({'width': 900, 'height': 700})
-    runs = page.evaluate(CUT, '#chain ol a.link')
-    chips = page.evaluate(CUT, '#exports .export-chips')
+    page.wait_for_selector('#exports.folded')
+    folded = page.inner_text('#exports .exports-menu > .menu-button')
+    chips = page.locator('#exports .export-chips > a').count()
     files = page.locator('#files').bounding_box()
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.wait_for_selector('#exports:not(.folded) .export-chips')
 
-    assert not runs
-    assert chips
+    assert [w.split('\n')[0] for w in wide] == [
+        'SciCat export',
+        'Files export',
+        'Files export 2',
+    ]
+    assert folded.split('\n')[0].strip() == 'Exports 3'
+    assert chips == 0
     assert files['x'] + files['width'] <= 900
 
 
-CUT = """(selector) => {
-  const element = document.querySelector(selector);
-  return element.scrollWidth > element.clientWidth
-    || element.getBoundingClientRect().right
-      > element.parentElement.getBoundingClientRect().right + 1;
-}"""
-"""Whether the element of a selector is cut: narrower than what it holds."""
+def test_more_than_three_exports_fold_into_a_menu_of_each_and_of_export(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exports_of_iofq(page, ['files'] * 4)
+    page.click('#exports .exports-menu > .menu-button')
+
+    items = page.locator('#exports .exports-menu .menu-items > *').all_inner_texts()
+
+    assert [i.split('\n')[0] for i in items] == [
+        'Files export',
+        'Files export 2',
+        'Files export 3',
+        'Files export 4',
+        '',
+        'Files on the server',
+        'SciCat',
+    ]
+    page.click('#exports .exports-menu a:has-text("Files export 3")')
+    shows(page, 'Files export 3')
 
 
 def test_an_export_to_scicat_without_an_owner_opens_at_its_settings(

@@ -308,7 +308,10 @@ def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_the_r
     }
 
     assert batch.settings['dataset_name'] == 'Morning {name}'
-    assert sorted(titles.values()) == ['Morning: SciCat', 'Morning: files']
+    assert sorted(titles.values()) == [
+        'Morning: Files export',
+        'Morning: SciCat export',
+    ]
 
 
 def test_the_settings_offer_the_formats_as_a_picker_and_the_outputs_as_boxes(

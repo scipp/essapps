@@ -173,9 +173,9 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }
 .chain .menu-items .batch-title { max-width: 48ch; }
 .chain .menu-items .link:hover { background: var(--accent-soft); }
-/* The export batches of the batch shown, and "+ Export", give way before
-   the batches of the chain: they shrink first, and the chips are cut as a
-   whole. A menu cuts its button only, so that its items still open below. */
+/* The chips of the export batches of the batch shown give way before the
+   batches of the chain: they shrink first, and once one is cut the page folds
+   them into the menu "Exports n", which, as "+ Export", does not shrink. */
 .chain .exports {
   display: flex;
   flex: 0 1000000 auto;
@@ -187,13 +187,16 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   border-left: 1px solid var(--line);
 }
 .chain .exports[hidden] { display: none; }
+.chain .exports.folded, .chain .exports:not(:has(.export-chips)) { flex-shrink: 0; }
 .chain .export-chips { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: clip; overflow-clip-margin: 3px; }
 .chain .export-chips > .link { flex: none; }
-.chain .exports .link .n { margin-left: 6px; font-size: 12px; }
-.chain .export-menu { flex: 0 1 auto; min-width: 0; }
-.chain .export-menu > .menu-button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-style: dashed; }
-.chain .export-menu .caret { margin-left: 4px; }
-.chain .export-menu .menu-items { left: auto; right: 0; }
+.chain .exports .link .n { flex: none; margin-left: 6px; font-size: 12px; }
+.chain :is(.export-menu, .exports-menu) { flex: none; }
+.chain .export-menu > .menu-button { border-style: dashed; }
+.chain :is(.export-menu, .exports-menu) .caret { margin-left: 4px; }
+.chain :is(.export-menu, .exports-menu) .menu-items { left: auto; right: 0; }
+.chain .exports-menu .menu-items .link { justify-content: space-between; }
+.menu-separator { margin: 4px 0; border-top: 1px solid var(--line); }
 .chain .proposal { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; }
 .chain .proposal:empty { display: none; }
 /* The proposal shortens before the title. */

@@ -425,34 +425,76 @@ function renderChain(state) {
   $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
   const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
   shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
-  const chips = chain.exports.map((linked) => chainLink(linked, batches));
-  $('exports').replaceChildren(...(chips.length ? [h('div', {class: 'export-chips'}, chips)] : []), ...exportMenu(state.export_methods));
-  $('exports').hidden = !$('exports').children.length;
+  $('exports').drawn = {exports: chain.exports, methods: state.export_methods, batches};
+  drawExports();
+}
+
+// At most this many chips of export batches show in the header; more fold
+// into the menu "Exports n".
+const MAX_CHIPS = 3;
+
+// The export batches of the batch shown, and "+ Export": a chip per export
+// batch, unless there are more than MAX_CHIPS or the chips do not fit, which
+// fold into one menu. Drawn again when the window changes width, since the
+// chips may fit then.
+function drawExports() {
+  const box = $('exports');
+  if (!box.drawn) return;
+  const {exports, methods, batches} = box.drawn;
+  box.hidden = !exports.length && !methods.length;
+  box.classList.remove('folded');
+  if (exports.length > MAX_CHIPS || !drawChips(box, exports, methods, batches)) {
+    box.classList.add('folded');
+    box.replaceChildren(foldedExports(exports, methods, batches));
+  }
+}
+
+// Draws a chip per export batch and "+ Export" in `box`; whether every chip
+// fits whole.
+function drawChips(box, exports, methods, batches) {
+  const chips = exports.map((linked) => chainLink(linked, batches));
+  box.replaceChildren(...(chips.length ? [h('div', {class: 'export-chips'}, chips)] : []), ...exportMenu(methods));
+  const row = box.querySelector('.export-chips');
+  return !row || row.scrollWidth <= row.clientWidth + 1;
+}
+
+// The entries of "+ Export": a button per export method offered.
+const exportEntries = (methods) =>
+  methods.map(({method, title}) => h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: title, onclick: () => makeExport(method)}));
+
+// A control of the header that opens a menu of `items`.
+function headerMenu(className, label, items) {
+  const menu = h(
+    'div',
+    {class: `menu ${className}`},
+    h('button', {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)}, label, h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'})),
+    h('div', {class: 'menu-items', role: 'menu', hidden: true}, items),
+  );
+  return menu;
 }
 
 // The control "+ Export ▾": a menu of the export methods offered, none if
 // there is none.
-function exportMenu(methods) {
-  if (!methods.length) return [];
-  const menu = h(
-    'div',
-    {class: 'menu export-menu'},
-    h(
-      'button',
-      {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)},
-      '+ Export',
-      h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
-    ),
-    h(
-      'div',
-      {class: 'menu-items', role: 'menu', hidden: true},
-      methods.map(({method, title}) =>
-        h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: title, onclick: () => makeExport(method)}),
-      ),
-    ),
-  );
-  return [menu];
+const exportMenu = (methods) => (methods.length ? [headerMenu('export-menu', '+ Export', exportEntries(methods))] : []);
+
+// The control "Exports n ▾": a menu of every export batch, its title and how
+// many of its rows are done, then the entries of "+ Export".
+function foldedExports(exports, methods, batches) {
+  const links = exports.map((linked) => {
+    const link = chainLink(linked, batches);
+    link.setAttribute('role', 'menuitem');
+    return link;
+  });
+  const entries = exportEntries(methods);
+  const separator = links.length && entries.length ? [h('div', {class: 'menu-separator', role: 'separator'})] : [];
+  return headerMenu('exports-menu', `Exports ${exports.length} `, [...links, ...separator, ...entries]);
 }
+
+window.addEventListener('resize', () => {
+  const box = $('exports');
+  // An open menu stays as it is until it closes.
+  if (!box.querySelector('.menu-items:not([hidden])')) drawExports();
+});
 
 // Makes the export batch of the batch shown by `method`, and shows it: in
 // the tab Settings if its settings are rejected, such as without an owner.
