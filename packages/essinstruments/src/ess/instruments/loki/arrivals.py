@@ -13,8 +13,9 @@ The I(Q) workflow is real. Every run is a copy of one raw file of LoKI with all
 nine banks, whose counts are noise, with the events of some of its pulses only and
 its own run number (:func:`.copies.copy_run`). So the I(Q) of each sample minus
 its can is not 0. The empty-beam run and the beam centre are made up here. The page
-lists the first batches of a local workspace of :data:`.app.LOKI`: "I(Q)", of each
-sample run and can run, and "Subtracted", of each sample run minus its can.
+lists the first batches of a local workspace of :data:`.app.LOKI`: "Runs", of each
+run, "I(Q)", of each sample run and can run, and "Subtracted", of each sample run
+minus its can.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from pathlib import Path
 from typing import Any
 
 from ess.batch import (
-    CorrectedFiles,
     FolderDefinitions,
     Header,
     WorkspaceHeader,
@@ -125,7 +125,6 @@ class Instrument:
 
 def pages(
     client: Client,
-    files: CorrectedFiles,
     definitions: FolderDefinitions,
     header: WorkspaceHeader,
     instrument: Instrument,
@@ -144,11 +143,12 @@ def pages(
     follow:
         Whether the batches "I(Q)" and "Subtracted" follow.
     """
-    first = [dataclasses.replace(b, follow=follow) for b in LOKI.first['local']]
+    first = [
+        dataclasses.replace(b, follow=b.follow or follow) for b in LOKI.first['local']
+    ]
     return pages_of(
         dataclasses.replace(LOKI, first={'local': first}),
         client,
-        files,
         definitions,
         header,
         interval=interval,
@@ -204,7 +204,7 @@ def main() -> None:
         nargs='?',
         const=5.0,
         metavar='SECONDS',
-        help='make the batches follow the files, a step every SECONDS (5)',
+        help='make I(Q) and Subtracted follow, as Runs does; a step every SECONDS (5)',
     )
     args = parser.parse_args()
     if args.start is not None and args.arrive is None:
@@ -217,7 +217,7 @@ def main() -> None:
     instrument = Instrument(directory)
     header = WorkspaceHeader(Header(directory.name))
     write_workspace_header(directory, header)
-    client, files, definitions = open_workspace(
+    client, definitions = open_workspace(
         directory, header, LOKI.bindings, allowed=file_sources(['local'])
     )
     _say(f'folder {directory}')
@@ -237,7 +237,6 @@ def main() -> None:
             arrive(group)
         made = pages(
             client,
-            files,
             definitions,
             header,
             instrument,

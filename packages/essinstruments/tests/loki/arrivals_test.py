@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 import pytest
 from ess.batch import (
-    CorrectedFiles,
     FolderDefinitions,
     Header,
     WorkspaceHeader,
@@ -32,7 +31,7 @@ CAN, SAMPLE = measurements(2)[:2]
 """The runs of the can D2O buffer, and those of a sample in it."""
 
 
-def opened(folder: Path) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
+def opened(folder: Path) -> tuple[Client, FolderDefinitions]:
     """The local workspace in ``folder``, opened with LoKI's bindings."""
     return open_workspace(folder, HEADER, BINDINGS, allowed=file_sources(['local']))
 
@@ -42,10 +41,10 @@ def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     folder = create_workspace(tmp_path, 'arrivals', HEADER)
     instrument = Instrument(folder)
     instrument.measure(CAN)
-    client, files, definitions = opened(folder)
+    client, definitions = opened(folder)
     with client:
         made = pages(
-            client, files, definitions, HEADER, instrument, banks=ONE_BANK, follow=True
+            client, definitions, HEADER, instrument, banks=ONE_BANK, follow=True
         )
         yield TestClient(create_app(made)), instrument, client
 

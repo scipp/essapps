@@ -29,23 +29,29 @@ on the page lists no run until then::
 datasets of the proposal in that SciCat (:class:`~ess.apps.scicat.ScicatFiles`).
 The server logs in to each profile at its start, as :mod:`.scicat` describes, and
 does not log in again once the login expires. ``--no-local`` refuses local
-workspaces, for a server that allows SciCat only. SciCat states no role, so the
-Runs view shows the runs without one until a person sets it. A run is read from the
-path SciCat states, such as ``/ess/raw/...``. So reducing works only where that path
+workspaces, for a server that allows SciCat only. A run is read from the path
+SciCat states, such as ``/ess/raw/...``. So reducing works only where that path
 is mounted.
 
-A local workspace opened with no batch gets a chain of two batches:
+Every workspace opened with no batch gets the batch "Runs" first, and it follows:
+a row per raw run (:func:`~.batch.per_run`), with the run summary
+(:data:`~.specs.RUN_SUMMARY`), the events of each bank and over the run. Its
+cells role, sample and can are taken from the metadata of the file when the row
+is added. SciCat states no role, so in a workspace of SciCat they are empty until
+a person writes them into the cells of "Runs". An edited cell reaches the rows
+that the other batches make later, and no row that they have.
 
-- "I(Q)": a row per run of role sample or background, with the last transmission
-  run of its sample (:func:`~.batch.pair_by_sample`).
+A local workspace also gets a chain of two batches:
+
+- "I(Q)": a row per run of role sample or background in "Runs", with the last
+  transmission run of its sample (:func:`~.batch.pair_by_sample`).
 - "Subtracted": a row per sample run whose I(Q) is done in "I(Q)", minus the I(Q)
-  of its can (:func:`~.batch.subtracted`).
+  of the can that its cell can in "Runs" holds (:func:`~.batch.subtracted`).
 
-A workspace of SciCat opened with no batch gets a batch of the bank histogram
-(:data:`~.specs.BANK_HISTOGRAM`), with a row per raw run. The tab "Output" writes
-I(Q) as NXcanSAS (:mod:`.writers`), and any output as scipp HDF5. The description
-of a result of "Subtracted" starts with ``Sample 70004, can subtracted 70001``: the
-run of the sample and the run of its can.
+The tab "Output" writes I(Q) as NXcanSAS (:mod:`.writers`), and any output as
+scipp HDF5. The description of a result of "Subtracted" starts with
+``Sample 70004, can subtracted 70001``: the run of the sample and the run of its
+can.
 
 ``essbatch`` makes the same batches on the workspace, and a beam centre for I(Q)
 to use. With runs of the folder, write two templates::
@@ -62,25 +68,40 @@ to use. With runs of the folder, write two templates::
       wavelength: {start: 3.0, stop: 10.0, num_bins: 35}
       q: {start: 0.01, stop: 1.0, num_bins: 100}
 
-I(Q) reads the beam centre by the record that ``--print-record`` writes and
-``--set`` passes on (``essbatch --help``)::
+The batch of the runs comes first, since the other row sources read it.
+``--upstream NAME=LABEL`` gives the batch that a source reads as ``NAME``
+(``essbatch sources`` lists them). I(Q) reads the beam centre by the record that
+``--print-record`` writes and ``--set`` passes on (``essbatch --help``)::
 
     set -e
     B="essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI"
-    CENTRE=$($B reduce centre.yaml -l centre --remaining --print-record)
-    $B reduce iofq.yaml -l iofq --source measured-runs \\
-        --set beam_centre=$CENTRE.centre
+    echo 'spec: {name: loki-run-summary, version: 1}' > runs.yaml
     echo 'spec: {name: loki-subtract, version: 2}' > subtract.yaml
-    $B reduce subtract.yaml -l subtracted --source subtracted --upstream iofq
+    $B reduce runs.yaml -l runs --source runs
+    CENTRE=$($B reduce centre.yaml -l centre --remaining --print-record)
+    $B reduce iofq.yaml -l iofq --source measured-runs --upstream runs=runs \\
+        --set beam_centre=$CENTRE.centre
+    $B reduce subtract.yaml -l subtracted --source subtracted \\
+        --upstream runs=runs --upstream iofq=iofq
 
-The first step changes nothing when run again. The last two make the batches, so
-run them once; later, ``reduce -l iofq --set beam_centre=$CENTRE.centre
---remaining --settings-changed`` gives I(Q) a new beam centre.
+The step of the beam centre changes nothing when run again. The other three make
+the batches, so run them once; later, ``reduce -l iofq --set
+beam_centre=$CENTRE.centre --remaining --settings-changed`` gives I(Q) a new beam
+centre. For the runs that arrive later, let the three batches follow::
+
+    $B follow -l runs --steps 1
+    $B follow -l iofq --steps 1
+    $B follow -l subtracted
+
+A role, a sample or a can is corrected in the batch of the runs::
+
+    $B show -l runs -o runs.csv   # edit the column role, sample or can
+    $B reduce runs.yaml runs.csv -l runs --remaining
 
 ``essbatch reduce`` persists the outputs, so the page then offers the beam centre
-under "Beam centre", "From a result". The page lists the batches centre, iofq and
-subtracted, so it makes no batch when it opens the workspace. The tab Result of the
-batch centre shows the rear bank with a cross at the centre.
+under "Beam centre", "From a result". The page lists the batches runs, centre,
+iofq and subtracted, so it makes no batch when it opens the workspace. The tab
+Result of the batch centre shows the rear bank with a cross at the centre.
 
 No pixel is masked: no spec accepts masks.
 
@@ -91,29 +112,15 @@ they do not, check the corrections. The bands are not subtracted and not written
 to the NXcanSAS file.
 """
 
-from typing import Literal
-
 from ess.batch import App, FirstBatch
-from pydantic import BaseModel, Field
 
 from .batch import SOURCES, STAGED
 from .bindings import BINDINGS
-from .specs import BANK_HISTOGRAM, IOFQ, SUBTRACT
+from .specs import IOFQ, RUN_SUMMARY, SUBTRACT
 from .views import VIEWS
 from .writers import WRITERS
 
-
-class Marks(BaseModel):
-    """What a person may correct about a run in the Runs view."""
-
-    role: Literal['sample', 'transmission', 'background', 'empty_beam'] | None = None
-    sample: str | None = Field(default=None, title='Sample name')
-    can: str | None = Field(
-        default=None,
-        title='Can run',
-        description='For a sample run: the run number of the can to subtract.',
-    )
-
+_RUNS = FirstBatch(source='runs', spec=RUN_SUMMARY, title='Runs', follow=True)
 
 LOKI = App(
     title='LoKI I(Q)',
@@ -122,14 +129,19 @@ LOKI = App(
     staged=STAGED,
     first={
         'local': [
-            FirstBatch(source='measured-runs', spec=IOFQ, title='I(Q)'),
-            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted'),
+            _RUNS,
+            FirstBatch(
+                source='measured-runs', spec=IOFQ, title='I(Q)', reads={'runs': 'Runs'}
+            ),
+            FirstBatch(
+                source='subtracted',
+                spec=SUBTRACT,
+                title='Subtracted',
+                reads={'runs': 'Runs', 'iofq': 'I(Q)'},
+            ),
         ],
-        'scicat': [
-            FirstBatch(source='raw-runs', spec=BANK_HISTOGRAM, title='Raw runs')
-        ],
+        'scicat': [_RUNS],
     },
-    marks=Marks,
     views=VIEWS,
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},

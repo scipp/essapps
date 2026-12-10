@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 from ess.batch import (
-    CorrectedFiles,
     FileSources,
     FolderDefinitions,
     Header,
@@ -29,24 +28,23 @@ from ess.apps.folder import write_files_table
 LOCAL = WorkspaceHeader(Header('LoKI'))
 
 
-def opened(
-    folder: Path,
-) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
+def opened(folder: Path) -> tuple[Client, FolderDefinitions]:
     """The local workspace in ``folder``, opened with LoKI's bindings."""
     return open_workspace(folder, LOCAL, LOKI.bindings, allowed=file_sources(['local']))
 
 
 def build(
-    client: Client,
-    files: CorrectedFiles,
-    definitions: FolderDefinitions,
-    *,
-    follow: bool = False,
+    client: Client, definitions: FolderDefinitions, *, follow: bool = False
 ) -> Pages:
-    """The pages of :data:`LOKI` on a local workspace, the first batches following."""
-    first = [dataclasses.replace(b, follow=follow) for b in LOKI.first['local']]
+    """
+    The pages of :data:`LOKI` on a local workspace; with ``follow``, every
+    first batch follows.
+    """
+    first = [
+        dataclasses.replace(b, follow=b.follow or follow) for b in LOKI.first['local']
+    ]
     app = dataclasses.replace(LOKI, first={'local': first})
-    return pages_of(app, client, files, definitions, LOCAL)
+    return pages_of(app, client, definitions, LOCAL)
 
 
 def register(
@@ -75,7 +73,28 @@ def page_of(pages: Pages, title: str) -> TestClient:
     return TestClient(create_app(pages), base_url=f'http://testserver/batches/{label}/')
 
 
-def test_a_local_workspace_opens_with_a_batch_of_iofq_and_one_subtracted(
+def test_the_role_of_a_run_is_chosen_among_the_roles_on_the_page_of_the_runs(
+    tmp_path: Path,
+) -> None:
+    folder = create_workspace(tmp_path, 'loki', LOCAL)
+    register(folder, (1, 'sample', 'a'))
+    client, definitions = opened(folder)
+    with client:
+        notes = (
+            page_of(build(client, definitions), 'Runs')
+            .get('/api/state')
+            .json()['notes']
+        )
+
+    (role,) = [note for note in notes if note['name'] == 'role']
+    assert role['editor'] == {
+        'type': 'select',
+        'options': ['sample', 'transmission', 'background', 'empty_beam'],
+    }
+    assert [note['title'] for note in notes] == ['Role', 'Sample name', 'Can run']
+
+
+def test_a_local_workspace_opens_with_the_runs_a_batch_of_iofq_and_one_subtracted(
     tmp_path: Path,
 ) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
@@ -87,33 +106,44 @@ def test_a_local_workspace_opens_with_a_batch_of_iofq_and_one_subtracted(
         (4, 'transmission', 'a'),
         cans={3: 1},
     )
-    client, files, definitions = opened(folder)
+    client, definitions = opened(folder)
     with client:
-        pages = build(client, files, definitions)
+        pages = build(client, definitions)
+        runs = page_of(pages, 'Runs').get('/api/state').json()
         iofq = page_of(pages, 'I(Q)').get('/api/state').json()
         subtracted = page_of(pages, 'Subtracted').get('/api/state').json()
-        manager = pages.intake.manager
-        specs = {
-            h.title: manager.batch(label).spec.name
-            for label, h in manager.headers().items()
+        intake = pages.intake
+        titles = {label: h.title for label, h in intake.manager.headers().items()}
+        made = {
+            title: (
+                intake.manager.batch(label).spec.name,
+                {name: titles[read] for name, read in intake.upstream(label).items()},
+            )
+            for label, title in titles.items()
         }
 
+    assert [r['key'] for r in runs['rows']] == ['1', '2', '3', '4']
     assert [r['key'] for r in iofq['rows']] == ['1', '3']
     assert subtracted['rows'] == []  # until the I(Q) of 1 and 3 is done
-    assert specs == {'I(Q)': 'loki-iofq', 'Subtracted': 'loki-subtract'}
+    assert made == {
+        'Runs': ('loki-run-summary', {}),
+        'I(Q)': ('loki-iofq', {'runs': 'Runs'}),
+        'Subtracted': ('loki-subtract', {'runs': 'Runs', 'iofq': 'I(Q)'}),
+    }
 
 
-def test_the_batches_follow_only_if_asked(tmp_path: Path) -> None:
+def test_the_runs_follow_and_the_other_batches_only_if_asked(tmp_path: Path) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
-    client, files, definitions = opened(folder)
+    client, definitions = opened(folder)
     with client:
-        intake = build(client, files, definitions).intake
-        assert intake.following == ()
+        intake = build(client, definitions).intake
+        assert [intake.row_source(label) for label in intake.following] == ['runs']
         for label in intake.manager.headers():
             intake.manager.remove(label)
-        intake = build(client, files, definitions, follow=True).intake
+        intake = build(client, definitions, follow=True).intake
         assert [intake.row_source(label) for label in intake.following] == [
+            'runs',
             'measured-runs',
             'subtracted',
         ]
@@ -128,9 +158,9 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
     first = [(1, 'sample', 'a'), (2, 'transmission', 'a')]
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, *first)
-    client, files, definitions = opened(folder)
+    client, definitions = opened(folder)
     with client:
-        pages = build(client, files, definitions, follow=True)
+        pages = build(client, definitions, follow=True)
         http = page_of(pages, 'I(Q)')
         before = names(http.get('/api/state').json())
         register(folder, *first, (3, 'sample', 'b'), (4, 'transmission', 'b'))
@@ -145,9 +175,9 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
 def test_the_output_tab_offers_nxcansas_first(tmp_path: Path, title: str) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
-    client, files, definitions = opened(folder)
+    client, definitions = opened(folder)
     with client:
-        http = page_of(build(client, files, definitions), title)
+        http = page_of(build(client, definitions), title)
         output = http.get('/api/state').json()['output']
 
     assert [(f['name'], f['outputs']) for f in output['formats']] == [
@@ -179,4 +209,7 @@ def test_a_workspace_opens_with_the_first_batch_of_its_file_source(
             for name in ('local', 'catalogued')
         }
 
-    assert titles == {'local': ['I(Q)', 'Subtracted'], 'catalogued': ['Raw runs']}
+    assert titles == {
+        'local': ['Runs', 'I(Q)', 'Subtracted'],
+        'catalogued': ['Runs'],
+    }
