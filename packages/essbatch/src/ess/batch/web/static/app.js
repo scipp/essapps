@@ -458,9 +458,10 @@ function drawChips(box, exports, methods, batches) {
   return !row || row.scrollWidth <= row.clientWidth + 1;
 }
 
-// The entries of "+ Export": a button per export method offered.
-const exportEntries = (methods) =>
-  methods.map(({method, title}) => h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: title, onclick: () => makeExport(method)}));
+// The entries of "+ Export": a button per export method offered. `mark`
+// goes before each title where the menu holds other entries too.
+const exportEntries = (methods, mark = '') =>
+  methods.map(({method, title}) => h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: mark + title, onclick: () => makeExport(method)}));
 
 // A control of the header that opens a menu of `items`.
 function headerMenu(className, label, items) {
@@ -485,7 +486,7 @@ function foldedExports(exports, methods, batches) {
     link.setAttribute('role', 'menuitem');
     return link;
   });
-  const entries = exportEntries(methods);
+  const entries = exportEntries(methods, '+ ');
   const separator = links.length && entries.length ? [h('div', {class: 'menu-separator', role: 'separator'})] : [];
   return headerMenu('exports-menu', `Exports ${exports.length} `, [...links, ...separator, ...entries]);
 }

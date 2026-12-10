@@ -3416,8 +3416,8 @@ def test_more_than_three_exports_fold_into_a_menu_of_each_and_of_export(
         'Files export 3',
         'Files export 4',
         '',
-        'Files on the server',
-        'SciCat',
+        '+ Files on the server',
+        '+ SciCat',
     ]
     page.click('#exports .exports-menu a:has-text("Files export 3")')
     shows(page, 'Files export 3')

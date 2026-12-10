@@ -214,7 +214,7 @@ A chip shows the title of its batch without the title of the batch read before i
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
 The levels and the fork of the chain leave out export batches; an export batch shows the chain of its batch read, then its own chip, and no **+ Export**.
-More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**. A chip ends its title in an ellipsis and keeps its count.
+More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**, each after a "+". A chip ends its title in an ellipsis and keeps its count.
 The list of batches puts each export batch after its batch read, marked, and states its method.
 
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
