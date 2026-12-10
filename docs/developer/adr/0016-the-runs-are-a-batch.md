@@ -54,7 +54,6 @@ This replaces "Corrections of runs belong to the workspace" of [ADR 0011](0011-a
 - **One batch read per source, with notes copied down a chain**, such as the can of a sample from the runs into the batch of I(Q). An edit of the can in the runs would not reach the next batch.
 - **The application names the batch of the runs.** The batch layer would hold one batch that differs from the others.
 - **A mark on each cell that a person wrote.** [ADR 0013](0013-follow-adds-the-rows-not-considered.md#alternatives-considered) rejected it for every batch table. The rows whose source makes them otherwise now are listed instead.
-- **Read the corrections of a workspace made before this decision** into the cells of a batch. The code of the old mechanism would stay for a few workspaces of tests.
 
 ## Consequences
 
@@ -65,5 +64,4 @@ This replaces "Corrections of runs belong to the workspace" of [ADR 0011](0011-a
 - The spec of the runs shares the queue of the workspace with every other batch, so it has to be cheap.
 - A batch that is read cannot be removed while a batch that follows reads it: the step of that batch raises.
 - No page lists the batches that refer to a run.
-- A workspace made before this decision keeps its batch tables and its results. Its corrections are not read, and its batches made from a row source add no rows until they are made again.
 - The first cost that [#364](https://github.com/scipp/essapps/issues/364) lists is gone: the runs are a batch, with a spec.
