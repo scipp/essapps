@@ -228,6 +228,10 @@ function render(state) {
     }
     document.body.classList.remove('no-batch');
     document.body.inert = false;
+    if (settingsIfRejected === changes) {
+      settingsIfRejected = -1;
+      if (state.settings_problem) showTab('settings');
+    }
   }
   const named = [state.title, state.application].filter(Boolean);
   document.title = named.join(' · ');
@@ -362,6 +366,7 @@ async function countBatches() {
 // batch made without a row source.
 function rowsFrom(batch, batches) {
   if (!batch?.row_source) return [];
+  const source = batch.export ? EXPORTS[batch.export] : batch.row_source;
   const read = Object.values(batch.upstream).map((label) => {
     const upstream = batches.find((b) => b.label === label);
     if (!upstream) return 'a removed batch';
@@ -371,14 +376,26 @@ function rowsFrom(batch, batches) {
     };
     return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
   });
-  return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+  return [source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
-// Drawn again only when the chain or a batch changes, so that a focused link
-// stays.
+// What an export batch is, by its method, where its batch read is named.
+const EXPORTS = {files: 'Files export', catalogue: 'SciCat export'};
+
+// The batches in the order of the list: each export batch after the batch
+// it reads.
+function inListOrder(batches) {
+  const exports = batches.filter((b) => b.export);
+  const of = (label) => exports.filter((e) => Object.values(e.upstream).includes(label));
+  const placed = batches.filter((b) => !b.export).flatMap((b) => [b, ...of(b.label)]);
+  return [...placed, ...exports.filter((e) => !placed.includes(e))];
+}
+
+// Drawn again only when the chain, a batch or the export methods change, so
+// that a focused link stays.
 function renderChain(state) {
   const {chain, batches} = state;
-  const drawn = JSON.stringify([chain, batches]);
+  const drawn = JSON.stringify([chain, batches, state.export_methods]);
   if (drawn === $('chain').drawn) return;
   $('chain').drawn = drawn;
   const step = (...nodes) => h('li', {class: 'step'}, h('span', {class: 'arrow', 'aria-hidden': 'true', text: '→'}), ...nodes);
@@ -394,10 +411,50 @@ function renderChain(state) {
   shown.parentElement.querySelectorAll(':scope > li:not(#chain-shown)').forEach((li) => li.remove());
   shown.before(...upstream);
   shown.after(...downstream);
-  $('shown-batch').textContent = state.title;
+  $('shown-batch').textContent = chain.shown.chip || state.title;
   $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
   const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
   shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
+  const chips = chain.exports.map((linked) => chainLink(linked, batches));
+  $('exports').replaceChildren(...(chips.length ? [h('div', {class: 'export-chips'}, chips)] : []), ...exportMenu(state.export_methods));
+  $('exports').hidden = !$('exports').children.length;
+}
+
+// The control "+ Export ▾": a menu of the export methods offered, none if
+// there is none.
+function exportMenu(methods) {
+  if (!methods.length) return [];
+  const menu = h(
+    'div',
+    {class: 'menu export-menu'},
+    h(
+      'button',
+      {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)},
+      '+ Export',
+      h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
+    ),
+    h(
+      'div',
+      {class: 'menu-items', role: 'menu', hidden: true},
+      methods.map(({method, title}) =>
+        h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: title, onclick: () => makeExport(method)}),
+      ),
+    ),
+  );
+  return [menu];
+}
+
+// Makes the export batch of the batch shown by `method`, and shows it: in
+// the tab Settings if its settings are rejected, such as without an owner.
+let settingsIfRejected = -1; // the change of batch after which to check
+async function makeExport(method) {
+  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  const page = here;
+  const made = await queued(() => request('exports', {body: {method}, page}));
+  if (!made || page !== here) return;
+  const shown = show(batchUrl(made.label), 'rows', 'pushState');
+  settingsIfRejected = changes;
+  await shown;
 }
 
 // The tooltip of a batch of the chain: its title, workflow and row source.
@@ -412,14 +469,17 @@ const proposalOf = (linked) => (linked.proposal ? [h('span', {'aria-hidden': 'tr
 
 // A link of the chain that shows the batch, as a click in the list does; a
 // label without a batch is a batch read that was removed, and no link.
+// An export batch shows its chip, and how many of its rows are done.
 function chainLink(linked, batches) {
   const batch = batches.find((b) => b.label === linked.label);
   if (!batch) return h('span', {class: 'link removed', text: 'a removed batch', title: `The batch ${linked.label} was removed.`});
   const proposal = proposalOf(linked);
+  const exported = linked.exported && h('span', {class: 'n', text: `${linked.exported[0]}/${linked.exported[1]}`, title: `${linked.exported[0]} of ${count(linked.exported[1])} exported`});
   return h(
     'a',
-    {class: 'link', href: batchUrl(batch.label), title: chainTitle(batch, linked, batches), onclick: onChoose(() => choose(batch.label))},
-    h('span', {class: 'batch-title', text: batch.title}),
+    {class: `link${linked.export ? ' export' : ''}`, href: batchUrl(batch.label), title: chainTitle(batch, linked, batches), onclick: onChoose(() => choose(batch.label))},
+    h('span', {class: 'batch-title', text: linked.chip || batch.title}),
+    exported,
     proposal.length > 0 && h('span', {class: 'proposal'}, ' ', proposal),
   );
 }
@@ -450,8 +510,8 @@ function chainFork(level, batches) {
 // lost.
 function drawBatches() {
   if (!view.batchData) return;
-  const rowOf = (batch) =>
-    listRow(
+  const rowOf = (batch) => {
+    const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
       batchUrl(batch.label),
       () => choose(batch.label),
@@ -460,7 +520,10 @@ function drawBatches() {
       h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
-  for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
+    row.classList.toggle('export', Boolean(batch.export));
+    return row;
+  };
+  for (const row of fillList($('batches'), inListOrder(view.batchData.rows), rowOf, 'No batch yet.')) {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');
     else row.removeAttribute('aria-current');

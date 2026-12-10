@@ -559,6 +559,11 @@ _TITLES: dict[ExportMethod, str] = {'files': 'files', 'catalogue': 'SciCat'}
 """The end of the title of an export batch, by its method."""
 
 
+def export_title(title: str, method: ExportMethod) -> str:
+    """The title of an export batch by ``method`` of a batch titled ``title``."""
+    return f'{title}: {_TITLES[method]}'
+
+
 def create_export(
     intake: Intake,
     label: str,
@@ -584,7 +589,7 @@ def create_export(
     spec = manager.batch(label).spec.name
     return intake.create(
         export_spec_name(spec, method),
-        title=f'{header.title}: {_TITLES[method]}' if title is None else title,
+        title=export_title(header.title, method) if title is None else title,
         source=export_source_name(spec),
         upstream={'results': label},
         settings=export_settings(manager, label, contact),

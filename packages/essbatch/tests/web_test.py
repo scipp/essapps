@@ -2636,6 +2636,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'follows': True,
             'row_source': 'pairs',
             'upstream': {},
+            'export': None,
         },
         {
             'label': 'scan',
@@ -2644,6 +2645,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'follows': False,
             'row_source': 'pairs',
             'upstream': {},
+            'export': None,
         },
     ]
 
@@ -3964,6 +3966,10 @@ def again_of(intake: Intake, before: str, label: str) -> None:
     )
 
 
+NO_EXPORT = {'export': None, 'chip': '', 'exported': None}
+"""What the chain states of a batch that is no export batch, beyond its label."""
+
+
 def chain_of(pages: Pages, label: str) -> tuple[list[list[str]], list[list[str]]]:
     """The labels of the chain of ``label`` upstream and downstream, by level."""
     chain = state(opened(pages, label))['chain']
@@ -4016,7 +4022,7 @@ def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
     shown = state(opened(read_again, 'next'))
 
     assert shown['chain']['upstream'] == [
-        [{'label': 'again', 'workflow': '', 'proposal': None}]
+        [{'label': 'again', 'workflow': '', 'proposal': None, **NO_EXPORT}]
     ]
     assert 'again' not in [b['label'] for b in shown['batches']]
 
@@ -4039,10 +4045,15 @@ def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
     chain = state(opened(read_again, 'shifted'))['chain']
 
     assert chain['upstream'] == [
-        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1'}],
-        [{'label': 'again', 'workflow': 'Find', 'proposal': None}],
+        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1', **NO_EXPORT}],
+        [{'label': 'again', 'workflow': 'Find', 'proposal': None, **NO_EXPORT}],
     ]
-    assert chain['shown'] == {'label': 'shifted', 'workflow': 'Plain', 'proposal': None}
+    assert chain['shown'] == {
+        'label': 'shifted',
+        'workflow': 'Plain',
+        'proposal': None,
+        **NO_EXPORT,
+    }
 
 
 def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
@@ -4057,7 +4068,7 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
     )
 
     assert polled.json()['chain']['downstream'] == [
-        [{'label': 'later', 'workflow': 'Find', 'proposal': None}]
+        [{'label': 'later', 'workflow': 'Find', 'proposal': None, **NO_EXPORT}]
     ]
 
 

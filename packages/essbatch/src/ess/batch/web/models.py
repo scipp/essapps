@@ -13,6 +13,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, model_validator
 
 from ..definition import ExportOptions
+from ..export import ExportMethod
 from ..workflow_map import BatchChoice, Output, Param
 
 
@@ -223,6 +224,16 @@ class Linked(BaseModel):
     The proposal of the workspace if the row source of the batch reads the
     files table; ``None`` otherwise, or if the workspace has none.
     """
+    export: ExportMethod | None = None
+    """The export method of an export batch; ``None`` for any other batch."""
+    chip: str = ''
+    """
+    What the chain shows of an export batch after its batch read:
+    ``'SciCat export'`` or ``'Files export'``, or its title where another
+    export batch of that batch read has the same method.
+    """
+    exported: tuple[int, int] | None = None
+    """The rows of an export batch with status ``done``, and all its rows."""
 
 
 class Chain(BaseModel):
@@ -240,6 +251,18 @@ class Chain(BaseModel):
     upstream: list[list[Linked]]
     shown: Linked
     downstream: list[list[Linked]]
+    exports: list[Linked] = []
+    """
+    The export batches of the batch shown. An export batch is in no level:
+    the chain of an export batch ends with it, after its batch read.
+    """
+
+
+class ExportChoice(BaseModel):
+    """An export method that the page offers for the batch shown."""
+
+    method: ExportMethod
+    title: str
 
 
 class Format(BaseModel):
@@ -287,9 +310,10 @@ class State(BaseModel):
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
     ``may_be_columns`` are the parameters without a column whose cell the
-    page can edit. ``views`` are the titles of the views of the results, the
-    first the default. ``notice`` is what the request that returns this state
-    did.
+    page can edit. ``export_methods`` are those of "+ Export", none for a
+    batch whose spec cannot be exported and for an export batch. ``views``
+    are the titles of the views of the results, the first the default.
+    ``notice`` is what the request that returns this state did.
     """
 
     revision: int
@@ -314,6 +338,7 @@ class State(BaseModel):
     follow: Following
     files_problem: str | None
     export: ExportShown
+    export_methods: list[ExportChoice] = []
     views: list[str]
     notice: str = ''
 
@@ -339,7 +364,8 @@ class BatchRow(BaseModel):
     ``row_source`` is the name of the row source that it was made from,
     ``None`` if it has none or its ``source.json`` cannot be read.
     ``upstream`` holds the label of each batch that the source reads, by its
-    name in :attr:`~ess.batch.RowSource.reads`.
+    name in :attr:`~ess.batch.RowSource.reads`. ``export`` is the export
+    method of an export batch.
     """
 
     label: str
@@ -348,6 +374,7 @@ class BatchRow(BaseModel):
     follows: bool
     row_source: str | None = None
     upstream: dict[str, str] = {}
+    export: ExportMethod | None = None
 
 
 class Batches(BaseModel):
@@ -539,6 +566,12 @@ class MakeSetting(BaseModel):
 class HeaderEdit(BaseModel):
     title: str
     description: str = ''
+
+
+class NewExport(BaseModel):
+    """A request for an export batch of the batch shown, by ``method``."""
+
+    method: ExportMethod
 
 
 class Made(BaseModel):

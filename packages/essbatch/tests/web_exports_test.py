@@ -5,6 +5,7 @@
 import functools
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ess.batch.export import create_export, exports_root, is_export_spec
@@ -136,21 +137,148 @@ def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     assert cleared['notice'].startswith('Nothing was cleared: a row of')
 
 
-def test_an_export_batch_is_in_the_chain_after_the_batch_it_reads(
+def label_of(pages: Pages, title: str) -> str:
+    (label,) = [
+        label for label, h in pages.intake.manager.headers().items() if h.title == title
+    ]
+    return label
+
+
+def chain(pages: Pages, label: str) -> dict[str, Any]:
+    return state(opened(pages, label))['chain']
+
+
+def test_an_export_batch_follows_its_batch_read_apart_from_the_levels(
     pages: Pages,
     catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
 ) -> None:
-    client = pages.intake.manager.client
-    runs = pages.intake.manager.headers()
-    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
-    contact = principal_investigator(catalogue(client.proposal), client.proposal)
+    label = label_of(pages, 'Runs')
+    levels = chain_of(pages, label)
+    contact = principal_investigator(catalogue('local'), 'local')
     files = create_export(pages.intake, label, 'files')
     sent = create_export(pages.intake, label, 'catalogue', contact=contact)
 
+    shown = chain(pages, label)
+
+    assert chain_of(pages, label) == levels
+    assert [(e['label'], e['chip']) for e in shown['exports']] == [
+        (files.label, 'Files export'),
+        (sent.label, 'SciCat export'),
+    ]
+    assert chain_of(pages, sent.label) == ([[label]], [])
+    assert chain(pages, sent.label)['shown']['chip'] == 'SciCat export'
+    assert chain(pages, sent.label)['exports'] == []
+
+
+def test_the_fork_of_the_chain_counts_no_export_batch(pages: Pages) -> None:
+    label = label_of(pages, 'I(Q)')
+    create_export(pages.intake, label, 'files')
+
     _, downstream = chain_of(pages, label)
 
-    assert {files.label, sent.label} <= set(downstream[0])
-    assert chain_of(pages, sent.label) == ([[label]], [])
+    assert downstream == [[label_of(pages, 'Subtracted')]]
+
+
+def test_two_files_exports_of_one_batch_show_their_titles(pages: Pages) -> None:
+    label = label_of(pages, 'Runs')
+    first = opened(pages, label).post('/api/exports', json={'method': 'files'})
+    second = opened(pages, label).post('/api/exports', json={'method': 'files'})
+
+    chips = [e['chip'] for e in chain(pages, label)['exports']]
+
+    assert first.status_code == second.status_code == 200
+    assert chips == ['Runs: files', 'Runs: files 2']
+    assert chain(pages, second.json()['label'])['shown']['chip'] == 'Runs: files 2'
+
+
+def test_the_chip_of_an_export_batch_counts_its_rows_exported(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+    batch = create_export(pages.intake, label, 'files')
+    client = pages.intake.manager.client
+    keys = list(batch.table().index)
+    client.wait(list(batch.reduce(keys[:1]).values()))
+
+    (chip,) = chain(pages, label)['exports']
+
+    assert chip['exported'] == [1, len(keys)]
+
+
+def test_export_offers_files_and_scicat_where_a_catalogue_is_bound(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+    plain = Pages(pages.intake)
+
+    offered = state(opened(pages, label))['export_methods']
+    without = state(opened(plain, label))['export_methods']
+
+    assert offered == [
+        {'method': 'files', 'title': 'Files on the server'},
+        {'method': 'catalogue', 'title': 'SciCat'},
+    ]
+    assert [m['method'] for m in without] == ['files']
+    refused = opened(plain, label).post('/api/exports', json={'method': 'catalogue'})
+    assert refused.status_code == 422
+    assert refused.json()['message'] == (
+        'The batch was not made: Runs is not exported to SciCat here.'
+    )
+
+
+def test_a_batch_exported_to_scicat_is_not_offered_scicat_again(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+    page = opened(pages, label)
+    made = page.post('/api/exports', json={'method': 'catalogue'})
+
+    offered = [m['method'] for m in state(page)['export_methods']]
+    again = page.post('/api/exports', json={'method': 'catalogue'})
+
+    assert made.status_code == 200
+    assert offered == ['files']
+    assert again.status_code == 422
+    assert state(opened(pages, made.json()['label']))['export_methods'] == []
+
+
+def test_an_export_batch_made_on_the_page_has_the_pi_as_owner_and_contact(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+
+    made = opened(pages, label).post('/api/exports', json={'method': 'catalogue'})
+
+    batch = pages.intake.manager.batch(made.json()['label'])
+    assert pages.intake.manager.headers()[batch.label].title == 'Runs: SciCat'
+    assert (batch.settings['owner'], batch.settings['contact_email']) == (
+        'Ada Lovelace',
+        'ada.lovelace@example.org',
+    )
+    assert state(opened(pages, batch.label))['settings_problem'] is None
+
+
+def test_an_export_to_scicat_without_a_known_pi_starts_with_rejected_settings(
+    pages: Pages,
+) -> None:
+    unknown = Pages(pages.intake, catalogue=demo.fake_catalogue('another'))
+    label = label_of(pages, 'Runs')
+
+    made = opened(unknown, label).post('/api/exports', json={'method': 'catalogue'})
+
+    shown = state(opened(unknown, made.json()['label']))
+    assert 'Owner' in shown['settings_problem']
+    assert shown['action']['blocked']
+
+
+def test_the_list_of_batches_states_the_export_method_of_each(pages: Pages) -> None:
+    label = label_of(pages, 'Runs')
+    batch = create_export(pages.intake, label, 'files')
+
+    listed = {b.label: b.export for b in pages.batches().rows}
+
+    assert listed[batch.label] == 'files'
+    assert listed[label] is None
 
 
 def test_the_result_cell_of_an_export_batch_shows_the_key_of_the_row_read(

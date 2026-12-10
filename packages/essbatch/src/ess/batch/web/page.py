@@ -423,6 +423,7 @@ class Page:
                 table.columns,
                 self.pages.publisher is not None,
             ),
+            export_methods=self.pages.export_methods(self.label),
             views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
             notice=notice,
         )

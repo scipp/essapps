@@ -11,13 +11,14 @@ skip, except where the environment variable ``CI`` is set (GitHub Actions sets
 it): there they fail, so that a broken install step cannot turn them off.
 """
 
+import functools
 import os
 import shutil
 import socket
 import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
@@ -38,6 +39,7 @@ from ess.batch import (
     workspaces,
 )
 from ess.batch.definition import TABLE
+from ess.batch.export import exports_root
 from ess.batch.web import (
     Launcher,
     Pages,
@@ -3274,6 +3276,164 @@ def test_publish_is_disabled_while_a_publication_runs(publishing: Any) -> None:
         '[tabulator-field=published]'
     ).filter(has_text='pid:').wait_for()
     assert hint == 'Publishing…'
+
+
+# Export batches
+
+
+@contextmanager
+def exporting_demo(
+    browser: Any, folder: Path, catalogue: Callable[[str], Any] | None
+) -> Iterator[Any]:
+    """
+    The page of the batch "Runs" of the demo in ``folder``, its rows done, with
+    the catalogue ``catalogue`` for the page. ``page.pages`` are its pages.
+    """
+    client, definitions, header = demo.open_demo(
+        folder, samples=2, catalogue=functools.cache(demo.fake_catalogue)
+    )
+    with client:
+        pages = pages_of(
+            demo.DEMO_APP,
+            client,
+            definitions,
+            header,
+            catalogue=catalogue,
+            exports=exports_root(folder),
+        )
+        runs = next(
+            label
+            for label, h in pages.intake.manager.headers().items()
+            if h.title == 'Runs'
+        )
+        batch = pages.intake.manager.batch(runs)
+        client.wait(list(batch.reduce(list(batch.table().index)).values()))
+        with serve(create_app(pages)) as root:
+            page = watched(browser)
+            page.pages = pages
+            page.goto(f'{root}batches/{runs}/')
+            page.wait_for_selector('#rows .tabulator-row')
+            yield page
+            page.close()
+    assert page.errors == []
+
+
+@pytest.fixture
+def exporting(browser: Any, tmp_path: Path) -> Iterator[Any]:
+    """The page of "Runs" of the demo, with a fake catalogue that knows the PI."""
+    with exporting_demo(
+        browser, tmp_path, functools.cache(demo.fake_catalogue)
+    ) as page:
+        yield page
+
+
+def export_by_menu(page: Any, method: str) -> None:
+    """Make an export batch of the batch shown by "+ Export", by ``method``."""
+    page.click('#exports .export-menu .menu-button')
+    page.click(f'#exports [data-export={method}]')
+
+
+def test_export_in_the_header_makes_an_export_batch_and_shows_it(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'files')
+
+    shows(page, 'Files export')
+    assert chain_texts(page)[-2:] == ['Runs', 'Files export']
+    assert page.is_hidden('#exports')
+    assert page.inner_text('[data-tab=result][aria-selected=true]') == 'Result'
+
+
+def test_the_chip_of_the_batch_read_returns_and_its_export_chip_goes_back(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'catalogue')
+    shows(page, 'SciCat export')
+
+    page.click('#chain a.link:has-text("Runs")')
+    shows(page, 'Runs')
+    chip = page.locator('#exports a.link.export')
+    said = chip.inner_text()
+    chip.click()
+    shows(page, 'SciCat export')
+    page.go_back()
+    shows(page, 'Runs')
+
+    assert said.split('\n')[0] == 'SciCat export'
+
+
+def test_export_offers_scicat_once_a_batch_has_no_export_to_it(
+    exporting: Any,
+) -> None:
+    page = exporting
+    page.click('#exports .export-menu .menu-button')
+    first = page.locator('#exports [data-export]').all_inner_texts()
+    page.click('#exports [data-export=catalogue]')
+    shows(page, 'SciCat export')
+
+    page.click('#chain a.link:has-text("Runs")')
+    shows(page, 'Runs')
+    page.click('#exports .export-menu .menu-button')
+    then = page.locator('#exports [data-export]').all_inner_texts()
+
+    assert first == ['Files on the server', 'SciCat']
+    assert then == ['Files on the server']
+
+
+def test_without_a_catalogue_export_offers_files_only(
+    browser: Any, tmp_path: Path
+) -> None:
+    with exporting_demo(browser, tmp_path, None) as page:
+        page.click('#exports .export-menu .menu-button')
+        offered = page.locator('#exports [data-export]').all_inner_texts()
+
+    assert offered == ['Files on the server']
+
+
+def test_in_a_narrow_window_the_exports_give_way_before_the_batches_read(
+    exporting: Any,
+) -> None:
+    page = exporting
+    page.click('#chain a.link:has-text("I(Q)")')
+    shows(page, 'I(Q)')
+    for method in ('files', 'files', 'catalogue'):
+        export_by_menu(page, method)
+        page.wait_for_selector('#exports', state='hidden')
+        page.click('#chain a.link:has-text("I(Q)")')
+        shows(page, 'I(Q)')
+
+    page.set_viewport_size({'width': 900, 'height': 700})
+    runs = page.evaluate(CUT, '#chain ol a.link')
+    chips = page.evaluate(CUT, '#exports .export-chips')
+    files = page.locator('#files').bounding_box()
+
+    assert not runs
+    assert chips
+    assert files['x'] + files['width'] <= 900
+
+
+CUT = """(selector) => {
+  const element = document.querySelector(selector);
+  return element.scrollWidth > element.clientWidth
+    || element.getBoundingClientRect().right
+      > element.parentElement.getBoundingClientRect().right + 1;
+}"""
+"""Whether the element of a selector is cut: narrower than what it holds."""
+
+
+def test_an_export_to_scicat_without_an_owner_opens_at_its_settings(
+    browser: Any, tmp_path: Path
+) -> None:
+    unknown = functools.cache(lambda _: demo.fake_catalogue('another'))
+    with exporting_demo(browser, tmp_path, unknown) as page:
+        export_by_menu(page, 'catalogue')
+        shows(page, 'SciCat export')
+        page.wait_for_selector('[data-tab=settings][aria-selected=true]')
+        marked = page.inner_text('#draft .settings-bar-state')
+
+    assert 'Owner' in marked
 
 
 # The launch page

@@ -173,6 +173,27 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }
 .chain .menu-items .batch-title { max-width: 48ch; }
 .chain .menu-items .link:hover { background: var(--accent-soft); }
+/* The export batches of the batch shown, and "+ Export", give way before
+   the batches of the chain: they shrink first, and the chips are cut as a
+   whole. A menu cuts its button only, so that its items still open below. */
+.chain .exports {
+  display: flex;
+  flex: 0 1000000 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.chain .exports[hidden] { display: none; }
+.chain .export-chips { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: clip; overflow-clip-margin: 3px; }
+.chain .export-chips > .link { flex: none; }
+.chain .exports .link .n { margin-left: 6px; font-size: 12px; }
+.chain .export-menu { flex: 0 1 auto; min-width: 0; }
+.chain .export-menu > .menu-button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-style: dashed; }
+.chain .export-menu .caret { margin-left: 4px; }
+.chain .export-menu .menu-items { left: auto; right: 0; }
 .chain .proposal { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; }
 .chain .proposal:empty { display: none; }
 /* The proposal shortens before the title. */
@@ -488,6 +509,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .list tr.item { cursor: pointer; }
 .list tr.item:not([aria-current]):hover { background: #f5f8fc; }
 .list tr.item .text { cursor: text; }
+/* An export batch follows the batch it reads, indented under it. */
+.list tr.export > td:first-child { padding-left: 28px; }
+.list tr.export > td:first-child::before { content: "\21B3  "; color: var(--muted); }
 .list tr[aria-current="page"] { background: var(--accent-soft); }
 .list tr[aria-current="page"] a { font-weight: 600; }
 .list .follows { color: var(--done); font-weight: 600; }

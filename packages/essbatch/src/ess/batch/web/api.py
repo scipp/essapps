@@ -47,6 +47,7 @@ from .models import (
     MakeColumn,
     MakeSetting,
     NewBatch,
+    NewExport,
     Notice,
     Plot,
     PlotView,
@@ -343,6 +344,11 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
     def publish(page: PageOfLabel, body: Keys) -> State:
         """Publish the results of the rows of ``keys`` to the catalogue."""
         return page.publish(body.keys)
+
+    @batch.post('/api/exports')
+    def export(label: str, body: NewExport) -> Made:
+        """Make an export batch of this batch by the method ``method``."""
+        return pages.export(label, body.method)
 
     @batch.post('/api/batch/remove')
     def remove_batch(label: str, body: RemoveBatch | None = None) -> Notice:
