@@ -261,7 +261,7 @@ A node also holds the batches that the row sources of its batches read (`Intake.
 
 ```python
 WorkflowNode(name='demo-iofq', ..., reads=[
-    RowsRead(source='measured-runs', batch=BatchChoice(label='...', title='Runs'),
+    BatchRead(source='measured-runs', batch=BatchChoice(label='...', title='Runs'),
              spec='demo-run', columns=['run', 'role', 'sample'], outputs=[])])
 ```
 
@@ -285,10 +285,11 @@ In a column, the workflows whose batches are read come first, so that LoKI's "Ru
 It stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
 An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
-An arrow of a batch read is two green lines ("gives the rows"), unless the source reads only outputs and a giver joins the same pair: the batch "Subtracted" reads the I(Q) of "I(Q)", which the blue arrow already shows.
+An arrow of a batch read is two green lines ("batch read" in the legend), unless the source reads only outputs and a giver joins the same pair: the batch "Subtracted" reads the I(Q) of "I(Q)", which the blue arrow already shows.
 Any other arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
-The line "Rows from" of a node names each row source as the list of batches does, as in "measured-runs of Runs".
+The line "Rows from" of a node states where the rows of its batches come from, each once, as the list of batches does for each batch, as in "subtracted of Runs and a removed batch".
+A node without a batch has no such line; the form "New batch" offers the row sources that fit a workflow.
 
 A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
 A position inside a parameter, such as `samples[].transmission`, is not checked.

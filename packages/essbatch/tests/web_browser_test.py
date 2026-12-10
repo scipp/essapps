@@ -1676,7 +1676,7 @@ def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
 def test_the_legend_of_the_map_shows_while_the_map_is_open(page: Any) -> None:
     page.click('[data-view=batches]')
     assert page.locator('.map-legend li').all_inner_texts() == [
-        'gives the rows',
+        'batch read',
         'may fill a parameter',
         'or a value',
         'filled in each row',
@@ -2742,8 +2742,7 @@ def test_a_node_states_in_words_the_batches_that_its_rows_come_from(
 
     assert said.inner_text() == 'Rows from subtracted of Runs and I(Q)'
     assert (
-        'Rows from runs; measured-runs of Runs'
-        in node(demo_page, 'I(Q) demo').inner_text()
+        'Rows from measured-runs of Runs' in node(demo_page, 'I(Q) demo').inner_text()
     )
     said.locator('a:text-is("Runs")').click()
     shows(demo_page, 'Runs')
@@ -2763,6 +2762,28 @@ def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
     assert reduce.ok
     assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
     assert node(demo_page, 'I(Q) demo').locator('.map-unmet li').count() == 0
+
+
+def test_a_node_states_a_removed_batch_read_as_the_list_of_batches_does(
+    demo_page: Any,
+) -> None:
+    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
+    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
+
+    said = node(demo_page, 'Subtract the can').locator('p', has_text='Rows from')
+    said.filter(has_text='a removed batch').wait_for()
+
+    listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
+    assert said.inner_text() == f'Rows from {listed.locator(".rows-from").inner_text()}'
+    assert said.inner_text() == 'Rows from subtracted of Runs and a removed batch'
+
+
+def test_a_node_without_a_batch_states_no_row_source(page: Any) -> None:
+    page.click('[data-view=batches]')
+    page.wait_for_selector('#map .map-node')
+
+    assert node(page, 'Plain').count() == 1
+    assert node(page, 'Plain').locator('p', has_text='Rows from').count() == 0
 
 
 def test_a_need_of_no_batch_links_to_the_node_of_the_workflow_that_gives_it(

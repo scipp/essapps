@@ -404,7 +404,7 @@ def test_map_names_the_batch_that_the_source_of_a_batch_reads(
 
     toy = capsys.readouterr().out.split('\n\n')[1]
     assert toy.startswith('cli-toy: Toy\n')
-    assert toy.endswith('  batches  chain\n  reads    find of cli-find by found')
+    assert toy.endswith('  batches  chain\n  reads    found reads find (cli-find)')
 
 
 def test_map_as_json_is_the_map_of_the_page(mapping: list[str], folder: Path) -> None:

@@ -483,6 +483,7 @@ function drawBatches() {
       batch: {
         href: batchUrl,
         open: choose,
+        rowsFrom: (label) => rowsFrom(view.batchData.rows.find((b) => b.label === label), view.batchData.rows),
         pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
       },
       create: openNewBatch,

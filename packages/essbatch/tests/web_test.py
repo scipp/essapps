@@ -3836,7 +3836,7 @@ def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
     }
 
 
-def test_the_map_states_the_batches_that_the_sources_of_the_batches_of_a_workflow_read(
+def test_the_map_lists_at_a_workflow_the_batches_that_its_batches_read(
     chain: TestClient,
 ) -> None:
     mapped = chain.get('/api/map').json()

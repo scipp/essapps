@@ -13,8 +13,8 @@ import pytest
 from ess.batch import FilesTable, RowSource
 from ess.batch.workflow_map import (
     BatchChoice,
+    BatchRead,
     MadeFrom,
-    RowsRead,
     WorkflowMap,
     WorkflowNode,
     workflow_map,
@@ -454,7 +454,7 @@ def test_a_batch_whose_source_reads_a_batch_lists_it_at_the_node_of_its_workflow
     )
 
     assert node(mapped, 'iofq').reads == [
-        RowsRead(
+        BatchRead(
             source='of-runs',
             batch=RUNS,
             spec='histogram',

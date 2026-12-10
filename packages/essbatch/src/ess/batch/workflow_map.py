@@ -113,12 +113,13 @@ class Unmet(BaseModel):
     batches: list[BatchChoice]
 
 
-class RowsRead(BaseModel):
+class BatchRead(BaseModel):
     """
-    A batch, of the workflow ``spec``, that the row source ``source`` of a
-    batch of a node reads, with the columns of its batch table and the
-    outputs read (:attr:`~ess.batch.source.RowSource.reads`). Both are empty
-    if the source is not registered.
+    A batch that ``source``, the row source of a batch of the node, reads.
+
+    ``spec`` is the workflow of the batch read. ``columns`` and ``outputs``
+    are what ``source`` reads of it (:attr:`~ess.batch.source.RowSource.reads`);
+    both are empty if the source is not registered.
     """
 
     source: str
@@ -152,7 +153,7 @@ class WorkflowNode(BaseModel):
     gives: list[Output]
     sources: list[str]
     batches: list[BatchChoice]
-    reads: list[RowsRead]
+    reads: list[BatchRead]
 
 
 class WorkflowMap(BaseModel):
@@ -258,10 +259,10 @@ def _reads(
     sources: Mapping[str, RowSource],
     batches: Sequence[tuple[BatchChoice, WorkflowSpec[Any, Any]]],
     made_from: Mapping[str, MadeFrom],
-) -> dict[str, list[RowsRead]]:
+) -> dict[str, list[BatchRead]]:
     """:attr:`WorkflowNode.reads` of each workflow of ``batches``, by spec name."""
     of = {b.label: (b, spec) for b, spec in batches}
-    reads: dict[str, list[RowsRead]] = {}
+    reads: dict[str, list[BatchRead]] = {}
     for label, made in made_from.items():
         if label not in of:
             continue
@@ -275,7 +276,7 @@ def _reads(
                 columns = list(columns_read(model))
                 with suppress(ValueError):
                     outputs = list(outputs_read(model, spec).values())
-            read = RowsRead(
+            read = BatchRead(
                 source=made.source,
                 batch=batch,
                 spec=spec.name,

@@ -59,10 +59,11 @@ const readSaid = (r) => {
 
 // Draws `map` into `box`. The nodes are built again only when the map
 // changes, so that the keyboard focus stays. `batch` has `href(label)`,
-// `open(label)`, which shows a batch as the list does, and `pills(label)`, its
-// counts; `create(name)` opens "New batch" for a workflow.
+// `open(label)`, which shows a batch as the list does, `rowsFrom(label)`, the
+// nodes of its column "Rows from" in the list, and `pills(label)`, its counts;
+// `create(name)` opens "New batch" for a workflow.
 export function drawMap(box, map, {batch, create}) {
-  const drawn = JSON.stringify(map);
+  const drawn = JSON.stringify([map, map.nodes.map((n) => n.batches.map((b) => textOf(batch.rowsFrom(b.label))))]);
   if (drawn !== box.drawn) {
     box.drawn = drawn;
     const rows = {};
@@ -110,18 +111,18 @@ function unmetItem(need, named, batch) {
 
 const nodeId = (name) => `map-node-${name}`;
 
-// Each row source of `n`, as the list of batches shows it: its name, and of
-// each batch that it reads for a batch of `n`, a link, as in "measured-runs of
-// Runs". The sources that fit come first, then those of batches only.
-function rowsFrom(n, link) {
-  const names = [...new Set([...n.sources, ...n.reads.map((r) => r.source)])];
-  const items = names.map((name) => {
-    const read = [...new Map(n.reads.filter((r) => r.source === name).map((r) => [r.batch.label, r.batch])).values()];
-    return [name, ...read.flatMap((b, i) => [i ? ' and ' : ' of ', link(b)])];
-  });
-  // A comma would join "runs, measured-runs of Runs" as if both read Runs.
-  const between = n.reads.length > 0 ? '; ' : ', ';
-  return items.flatMap((item, i) => [i > 0 && between, ...item]);
+const textOf = (nodes) => nodes.map((node) => (typeof node === 'string' ? node : node.textContent)).join('');
+
+// Where the rows of the batches of `n` come from, each once, as the list of
+// batches shows it for each batch: "subtracted of Runs and a removed batch".
+function rowsFrom(n, batch) {
+  const said = new Map();
+  for (const b of n.batches) {
+    const nodes = batch.rowsFrom(b.label);
+    const text = textOf(nodes);
+    if (text && !said.has(text)) said.set(text, nodes);
+  }
+  return [...said.values()].flatMap((nodes, i) => [i > 0 && '; ', ...nodes]);
 }
 
 function node(n, row, named, batch, create) {
@@ -136,7 +137,7 @@ function node(n, row, named, batch, create) {
     words('Needs', n.needs.map((p) => p.title).join(', ')),
     h('ul', {class: 'map-unmet'}, n.unmet.map((need) => unmetItem(need, named, batch))),
     words('Gives', n.gives.map((o) => o.title).join(', ')),
-    words('Rows from', rowsFrom(n, link)),
+    words('Rows from', rowsFrom(n, batch)),
     n.batches.length > 0 && h('ul', {class: 'map-batches'}, n.batches.map((b) => h('li', {}, link(b), h('span', {class: 'map-pills', 'data-pills': b.label})))),
     h('button', {type: 'button', class: 'quiet small', text: '+ New batch', onclick: () => create(n.name)}),
   );
@@ -188,7 +189,7 @@ function route(graph, map) {
     const filled = !rows && fills && e.fills.every((f) => f.filled);
     const kind = ['map-edge', rows && 'rows', optional && 'optional', filled && 'filled'].filter(Boolean).join(' ');
     const said = [`${titles[e.producer]} → ${titles[e.consumer]}`, ...e.fills.map(fill), ...e.reads.map(readSaid)];
-    if (rows) said.push('The rows of a batch of the second are made from a batch of the first.');
+    if (rows) said.push('A batch of the second workflow gets its rows from a batch of the first.');
     if (optional) said.push('Optional: the parameter also accepts a value.');
     if (filled) said.push('A row source fills it in each row.');
     const d = rounded(points);

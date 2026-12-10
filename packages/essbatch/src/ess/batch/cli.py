@@ -290,8 +290,8 @@ fills its parameters, what it gives, and what the folder lacks to reduce it:
       gives    iofq
       sources  subtracted
       batches  subtracted
-      reads    runs of loki-run-summary by subtracted
-               iofq of loki-iofq by subtracted
+      reads    subtracted reads runs (loki-run-summary)
+               subtracted reads iofq (loki-iofq)
       missing  sample: no row of iofq has a result yet
 
 needs    the parameters that hold a reference to a result or a file. A
@@ -302,8 +302,8 @@ needs    the parameters that hold a reference to a result or a file. A
 gives    the outputs.
 sources  the row sources that make rows for it (see sources).
 batches  the labels of its batches.
-reads    the batches that the row sources of its batches read, as LABEL of
-         SPEC by SOURCE.
+reads    the batches that the row sources of its batches read, as SOURCE
+         reads LABEL (SPEC).
 missing  required parameters that no result in the folder can fill yet,
          with why: no spec here gives it, there is no batch of a spec that
          gives it, or no row of such a batch has a result.
@@ -625,7 +625,9 @@ def _map_text(mapped: WorkflowMap) -> str:
             'gives': [', '.join(o.name for o in node.gives)],
             'sources': [', '.join(node.sources)],
             'batches': [', '.join(b.label for b in node.batches)],
-            'reads': [f'{r.batch.label} of {r.spec} by {r.source}' for r in node.reads],
+            'reads': [
+                f'{r.source} reads {r.batch.label} ({r.spec})' for r in node.reads
+            ],
             'missing': [_missing(unmet) for unmet in node.unmet],
         }
         block = [f'{node.name}: {node.title}']
