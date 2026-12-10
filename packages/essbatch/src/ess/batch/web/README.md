@@ -161,7 +161,7 @@ sequenceDiagram
 (batch.revision,              # the batch table and the template
  listing.cursor,              # the position in the workspace's records
  listing.revision,            # the files listed, and why they cannot be listed
- manager.revision,            # the headers of the batches
+ manager.revision,            # the headers of the batches, and so the chain of the batch
  intake.following,            # the batches that follow
  last_step.token(label))      # what the page shows of the last step of Follow
 ```
@@ -171,6 +171,7 @@ If anything changed, it lists the files again and increments `Page.revision`.
 No signal reports that a file arrived, so the listing is only refreshed at a poll, an action or a step of Follow.
 `start` is new at each start of the server; a page that sees another `start` reloads.
 
+A batch reads the batches chosen when it was made, and no others later, so its chain changes only with `manager.revision`: a batch made, removed or retitled.
 The page without a batch polls no state; it reloads the list of batches with each count.
 
 ## The browser
@@ -199,9 +200,16 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the batch shown, as the button of the Rows view.
+The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown (`State.chain`).
+The chain holds the batches that the batch shown reads, by level, the batch shown, as the button of the Rows view, and the batches that read it, by level.
+The server computes the levels (`chain.levels`); the page draws them.
+An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
+The batches of one level upstream show side by side without an arrow, since neither reads the other.
+A level of several batches downstream is a menu, and ends the chain, since each of them starts a branch of its own.
+A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
+The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch, in the list or on the map, shows its rows.
+A click on a batch, in the list, on the map or in the chain, shows its rows.
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
 The form "New batch" offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
 

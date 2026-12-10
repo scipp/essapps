@@ -233,7 +233,7 @@ function render(state) {
   document.title = named.join(' · ');
   if (state.application) $('title').textContent = state.application;
   $('folder').textContent = state.folder;
-  $('shown-batch').textContent = $('shown-batch').parentElement.title = state.title;
+  renderChain(state);
   $('n-rows').textContent = state.counts.all;
   $('n-rows-unit').textContent = state.counts.all === 1 ? 'row' : 'rows';
   renderAction(state.action, state.counts['settings changed']);
@@ -372,6 +372,80 @@ function rowsFrom(batch, batches) {
     return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
   });
   return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+}
+
+// The header's chain of the batch shown (`state.chain`): a step per level
+// upstream, the batch shown, then a step per level downstream. The batches of
+// a level upstream show side by side. A level of several batches downstream
+// is a menu, and ends the chain, since each of them starts a branch of its
+// own. Drawn again only when the chain or a batch changes, so that a focused
+// link stays.
+function renderChain(state) {
+  const {chain, batches} = state;
+  const drawn = JSON.stringify([chain, batches]);
+  if (drawn === $('chain').drawn) return;
+  $('chain').drawn = drawn;
+  const step = (...nodes) => h('li', {class: 'step'}, h('span', {class: 'arrow', 'aria-hidden': 'true', text: '→'}), ...nodes);
+  const upstream = chain.upstream.map((level) =>
+    step(level.length === 1 ? chainLink(level[0], batches) : h('ul', {class: 'level'}, level.map((linked) => h('li', {}, chainLink(linked, batches))))),
+  );
+  const downstream = [];
+  for (const level of chain.downstream) {
+    downstream.push(step(level.length === 1 ? chainLink(level[0], batches) : chainFork(level, batches)));
+    if (level.length > 1) break;
+  }
+  const shown = $('chain-shown');
+  shown.parentElement.querySelectorAll(':scope > li:not(#chain-shown)').forEach((li) => li.remove());
+  shown.before(...upstream);
+  shown.after(...downstream);
+  $('shown-batch').textContent = state.title;
+  $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
+  const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
+  shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
+}
+
+// The tooltip of a batch of the chain: its title, workflow and row source.
+function chainTitle(batch, linked, batches) {
+  const from = rowsFrom(batch, batches)
+    .map((node) => (typeof node === 'string' ? node : node.textContent))
+    .join('');
+  return [batch.title, linked.workflow && `Workflow: ${linked.workflow}`, from && `Rows from: ${from}`].filter(Boolean).join('\n');
+}
+
+const proposalOf = (linked) => (linked.proposal ? [h('span', {'aria-hidden': 'true', text: '· '}), `proposal ${linked.proposal}`] : []);
+
+// A link of the chain that shows the batch, as a click in the list does; a
+// label without a batch is a batch read that was removed, and no link.
+function chainLink(linked, batches) {
+  const batch = batches.find((b) => b.label === linked.label);
+  if (!batch) return h('span', {class: 'link removed', text: 'a removed batch', title: `The batch ${linked.label} was removed.`});
+  const proposal = proposalOf(linked);
+  return h(
+    'a',
+    {class: 'link', href: batchUrl(batch.label), title: chainTitle(batch, linked, batches), onclick: onChoose(() => choose(batch.label))},
+    h('span', {class: 'batch-title', text: batch.title}),
+    proposal.length > 0 && h('span', {class: 'proposal'}, ' ', proposal),
+  );
+}
+
+// Several batches that read the one before them in the chain, as a menu.
+function chainFork(level, batches) {
+  const menu = h(
+    'div',
+    {class: 'menu fork'},
+    h(
+      'button',
+      {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)},
+      `${level.length} batches `,
+      h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
+    ),
+    h('div', {class: 'menu-items', role: 'menu', hidden: true}, level.map((linked) => {
+      const link = chainLink(linked, batches);
+      link.setAttribute('role', 'menuitem');
+      return link;
+    })),
+  );
+  return menu;
 }
 
 // The list of batches and the map, with their counts or why a count failed.

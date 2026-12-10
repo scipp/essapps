@@ -56,7 +56,18 @@ from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
 from . import toys
-from .toys import CHAINED, FIND, SOURCES, STAGED, TEXT, Gate, Measure, Refusing
+from .toys import (
+    CHAINED,
+    FIND,
+    PLAIN,
+    READ_AGAIN,
+    SOURCES,
+    STAGED,
+    TEXT,
+    Gate,
+    Measure,
+    Refusing,
+)
 
 
 def unavailable(reason: str) -> NoReturn:
@@ -1480,10 +1491,168 @@ def test_a_long_title_of_the_batch_is_cut_in_the_header_and_whole_in_its_tooltip
 
     page.click('#batch-form [type=submit]')
 
-    page.wait_for_selector(f'[data-view=rows][title="{long}"]')
+    page.wait_for_selector(f'#shown-batch:text-is("{long}")')
+    tooltip = page.get_attribute('[data-view=rows]', 'title')
+    assert tooltip.splitlines()[0] == long
     cut = page.locator('#shown-batch')
     assert cut.evaluate('e => e.scrollWidth > e.clientWidth')
     assert cut.evaluate('e => getComputedStyle(e).textOverflow') == 'ellipsis'
+
+
+@pytest.fixture
+def chain_pages(manager: BatchManager, sample: Measure) -> Pages:
+    """
+    The pages of an intake of ``READ_AGAIN`` with the batches Runs (``runs``)
+    of a row per run, Again (``again``) of Runs, and Shifted (``shifted``) of
+    Runs and Again.
+    """
+    sample(1, 'water')
+    intake = Intake(manager, sources=READ_AGAIN)
+    intake.create(FIND.name, title='Runs', source='runs', label='runs')
+    again_of(intake, 'runs', 'again', 'Again')
+    intake.create(
+        PLAIN.name,
+        title='Shifted',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'again'},
+        label='shifted',
+    )
+    return Pages(intake, interval=0.2)
+
+
+def again_of(intake: Intake, before: str, label: str, title: str) -> None:
+    """Make the batch ``label`` of the source ``again``, which reads ``before``."""
+    intake.create(
+        FIND.name, title=title, source='again', upstream={'before': before}, label=label
+    )
+
+
+@contextmanager
+def chain_page(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
+    """The page of the batch ``label`` of ``pages``."""
+    with serve(create_app(pages)) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/{label}/')
+        page.wait_for_selector('#chain a.link')
+        yield page
+        page.close()
+    assert page.errors == []
+
+
+CHAIN_TEXTS = """steps => steps.map((step) => {
+  const read = step.cloneNode(true);
+  const skipped = read.querySelectorAll('[aria-hidden=true], .n, .menu-items');
+  skipped.forEach((e) => e.remove());
+  return read.textContent.replace(/\\s+/g, ' ').trim();
+})"""
+"""
+The text of each step of the chain in the header, without what a screen reader
+skips, the count of rows and a closed menu.
+"""
+
+
+def chain_texts(page: Any) -> list[str]:
+    return page.eval_on_selector_all('#chain ol > li', CHAIN_TEXTS)
+
+
+def test_the_header_shows_the_batches_read_then_the_batch_shown_then_its_readers(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        texts = chain_texts(page)
+        current = page.get_attribute('#chain [aria-current]', 'aria-current')
+        shown = page.inner_text('#chain [aria-current] .batch-title')
+        arrows = page.eval_on_selector_all(
+            '#chain .arrow:visible', 'arrows => arrows.map((a) => a.ariaHidden)'
+        )
+        tooltip = page.get_attribute('#chain a.link:has-text("Runs")', 'title')
+        named = page.get_by_role('link', name='Runs proposal p1', exact=True).count()
+
+    assert texts == ['Runs proposal p1', 'Again', 'Shifted']
+    assert (current, shown) == ('page', 'Again')
+    assert arrows == ['true', 'true']
+    assert named == 1
+    assert tooltip == 'Runs\nWorkflow: Find\nRows from: runs'
+
+
+def test_a_click_on_a_batch_of_the_chain_shows_it_and_back_returns(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('#chain a.link:has-text("Shifted")')
+        page.wait_for_selector('#shown-batch:text-is("Shifted")')
+        shifted = (page.url, chain_texts(page))
+
+        page.go_back()
+
+        page.wait_for_selector('#shown-batch:text-is("Again")')
+        assert page.url.endswith('/batches/again/')
+    assert shifted[0].endswith('/batches/shifted/')
+    assert shifted[1] == ['Runs proposal p1', 'Again', 'Shifted']
+
+
+def test_batches_that_read_the_batch_shown_side_by_side_are_a_menu_of_the_chain(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        again_of(chain_pages.intake, 'again', 'other', 'Other')
+        page.wait_for_selector('#chain .fork')
+        page.click('#chain .fork .menu-button')
+        items = page.locator('#chain .fork [role=menuitem]').all_inner_texts()
+
+        page.click('#chain .fork [role=menuitem]:has-text("Other")')
+
+        page.wait_for_selector('#shown-batch:text-is("Other")')
+        assert chain_texts(page) == ['Runs proposal p1', 'Again', 'Other']
+    assert items == ['Other', 'Shifted']
+
+
+def test_a_removed_batch_that_a_batch_reads_is_named_in_the_chain_without_a_link(
+    browser: Any, chain_pages: Pages
+) -> None:
+    chain_pages.remove('runs')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        removed = page.locator('#chain .removed')
+        named = (removed.inner_text(), removed.evaluate('e => e.tagName'))
+
+    assert named == ('a removed batch', 'SPAN')
+
+
+def test_the_batches_view_keeps_the_chain_of_the_batch_shown_whose_links_return(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('[data-view=batches]')
+        kept = chain_texts(page)
+
+        page.click('#chain a.link:has-text("Runs")')
+
+        page.wait_for_selector('#shown-batch:text-is("Runs")')
+        assert page.is_visible('#view-rows')
+    assert kept == ['Runs proposal p1', 'Again', 'Shifted']
+
+
+def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
+    browser: Any, chain_pages: Pages
+) -> None:
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    before = 'runs'
+    for n in range(1, 5):
+        again_of(chain_pages.intake, before, f'long-{n}', f'{long}, part {n}')
+        before = f'long-{n}'
+
+    with chain_page(browser, chain_pages, 'long-3') as page:
+        page.set_viewport_size({'width': 1100, 'height': 700})
+        files = page.locator('#files').bounding_box()
+        shown = page.locator('#chain [aria-current]').bounding_box()
+        header = page.locator('header.top').bounding_box()
+        steps = page.locator('#chain ol > li').count()
+
+    assert steps == 5
+    assert files['x'] + files['width'] <= 1100
+    assert shown['x'] + shown['width'] <= files['x']
+    assert header['height'] == 48
 
 
 def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
@@ -2380,6 +2549,7 @@ def test_the_root_without_a_batch_shows_the_batches_and_makes_one(
 ) -> None:
     assert no_batch.is_hidden('[data-view=rows]')
     assert no_batch.is_hidden('.right')
+    assert no_batch.is_hidden('#chain')
 
     fill_new_batch(no_batch, 'First')
     no_batch.click('#new-batch [type=submit]')

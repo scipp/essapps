@@ -38,6 +38,7 @@ from ess.batch.definition import (
     Key,
 )
 from ess.batch.web import Pages, create_app, demo, pages_of
+from ess.batch.web.chain import levels
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
 from ess.batch.writing import Writing
@@ -64,6 +65,7 @@ from .toys import (
     FIND,
     FROM_RUNS,
     PLAIN,
+    READ_AGAIN,
     SOURCES,
     STAGED,
     STAGED_NAMES,
@@ -3910,6 +3912,155 @@ def test_the_rows_of_a_source_that_reads_two_batches_are_listed_from_both(
         'upstream=runs: give NAME=LABEL, the name that the source reads a batch as '
         'and the label of that batch'
     )
+
+
+@pytest.fixture
+def read_again(manager: BatchManager, sample: Measure) -> Pages:
+    """
+    The pages of an intake of ``READ_AGAIN`` with the batch ``runs`` of a row
+    per run, ``again`` of ``runs``, and ``shifted`` of ``runs`` and ``again``.
+    """
+    sample(1, 'water')
+    intake = Intake(manager, sources=READ_AGAIN)
+    intake.create(FIND.name, title='Runs', source='runs', label='runs')
+    again_of(intake, 'runs', 'again')
+    intake.create(
+        PLAIN.name,
+        title='Shifted',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'again'},
+        label='shifted',
+    )
+    return Pages(intake)
+
+
+def again_of(intake: Intake, before: str, label: str) -> None:
+    """Make the batch ``label`` of the source ``again``, which reads ``before``."""
+    intake.create(
+        FIND.name,
+        title=label.title(),
+        source='again',
+        upstream={'before': before},
+        label=label,
+    )
+
+
+def chain_of(pages: Pages, label: str) -> tuple[list[list[str]], list[list[str]]]:
+    """The labels of the chain of ``label`` upstream and downstream, by level."""
+    chain = state(opened(pages, label))['chain']
+    assert chain['shown']['label'] == label
+    labels = [
+        [[linked['label'] for linked in level] for level in chain[side]]
+        for side in ('upstream', 'downstream')
+    ]
+    return labels[0], labels[1]
+
+
+def test_the_chain_puts_a_batch_read_after_the_batches_that_it_reads(
+    read_again: Pages,
+) -> None:
+    assert chain_of(read_again, 'shifted') == ([['runs'], ['again']], [])
+
+
+def test_two_batches_read_that_read_neither_other_share_a_level_of_the_chain(
+    read_again: Pages,
+) -> None:
+    intake = read_again.intake
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    intake.create(
+        PLAIN.name,
+        title='Beside',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'find'},
+        label='beside',
+    )
+
+    assert chain_of(read_again, 'beside') == ([['find', 'runs']], [])
+
+
+def test_the_chain_goes_on_with_the_batches_that_read_the_batch_shown(
+    read_again: Pages,
+) -> None:
+    before = chain_of(read_again, 'runs')
+    again_of(read_again.intake, 'runs', 'other')
+
+    assert before == ([], [['again'], ['shifted']])
+    assert chain_of(read_again, 'runs') == ([], [['again', 'other'], ['shifted']])
+
+
+def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
+    read_again: Pages,
+) -> None:
+    again_of(read_again.intake, 'again', 'next')
+    read_again.remove('again')
+
+    shown = state(opened(read_again, 'next'))
+
+    assert shown['chain']['upstream'] == [
+        [{'label': 'again', 'workflow': '', 'proposal': None}]
+    ]
+    assert 'again' not in [b['label'] for b in shown['batches']]
+
+
+def test_a_batch_made_without_a_source_reads_none_and_a_source_may_read_it(
+    read_again: Pages,
+) -> None:
+    manager = read_again.intake.manager
+    table = manager.batch('runs').table()[['sample']]
+    manager.create(FIND.name, title='By hand', table=table, label='hand')
+    again_of(read_again.intake, 'hand', 'after')
+
+    assert chain_of(read_again, 'hand') == ([], [['after']])
+    assert chain_of(read_again, 'after') == ([['hand']], [])
+
+
+def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
+    read_again: Pages,
+) -> None:
+    chain = state(opened(read_again, 'shifted'))['chain']
+
+    assert chain['upstream'] == [
+        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1'}],
+        [{'label': 'again', 'workflow': 'Find', 'proposal': None}],
+    ]
+    assert chain['shown'] == {'label': 'shifted', 'workflow': 'Plain', 'proposal': None}
+
+
+def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
+    read_again: Pages,
+) -> None:
+    page = opened(read_again, 'shifted')
+    now = state(page)
+    again_of(read_again.intake, 'shifted', 'later')
+
+    polled = page.get(
+        '/api/state', params={'after': now['revision'], 'start': now['start']}
+    )
+
+    assert polled.json()['chain']['downstream'] == [
+        [{'label': 'later', 'workflow': 'Find', 'proposal': None}]
+    ]
+
+
+def test_the_demo_chain_of_subtracted_is_runs_then_iofq_without_a_proposal(
+    tmp_path: Path,
+) -> None:
+    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+
+    with client:
+        app = demo_app(client, definitions, header)
+        chain = state(batch_page(app, 'Subtracted'))['chain']
+        titles = {labelled(app, t): t for t in ('Runs', 'I(Q)')}
+
+    assert [[titles[b['label']] for b in level] for level in chain['upstream']] == [
+        ['Runs'],
+        ['I(Q)'],
+    ]
+    assert chain['upstream'][0][0]['proposal'] is None
+
+
+def test_a_cycle_of_reads_ends_the_chain_where_it_closes() -> None:
+    assert levels('a', {'a': ['b'], 'b': ['a']}) == ([['b']], [['b']])
 
 
 def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(

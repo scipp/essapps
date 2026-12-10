@@ -348,10 +348,12 @@ class Page:
         )
         empty = batch.empty()
         header = self.pages.intake.manager.headers()[self.label]
+        listed = self.pages.batches().rows
         return State(
             revision=self.revision,
             start=self.start,
-            batches=self.pages.batches().rows,
+            batches=listed,
+            chain=self.pages.chain(self.label, listed),
             label=self.label,
             title=header.title,
             header=HeaderShown(

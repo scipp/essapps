@@ -28,7 +28,7 @@ from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
-from ..source import Range, RowSource, can_fill, can_read, columns_read
+from ..source import FilesTable, Range, RowSource, can_fill, can_read, columns_read
 from ..table import read_table
 from ..workflow_map import (
     Param,
@@ -40,6 +40,7 @@ from ..workflow_map import (
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
+from .chain import levels
 from .errors import (
     NotFound,
     Rejected,
@@ -51,6 +52,8 @@ from .models import (
     BatchCounts,
     Batches,
     BatchRow,
+    Chain,
+    Linked,
     Made,
     NewBatch,
     Notice,
@@ -67,6 +70,10 @@ if TYPE_CHECKING:
     from ess.apps.writers import Writer
 
     from ..publish import Publisher
+
+
+_NO_PROPOSAL = 'local'
+"""The proposal of a workspace that has none (:class:`~ess.batch.WorkspaceHeader`)."""
 
 
 class _Lock:
@@ -301,6 +308,44 @@ class Pages:
             }
         except ValueError:
             return {}
+
+    def chain(self, label: str, batches: Sequence[BatchRow]) -> Chain:
+        """
+        The chain of the batch ``label`` among ``batches``, as :meth:`batches`
+        lists them.
+        """
+        with self.lock:
+            reads = {b.label: list(b.upstream.values()) for b in batches}
+            upstream, downstream = levels(label, reads)
+            return Chain(
+                upstream=[[self._linked(n) for n in level] for level in upstream],
+                shown=self._linked(label),
+                downstream=[[self._linked(n) for n in level] for level in downstream],
+            )
+
+    def _linked(self, label: str) -> Linked:
+        manager = self.intake.manager
+        if label not in manager.headers():
+            return Linked(label=label)
+        try:
+            workflow = manager.batch(label).spec.title
+        except (ValueError, OSError):  # the page of the batch shows why
+            workflow = ''
+        proposal = manager.client.proposal
+        if not self._reads_files(label) or proposal == _NO_PROPOSAL:
+            return Linked(label=label, workflow=workflow)
+        return Linked(label=label, workflow=workflow, proposal=proposal)
+
+    def _reads_files(self, label: str) -> bool:
+        """Whether the row source of the batch of ``label`` reads the files table."""
+        try:
+            name = self.intake.row_source(label)
+        except ValueError:  # the page of the batch shows why
+            return False
+        source = None if name is None else self.intake.sources.get(name)
+        return source is not None and any(
+            isinstance(read, FilesTable) for read in source.reads.values()
+        )
 
     def sources(self) -> list[SourceChoice]:
         """

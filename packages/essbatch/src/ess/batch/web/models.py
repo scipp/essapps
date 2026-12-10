@@ -208,6 +208,40 @@ class HeaderShown(BaseModel):
     description: str
 
 
+class Linked(BaseModel):
+    """
+    A batch of a :class:`Chain`, or a label read that no batch has, such as
+    that of a removed batch. ``workflow`` is the title of its spec, empty if
+    the batch cannot be loaded. ``proposal`` is the proposal of the workspace,
+    for a batch whose row source reads the files table; ``None`` otherwise, or
+    if the workspace has none.
+    """
+
+    label: str
+    workflow: str = ''
+    proposal: str | None = None
+
+
+class Chain(BaseModel):
+    """
+    The page's batch, ``shown``, the batches that it reads, and those that
+    read it, directly or through others, by level.
+
+    A batch reads those of :meth:`~ess.batch.Intake.upstream`. It is one
+    level after the last level of the batches of the chain that it reads. In
+    ``upstream``, a batch that reads none of them is on the first level.
+    ``downstream`` starts after ``shown``. With ``Runs``; ``I(Q)``, which
+    reads ``Runs``; and ``Subtracted``, which reads both::
+
+        # chain of Subtracted: upstream [[Runs], [I(Q)]], downstream []
+        # chain of Runs:       upstream [], downstream [[I(Q)], [Subtracted]]
+    """
+
+    upstream: list[list[Linked]]
+    shown: Linked
+    downstream: list[list[Linked]]
+
+
 class Format(BaseModel):
     """
     A format offered in the tab "Export". ``outputs`` are the outputs that its
@@ -261,6 +295,7 @@ class State(BaseModel):
     revision: int
     start: str
     batches: list[BatchRow]
+    chain: Chain
     label: str
     title: str
     header: HeaderShown
