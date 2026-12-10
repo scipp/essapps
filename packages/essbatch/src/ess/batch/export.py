@@ -20,12 +20,14 @@ import logging
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import pandas as pd
+import scipp as sc
 from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from ess.apps import writers
@@ -179,6 +181,14 @@ def is_export_spec(spec: WorkflowSpec[Any, Any]) -> bool:
     return export_method(spec) is not None
 
 
+def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
+    """
+    Whether a row of a batch of ``spec`` is reduced once, and its records are
+    never cleared: a catalogue export spec, since a dataset is not replaced.
+    """
+    return export_method(spec) == 'catalogue'
+
+
 def exported_output(spec: WorkflowSpec[Any, Any]) -> str | None:
     """
     The output of ``spec`` that an export batch refers to: the first output of
@@ -210,15 +220,12 @@ def export_spec(
     method: ExportMethod,
     *,
     formats: Sequence[str],
-    about: bool = False,
 ) -> WorkflowSpec[Any, Any]:
     """
     The export spec of ``spec`` by ``method``.
 
     Its params are those of ``batch.md``, "Exports". ``formats`` are the
-    names of the writers that ``format`` accepts, the default first. With
-    ``about``, the params have the parameter ``about``: the description
-    template of ``spec`` filled per row.
+    names of the writers that ``format`` accepts, the default first.
 
     Raises ``ValueError`` if ``spec`` cannot be exported (:func:`exported_output`).
     """
@@ -235,10 +242,7 @@ def export_spec(
     fields: dict[str, Any] = {
         'result': (Referenced[tp], Field(title='Result')),
         'row': (str, Field(title='Row')),
-    }
-    if about:
-        fields['about'] = (str, Field(title='About'))
-    fields |= {
+        'about': (str, Field(default='', title='About')),
         'dataset_name': (DatasetName, Field(default='{row}', title='Dataset name')),
         'description': (str, ''),
         'format': (Annotated[str, OneOf(tuple(formats))], formats[0]),
@@ -271,52 +275,57 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     ``done`` or ``settings changed``.
 
     It fills ``result``, ``row``, the note ``name`` of the row read or else
-    its key, and, with ``template``, ``about``: ``template`` filled per row
-    with ``{title}``, the title of the batch read, ``{name}``, ``{key}``, and
-    the columns of the batch read, each cell as text.
+    its key, and ``about``: ``template`` filled per row with ``{title}``, the
+    title of the batch read, ``{name}``, ``{key}``, and the columns of the
+    batch read, each cell as text. Without ``template``, ``about`` is empty.
+    A batch that lacks a column of ``template`` cannot be read
+    (:func:`~.source.unreadable`). ``{title}`` is empty where the frame of the
+    batch read has no title, as outside :class:`~.intake.Intake`.
 
     Raises ``ValueError`` if ``spec`` cannot be exported
-    (:func:`exported_output`), or ``template`` has a placeholder that is not
-    a name (:func:`.definition.placeholders`).
+    (:func:`exported_output`), or if ``template`` has a placeholder that is
+    not a name (:func:`.definition.placeholders`) or is a column of the
+    export batch.
     """
     output = exported_output(spec)
     if output is None:
         raise ValueError(f'{spec.name} cannot be exported')
     tp, _ = field_types.optional(spec.outputs.model_fields[output].annotation)
     columns = [p for p in placeholders(template) if p not in PLACEHOLDERS]
-    if 'result' in columns:
+    if own := [c for c in columns if c in _FILLED]:
         raise ValueError(
-            f'the description template of {spec.name} holds {{result}}, which '
-            'an export reads as the result'
+            f'the description template of {spec.name} holds {{{own[0]}}}, which '
+            'is a column of an export batch, not of the batch read'
         )
     read = create_model(
         'ResultsRead',
         result=(Referenced[tp], ...),
         name=(str | None, None),
-        **dict.fromkeys(columns, (str | None, None)),
+        **dict.fromkeys(columns, (str | None, ...)),
     )
-    fills: dict[str, Any] = {'result': (Referenced[tp], ...), 'row': (str, ...)}
-    if template:
-        fills['about'] = (str, ...)
+    fills: dict[str, Any] = {
+        'result': (Referenced[tp], ...),
+        'row': (str, ...),
+        'about': (str, ...),
+    }
 
     def rows(results: pd.DataFrame) -> pd.DataFrame:
         names = [
             key if pd.isna(name) or not str(name) else str(name)
             for key, name in results['name'].items()
         ]
-        made = pd.DataFrame(
-            {'result': results['result'], 'row': names}, index=results.index
+        title = results.attrs.get('title', '')
+        about = [
+            template.format_map(
+                {c: cell_text(results.at[key, c]) for c in columns}
+                | {'title': title, 'name': name, 'key': key}
+            )
+            for key, name in zip(results.index, names, strict=True)
+        ]
+        return pd.DataFrame(
+            {'result': results['result'], 'row': names, 'about': about},
+            index=results.index,
         )
-        if template:
-            title = results.attrs.get('title', '')
-            made['about'] = [
-                template.format_map(
-                    {c: cell_text(results.at[key, c]) for c in columns}
-                    | {'title': title, 'name': name, 'key': key}
-                )
-                for key, name in zip(results.index, names, strict=True)
-            ]
-        return made
 
     return RowSource(
         rows,
@@ -327,6 +336,10 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
             'or with changed settings, keyed alike.'
         ),
     )
+
+
+_FILLED = ('result', 'row', 'about')
+"""The parameters of an export spec that its row source fills."""
 
 
 def exports_root(folder: Path) -> Path:
@@ -355,7 +368,7 @@ def _write_result(
     ref = params['result']
     (result,) = client.records(ids=[ref.record])
     key = record.member or result.member or result.id
-    texts = (params.get('about', ''), params['description'])
+    texts = (params['about'], params['description'])
     metadata = DatasetMetadata(
         name=params['dataset_name'].format_map({'row': params['row'], 'key': key}),
         owner=params['owner'],
@@ -363,7 +376,13 @@ def _write_result(
         description='\n\n'.join(t for t in texts if t),
         keywords=tuple(params['keywords']),
     )
-    (writer,) = [w for w in offered if w.name == params['format']]
+    chosen = [w for w in offered if w.name == params['format']]
+    if not chosen:
+        raise ValueError(
+            f'the format {params["format"]} has no writer in this application: '
+            f'choose one of {", ".join(w.name for w in offered)}'
+        )
+    (writer,) = chosen
     writers.write(client, result, writer, metadata, folder, params['outputs'])
     return result, metadata, writer
 
@@ -397,6 +416,11 @@ class CatalogueExport:
     The binding of a catalogue export spec: publishes the result of a record
     as a new derived dataset (:func:`ess.apps.scicat.publish`).
 
+    It refuses a result that a completed record of an export spec of its name
+    exported already, or that an earlier record exported in this process. A
+    record cancelled during its upload leaves a dataset that no record
+    states: a warning in the log names it.
+
     Parameters
     ----------
     writers:
@@ -412,59 +436,107 @@ class CatalogueExport:
     _catalogues: dict[str, Catalogue] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # The dataset of each result exported in this process, by record ID: a
+    # record completes only after compute_record returns, so the records alone
+    # do not show an export that another worker has just made.
+    _exported: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, compare=False, repr=False
+    )
 
     def compute_record(self, record: Record, client: Client) -> CatalogueExported:
         if self.catalogue is None:
             raise RuntimeError(
-                'this server has no catalogue to export to: start it with a '
-                'catalogue, or export to files'
+                'no catalogue to export to: open the workspace with a catalogue, '
+                'or export to files'
             )
         from ess.apps.scicat import publish  # needs the extra scicat
 
         ref = record.request.params['result']
-        if (pid := _published(record, client, ref.record)) is not None:
-            raise ValueError(
-                f'the result {ref.record} is in the catalogue already, as {pid}; '
-                'a result is exported to the catalogue once'
+        with self._lock:
+            pid = self._exported.get(ref.record) or _published(
+                record, client, ref.record
             )
-        if record.proposal not in self._catalogues:
-            self._catalogues[record.proposal] = self.catalogue(record.proposal)
-        catalogue = self._catalogues[record.proposal]
-        with tempfile.TemporaryDirectory() as temporary:
-            folder = Path(temporary) / 'files'
-            result, metadata, writer = _write_result(
-                record, client, self.writers, folder
+            if pid is not None:
+                raise ValueError(
+                    f'the result {ref.record} is in the catalogue already, as '
+                    f'{pid}; a result is exported to the catalogue once'
+                )
+            if record.proposal not in self._catalogues:
+                self._catalogues[record.proposal] = self.catalogue(record.proposal)
+            catalogue = self._catalogues[record.proposal]
+            with tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary) / 'files'
+                result, metadata, writer = _write_result(
+                    record, client, self.writers, folder
+                )
+                files = sorted(folder.iterdir())
+                try:
+                    pid = publish(
+                        catalogue, client, result, files, metadata, writer.name
+                    )
+                except FileExistsError:
+                    raise RuntimeError(
+                        f'files of the result {result.id} are on the file server '
+                        'already, from an upload whose record did not complete: '
+                        f'look for the record {result.id} in the catalogue'
+                    ) from None
+            self._exported[ref.record] = pid
+        log = logging.getLogger(__name__)
+        if client.status([record])[0] is not Status.PENDING:
+            log.warning(
+                'record %s was cancelled during its upload: the dataset %s of '
+                'the result %s has no record',
+                record.id,
+                pid,
+                result.id,
             )
-            files = sorted(folder.iterdir())
-            pid = publish(catalogue, client, result, files, metadata, writer.name)
-        # A process that stops before the record completes leaves a dataset
-        # that no record states; the log names it.
-        logging.getLogger(__name__).info(
-            'exported %s of record %s to the catalogue as %s',
-            ref.output,
-            result.id,
-            pid,
-        )
+        else:
+            log.info(
+                'exported %s of record %s to the catalogue as %s',
+                ref.output,
+                result.id,
+                pid,
+            )
         return CatalogueExported(pid=pid)
 
 
 def _published(record: Record, client: Client, result: str) -> str | None:
     """
-    The identity of the dataset that a completed record of the spec of
-    ``record`` published of the record ``result``, else ``None``.
+    The identity of the dataset that a completed record of an export spec of
+    the name of the spec of ``record``, of any version, published of the
+    record ``result``, else ``None``.
     """
     exports = [
         r
         for r in client.records()
         if r.id != record.id
-        and r.spec == record.spec
-        and getattr(r.request.params.get('result'), 'record', None) == result
+        and r.spec.name == record.spec.name
+        and _record_of(r.request.params.get('result')) == result
     ]
     for other, status in zip(exports, client.status(exports), strict=True):
         if status is Status.COMPLETED:
-            readable = 'pid' in client.readable([other])[0]
-            return client.output(other, 'pid') if readable else 'a dataset'
+            if 'pid' not in client.readable([other])[0]:
+                return 'a dataset'
+            return _plain(client.output(other, 'pid'))
     return None
+
+
+def _record_of(reference: Any) -> str | None:
+    """The record that ``reference``, a param of a request, refers to."""
+    if isinstance(reference, Mapping):  # a request of a spec no longer bound
+        return reference.get('record')
+    return getattr(reference, 'record', None)
+
+
+def _plain(value: Any) -> str:
+    """
+    ``value`` as text. An output of a record of a spec no longer bound reads
+    as a ``DataGroup`` of its value.
+    """
+    if isinstance(value, sc.DataGroup) and 'value' in value:
+        return str(value['value'])
+    return str(value)
 
 
 def export_settings(
@@ -483,6 +555,10 @@ def export_settings(
     return settings
 
 
+_TITLES: dict[ExportMethod, str] = {'files': 'files', 'catalogue': 'SciCat'}
+"""The end of the title of an export batch, by its method."""
+
+
 def create_export(
     intake: Intake,
     label: str,
@@ -496,8 +572,8 @@ def create_export(
     """
     Make an export batch of the batch ``label`` by ``method``, with every row
     that has a result now and the first settings of :func:`export_settings`;
-    its ``Batch``. The title is ``'<title of the batch>: <method>'`` unless
-    given.
+    its ``Batch``. The title is ``'<title of the batch>: files'`` or
+    ``'<title of the batch>: SciCat'`` unless given.
 
     Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
     spec cannot be exported, ``intake`` lacks its export source, or as
@@ -508,7 +584,7 @@ def create_export(
     spec = manager.batch(label).spec.name
     return intake.create(
         export_spec_name(spec, method),
-        title=f'{header.title}: {method}' if title is None else title,
+        title=f'{header.title}: {_TITLES[method]}' if title is None else title,
         source=export_source_name(spec),
         upstream={'results': label},
         settings=export_settings(manager, label, contact),

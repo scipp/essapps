@@ -41,6 +41,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from . import definition, state
 from .definition import DefinitionStore
+from .export import runs_once
 from .state import RowState
 from .table import as_request, cell_of, data_of, row_names, typed
 
@@ -167,11 +168,6 @@ class Batch:
         The parameters that the row source of the batch fills
         (:attr:`~.source.RowSource.source_columns`). An empty cell there makes
         the row incomplete, whatever the settings and the default.
-    once:
-        Whether a row is reduced once: a row whose result is ``done``,
-        ``settings changed`` or ``cleared`` is not reduced again, and
-        :meth:`clear` clears nothing. For an export whose effect cannot be
-        undone, such as a dataset in the catalogue.
 
     Attributes
     ----------
@@ -203,10 +199,8 @@ class Batch:
         persist: bool | Sequence[str] = False,
         definitions: DefinitionStore | None = None,
         source_columns: Collection[str] = (),
-        once: bool = False,
     ) -> None:
         self.client = client
-        self.once = once
         self.spec = spec
         self.label = label
         self.source_columns = frozenset(source_columns)
@@ -720,24 +714,19 @@ class Batch:
         Raises ``SubmitError`` if a row cannot run or is still running, naming
         its key and column. A reason about the settings outside the columns,
         such as a reference to a cleared record, appears once, without a key.
-        In a batch that reduces a row once, it raises for a row whose
-        result is final (:attr:`.state.RowState.final`).
+        In a batch that reduces a row once, it raises for a row that is
+        final (:attr:`.state.RowState.final`).
         """
         cells, found = self._cells_and_results(keys)
         states, settings = self._states(cells, found, None, {})
         rows = [e for k in keys for e in (*states[k].problems, *_running(states[k]))]
-        if self.once and found:
-            compared = self.state(list(found))
-            rows += [
-                FieldError(
-                    k,
-                    (),
-                    f'its result is {compared[k].status}; a row of '
-                    f'{self.spec.title} runs once',
-                )
-                for k in keys
-                if k in compared and compared[k].final
-            ]
+        rows += [
+            FieldError(
+                k, (), f'it ran already, and a row of {self.spec.title} runs once'
+            )
+            for k in keys
+            if states[k].final
+        ]
         refused = [*settings, *rows]
         if refused:
             raise SubmitError(refused)
@@ -746,7 +735,7 @@ class Batch:
         try:
             records = self._submit(self._template, cells)
         except SubmitError as error:
-            raise SubmitError(self._once(error.errors)) from None
+            raise SubmitError(self._deduplicated(error.errors)) from None
         return records
 
     def _submit(
@@ -781,7 +770,7 @@ class Batch:
             self._stage = (template, stage)
         return self._stage[1]
 
-    def _once(self, errors: tuple[FieldError, ...]) -> list[FieldError]:
+    def _deduplicated(self, errors: tuple[FieldError, ...]) -> list[FieldError]:
         """``errors``, each that names no parameter column once and without a key."""
         placed = [
             e
@@ -790,6 +779,15 @@ class Batch:
             for e in errors
         ]
         return list(dict.fromkeys(placed))
+
+    @property
+    def once(self) -> bool:
+        """
+        Whether a row is reduced once (:attr:`.state.RowState.final`) and
+        :meth:`clear` clears nothing: a batch of a catalogue export spec
+        (:func:`~.export.runs_once`), whose datasets are not replaced.
+        """
+        return runs_once(self.spec)
 
     @property
     def stage(self) -> str | None:

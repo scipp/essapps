@@ -96,8 +96,10 @@ class RowState:
         whose row has a newer result. Neither a problem nor part of the status.
     final:
         Whether the row is not reduced again: its batch reduces a row once,
-        and its result completed and is ``done``, ``settings changed`` or
-        ``cleared``. An ``outdated`` result is not final.
+        its result completed, and the row refers to the records that the
+        request of its result refers to. A row that now refers to another
+        record, such as a newer result, is not final; one whose other cells or
+        settings changed is, whatever its status.
     """
 
     key: str
@@ -335,8 +337,13 @@ def row_states(
                 if isinstance(ref, OutputRef) and ref.record in newer
             ),
         )
-        final = state.status in ('done', 'settings changed', 'cleared')
-        states[key] = replace(state, final=final) if once else state
+        final = (
+            once
+            and record is not None
+            and row_status is Status.COMPLETED
+            and references([{**settings, **row}]) == references([record.request.params])
+        )
+        states[key] = replace(state, final=final) if final else state
     return states
 
 

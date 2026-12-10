@@ -39,6 +39,7 @@ from .definition import (
     Header,
     check_label,
 )
+from .export import export_method, runs_once
 from .reduction import Batch, clear_records
 from .table import typed
 
@@ -64,13 +65,9 @@ class BatchManager:
         The names of the specs whose batches run their rows through a stage.
         Read each time the manager makes a ``Batch``, so it applies to batches
         made before too.
-    once:
-        The names of the specs whose batches reduce a row once
-        (:class:`~.reduction.Batch`), such as the catalogue export specs.
-        :meth:`clear` and :meth:`remove` clear none of their records.
     exports:
         The exports root of the workspace. :meth:`remove` deletes the folder
-        of the label in it, which a files export wrote.
+        of the label in it, which an export batch to files wrote.
     """
 
     def __init__(
@@ -80,14 +77,12 @@ class BatchManager:
         definitions: DefinitionStore,
         settings: Mapping[str, Mapping[str, Any]] | None = None,
         staged: Collection[str] = (),
-        once: Collection[str] = (),
         exports: Path | None = None,
     ) -> None:
         self.client = client
         self.definitions = definitions
         self._settings = {} if settings is None else settings
         self._staged = staged
-        self._once = once
         self._exports = exports
         self._headers: dict[str, Header] = {}
         for label in definitions.labels():
@@ -285,7 +280,6 @@ class BatchManager:
             settings=settings,
             table=table,
             staged=spec.name in self._staged,
-            once=spec.name in self._once,
             persist=True,
             definitions=self.definitions,
             source_columns=source_columns,
@@ -298,13 +292,15 @@ class BatchManager:
 
         Raises ``ValueError``, and clears nothing, if a record is running or
         another reads it, worded by :func:`~.reduction.clear_refusal`. The
-        records of the specs of ``once`` are not cleared.
+        records of a spec whose rows run once are not cleared
+        (:func:`~.export.runs_once`).
         """
         self._clear(self.client.records())
 
     def _clear(self, records: list[Record]) -> None:
         """Clear ``records``, naming the stage of each batch in a refusal."""
-        records = [r for r in records if r.spec.name not in self._once]
+        once = {spec.name for spec in self.specs() if runs_once(spec)}
+        records = [r for r in records if r.spec.name not in once]
         stages = {b.stage: label for label, b in self._batches.items() if b.stage}
         clear_records(self.client, records, self.definitions, stages)
 
@@ -334,10 +330,12 @@ class BatchManager:
 
         With ``clear``, the outputs of the records of the label are cleared
         first, as :meth:`clear` clears them. If that raises, nothing is
-        removed. The folder of the label in ``exports`` is deleted last.
+        removed. The folder of an export batch to files in ``exports`` is
+        deleted last.
         """
         if label not in self._headers and label not in self.definitions.labels():
             raise KeyError(label)
+        to_files = self._exports_to_files(label)
         if clear:
             self._clear(self.client.records(label=label))
         header, *parts = LABEL_ENTRIES
@@ -348,5 +346,17 @@ class BatchManager:
             batch.close()
         for entry in parts:
             self.definitions.delete(entry.key(label))
-        if self._exports is not None and (folder := self._exports / label).is_dir():
+        if to_files and (folder := to_files / label).is_dir():
             shutil.rmtree(folder)
+
+    def _exports_to_files(self, label: str) -> Path | None:
+        """The exports root if ``label`` is an export batch to files, else ``None``."""
+        if self._exports is None:
+            return None
+        try:  # a batch that cannot be read is removed all the same
+            template = SETTINGS.load(self.definitions, label)
+            spec = None if template is None else self.spec_named(template.spec.name)
+        except ValueError:
+            return None
+        to_files = spec is not None and export_method(spec) == 'files'
+        return self._exports if to_files else None

@@ -53,7 +53,13 @@ from . import frames
 from .app import App, imported, imported_app
 from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
-from .export import by_writer, export_table, exports_root, is_export_spec
+from .export import (
+    by_writer,
+    export_table,
+    exports_root,
+    is_export_spec,
+    runs_once,
+)
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
@@ -463,7 +469,6 @@ class _Context:
             client,
             definitions=definitions,
             staged=self.app.staged,
-            once=self.app.once,
             exports=exports_root(self.args.workspace),
         )
 
@@ -573,8 +578,8 @@ def _names(given: _Context, names: Iterable[str]) -> list[str] | str:
 
 def _specs(given: _Context) -> pd.DataFrame:
     """
-    A row per spec bound, but the export specs: name, version, title, and the
-    names of its outputs.
+    A row per spec bound, except the export specs: name, version, title, and
+    the names of its outputs.
     """
     specs = [
         [spec.name, spec.version, spec.title, _names(given, spec.outputs.model_fields)]
@@ -1026,12 +1031,21 @@ def _clear(given: _Context) -> int:
     args = given.args
     if args.all:
         given.manager.clear()
-        sys.stderr.write('cleared the results of every record of the folder\n')
+        kept = any(runs_once(spec) for spec in given.manager.specs())
+        but = ', except those of exports to the catalogue' if kept else ''
+        sys.stderr.write(f'cleared the results of every record of the folder{but}\n')
         return 0
+    batch = given.batch(args.label)
     try:
-        given.batch(args.label).clear(args.keys or None)
+        batch.clear(args.keys or None)
     except KeyError as error:
         raise ValueError(error.args[0]) from None
+    if batch.once:
+        sys.stderr.write(
+            f'cleared nothing: a row of {args.label} runs once, so its results '
+            'keep their outputs\n'
+        )
+        return 0
     rows = f'rows {" ".join(args.keys)} of ' if args.keys else ''
     sys.stderr.write(
         f'cleared the results of {rows}{args.label}; '

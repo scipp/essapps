@@ -74,8 +74,9 @@ class App:
     it that the source can read (:func:`~.source.unreadable`), a spec named in
     ``first``, ``staged``, ``views``, ``writers`` or ``description_templates``
     is not bound in ``bindings``, a spec in ``views`` has no view or two
-    views of one title, or a description template holds a placeholder that is
-    not a name.
+    views of one title, a description template holds a placeholder that is
+    not a name or is a column of an export batch, or a source has the name of
+    an export source.
 
     The batch layer derives an export spec per export method for each spec
     bound that can be exported, and its export row source
@@ -154,9 +155,14 @@ class App:
                 except ValueError as error:  # noqa: PERF203
                     raise ValueError(f'first[{kind!r}]: {error}') from None
         try:
-            self.export_sources  # noqa: B018 # made now, so that a bad template raises
+            exported = self.export_sources
         except ValueError as error:
             raise ValueError(f'description_templates: {error}') from None
+        if taken := sorted(set(self.sources) & set(exported)):
+            raise ValueError(
+                f'sources: {", ".join(taken)} is the name of an export source, '
+                'which the batch layer makes: name the source otherwise'
+            )
 
     @cached_property
     def _exported(self) -> dict[str, WorkflowSpec[Any, Any]]:
@@ -184,7 +190,6 @@ class App:
                     spec,
                     method,
                     formats=[w.name for w in self.formats(name)],
-                    about=bool(self.description_templates.get(name)),
                 )
                 for method in EXPORT_METHODS
             }
@@ -205,16 +210,6 @@ class App:
     def row_sources(self) -> dict[str, RowSource]:
         """:attr:`sources` and :attr:`export_sources`, which an intake registers."""
         return {**self.sources, **self.export_sources}
-
-    @property
-    def once(self) -> frozenset[str]:
-        """
-        The names of the catalogue export specs, whose rows a batch reduces
-        once (:class:`~.manager.BatchManager`).
-        """
-        return frozenset(
-            specs['catalogue'].name for specs in self.export_specs.values()
-        )
 
     def bind(
         self,

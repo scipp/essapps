@@ -26,7 +26,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
 from ..definition import FolderDefinitions
-from ..export import is_export_spec
+from ..export import is_export_spec, runs_once
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
@@ -523,12 +523,17 @@ class Pages:
         """
         with self.lock:
             self.check(label)
-            title = self.intake.manager.headers()[label].title
+            manager = self.intake.manager
+            title = manager.headers()[label].title
+            kept = clear and _runs_once(manager, label)
             with reject_on_error('The batch was not removed'):
-                self.intake.manager.remove(label, clear=clear)
+                manager.remove(label, clear=clear)
             self._pages.pop(label, None)
             self.last_step.forget(label)
-            cleared = ' and cleared its outputs' if clear else ''
+            if kept:
+                cleared = ', and kept its outputs: a row of it runs once'
+            else:
+                cleared = ' and cleared its outputs' if clear else ''
             return Notice(notice=f'Removed {title}{cleared}.')
 
     def clear(self) -> Notice:
@@ -539,9 +544,13 @@ class Pages:
         Raises :class:`~.errors.Rejected` if the manager raises.
         """
         with self.lock, reject_on_error('Nothing was cleared'):
-            self.intake.manager.clear()
+            manager = self.intake.manager
+            manager.clear()
+            kept = any(runs_once(spec) for spec in manager.specs())
+        but = ', except the exports to the catalogue' if kept else ''
         return Notice(
-            notice='Cleared the outputs of every batch. Reduce computes them again.'
+            notice=f'Cleared the outputs of every batch{but}. Reduce computes them '
+            'again.'
         )
 
     def close(self) -> None:
@@ -588,6 +597,14 @@ class Pages:
             )
 
 
+def _runs_once(manager: BatchManager, label: str) -> bool:
+    """Whether a row of the batch ``label`` runs once; not if it cannot be read."""
+    try:
+        return manager.batch(label).once
+    except (ValueError, OSError):
+        return False
+
+
 def pages_of(
     app: App,
     client: Client,
@@ -624,7 +641,6 @@ def pages_of(
         definitions=definitions,
         settings=settings,
         staged=app.staged,
-        once=app.once,
         exports=exports,
     )
     intake = Intake(manager, sources=app.row_sources)
