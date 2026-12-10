@@ -1164,9 +1164,12 @@ def test_stop_following_asks_once_and_follow_asks_and_follows_again(
 
 
 def test_a_batch_that_does_not_follow_offers_follow_and_no_stop(
-    page: Any, intake: Intake
+    page: Any, intake: Intake, pages: Pages
 ) -> None:
-    toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
+    # Under the lock, as the pages make a batch, so that a step of Follow does
+    # not read the batches while it is made.
+    with pages.lock:
+        toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
 
     page.click('[data-view=batches]')
 
