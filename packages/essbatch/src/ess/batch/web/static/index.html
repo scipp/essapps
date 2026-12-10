@@ -144,7 +144,7 @@
         <button type="button" role="tab" data-tab="settings" aria-selected="false">Settings <span class="badge" id="settings-badge" hidden>!</span><span class="badge settings-changed" id="settings-changed-badge" hidden></span></button>
         <button type="button" role="tab" data-tab="result" aria-selected="true">Result</button>
         <button type="button" role="tab" data-tab="row" aria-selected="false" id="tab-row-label">Row</button>
-        <button type="button" role="tab" data-tab="output" aria-selected="false">Output</button>
+        <button type="button" role="tab" data-tab="export" aria-selected="false">Export</button>
         <button type="button" role="tab" data-tab="batch" aria-selected="false">Batch</button>
       </div>
       <div class="tab" id="tab-result">
@@ -194,28 +194,28 @@
         </section>
         <section class="param">
           <h3>Remove</h3>
-          <p class="hint" title="Removes the title, description, settings, output options and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
+          <p class="hint" title="Removes the title, description, settings, export options and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
           <p><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
           <button type="button" id="remove-batch">Remove this batch</button>
         </section>
       </div>
-      <div class="tab" id="tab-output" hidden>
-        <div class="settings-bar draft" id="output-draft">
+      <div class="tab" id="tab-export" hidden>
+        <div class="settings-bar draft" id="export-draft">
           <span class="settings-bar-state"></span>
-          <button type="submit" form="output-form" class="primary">Apply</button>
-          <button type="button" id="output-discard">Discard</button>
+          <button type="submit" form="export-form" class="primary">Apply</button>
+          <button type="button" id="export-discard">Discard</button>
         </div>
-        <form class="param header-form" id="output-form">
+        <form class="param header-form" id="export-form">
           <h3>The results of this batch</h3>
-          <div class="field"><label for="output-format">Format</label><select id="output-format" name="format"></select><small class="hint" id="output-format-description"></small></div>
-          <fieldset class="field" id="output-outputs-field"><legend>Outputs</legend><div id="output-outputs"></div></fieldset>
-          <div class="field"><label for="output-name">Name</label><input type="text" id="output-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
-          <div class="field" id="output-template-field" hidden><label for="output-template">Description template</label><textarea id="output-template" rows="2" readonly></textarea><small class="hint">Given by the application, filled per row from {title}, {name}, {key} and the row's columns. The description below follows it.</small></div>
-          <div class="field"><label for="output-description">Description</label><textarea id="output-description" name="description" rows="3"></textarea></div>
-          <div class="field"><label for="output-keywords">Keywords</label><input type="text" id="output-keywords" name="keywords"><small class="hint">Separated by commas</small></div>
-          <div class="field"><label for="output-owner">Owner</label><input type="text" id="output-owner" name="owner"></div>
-          <div class="field"><label for="output-email">Contact email</label><input type="email" id="output-email" name="contact_email"></div>
-          <p class="problem" id="output-problem"></p>
+          <div class="field"><label for="export-format">Format</label><select id="export-format" name="format"></select><small class="hint" id="export-format-description"></small></div>
+          <fieldset class="field" id="export-outputs-field"><legend>Outputs</legend><div id="export-outputs"></div></fieldset>
+          <div class="field"><label for="export-name">Name</label><input type="text" id="export-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
+          <div class="field" id="export-template-field" hidden><label for="export-template">Description template</label><textarea id="export-template" rows="2" readonly></textarea><small class="hint">Given by the application, filled per row from {title}, {name}, {key} and the row's columns. The description below follows it.</small></div>
+          <div class="field"><label for="export-description">Description</label><textarea id="export-description" name="description" rows="3"></textarea></div>
+          <div class="field"><label for="export-keywords">Keywords</label><input type="text" id="export-keywords" name="keywords"><small class="hint">Separated by commas</small></div>
+          <div class="field"><label for="export-owner">Owner</label><input type="text" id="export-owner" name="owner"></div>
+          <div class="field"><label for="export-email">Contact email</label><input type="email" id="export-email" name="contact_email"></div>
+          <p class="problem" id="export-problem"></p>
         </form>
         <section class="param" id="results-download">
           <h3>Download</h3>
@@ -228,7 +228,7 @@
         </section>
         <section class="param" id="publishing" hidden>
           <h3>Publish</h3>
-          <p class="hint" title="With the files that the output options specify. Its inputs, proposal and software are filled in from its result.">Each row is published as one derived dataset of the catalogue.</p>
+          <p class="hint" title="With the files that the export options specify. Its inputs, proposal and software are filled in from its result.">Each row is published as one derived dataset of the catalogue.</p>
           <p class="hint" id="publish-hint"></p>
           <button type="button" class="primary" id="publish">Publish</button>
         </section>

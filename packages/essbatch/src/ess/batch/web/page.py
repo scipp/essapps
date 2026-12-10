@@ -53,7 +53,7 @@ from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
 from .. import definition, frames, plots
-from ..definition import OutputOptions
+from ..definition import ExportOptions
 from ..export import export_table
 from ..plots import Shown
 from ..reduction import Batch
@@ -385,7 +385,7 @@ class Page:
             ],
             follow=self.pages.last_step.shown(self.label),
             files_problem=self.pages.listing.failure,
-            output=view.output(
+            export=view.export(
                 self.pages.writing,
                 self.label,
                 table.columns,
@@ -817,24 +817,24 @@ class Page:
             ) from None
         return 'Saved.'
 
-    # The output
+    # The export
 
     @_action
-    def set_output_form(self, fields: Mapping[str, Any]) -> str:
+    def set_export_form(self, fields: Mapping[str, Any]) -> str:
         """
-        Set the output options of the batch from the fields of the tab
-        "Output" (:meth:`~..writing.Writing.set_options`).
+        Set the export options of the batch from the fields of the tab
+        "Export" (:meth:`~..writing.Writing.set_options`).
         """
         with reject_on_error('Not applied'):
             self.pages.writing.set_options(
-                self.label, OutputOptions.model_validate(fields)
+                self.label, ExportOptions.model_validate(fields)
             )
-        return 'Applied the output options.'
+        return 'Applied the export options.'
 
     @_action
     def publish(self, keys: Sequence[str]) -> str:
         """
-        Publish the result of each row of ``keys`` with the output options
+        Publish the result of each row of ``keys`` with the export options
         (:meth:`~..publish.Publisher.publish`).
 
         If the publisher rejects the request, nothing is published. If an
@@ -1012,7 +1012,7 @@ class Page:
     def results_file(self, keys: Sequence[str]) -> bytes:
         """
         A zip of the results of the done rows among ``keys``, or of all rows,
-        written with the output options (:meth:`~..writing.Writing.by_options`),
+        written with the export options (:meth:`~..writing.Writing.by_options`),
         with the rows as ``results.csv``.
         """
         batch = self.batch

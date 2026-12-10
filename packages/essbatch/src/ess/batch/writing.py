@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The output options of each batch, and writing the result of a row by them.
+The export options of each batch, and writing the result of a row by them.
 
-Output options refer to their writer by its name, so a writer's title may
-change. Stored output options whose format this process lacks, such as in a
+Export options refer to their writer by its name, so a writer's title may
+change. Stored export options whose format this process lacks, such as in a
 command run without the application's writers, raise ``ValueError`` when
 writing. Nothing is written in another format then.
 """
@@ -22,7 +22,7 @@ from ess.apps.errors import error_text
 from ess.apps.records import Record
 from ess.apps.writers import SCIPP_HDF5, DatasetMetadata, Person, Writer
 
-from .definition import OUTPUT_OPTIONS, PLACEHOLDERS, OutputOptions, placeholders
+from .definition import EXPORT_OPTIONS, PLACEHOLDERS, ExportOptions, placeholders
 from .export import RowWriter
 from .manager import BatchManager
 from .table import cell_text, row_names
@@ -30,7 +30,7 @@ from .table import cell_text, row_names
 
 class Writing:
     """
-    Writes the results of the batches of ``manager`` by the output options of each.
+    Writes the results of the batches of ``manager`` by the export options of each.
 
     A method raises ``KeyError`` for a label that no batch has.
 
@@ -85,24 +85,24 @@ class Writing:
         self._templates = templates
 
     def writers(self, label: str) -> list[Writer]:
-        """The writers that the output options of ``label`` may pick, default first."""
+        """The writers that the export options of ``label`` may pick, default first."""
         spec = self.manager.batch(label).spec
         return [*self._writers.get(spec.name, ()), SCIPP_HDF5]
 
-    def options(self, label: str) -> OutputOptions:
+    def options(self, label: str) -> ExportOptions:
         """
-        The output options of ``label``.
+        The export options of ``label``.
 
         Until set: the first format of :meth:`writers`, every output of the
         spec, the description of the batch, and ``contact`` as owner and
         contact.
         """
         spec = self.manager.batch(label).spec
-        stored = OUTPUT_OPTIONS.load(self.manager.definitions, label)
+        stored = EXPORT_OPTIONS.load(self.manager.definitions, label)
         if stored is not None:
             return stored
         contact = self._contact
-        return OutputOptions(
+        return ExportOptions(
             format=self.writers(label)[0].name,
             outputs=tuple(spec.outputs.model_fields),
             description=self.manager.headers()[label].description,
@@ -119,7 +119,7 @@ class Writing:
         (:func:`.table.cell_text`). A cell that refers to an output or a file
         fills as the text of that reference, such as ``r17.iofq`` or
         ``run:60339``. ``{title}`` is the title of the batch, also if the batch
-        has a column ``title``. The description of the output options follows
+        has a column ``title``. The description of the export options follows
         the filled template.
         """
         return self._templates.get(self.manager.batch(label).spec.name, '')
@@ -133,7 +133,7 @@ class Writing:
         template = self.description_template(label)
         return [p for p in placeholders(template) if p not in known]
 
-    def set_options(self, label: str, options: OutputOptions) -> None:
+    def set_options(self, label: str, options: ExportOptions) -> None:
         """
         Stores ``options`` for ``label``.
 
@@ -145,14 +145,14 @@ class Writing:
             raise ValueError(f'{spec.name} has no output {", ".join(unknown)}')
         if writer.outputs is None and not options.outputs:
             raise ValueError(f'{writer.title} writes the outputs chosen: choose one')
-        OUTPUT_OPTIONS.save(self.manager.definitions, label, options)
+        EXPORT_OPTIONS.save(self.manager.definitions, label, options)
 
     def by_options(self, label: str) -> tuple[RowWriter, dict[str, DatasetMetadata]]:
         """
-        A :data:`~.export.RowWriter` by the output options of ``label``, and
+        A :data:`~.export.RowWriter` by the export options of ``label``, and
         the dataset metadata of each row, by key.
 
-        Raises ``ValueError`` if this process lacks the format of the output
+        Raises ``ValueError`` if this process lacks the format of the export
         options, or the batch cannot fill the description template
         (:meth:`unfilled`).
         """
@@ -170,7 +170,7 @@ class Writing:
 
     def options_text(self, label: str) -> str:
         """
-        The output options of ``label`` as YAML, with a comment on what their
+        The export options of ``label`` as YAML, with a comment on what their
         format, outputs and name may hold, and the description template.
         :func:`load_options` reads it back.
         """
@@ -195,7 +195,7 @@ class Writing:
         )
 
     def _metadata(
-        self, label: str, options: OutputOptions
+        self, label: str, options: ExportOptions
     ) -> dict[str, DatasetMetadata]:
         """The dataset metadata of each row of ``label`` by ``options``, by key."""
         batch = self.manager.batch(label)
@@ -233,12 +233,12 @@ class Writing:
         raise ValueError(f'{label} has no writer of the format {format}, only {known}')
 
 
-def load_options(path: Path) -> OutputOptions:
+def load_options(path: Path) -> ExportOptions:
     """
-    The output options in a YAML file, as :meth:`Writing.options_text` writes
-    them. Raises ``ValueError`` if the file holds no output options.
+    The export options in a YAML file, as :meth:`Writing.options_text` writes
+    them. Raises ``ValueError`` if the file holds no export options.
     """
     try:
-        return OutputOptions.model_validate(yaml.safe_load(path.read_text()))
+        return ExportOptions.model_validate(yaml.safe_load(path.read_text()))
     except (yaml.YAMLError, ValidationError) as error:
         raise ValueError(f'{path}: {error_text(error)}') from None

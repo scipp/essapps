@@ -3564,27 +3564,27 @@ def zipped(http: TestClient, keys: list[str]) -> list[str]:
     return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
 
 
-def test_without_a_catalogue_the_output_tab_has_the_form_but_no_publishing(
+def test_without_a_catalogue_the_export_tab_has_the_form_but_no_publishing(
     http: TestClient,
 ) -> None:
-    output = state(http)['output']
-    applied = http.post('/api/output/form', json=FORM).json()
+    export = state(http)['export']
+    applied = http.post('/api/export/form', json=FORM).json()
 
-    assert ([f['name'] for f in output['formats']], output['catalogue']) == (
+    assert ([f['name'] for f in export['formats']], export['catalogue']) == (
         ['scipp-hdf5'],
         False,
     )
-    assert output['outputs'] == [{'name': 'total', 'title': 'total'}]
-    assert applied['notice'] == 'Applied the output options.'
-    assert state(http)['output']['options']['owner'] == 'Anna'
+    assert export['outputs'] == [{'name': 'total', 'title': 'total'}]
+    assert applied['notice'] == 'Applied the export options.'
+    assert state(http)['export']['options']['owner'] == 'Anna'
     assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
 
 
-def test_the_output_tab_shows_the_description_template_of_the_spec(
+def test_the_export_tab_shows_the_description_template_of_the_spec(
     intake: Intake, label: str, sample: Measure, client: Client
 ) -> None:
     pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
-    shown = state(with_rows(pages, label, sample, client))['output']
+    shown = state(with_rows(pages, label, sample, client))['export']
 
     assert shown['description_template'] == 'Run {key}'
 
@@ -3595,7 +3595,7 @@ def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_wr
     pages = Pages(intake, description_templates={STAGED.name: 'Can {can}'})
     http = with_rows(pages, label, sample, client)
 
-    problem = state(http)['output']['problem']
+    problem = state(http)['export']['problem']
 
     assert problem.endswith('which is no column of this batch: add a column can.')
     assert http.post('/api/results.zip', json={'keys': ['1']}).status_code == 422
@@ -3604,9 +3604,9 @@ def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_wr
 def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     written: TestClient,
 ) -> None:
-    output = state(written)['output']
+    export = state(written)['export']
 
-    assert output['formats'] == [
+    assert export['formats'] == [
         {
             'name': w.name,
             'title': w.title,
@@ -3615,7 +3615,7 @@ def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
         }
         for w in (TEXT, SCIPP_HDF5)
     ]
-    assert output['options']['format'] == 'text'
+    assert export['options']['format'] == 'text'
 
 
 def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
@@ -3624,20 +3624,20 @@ def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
     writing = Writing(intake.manager, {STAGED.name: [TEXT]})
     writing.set_options(label, writing.options(label))
     http = with_rows(Pages(intake), label, sample, client)
-    kept = state(http)['output']
+    kept = state(http)['export']
     refused = http.post('/api/results.zip', json={'keys': ['1']})
 
-    http.post('/api/output/form', json=FORM)
+    http.post('/api/export/form', json=FORM)
 
     assert kept['options']['format'] == 'text'
     assert 'no writer of the format text' in kept['problem']
     assert refused.status_code == 422
-    assert state(http)['output']['problem'] == ''
+    assert state(http)['export']['problem'] == ''
 
 
 def test_the_results_download_as_the_form_says(written: TestClient) -> None:
     as_text = zipped(written, ['1', '3'])
-    written.post('/api/output/form', json=FORM)
+    written.post('/api/export/form', json=FORM)
     as_hdf5 = zipped(written, ['1', '3'])
 
     assert as_text == [
@@ -3655,8 +3655,8 @@ def test_the_results_download_as_the_form_says(written: TestClient) -> None:
 def test_a_published_row_shows_the_identifier_of_its_dataset(
     publishing: TestClient, scicat: Any
 ) -> None:
-    assert state(publishing)['output']['catalogue']
-    publishing.post('/api/output/form', json=FORM)
+    assert state(publishing)['export']['catalogue']
+    publishing.post('/api/export/form', json=FORM)
 
     done = publishing.post('/api/publish', json={'keys': ['2']}).json()
 
@@ -3677,7 +3677,7 @@ def test_a_published_row_shows_the_identifier_of_its_dataset(
 def test_a_form_refused_says_why(
     http: TestClient, form: dict[str, Any], message: str
 ) -> None:
-    refused = http.post('/api/output/form', json=form)
+    refused = http.post('/api/export/form', json=form)
 
     assert refused.status_code == 422
     assert message in refused.json()['message']
@@ -3691,7 +3691,7 @@ def test_a_form_refused_says_why(
         (
             FORM | {'owner': ''},
             ['1'],
-            'Not published: the output options name no owner',
+            'Not published: the export options name no owner',
         ),
     ],
 )
@@ -3702,7 +3702,7 @@ def test_a_refused_publication_says_why_and_publishes_nothing(
     keys: list[str],
     message: str,
 ) -> None:
-    publishing.post('/api/output/form', json=form)
+    publishing.post('/api/export/form', json=form)
 
     refused = publishing.post('/api/publish', json={'keys': keys})
 

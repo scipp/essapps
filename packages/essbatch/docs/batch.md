@@ -896,10 +896,10 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 ```
 
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
-`description_templates` holds the description template of the results of a spec, filled per row: `{title}`, `{name}` and `{key}` as in the name of the output options, and each column of the batch.
-A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the description of the output options.
+`description_templates` holds the description template of the results of a spec, filled per row: `{title}`, `{name}` and `{key}` as in the name of the export options, and each column of the batch.
+A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the description of the export options.
 A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r4.iofq`, not the name of the sample.
-The page shows the description template above the description, and `essbatch output-options` as a comment.
+The page shows the description template above the description, and `essbatch export-options` as a comment.
 A local workspace gets "Runs" first, and it follows, so that each run listed gets a row.
 The `reads` of a first batch gives, for each batch that its source reads, the title of a first batch made before it in the same list: "Subtracted" reads "Runs" as `runs` and "I(Q)" as `iofq`.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
@@ -946,13 +946,13 @@ It shows a parameter or an output by its title, else by its name in words: an ou
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
 | `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
 | `definitions/labels/<label>/source.json` | `{"row_source": "measured-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": {"runs": "runs"}}` | `Intake` |
-| `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
+| `definitions/labels/<label>/export_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
 | `definitions/format.json` | `{"format": 2}`: the format of the files above | `FolderDefinitions`, before its first write |
 | `store/`, the log | the records | the workspace |
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
 
-`source.json` exists only for a batch made from a row source, `output_options.json` once output options are set, and `publish.json` once a result is published.
+`source.json` exists only for a batch made from a row source, `export_options.json` once export options are set, and `publish.json` once a result is published.
 Each file of `definitions/` has one writer, and `FolderDefinitions` writes it whole through a temporary file.
 `write_workspace_header` writes `workspace.json` whole through a temporary file; nothing changes it once it is written.
 `settings.json` has the shape of a template file of the client, and `table.json` that of pandas' `to_json(orient='table')`.

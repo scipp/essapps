@@ -12,7 +12,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, model_validator
 
-from ..definition import OutputOptions
+from ..definition import ExportOptions
 from ..workflow_map import BatchChoice, Output, Param
 
 
@@ -206,8 +206,8 @@ class HeaderShown(BaseModel):
 
 class Format(BaseModel):
     """
-    A format offered in the tab "Output". ``outputs`` are the outputs that its
-    writer reads, ``None`` if it writes the outputs chosen in the output options.
+    A format offered in the tab "Export". ``outputs`` are the outputs that its
+    writer reads, ``None`` if it writes the outputs chosen in the export options.
     """
 
     name: str
@@ -216,9 +216,9 @@ class Format(BaseModel):
     outputs: list[str] | None
 
 
-class OutputShown(BaseModel):
+class ExportShown(BaseModel):
     """
-    The tab "Output". ``catalogue`` is true if the page can publish.
+    The tab "Export". ``catalogue`` is true if the page can publish.
     ``description_template`` is filled per row and precedes the description of
     the ``options`` (:meth:`~ess.batch.writing.Writing.description_template`).
 
@@ -226,10 +226,10 @@ class OutputShown(BaseModel):
     among ``formats``, or the batch cannot fill the description template
     (:meth:`~ess.batch.writing.Writing.unfilled`). ``unpublishable`` is what
     the options lack to publish
-    (:attr:`~ess.batch.definition.OutputOptions.lacking`).
+    (:attr:`~ess.batch.definition.ExportOptions.lacking`).
     """
 
-    options: OutputOptions
+    options: ExportOptions
     description_template: str
     formats: list[Format]
     outputs: list[Output]
@@ -274,7 +274,7 @@ class State(BaseModel):
     submit_errors: list[SubmitProblem]
     follow: Following
     files_problem: str | None
-    output: OutputShown
+    export: ExportShown
     views: list[str]
     notice: str = ''
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
-"""Writing the results of a batch by its output options."""
+"""Writing the results of a batch by its export options."""
 
 import json
 from collections.abc import Mapping
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from ess.batch import Batch, BatchManager, FolderDefinitions
-from ess.batch.definition import OutputOptions
+from ess.batch.definition import ExportOptions
 from ess.batch.writing import Writing, load_options
 
 from ess.apps import Client
@@ -26,10 +26,10 @@ def writing(manager: BatchManager) -> Writing:
     return Writing(manager, {'plain': [TEXT]}, ADA)
 
 
-def test_until_set_the_output_options_have_the_first_writer_each_output_and_the_contact(
+def test_until_set_the_export_options_have_the_first_writer_each_output_and_the_contact(
     writing: Writing, done_batch: Batch
 ) -> None:
-    assert writing.options(done_batch.label) == OutputOptions(
+    assert writing.options(done_batch.label) == ExportOptions(
         format='text',
         outputs=('total',),
         description='2 mm cells',
@@ -42,7 +42,7 @@ def test_until_set_the_output_options_have_the_first_writer_each_output_and_the_
     ]
 
 
-def test_without_writers_or_contact_the_output_options_are_scipp_hdf5_and_no_owner(
+def test_without_writers_or_contact_the_export_options_are_scipp_hdf5_and_no_owner(
     manager: BatchManager, done_batch: Batch
 ) -> None:
     options = Writing(manager, {}).options(done_batch.label)
@@ -54,10 +54,10 @@ def test_without_writers_or_contact_the_output_options_are_scipp_hdf5_and_no_own
     )
 
 
-def test_output_options_set_are_kept_with_the_batch(
+def test_export_options_set_are_kept_with_the_batch(
     writing: Writing, done_batch: Batch, client: Client, definitions: FolderDefinitions
 ) -> None:
-    options = OutputOptions(format='scipp-hdf5', outputs=('total',), name='{key}')
+    options = ExportOptions(format='scipp-hdf5', outputs=('total',), name='{key}')
 
     writing.set_options(done_batch.label, options)
 
@@ -69,15 +69,15 @@ def test_output_options_set_are_kept_with_the_batch(
     ('options', 'match'),
     [
         (
-            OutputOptions(format='xye', outputs=('total',)),
+            ExportOptions(format='xye', outputs=('total',)),
             'no writer of the format xye',
         ),
-        (OutputOptions(format='text', outputs=('iofq',)), 'plain has no output iofq'),
-        (OutputOptions(format='scipp-hdf5'), 'scipp HDF5 writes the outputs chosen'),
+        (ExportOptions(format='text', outputs=('iofq',)), 'plain has no output iofq'),
+        (ExportOptions(format='scipp-hdf5'), 'scipp HDF5 writes the outputs chosen'),
     ],
 )
-def test_output_options_of_another_format_or_output_or_none_chosen_are_refused(
-    writing: Writing, done_batch: Batch, options: OutputOptions, match: str
+def test_export_options_of_another_format_or_output_or_none_chosen_are_refused(
+    writing: Writing, done_batch: Batch, options: ExportOptions, match: str
 ) -> None:
     before = writing.options(done_batch.label)
 
@@ -102,10 +102,10 @@ def test_a_name_with_another_field_a_format_or_nothing_is_refused(
     name: str, match: str
 ) -> None:
     with pytest.raises(ValueError, match=match):
-        OutputOptions(format='text', name=name)
+        ExportOptions(format='text', name=name)
 
 
-def test_a_row_is_written_by_the_output_options_with_its_record(
+def test_a_row_is_written_by_the_export_options_with_its_record(
     writing: Writing, done_batch: Batch, tmp_path: Path
 ) -> None:
     record = done_batch.state(['1'])['1'].record
@@ -122,10 +122,10 @@ def test_a_row_is_written_by_the_output_options_with_its_record(
     assert written['id'] == record.id
 
 
-def test_kept_output_options_of_a_format_this_process_lacks_are_refused(
+def test_kept_export_options_of_a_format_this_process_lacks_are_refused(
     writing: Writing, manager: BatchManager, done_batch: Batch
 ) -> None:
-    writing.set_options(done_batch.label, OutputOptions(format='text'))
+    writing.set_options(done_batch.label, ExportOptions(format='text'))
 
     with pytest.raises(ValueError, match='no writer of the format text'):
         Writing(manager, {}).by_options(done_batch.label)
@@ -204,10 +204,10 @@ def test_a_description_template_the_batch_has_no_column_for_is_refused(
         writing.by_options(done_batch.label)
 
 
-def test_removing_the_batch_forgets_its_output_options(
+def test_removing_the_batch_forgets_its_export_options(
     writing: Writing, done_batch: Batch, manager: BatchManager
 ) -> None:
-    writing.set_options(done_batch.label, OutputOptions(format='text'))
+    writing.set_options(done_batch.label, ExportOptions(format='text'))
 
     manager.remove(done_batch.label)
 

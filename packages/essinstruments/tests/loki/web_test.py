@@ -172,19 +172,19 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
 
 
 @pytest.mark.parametrize('title', ['I(Q)', 'Subtracted'])
-def test_the_output_tab_offers_nxcansas_first(tmp_path: Path, title: str) -> None:
+def test_the_export_tab_offers_nxcansas_first(tmp_path: Path, title: str) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
     client, definitions = opened(folder)
     with client:
         http = page_of(build(client, definitions), title)
-        output = http.get('/api/state').json()['output']
+        export = http.get('/api/state').json()['export']
 
-    assert [(f['name'], f['outputs']) for f in output['formats']] == [
+    assert [(f['name'], f['outputs']) for f in export['formats']] == [
         ('nxcansas', ['iofq']),
         ('scipp-hdf5', None),
     ]
-    assert output['options']['format'] == 'nxcansas'
+    assert export['options']['format'] == 'nxcansas'
 
 
 def test_a_workspace_opens_with_the_first_batch_of_its_file_source(

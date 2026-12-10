@@ -3,7 +3,7 @@
 """
 The files that a person takes away from a batch: one folder per row.
 
-A :data:`RowWriter` writes by the output options of the batch
+A :data:`RowWriter` writes by the export options of the batch
 (:meth:`.writing.Writing.by_options`), or with one writer (:func:`by_writer`),
 such as scipp HDF5 for a table of no batch.
 """

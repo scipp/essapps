@@ -254,7 +254,7 @@ function render(state) {
   $('relist').querySelector('.label').hidden = !state.files_problem;
   renderSettings(state);
   renderBatch(state);
-  renderOutput(state);
+  renderExport(state);
   renderSelection();
   if (view.tab === 'row') loadRow();
 }
@@ -276,7 +276,7 @@ function gridColumns(state) {
     menu: (column) => (column.from_source ? [] : [{label: 'Make this a setting', action: () => makeSetting(column)}]),
   });
   return {
-    columns: [named, ...notes, ...cells, statusColumn, ...(state.output.catalogue ? [publishedColumn] : [])],
+    columns: [named, ...notes, ...cells, statusColumn, ...(state.export.catalogue ? [publishedColumn] : [])],
     edits: Object.fromEntries([...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c])),
   };
 }
@@ -461,8 +461,8 @@ async function show(url, page, how) {
   $('toast').hidden = true;
   $('batch-form').shown = null;
   $('batch-problem').textContent = '';
-  $('output-form').shown = null;
-  $('output-problem').textContent = '';
+  $('export-form').shown = null;
+  $('export-problem').textContent = '';
   showPage(page ?? view.page);
   drawBatches();
   if (shownLabel()) poll();
@@ -1041,7 +1041,7 @@ async function removeBatch() {
   const results = clear
     ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
     : 'Its results stay in the workspace.';
-  const question = `Remove the batch "${view.state.title}"? Its title, description, settings, output options and table are removed. ${results}`;
+  const question = `Remove the batch "${view.state.title}"? Its title, description, settings, export options and table are removed. ${results}`;
   if (!confirm(question)) return;
   const [page, at] = [here, changes];
   const done = await queued(() => request('batch/remove', {body: {clear}, page}));
@@ -1090,8 +1090,8 @@ function renderSelection() {
   renderPlot();
 }
 
-// The downloads of results use the output options in force, so they are
-// disabled while the Output form holds a change.
+// The downloads of results use the export options in force, so they are
+// disabled while the Export form holds a change.
 function renderResultFiles() {
   const done = view.state.rows.filter((row) => row.result);
   const doneSelected = selectedRows().filter((row) => row.result);
@@ -1101,7 +1101,7 @@ function renderResultFiles() {
   };
   $('n-results-selected').textContent = said(doneSelected);
   $('n-results-all').textContent = said(done);
-  const held = outputChanged() ? 'Apply or discard the changes of the form first.' : view.state.output.problem;
+  const held = exportChanged() ? 'Apply or discard the changes of the form first.' : view.state.export.problem;
   for (const [name, results] of [['results-selected', doneSelected], ['results-all', done]]) {
     document.querySelector(`[data-file="${name}"]`).disabled = Boolean(held) || results.length === 0;
   }
@@ -1109,7 +1109,7 @@ function renderResultFiles() {
   $('download-hint').hidden = !$('download-hint').textContent;
 }
 
-// The output
+// The export
 
 const publishedColumn = {
   title: 'Published',
@@ -1119,48 +1119,48 @@ const publishedColumn = {
   tooltip: (event, cell) => cell.getValue(),
 };
 
-// The tab "Output": the options by which results are downloaded and, with a
+// The tab "Export": the options by which results are downloaded and, with a
 // catalogue, published. The form holds changes until Apply, as the settings
 // form does, but in the browser: the server holds one page per batch for
 // every browser, so a draft on the server would be shared. New options from the server refill
 // the inputs only if they hold no change, so that typed values stay.
-function renderOutput(state) {
-  $('publishing').hidden = !state.output.catalogue;
-  $('output-template-field').hidden = !state.output.description_template;
-  $('output-template').value = state.output.description_template;
-  const form = $('output-form');
-  const shown = JSON.stringify(state.output);
+function renderExport(state) {
+  $('publishing').hidden = !state.export.catalogue;
+  $('export-template-field').hidden = !state.export.description_template;
+  $('export-template').value = state.export.description_template;
+  const form = $('export-form');
+  const shown = JSON.stringify(state.export);
   if (shown === form.shown) {
-    renderOutputDraft();
+    renderExportDraft();
     return;
   }
-  const held = form.shown != null && outputChanged(JSON.parse(form.shown).options);
+  const held = form.shown != null && exportChanged(JSON.parse(form.shown).options);
   form.shown = shown;
-  if (!held) fillOutput(state.output);
-  else renderOutputDraft();
+  if (!held) fillExport(state.export);
+  else renderExportDraft();
 }
 
-function fillOutput({options: given, formats, outputs}) {
-  $('output-format').replaceChildren(...formats.map((f) => h('option', {value: f.name}, f.title)));
-  $('output-outputs').replaceChildren(
+function fillExport({options: given, formats, outputs}) {
+  $('export-format').replaceChildren(...formats.map((f) => h('option', {value: f.name}, f.title)));
+  $('export-outputs').replaceChildren(
     ...outputs.map((o) => h('label', {}, h('input', {type: 'checkbox', name: 'outputs', value: o.name, checked: given.outputs.includes(o.name)}), ` ${o.title}`)),
   );
-  const {elements} = $('output-form');
+  const {elements} = $('export-form');
   elements.format.value = given.format;
   elements.name.value = given.name;
   elements.description.value = given.description;
   elements.keywords.value = given.keywords.join(', ');
   elements.owner.value = given.owner;
   elements.contact_email.value = given.contact_email;
-  renderOutputDraft();
+  renderExportDraft();
 }
 
-// The inputs of the Output form, as the body of output/form.
-function outputForm() {
-  const {elements} = $('output-form');
+// The inputs of the Export form, as the body of export/form.
+function exportForm() {
+  const {elements} = $('export-form');
   return {
     format: elements.format.value,
-    outputs: [...document.querySelectorAll('#output-outputs input:checked')].map((i) => i.value),
+    outputs: [...document.querySelectorAll('#export-outputs input:checked')].map((i) => i.value),
     name: elements.name.value,
     description: elements.description.value,
     keywords: elements.keywords.value.split(','),
@@ -1185,27 +1185,27 @@ function normal(form) {
   ]);
 }
 
-// Whether the inputs differ from `form`, by default the output options in
+// Whether the inputs differ from `form`, by default the export options in
 // force. A format missing from the select compares as none, as the select
 // shows it.
-function outputChanged(form = view.state?.output.options) {
+function exportChanged(form = view.state?.export.options) {
   if (!form) return false;
-  const known = view.state.output.formats.some((f) => f.name === form.format);
-  return normal(outputForm()) !== normal(known ? form : {...form, format: ''});
+  const known = view.state.export.formats.some((f) => f.name === form.format);
+  return normal(exportForm()) !== normal(known ? form : {...form, format: ''});
 }
 
 // A format with outputs of its own (`format.outputs`) ignores the outputs
 // chosen, so the choice is hidden.
-function renderOutputDraft() {
-  renderDraft($('output-draft'), outputChanged(), view.state.output.problem);
-  const format = view.state.output.formats.find((f) => f.name === $('output-format').value);
-  $('output-outputs-field').hidden = format?.outputs != null;
-  $('output-format-description').textContent = format?.description ?? '';
+function renderExportDraft() {
+  renderDraft($('export-draft'), exportChanged(), view.state.export.problem);
+  const format = view.state.export.formats.find((f) => f.name === $('export-format').value);
+  $('export-outputs-field').hidden = format?.outputs != null;
+  $('export-format-description').textContent = format?.description ?? '';
   renderResultFiles();
   renderPublishButton();
 }
 
-// The bar above the Settings and the Output form: whether the form holds a
+// The bar above the Settings and the Export form: whether the form holds a
 // change not applied, and `said`, such as why the form is invalid.
 function renderDraft(bar, changed, said) {
   bar.classList.toggle('changed', changed);
@@ -1218,9 +1218,9 @@ function toPublish() {
 
 // Why Publish is disabled, or '' if it is enabled.
 function publishBlocked() {
-  const {problem, unpublishable} = view.state.output;
+  const {problem, unpublishable} = view.state.export;
   if (view.publishing) return 'Publishing…';
-  if (outputChanged()) return 'Apply or discard the changes of the form first.';
+  if (exportChanged()) return 'Apply or discard the changes of the form first.';
   if (problem) return problem;
   if (unpublishable) return unpublishable;
   if (!toPublish().length) return 'Select rows that are done or settings changed and not published.';
@@ -1228,7 +1228,7 @@ function publishBlocked() {
 }
 
 function renderPublishButton() {
-  if (!view.state.output.catalogue) return;
+  if (!view.state.export.catalogue) return;
   const n = toPublish().length;
   const blocked = publishBlocked();
   $('publish').disabled = Boolean(blocked);
@@ -1238,19 +1238,19 @@ function renderPublishButton() {
   $('publish-hint').hidden = !$('publish-hint').textContent;
 }
 
-function sayOutput(text) {
-  $('output-problem').textContent = text;
+function sayExport(text) {
+  $('export-problem').textContent = text;
 }
 
-function applyOutput(event) {
+function applyExport(event) {
   event.preventDefault();
-  sayOutput('');
-  act('output/form', outputForm(), sayOutput);
+  sayExport('');
+  act('export/form', exportForm(), sayExport);
 }
 
-function discardOutput() {
-  sayOutput('');
-  fillOutput(view.state.output);
+function discardExport() {
+  sayExport('');
+  fillExport(view.state.export);
 }
 
 // The button stays disabled until the response, so that a second click does
@@ -1543,7 +1543,7 @@ function showTab(tab) {
   view.tab = tab;
   remember();
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  for (const name of ['settings', 'result', 'row', 'output', 'batch']) $(`tab-${name}`).hidden = name !== tab;
+  for (const name of ['settings', 'result', 'row', 'export', 'batch']) $(`tab-${name}`).hidden = name !== tab;
   if (tab === 'row' && view.state) loadRow();
   if (tab === 'result' && !$('plot').hidden) plots().forEach((plot) => Plotly.Plots.resize(plot));
 }
@@ -1593,12 +1593,12 @@ function wire() {
   newBatch.querySelector('[data-cancel]').onclick = closeNewBatch;
   newBatch.addEventListener('keydown', (event) => event.key === 'Escape' && closeNewBatch());
   $('batch-form').onsubmit = saveBatch;
-  $('output-form').onsubmit = applyOutput;
-  $('output-form').oninput = () => {
-    sayOutput('');
-    renderOutputDraft();
+  $('export-form').onsubmit = applyExport;
+  $('export-form').oninput = () => {
+    sayExport('');
+    renderExportDraft();
   };
-  $('output-discard').onclick = discardOutput;
+  $('export-discard').onclick = discardExport;
   $('publish').onclick = publish;
   document.querySelector('[data-file="results-selected"]').onclick = () => downloadResults(selectedRows(), 'results-selected.zip');
   document.querySelector('[data-file="results-all"]').onclick = () => downloadResults(view.state.rows, 'results-all.zip');

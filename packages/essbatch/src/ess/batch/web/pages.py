@@ -111,7 +111,7 @@ class Pages:
     folder:
         The location of the data shown in the header, such as a folder path.
     writers:
-        The writers that the tab "Output" offers, by spec name, in addition
+        The writers that the tab "Export" offers, by spec name, in addition
         to :data:`~ess.apps.writers.SCIPP_HDF5`.
     description_templates:
         The description template of the results of each spec, by spec name
@@ -119,7 +119,7 @@ class Pages:
     catalogue:
         The catalogue to publish results to (:class:`~..publish.Publisher`).
         Without it, the page has no button "Publish" and no column
-        "Published". With it, the default owner and contact of the output
+        "Published". With it, the default owner and contact of the export
         options are the principal investigator of the proposal, read from
         the catalogue once, here.
 

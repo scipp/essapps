@@ -40,7 +40,7 @@ flowchart TD
     last_step["LastStep: the outcome of the last step of Follow"]
     page["Page, one per batch: the settings draft, submit errors, revision"]
     intake["Intake: row sources, Follow"]
-    writing["Writing, Publisher: output options, publishing"]
+    writing["Writing, Publisher: export options, publishing"]
     manager["BatchManager"]
     batch["Batch"]
     browser -->|HTTP| api
@@ -64,15 +64,15 @@ Each piece of state has one owner, and only the owner writes it:
 
 | Owner | State | Lost when the server stops |
 |---|---|---|
-| the batch layer | batch tables, settings, headers, the batches that follow, output options, what was published | no: in the definitions |
+| the batch layer | batch tables, settings, headers, the batches that follow, export options, what was published | no: in the definitions |
 | `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
 | `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
-| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the output options | yes |
+| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the export options | yes |
 
-The browser holds the draft of the output options, but the server holds the settings draft.
+The browser holds the draft of the export options, but the server holds the settings draft.
 A partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
-A draft of the output options is lost at a reload or a change of batch.
+A draft of the export options is lost at a reload or a change of batch.
 
 ## How a request reaches the batch layer
 
