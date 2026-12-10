@@ -213,8 +213,10 @@ class ScicatFiles:
         title     datasetName, without the end that the ingestor adds,
                   ' - Proposal:<proposal> - Run: <run>'
 
-    The catalogue does not state what a run is for, so no file has a ``role``.
-    :class:`~ess.batch.CorrectedFiles` lets a person add one.
+    The catalogue does not state what a run is for, so no file has a ``role``,
+    and a picker offers each run at every raw file field. In a batch
+    application, a person writes the role of a run into a cell of the batch
+    of the runs.
 
     :meth:`list` queries the catalogue on each call, so that it finds a run
     ingested since. The query returns the datasets with their file lists.

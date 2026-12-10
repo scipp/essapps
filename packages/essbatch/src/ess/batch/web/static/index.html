@@ -17,7 +17,6 @@
     <h1 id="title">Batch reduction</h1>
     <nav class="views" aria-label="View">
       <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
-      <button type="button" data-view="runs" aria-pressed="false">Runs <span class="n" id="n-runs"></span></button>
       <span class="within" aria-hidden="true">›</span>
       <button type="button" class="batch" data-view="rows" aria-pressed="true"><span class="batch-title" id="shown-batch"></span> <span class="n"><span id="n-rows"></span> <span id="n-rows-unit"></span></span></button>
     </nav>
@@ -63,7 +62,7 @@
           <button type="button" class="quiet" id="follow" hidden>Follow</button>
           <button type="button" class="quiet" id="stop-follow" hidden>Stop following</button>
           <span class="status-line bad" id="files-problem" hidden></span>
-          <button type="button" class="quiet" id="relist" aria-label="List runs again" title="List the runs again. No row changes."><span aria-hidden="true">↻</span><span class="label" hidden> List runs again</span></button>
+          <button type="button" class="quiet" id="relist" aria-label="List files again" title="List the files again. No row changes."><span aria-hidden="true">↻</span><span class="label" hidden> List files again</span></button>
         </div>
         <div class="chips" id="chips" role="group" aria-label="Show rows that are"></div>
         <div class="grid" id="rows"></div>
@@ -99,7 +98,7 @@
         <form class="new-batch header-form" id="new-batch" hidden>
           <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
           <div class="field"><label for="new-source">Rows</label><select id="new-source" name="source"></select><small id="new-rows"></small></div>
-          <div class="field" id="new-reads"><label for="new-upstream">Reads</label><select id="new-upstream" name="upstream"></select><small id="new-reads-hint"></small></div>
+          <div id="new-reads"></div>
           <div class="field" id="new-range">
             <span>Range</span>
             <div class="range">
@@ -133,17 +132,10 @@
         </details>
         <div class="list">
           <table id="batches">
-            <thead><tr><th>Table</th><th>Rows</th><th>Status</th><th>Rows from</th><th>Follow</th></tr></thead>
+            <thead><tr><th>Batch</th><th>Rows</th><th>Status</th><th>Rows from</th><th>Follow</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
-      </div>
-
-      <div class="view" id="view-runs" hidden>
-        <div class="toolbar">
-          <p class="hint" id="runs-hint"></p>
-        </div>
-        <div class="grid" id="runs"></div>
       </div>
     </section>
 
@@ -258,7 +250,7 @@
   <dialog class="dialog" id="replace-rows">
     <form method="dialog">
       <h3>Replace rows from the source</h3>
-      <p class="hint" title="Such as after a run is corrected, or after a result that a row reads is reduced again.">The rows of the batch that the source now makes with other cells. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
+      <p class="hint" title="Such as after the metadata of a file changed, or after a result that a row reads is reduced again.">The rows of the batch that the source now makes with other cells. Replace sets the cells that the source makes; the other cells stay. A replaced row is outdated until it is reduced again.</p>
       <div class="source-rows" id="replace-rows-list"></div>
       <div class="buttons">
         <button type="submit" class="primary" value="replace" disabled>Replace</button>

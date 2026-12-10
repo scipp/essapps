@@ -30,7 +30,6 @@ from ess.batch import (
     App,
     Batch,
     BatchManager,
-    CorrectedFiles,
     Header,
     Intake,
     WorkspaceHeader,
@@ -50,7 +49,6 @@ from ess.batch.web import (
 from ess.batch.web.api import STATIC
 from ess.batch.writing import Writing
 from fastapi import FastAPI
-from pydantic import BaseModel
 
 from ess.apps import Client
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
@@ -73,10 +71,6 @@ except ImportError:
     unavailable('needs Playwright')
 if not (STATIC / 'vendor').is_dir():
     unavailable(f'needs the libraries of the page: sh {STATIC / "vendor.sh"}')
-
-
-class Marks(BaseModel):
-    role: str | None = None
 
 
 def _points(*values: float) -> sc.DataArray:
@@ -143,15 +137,9 @@ def batch(manager: BatchManager, label: str) -> Batch:
 
 
 @pytest.fixture
-def pages(intake: Intake, files: CorrectedFiles) -> Pages:
+def pages(intake: Intake) -> Pages:
     """The pages, with a step of Follow every 0.2 s while a batch follows."""
-    return Pages(
-        intake,
-        interval=0.2,
-        views=VIEWS,
-        files=files,
-        marks=Marks,
-    )
+    return Pages(intake, interval=0.2, views=VIEWS)
 
 
 @pytest.fixture
@@ -291,6 +279,20 @@ def test_an_edit_in_a_row_checked_with_others_writes_each(
     assert (list(thickness[['1', '3']]), pd.isna(thickness['2'])) == ([4.0, 4.0], True)
 
 
+def test_an_edit_of_a_note_in_a_row_checked_with_others_writes_each(
+    page: Any, batch: Batch
+) -> None:
+    for name in ['water', 'oil']:
+        select(page, name)
+
+    cell(page, 'oil', 'run').click()
+    editor(page).fill('9')
+    editor(page).press('Enter')
+
+    page.wait_for_selector('#toast:has-text("Run set on 2 rows")')
+    assert list(batch.table()['run']) == [9, 2, 9]
+
+
 def test_the_selection_and_the_plot_stay_put_while_rows_run(
     page: Any, client: Client, gate: Gate
 ) -> None:
@@ -412,7 +414,7 @@ def test_the_footer_of_the_rows_fits_a_narrow_window_with_rows_selected(
     assert wide <= shown
 
 
-def test_the_button_to_list_the_runs_again_has_its_label_beside_a_problem(
+def test_the_button_to_list_the_files_again_has_its_label_beside_a_problem(
     page: Any, fake: FakeFiles
 ) -> None:
     named = page.get_attribute('#relist', 'aria-label')
@@ -425,7 +427,7 @@ def test_the_button_to_list_the_runs_again_has_its_label_beside_a_problem(
     page.click('#relist')
 
     page.wait_for_selector('#relist .label', state='hidden')
-    assert named == 'List runs again'
+    assert named == 'List files again'
     assert icon
     assert labelled
 
@@ -683,26 +685,6 @@ def test_the_row_tab_does_not_show_a_row_after_a_second_is_selected(page: Any) -
     release(page, 0)
 
     assert 'Select only one' in page.inner_text('#tab-row')
-
-
-def test_an_older_answer_for_the_runs_does_not_replace_a_newer_one(
-    page: Any, url: str
-) -> None:
-    page.click('[data-view=runs]')
-    key = page.evaluate(
-        "fetch('api/runs').then(r => r.json()).then(b => b.rows[0].key)"
-    )
-    hold(page, 'api/runs')
-    for n, value in enumerate(['first', 'second']):
-        edit = {'keys': [key], 'column': 'role', 'value': value}
-        assert page.request.post(f'{url}api/runs/cells', data=edit).ok
-        held(page, n + 1)
-
-    release(page, 1)
-    release(page, 0)
-
-    assert 'second' in page.inner_text('#runs')
-    assert 'first' not in page.inner_text('#runs')
 
 
 def test_a_request_the_server_does_not_answer_says_so_where_no_action_asked(
@@ -1202,15 +1184,12 @@ def test_html_in_the_name_of_a_row_shows_as_text_in_its_tooltip(page: Any) -> No
     assert page.locator('.tabulator-tooltip img').count() == 0
 
 
-def test_html_in_a_cell_shows_as_text_in_its_tooltip(page: Any) -> None:
-    page.click('[data-view=runs]')
-    role = page.locator('#runs .tabulator-cell[tabulator-field="cells.role.value"]')
-    role.first.click()
-    page.keyboard.type(HTML)
-    page.keyboard.press('Enter')
-    edited = page.locator('#runs .tabulator-cell.edited').first
+def test_html_in_a_cell_shows_as_text_in_its_tooltip(page: Any, batch: Batch) -> None:
+    toys.edit(batch, '1', sample=HTML)
+    shown = cell(page, 'water', 'sample')
+    shown.locator('.text', has_text='<img').wait_for()
 
-    edited.hover()
+    shown.hover()
 
     page.wait_for_selector('.tabulator-tooltip')
     assert HTML in page.inner_text('.tabulator-tooltip')
@@ -1220,7 +1199,7 @@ def test_html_in_a_cell_shows_as_text_in_its_tooltip(page: Any) -> None:
 def test_a_run_that_arrives_can_be_chosen_in_a_cell(page: Any, sample: Measure) -> None:
     sample(4, 'ice')
     page.click('#relist')
-    page.wait_for_selector('#toast:has-text("Listed the runs again.")')
+    page.wait_for_selector('#toast:has-text("Listed the files again.")')
 
     cell(page, 'water', 'transmission').click()
 
@@ -1269,45 +1248,6 @@ def test_a_row_that_changes_moves_to_where_the_sort_puts_it(
 
     page.wait_for_function(f'{PILLS}[2] === "done"')
     assert pills(page) == ['ready', 'ready', 'done']
-
-
-def test_the_runs_are_shown_when_the_view_is_first_opened(page: Any) -> None:
-    page.click('[data-view=runs]')
-
-    page.wait_for_selector('#runs .tabulator-row')
-    assert page.locator('#runs .tabulator-row').count() == 6
-
-
-def test_a_run_corrected_while_the_runs_are_hidden_shows_when_they_are_opened(
-    page: Any, url: str
-) -> None:
-    key = page.evaluate(
-        "fetch('api/runs').then(r => r.json()).then(b => b.rows[0].key)"
-    )
-    edit = {'keys': [key], 'column': 'role', 'value': 'corrected'}
-    with page.expect_response('**/api/runs'):
-        assert page.request.post(f'{url}api/runs/cells', data=edit).ok
-
-    page.click('[data-view=runs]')
-
-    page.wait_for_selector('#runs .tabulator-cell:has-text("corrected")')
-
-
-def correct_first_sample(page: Any, role: str) -> None:
-    """Correct the role of the first sample run in the Runs view."""
-    page.click('[data-view=runs]')
-    cells = '#runs .tabulator-cell[tabulator-field="cells.role.value"]'
-    page.locator(f'{cells}:has-text("sample")').first.click()
-    page.keyboard.type(role)
-    page.keyboard.press('Enter')
-
-
-def test_a_run_corrected_on_its_page_changes_no_row(page: Any) -> None:
-    correct_first_sample(page, 'background')
-
-    page.wait_for_selector('#toast:has-text("Role corrected on 1 run.")')
-    page.click('[data-view=rows]')
-    assert page.locator('#rows .tabulator-row').count() == 3
 
 
 def active(page: Any) -> str:
@@ -1385,7 +1325,7 @@ def test_a_count_that_fails_says_why_in_the_batches_view_and_shows_no_counts(
 
 
 def test_a_batch_that_could_not_be_counted_shows_why_in_its_row(page: Any) -> None:
-    counted = {'rows': {}, 'files': {}, 'failed': {'scan': 'half written'}}
+    counted = {'rows': {}, 'failed': {'scan': 'half written'}}
     page.route('**/api/batches/counts', lambda r: r.fulfill(json=counted))
 
     page.click('[data-view=batches]')
@@ -1592,108 +1532,6 @@ def test_a_click_on_a_title_with_a_modifier_key_opens_the_batch_in_a_new_tab(
     assert page.url.endswith('/batches/scan/')
     assert 'Scan' in page.inner_text('#shown-batch')
     opened.value.close()
-
-
-# The batches of each run
-
-BATCHES = '.tabulator-cell[tabulator-field="batches"]'
-"""The cells of the column Batches of the Runs view."""
-
-
-def batches_of(page: Any, run: str) -> Any:
-    """The cell Batches of the run labelled ``run``, such as ``run 2``."""
-    label = page.locator(f'.tabulator-cell[tabulator-field="file"]:text-is("{run}")')
-    return page.locator('#runs .tabulator-row', has=label).locator(BATCHES)
-
-
-def test_the_runs_view_names_the_batches_of_each_run_and_sorts_those_in_none_first(
-    second: str, page: Any, batch: Batch
-) -> None:
-    batch.set_table(batch.table().drop(index=['3']))  # runs 3 and 1003 in no batch
-    page.click('[data-view=runs]')
-
-    page.wait_for_selector(f'#runs {BATCHES}:has-text("Other, Scan")')
-    assert batches_of(page, 'run 1').inner_text() == 'Scan'
-    assert batches_of(page, 'run 1002').inner_text() == 'Other, Scan'  # as listed
-    page.wait_for_function(
-        "[...document.querySelectorAll('#runs .tabulator-row')]"
-        ".filter(r => r.innerText.includes('Scan')).length === 4"
-    )
-
-    page.click('#runs .tabulator-col[tabulator-field="batches"] .tabulator-col-title')
-
-    first = page.locator('#runs .tabulator-row').nth(0)
-    assert first.locator('[tabulator-field="file"]').inner_text() in (
-        'run 3',
-        'run 1003',
-    )
-    assert first.locator(BATCHES).inner_text() == ''
-
-
-def test_a_click_on_a_title_in_the_runs_view_shows_its_batch(
-    second: str, page: Any
-) -> None:
-    page.evaluate(KEEP)
-    page.click('[data-view=runs]')
-
-    page.click(f'#runs {BATCHES} a:text-is("Other")')
-
-    shows(page, 'Other')
-    assert page.url.endswith(f'/batches/{second}/')
-    assert page.get_attribute('[data-view=rows]', 'aria-pressed') == 'true'
-    assert page.evaluate(KEPT)
-
-
-def test_a_count_that_fails_leaves_the_batches_of_the_runs_as_they_were(
-    page: Any,
-) -> None:
-    page.click('[data-view=runs]')
-    named = f'#runs {BATCHES}:has-text("Scan")'
-    page.wait_for_selector(named)
-    before = page.locator(named).count()
-    refused = {'message': 'Cannot count.'}
-
-    page.route('**/api/batches/counts', lambda r: r.fulfill(status=422, json=refused))
-
-    page.wait_for_selector('#message:has-text("Cannot count.")')
-    assert page.locator(named).count() == before == 6
-    page.click('[data-view=rows]')  # no count after this one
-    page.wait_for_timeout(300)
-    assert all('status of 422' in e for e in page.errors)
-    page.errors.clear()
-
-
-def test_a_title_s_tooltip_in_the_runs_view_names_its_label(page: Any) -> None:
-    page.click('[data-view=runs]')
-
-    page.hover(f'#runs {BATCHES} a:text-is("Scan")')
-
-    page.wait_for_selector('.tabulator-tooltip:text-is("Scan (scan)")')
-
-
-def test_a_correction_typed_in_the_runs_view_stays_while_the_batches_change(
-    page: Any, batch: Batch
-) -> None:
-    page.click('[data-view=runs]')
-    page.wait_for_selector(f'#runs {BATCHES}:has-text("Scan")')
-    roles = '#runs .tabulator-cell[tabulator-field="cells.role.value"]'
-    page.locator(f'{roles}:has-text("sample")').first.click()
-    page.keyboard.type('backgr')
-
-    batch.set_table(batch.table().drop(index=['3']))
-    for _ in range(2):
-        with page.expect_response('**/api/batches/counts'):
-            pass
-
-    typing = page.locator('#runs .tabulator-cell.tabulator-editing input')
-    assert typing.input_value() == 'backgr'
-    assert typing.evaluate('e => e === document.activeElement')
-    page.keyboard.press('Enter')
-    page.wait_for_selector('#toast:has-text("Role corrected on 1 run.")')
-    page.wait_for_function(
-        "[...document.querySelectorAll('#runs .tabulator-row')]"
-        ".filter(r => r.innerText.includes('Scan')).length === 4"
-    )
 
 
 def test_back_and_forward_change_the_batch_in_place(second: str, page: Any) -> None:
@@ -2270,7 +2108,6 @@ def test_rows_picked_in_the_dialog_are_added_from_the_runs(
 def chained(
     browser: Any,
     manager: BatchManager,
-    files: CorrectedFiles,
     sample: Measure,
     fake: FakeFiles,
 ) -> Iterator[Any]:
@@ -2283,7 +2120,7 @@ def chained(
     intake = Intake(manager, sources=CHAINED)
     intake.create(FIND.name, title='Find', source='samples', label='find')
     reduce_again(manager, 'find', '1', '2')
-    pages = Pages(intake, interval=0.2, files=files, marks=Marks)
+    pages = Pages(intake, interval=0.2)
     with serve(create_app(pages)) as root:
         page = watched(browser)
         page.goto(f'{root}batches/find/')
@@ -2306,7 +2143,7 @@ def make_chain(page: Any) -> None:
     page.select_option('#new-spec', label='Plain')
     page.select_option('#new-source', label='from offset-by')
     page.wait_for_selector('#new-rows:has-text("The batch gets 1 row;")')
-    assert page.inner_text('#new-upstream option:checked') == 'Find'
+    assert page.inner_text('#new-upstream-find option:checked') == 'Find'
     page.fill('#new-title', 'Chain')
     page.click('#new-batch [type=submit]')
     page.wait_for_selector('#shown-batch:has-text("Chain")')
@@ -2496,12 +2333,11 @@ def no_batch(browser: Any, pages: Pages, sample: Measure) -> Iterator[Any]:
     assert page.errors == []
 
 
-def test_the_root_without_a_batch_shows_the_batches_and_runs_and_makes_one(
+def test_the_root_without_a_batch_shows_the_batches_and_makes_one(
     no_batch: Any, manager: BatchManager
 ) -> None:
     assert no_batch.is_hidden('[data-view=rows]')
     assert no_batch.is_hidden('.right')
-    no_batch.wait_for_selector('[data-view=runs] .n:text-is("2")')
 
     fill_new_batch(no_batch, 'First')
     no_batch.click('#new-batch [type=submit]')
@@ -2511,25 +2347,19 @@ def test_the_root_without_a_batch_shows_the_batches_and_runs_and_makes_one(
     assert no_batch.url.endswith(f'/batches/{label}/')
 
 
-def test_a_run_is_corrected_without_a_batch(no_batch: Any) -> None:
-    correct_first_sample(no_batch, 'background')
-
-    no_batch.wait_for_selector('#toast:has-text("Role corrected on 1 run.")')
-    no_batch.wait_for_selector('#runs .tabulator-cell.edited:has-text("background")')
-
-
 # The map of the workflows
 
 
 @pytest.fixture
 def demo_page(browser: Any, tmp_path: Path) -> Iterator[Any]:
-    """The landing page of the demo's workspace, with its two first batches."""
-    client, files, definitions, header = demo.open_demo(tmp_path, samples=2)
+    """The Batches view of the demo's workspace, with its three first batches."""
+    client, definitions, header = demo.open_demo(tmp_path, samples=2)
     with client:
-        pages = pages_of(demo.DEMO_APP, client, files, definitions, header)
+        pages = pages_of(demo.DEMO_APP, client, definitions, header)
         with serve(create_app(pages)) as url:
             page = watched(browser)
             page.goto(url)
+            page.click('[data-view=batches]')
             page.wait_for_selector('#map .map-node')
             yield page
             page.close()
@@ -2561,29 +2391,25 @@ def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> Non
     assert 'Rows from\nmeasured-runs of Runs' in demo_page.inner_text('#batch-fixed')
 
 
-def test_the_list_of_batches_starts_with_the_runs_that_every_source_reads(
+def test_a_click_on_a_note_cell_offers_the_values_of_its_field_and_writes_one(
     demo_page: Any,
 ) -> None:
-    first = demo_page.locator('#batches tbody tr').first
-    demo_page.wait_for_selector('#batches .runs-table .n:has-text("runs")')
-    listed = demo_page.inner_text('#n-runs')
-    assert first.locator('td').nth(0).locator('button').inner_text() == 'Runs'
-    assert first.locator('td').nth(1).inner_text() == f'{listed} runs'
-    assert first.locator('.rows-from').inner_text() == 'the files'
+    to_batch(demo_page, 'Runs')
+    header = demo_page.locator('.tabulator-col[tabulator-field="cells.sample.value"]')
+    role = cell(demo_page, '60302', 'role')
 
-    demo_page.click('#batches tr:has-text("Subtracted") .rows-from button')
+    role.click()
+    offered = demo_page.locator('.choices [role=option]').all_inner_texts()
+    demo_page.locator('.choices [role=option]', has_text='background').click()
 
-    demo_page.wait_for_selector('#view-runs:not([hidden])')
-    assert demo_page.get_attribute('[data-view=runs]', 'aria-pressed') == 'true'
-
-
-def test_a_click_on_the_row_of_the_runs_shows_the_runs_view(demo_page: Any) -> None:
-    demo_page.click('#batches .runs-table td.n')
-
-    demo_page.wait_for_selector('#view-runs:not([hidden])')
+    role.filter(has_text='background').wait_for()
+    assert offered == ['sample', 'transmission', 'background']
+    assert header.inner_text() == 'Sample name'
+    demo_page.reload()
+    role.filter(has_text='background').wait_for()
 
 
-def test_a_page_without_a_runs_view_lists_no_runs(
+def test_a_batch_whose_source_reads_no_batch_is_listed_with_its_source(
     browser: Any, manager: BatchManager, sample: Measure
 ) -> None:
     sample(1, 'water')
@@ -2596,7 +2422,6 @@ def test_a_page_without_a_runs_view_lists_no_runs(
         page.click('[data-view=batches]')
         page.wait_for_selector('#batches tbody tr:has-text("Find")')
 
-        assert page.locator('#batches .runs-table').count() == 0
         assert page.inner_text('#batches .rows-from') == 'samples'
         page.close()
     assert page.errors == []
@@ -2607,7 +2432,7 @@ def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
 ) -> None:
     nodes = demo_page.locator('#map .map-node h3')
 
-    assert nodes.all_inner_texts() == ['I(Q) demo', 'Subtract the can']
+    assert nodes.all_inner_texts() == ['I(Q) demo', 'Subtract the can', 'Run summary']
     iofq, subtract = node(demo_page, 'I(Q) demo'), node(demo_page, 'Subtract the can')
     assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
     assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
@@ -2660,6 +2485,33 @@ def test_new_batch_on_a_node_opens_the_form_for_its_workflow_and_sources(
     ]
 
 
+def test_the_form_offers_a_batch_for_each_that_the_source_reads(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+
+    assert demo_page.locator('#new-reads label').all_inner_texts() == [
+        'Reads runs',
+        'Reads iofq',
+    ]
+    assert demo_page.inner_text('#new-upstream-runs option:checked') == 'Runs'
+    assert demo_page.inner_text('#new-upstream-iofq option:checked') == 'I(Q)'
+
+
+def test_the_form_says_which_batch_to_make_first_when_there_is_none(
+    demo_page: Any,
+) -> None:
+    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
+    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
+    demo_page.reload()
+    demo_page.wait_for_selector('#map .map-node')
+
+    new_batch_of(demo_page, 'Subtract the can')
+
+    hint = demo_page.locator('#new-reads .field', has_text='Reads iofq')
+    assert 'there is none. Make one first.' in hint.inner_text()
+
+
 def test_without_a_source_the_required_references_are_columns_of_the_batch(
     demo_page: Any,
 ) -> None:
@@ -2682,7 +2534,6 @@ def test_a_batch_that_cannot_be_shown_says_why_and_shows_the_list(
     browser: Any,
     client: Client,
     refusing: Refusing,
-    files: CorrectedFiles,
     sample: Measure,
 ) -> None:
     sample(1, 'water')
@@ -2691,14 +2542,13 @@ def test_a_batch_that_cannot_be_shown_says_why_and_shows_the_list(
     first.create(STAGED.name, title='Broken', label='broken')
     refusing.save(TABLE.key('broken'), {'nonsense': 1})
     manager = BatchManager(client, definitions=refusing)
-    pages = Pages(Intake(manager, sources=SOURCES), files=files, marks=Marks)
+    pages = Pages(Intake(manager, sources=SOURCES))
     with serve(create_app(pages)) as url:
         page = watched(browser)
         page.goto(f'{url}batches/broken/')
 
         page.wait_for_selector('#message:has-text("Cannot show broken: ")')
         page.wait_for_selector('#batches tbody tr:has-text("Good")')
-        page.wait_for_selector('[data-view=runs] .n:text-is("2")')
         assert len(page.errors) == 1
         assert 'status of 422' in page.errors[0]
         page.errors.clear()

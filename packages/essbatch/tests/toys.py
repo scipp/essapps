@@ -16,6 +16,7 @@ from ess.batch import (
     Batch,
     DefinitionStore,
     DefinitionWriteError,
+    FilesTable,
     Intake,
     RowSource,
     rows_of,
@@ -173,6 +174,21 @@ class Flaky:
         return self._client.submit(*args, **kwargs)
 
 
+class Finishing:
+    """A client whose submissions return once their reductions ended."""
+
+    def __init__(self, client: Client) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def submit(self, *args: Any, **kwargs: Any) -> Any:
+        submitted = self._client.submit(*args, **kwargs)
+        self._client.wait(list(submitted.values()))  # by key, as a batch submits
+        return submitted
+
+
 @contextmanager
 def unreachable(
     fake: FakeFiles, method: str, refs: Collection[FileRef] = ()
@@ -288,13 +304,13 @@ def samples(files: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame.from_records(rows, columns=[KEY, 'sample']).set_index(KEY)
 
 
-def offset_by(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
+def offset_by(files: pd.DataFrame, find: pd.DataFrame) -> pd.DataFrame:
     """
-    The rows of :func:`pair` whose key is in ``read``, the offsets of the rows
-    done of a batch of :data:`FIND`, with the offset found for the run that the
-    metadata ``by`` of the sample run names; empty if none is done.
+    The rows of :func:`pair` whose row of ``find``, a batch of :data:`FIND`,
+    has an offset, with the offset found for the run that the metadata ``by``
+    of the sample run names; empty if no row has one.
     """
-    found = read['offset'].to_dict()
+    found = find['offset'].dropna().to_dict()
     by = {str(f.run): f.by for f in files.itertuples()}
     rows = pair(files)
     rows = rows[rows.index.isin(list(found))]
@@ -303,18 +319,113 @@ def offset_by(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
 
 PAIR_READS = ('run', 'role', 'sample', 'exclude')
 """The metadata that :func:`pair` reads."""
-PAIRS = RowSource(pair, fills=PairFills, notes=PairNotes, metadata=PAIR_READS)
-SAMPLES = RowSource(samples, fills=SampleFills, metadata=('run', 'role'))
+PAIRS = RowSource(
+    pair,
+    fills=PairFills,
+    notes=PairNotes,
+    reads={'files': FilesTable(metadata=PAIR_READS)},
+)
+SAMPLES = RowSource(
+    samples,
+    fills=SampleFills,
+    reads={'files': FilesTable(metadata=('run', 'role'))},
+)
 OFFSET_BY = RowSource(
     offset_by,
     fills=OffsetFills,
     notes=PairNotes,
-    metadata=(*PAIR_READS, 'by'),
-    reads=OffsetReads,
+    reads={'files': FilesTable(metadata=(*PAIR_READS, 'by')), 'find': OffsetReads},
 )
 SOURCES = {'pairs': PAIRS}
 CHAINED = {'pairs': PAIRS, 'samples': SAMPLES, 'offset-by': OFFSET_BY}
 """A source of a batch of :data:`FIND`, and one that reads such a batch."""
+
+
+class RunNotes(BaseModel):
+    run: int
+    role: str
+    name: str
+
+
+class RunsRead(BaseModel):
+    sample: RunFile
+    role: str | None
+    name: str | None
+
+
+class PairedNotes(BaseModel):
+    name: str
+
+
+def per_run(files: pd.DataFrame) -> pd.DataFrame:
+    """
+    A row per run, keyed by run, with its file; the run, its role and the
+    name of its sample as notes.
+    """
+    rows = [
+        {
+            KEY: str(f.run),
+            'run': f.run,
+            'role': f.role,
+            'name': f.sample,
+            'sample': f.Index,
+        }
+        for f in files.itertuples()
+    ]
+    columns = [KEY, 'run', 'role', 'name', 'sample']
+    return pd.DataFrame.from_records(rows, columns=columns).set_index(KEY)
+
+
+def paired(runs: pd.DataFrame) -> pd.DataFrame:
+    """
+    A row per row of ``runs`` with the role ``sample``, with its key, its
+    name and its file, and as transmission the file of the row with the role
+    ``transmission`` and the same name.
+    """
+    role = runs['role'].fillna('')
+    transmissions = runs[role == 'transmission']
+    partner = dict(zip(transmissions['name'], transmissions['sample'], strict=True))
+    measured = runs[role == 'sample']
+    return pd.DataFrame(
+        {
+            'name': measured['name'],
+            'sample': measured['sample'],
+            'transmission': measured['name'].map(partner),
+        },
+        index=measured.index,
+    )
+
+
+def shifted(runs: pd.DataFrame, find: pd.DataFrame) -> pd.DataFrame:
+    """
+    The rows of :func:`paired` whose row of ``find``, a batch of :data:`FIND`,
+    has an offset, with that offset.
+    """
+    found = find['offset'].dropna()
+    rows = paired(runs)
+    rows = rows[rows.index.isin(found.index)]
+    return rows.assign(offset=found.reindex(rows.index))
+
+
+RUNS = RowSource(
+    per_run,
+    fills=SampleFills,
+    notes=RunNotes,
+    reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
+)
+PAIRED = RowSource(paired, fills=PairFills, notes=PairedNotes, reads={'runs': RunsRead})
+SHIFTED = RowSource(
+    shifted,
+    fills=OffsetFills,
+    notes=PairedNotes,
+    reads={'runs': RunsRead, 'find': OffsetReads},
+)
+FROM_RUNS = {'runs': RUNS, 'samples': SAMPLES, 'paired': PAIRED, 'shifted': SHIFTED}
+"""
+The sources of ADR 0016: ``runs`` makes a batch of :data:`FIND` with a row per
+run, ``paired`` reads columns of that batch, and ``shifted`` reads them and an
+output of a second batch of :data:`FIND`, such as one of ``samples``.
+"""
 STAGED_NAMES = frozenset({STAGED.name})
 """The specs whose batches run through a stage."""
 

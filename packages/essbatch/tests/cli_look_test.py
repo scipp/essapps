@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 from ess.batch import (
     BatchManager,
-    CorrectedFiles,
     FolderDefinitions,
     Intake,
 )
@@ -22,8 +21,8 @@ from ess.batch.templates import load_template
 from ess.batch.web.pages import Pages
 from ess.batch.workflow_map import BatchChoice, WorkflowMap
 
-from ess.apps import Template, file
-from ess.apps.folder import folder_files, open_folder
+from ess.apps import Template
+from ess.apps.folder import open_folder
 from ess.spec import edges
 
 from .conftest import (
@@ -41,12 +40,14 @@ def test_definitions_that_cannot_be_read_are_said_without_a_traceback(
     command: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (folder / 'definitions').mkdir()
-    (folder / 'definitions' / 'corrections.json').write_text('{"x": ')
+    (folder / 'definitions' / 'labels' / 'x').mkdir(parents=True)
+    (folder / 'definitions' / 'labels' / 'x' / 'header.json').write_text('{}')
+    (folder / 'definitions' / 'format.json').write_text('{"x": ')
 
     code = main([*command, 'rows', 'pairs'])
 
     assert code == 2
-    assert 'definitions/corrections.json: ' in capsys.readouterr().err
+    assert 'definitions/format.json: ' in capsys.readouterr().err
 
 
 def test_main_says_metadata_that_a_row_source_refuses_at_its_fields(
@@ -78,18 +79,6 @@ def test_main_exports_the_files_of_a_table_that_it_reduced(
     assert [p.name for p in (folder / 'reduced').iterdir()] == ['row-0']
 
 
-def test_the_rows_that_main_makes_read_the_corrections_kept_in_the_folder(
-    command: list[str], folder: Path
-) -> None:
-    files = CorrectedFiles(folder_files(folder), definitions=FolderDefinitions(folder))
-    files.correct(files.resolve(file(run=BAD)), role='sample')
-    runs = folder / 'runs.csv'
-
-    assert main([*command, 'rows', 'pairs', '-o', str(runs)]) == 0
-
-    assert list(read_text(runs)['key']) == ['1', '2', '3', str(BAD)]
-
-
 def test_specs_lists_each_spec_that_the_bindings_bind(
     command: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -111,8 +100,8 @@ def test_sources_lists_each_row_source_with_the_parameters_that_it_fills(
 
     assert capsys.readouterr().out.splitlines() == [
         'name,source_columns,reads,description',
-        'pairs,sample,,A row per sample run.',
-        'broken,sample,,',
+        'pairs,sample,files: the files table with run role,A row per sample run.',
+        'broken,sample,files: the files table,',
     ]
 
 

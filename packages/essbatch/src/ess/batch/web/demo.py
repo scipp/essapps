@@ -4,10 +4,11 @@
 The batch page on fake SANS-shaped runs and a fake I(Q) reduction, for
 working on the page. ``python -m ess.batch.web.demo --help`` lists the options.
 
-A local workspace opened with no batch gets a chain of two batches, as LoKI's
-(:mod:`ess.instruments.loki.app`): "I(Q)" of every sample run and can run, and
-"Subtracted" of every sample run minus its can, whose row source reads "I(Q)".
-With ``--arrive``, both follow.
+A local workspace opened with no batch gets a chain of three batches, the
+pattern of ADR 0016: "Runs", a row per run, which follows; "I(Q)" of every
+sample run and can run, whose row source reads "Runs"; and "Subtracted" of
+every sample run minus its can, whose row source reads "Runs" and "I(Q)".
+With ``--arrive``, all three follow.
 
 The runs are those of :mod:`ess.batch.demo_experiment`, each a JSON file of its
 :attr:`~ess.batch.demo_experiment.Run.content`. The fake I(Q) of a run is its
@@ -48,7 +49,7 @@ from ess.spec import (
 
 from .. import (
     App,
-    CorrectedFiles,
+    FilesTable,
     FirstBatch,
     FolderDefinitions,
     Header,
@@ -163,16 +164,57 @@ SUBTRACT = WorkflowSpec(
 )
 
 
-class Marks(BaseModel):
-    """What a person may correct about a run."""
+Role = Literal['sample', 'transmission', 'background']
 
-    role: Literal['sample', 'transmission', 'background'] | None = None
-    sample: str | None = Field(default=None, title='Sample name')
-    can: str | None = Field(
-        default=None,
-        title='Can run',
-        description='For a sample run: the run number of the can to subtract.',
+
+class RunParams(BaseModel):
+    run: RunFile = Field(title='Run')
+
+
+class RunSummary(BaseModel, arbitrary_types_allowed=True):
+    """The neutrons counted in a run, by wavelength."""
+
+    counts: sc.DataArray
+
+
+class RunOutputs(BaseModel):
+    summary: RunSummary = Field(title='Run summary')
+
+
+RUN_SUMMARY = WorkflowSpec(
+    name='demo-run',
+    version=1,
+    title='Run summary',
+    description='The neutrons counted in one run, by wavelength, read from its '
+    'file at once.',
+    params=RunParams,
+    outputs=RunOutputs,
+)
+
+_WAVELENGTH = np.linspace(2.0, 12.0, 41)
+"""The edges of the wavelength bins of a run summary, in Å."""
+_DIRECT_BEAM = 100_000
+"""The neutrons of the direct beam in a transmission run, before the sample."""
+
+
+def _summarize(params: RunParams) -> RunOutputs:
+    run = read_file(params.run)
+    centres = (_WAVELENGTH[:-1] + _WAVELENGTH[1:]) / 2
+    spectrum = np.exp(-(((centres - 4.5) / 2.5) ** 2))
+    spectrum /= spectrum.sum()
+    if 'transmission' in run:
+        counted = _DIRECT_BEAM * run['transmission']
+    else:
+        counted = run['events']
+    counts = sc.DataArray(
+        sc.array(dims=['wavelength'], values=counted * spectrum, unit='counts'),
+        coords={
+            'wavelength': sc.array(
+                dims=['wavelength'], values=_WAVELENGTH, unit='angstrom'
+            )
+        },
     )
+    return RunOutputs(summary=RunSummary(counts=counts))
 
 
 def _edges(binning: LinearQ | LogQ) -> np.ndarray:
@@ -228,13 +270,33 @@ def _subtract(params: SubtractParams) -> SubtractOutputs:
     )
 
 
+class RunFills(BaseModel):
+    run: RunFile
+
+
+class RunNotes(BaseModel):
+    role: Role | None = None
+    sample: str | None = Field(default=None, title='Sample name')
+    can: str | None = Field(
+        default=None,
+        title='Can run',
+        description='For a sample run: the run number of the can to subtract.',
+    )
+
+
+class MeasuredReads(BaseModel):
+    run: RunFile
+    role: Role | None
+    sample: str | None
+
+
 class MeasuredFills(BaseModel):
     run: RunFile
     transmission: TransmissionRunFile
 
 
 class MeasuredNotes(BaseModel):
-    name: str
+    name: str | None
     role: Literal['sample', 'background']
 
 
@@ -248,49 +310,70 @@ class SubtractedNotes(BaseModel):
     can: str | None
 
 
-class SubtractedReads(BaseModel):
+class SamplesRead(BaseModel):
+    role: Role | None
+    sample: str | None
+    can: str | None
+
+
+class IofQRead(BaseModel):
     iofq: Referenced[IofQ]
 
 
-def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
+def _text(value: object) -> str | None:
+    """``value`` as text, ``None`` if it is empty."""
+    return None if pd.isna(value) or value == '' else str(value)
+
+
+def per_run(files: pd.DataFrame) -> pd.DataFrame:
     """
-    A row per sample run and can run, keyed by its run number, with the
-    transmission run of the same sample or can. The name and the role are notes.
+    A row per run, keyed by its run number, with its file. Its role, its
+    sample and its can, from the metadata of the file, are notes.
     """
-    transmissions = files[files['role'] == 'transmission']
-    transmission = dict(zip(transmissions['sample'], transmissions.index, strict=True))
-    measured = files[files['role'].isin(['sample', 'background'])]
-    rows = pd.DataFrame(
+    notes = {name: files[name].map(_text) for name in ('role', 'sample', 'can')}
+    rows = pd.DataFrame({'run': files.index, **notes})
+    return rows.set_axis(pd.Index(files['run'].map(str), name=KEY))
+
+
+def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
+    """
+    A row per sample run and can run of ``runs``, the rows of the batch of the
+    runs, with the transmission run of the same sample or can. The name and
+    the role are notes.
+    """
+    role = runs['role'].fillna('')
+    transmissions = runs[role == 'transmission']
+    transmission = dict(zip(transmissions['sample'], transmissions['run'], strict=True))
+    measured = runs[role.isin(['sample', 'background'])]
+    return pd.DataFrame(
         {
-            'name': measured['sample'].map(str),
+            'name': measured['sample'],
             'role': measured['role'],
-            'run': measured.index,
+            'run': measured['run'],
             'transmission': measured['sample'].map(transmission),
         },
         index=measured.index,
     )
-    return rows.set_axis(pd.Index(measured['run'].map(str), name=KEY))
 
 
-def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
+def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     """
-    A row per sample run whose I(Q) is in ``read``, the I(Q) of the rows done
-    of a batch of I(Q), keyed by its run number, with its I(Q) and that of the
-    can that its column ``can`` names by run number. The name and the can are
-    notes.
+    A row per sample run of ``runs`` whose I(Q) is in ``iofq``, the rows of a
+    batch of I(Q), with its I(Q) and that of the can that its cell ``can``
+    names by run number. The name and the can are notes.
 
-    ``background`` is empty while the can has no row in ``read``.
+    ``background`` is empty while the can has no I(Q) in ``iofq``.
     """
-    iofq = read['iofq'].to_dict()
-    files = files.set_axis(pd.Index(files['run'].map(str), name=KEY))
-    samples = files[(files['role'] == 'sample') & files.index.isin(list(iofq))]
-    can = samples['can'].map(lambda can: can or None)
+    found = iofq['iofq'].dropna().to_dict()
+    role = runs['role'].fillna('')
+    samples = runs[(role == 'sample') & runs.index.isin(list(found))]
+    can = samples['can'].map(_text)
     return pd.DataFrame(
         {
-            'name': samples['sample'].map(str),
+            'name': samples['sample'],
             'can': can,
-            'sample': samples.index.map(iofq),
-            'background': can.map(iofq),
+            'sample': samples.index.map(found),
+            'background': can.map(found),
         },
         index=samples.index,
     )
@@ -316,40 +399,63 @@ def _sample_and_can(
     )
 
 
+def _counts(outputs: RunOutputs) -> Curve:
+    return Curve(outputs.summary.counts, quantity='Counts')
+
+
 _IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
 
 DEMO_APP = App(
     title=IOFQ.title,
-    bindings=[StagedFunction(IOFQ, _reduce), function_binding(SUBTRACT, _subtract)],
+    bindings=[
+        function_binding(RUN_SUMMARY, _summarize),
+        StagedFunction(IOFQ, _reduce),
+        function_binding(SUBTRACT, _subtract),
+    ],
     sources={
+        'runs': RowSource(
+            per_run,
+            fills=RunFills,
+            notes=RunNotes,
+            reads={'files': FilesTable(metadata=('run', 'role', 'sample', 'can'))},
+            description='A row per run, keyed by its run number. Its role, '
+            'sample and can are taken from the metadata of its file when the '
+            'row is added.',
+        ),
         'measured-runs': RowSource(
             pair_by_sample,
             fills=MeasuredFills,
             notes=MeasuredNotes,
-            metadata=('run', 'role', 'sample'),
+            reads={'runs': MeasuredReads},
         ),
         'subtracted': RowSource(
             subtracted,
             fills=SubtractedFills,
             notes=SubtractedNotes,
-            metadata=('run', 'role', 'sample', 'can'),
-            reads=SubtractedReads,
+            reads={'runs': SamplesRead, 'iofq': IofQRead},
         ),
     },
     staged={IOFQ.name},
     first={
         'local': [
+            FirstBatch(source='runs', spec=RUN_SUMMARY, title='Runs', follow=True),
             FirstBatch(
                 source='measured-runs',
                 spec=IOFQ,
                 title='I(Q)',
                 parameter_columns=['thickness'],
+                reads={'runs': 'Runs'},
             ),
-            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted'),
+            FirstBatch(
+                source='subtracted',
+                spec=SUBTRACT,
+                title='Subtracted',
+                reads={'runs': 'Runs', 'iofq': 'I(Q)'},
+            ),
         ]
     },
-    marks=Marks,
     views={
+        RUN_SUMMARY.name: [View(title='Counts', function=_counts, returns=Curve)],
         IOFQ.name: [_IOFQ],
         SUBTRACT.name: [
             _IOFQ,
@@ -363,10 +469,11 @@ DEMO_APP = App(
     },
 )
 """
-The demo. A workspace opened with no batch gets the batch "I(Q)" of the sample
-and can runs with a transmission run, with a column of thickness, and the batch
-"Subtracted" that reads it. A result of "Subtracted" has a second view, of the
-sample, the can and their difference, which draws one row at a time.
+The demo. A workspace opened with no batch gets the batch "Runs" of every run,
+which follows; the batch "I(Q)" of the sample and can runs with a
+transmission run, with a column of thickness; and the batch "Subtracted". A
+result of "Subtracted" has a second view, of the sample, the can and their
+difference, which draws one row at a time.
 """
 
 
@@ -401,10 +508,10 @@ def measure(directory: Path, runs: Sequence[Run]) -> None:
 
 def open_demo(
     directory: Path, *, samples: int = len(SAMPLES)
-) -> tuple[Client, CorrectedFiles, FolderDefinitions, WorkspaceHeader]:
+) -> tuple[Client, FolderDefinitions, WorkspaceHeader]:
     """
-    A client of the demo's workspace in ``directory``, its file source, the
-    folder's definitions, and its header. A folder without ``files.csv`` gets
+    A client of the demo's workspace in ``directory``, the folder's
+    definitions, and its header. A folder without ``files.csv`` gets
     the runs of ``samples`` samples, and one without ``workspace.json`` a local
     workspace of the proposal ``local``.
     """
@@ -509,14 +616,13 @@ def main() -> None:
 
         plan = [partial(arrive, g) for g in groups[start:]]
     try:
-        client, files, definitions, header = open_demo(directory, samples=args.samples)
+        client, definitions, header = open_demo(directory, samples=args.samples)
     except ValueError as error:  # such as definitions of another format
         raise SystemExit(str(error)) from None
     with client, every(args.arrive or 0, plan):
         pages = pages_of(
             app,
             client,
-            files,
             definitions,
             header,
             interval=args.interval,

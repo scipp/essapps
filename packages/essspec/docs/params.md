@@ -221,7 +221,7 @@ mask: MaskFile | None = None                              # not Annotated[Path |
 ```
 
 A run tagged with the wrong role still fills any raw file field through `file(run=...)`.
-To change what a picker offers, correct the role in the file source.
+A picker offers files by the metadata that the file source states, so a role written anywhere else does not change what it offers.
 A field accepts one kind of file, so a file field is in a union only with `Referenced[...]` members and `None`.
 
 A request writes `file(run=611)` or `file(path=...)`.

@@ -11,6 +11,7 @@ import pytest
 from ess.batch import (
     BatchManager,
     DefinitionWriteError,
+    FilesTable,
     FolderDefinitions,
     Intake,
     Range,
@@ -24,7 +25,14 @@ from ess.batch.definition import (
     SOURCE,
     Key,
 )
-from ess.batch.source import can_fill, can_read, outputs_read, unfit
+from ess.batch.source import (
+    can_fill,
+    can_read,
+    columns_read,
+    outputs_read,
+    unfit,
+    unreadable,
+)
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client
@@ -41,6 +49,7 @@ from ess.spec import (
 from .toys import (
     FIND,
     OFFSET_BY,
+    PAIR_READS,
     PAIRS,
     PLAIN,
     SAMPLES,
@@ -48,10 +57,12 @@ from .toys import (
     FindParams,
     Measure,
     Offset,
+    OffsetReads,
     Outputs,
     PairFills,
     PairNotes,
     Refusing,
+    RunsRead,
     edit,
     from_pairs,
     pair,
@@ -236,7 +247,7 @@ def test_a_batch_made_without_a_source_has_none(intake: Intake) -> None:
     intake.manager.create('plain', title='A', label='a')
 
     assert intake.row_source('a') is None
-    assert intake.upstream('a') is None
+    assert intake.upstream('a') == {}
 
 
 def _not_registered(name: str, registered: str) -> str:
@@ -482,6 +493,10 @@ class NoFills(BaseModel):
     """The fills of a source that fills no parameter."""
 
 
+FILES = {'files': FilesTable()}
+"""The reads of a source that reads the files table, without metadata."""
+
+
 def _broken(files: Any) -> pd.DataFrame:
     raise AssertionError('the source is listed')
 
@@ -497,7 +512,8 @@ def _broken(files: Any) -> pd.DataFrame:
 def test_a_spec_title_or_label_is_refused_before_the_source_is_looked_up(
     manager: BatchManager, spec: str, title: str, label: str | None, said: str
 ) -> None:
-    intake = Intake(manager, sources={'broken': RowSource(_broken, fills=NoFills)})
+    broken = RowSource(_broken, fills=NoFills, reads=FILES)
+    intake = Intake(manager, sources={'broken': broken})
 
     for source in ('broken', 'nope'):
         with pytest.raises(ValueError, match=said):
@@ -559,7 +575,7 @@ ROLED = WorkflowSpec(
 def test_a_source_fits_a_spec_by_the_name_and_type_of_each_source_column(
     column: str, tp: Any, fit: bool
 ) -> None:
-    source = RowSource(pair, fills=create_model('Fills', **{column: tp}))
+    source = RowSource(pair, fills=create_model('Fills', **{column: tp}), reads=FILES)
 
     assert can_fill(source, ROLED) is fit
 
@@ -572,7 +588,7 @@ def test_why_a_source_does_not_fit_names_each_column_and_its_problem() -> None:
     class Notes(BaseModel):
         offset: str
 
-    source = RowSource(pair, fills=Fills, notes=Notes)
+    source = RowSource(pair, fills=Fills, notes=Notes, reads=FILES)
 
     assert unfit(source, ROLED) == [
         "sample: the parameter of roled accepts File(kind='raw', role='sample'), "
@@ -592,11 +608,62 @@ def test_a_row_function_receives_a_column_per_field_of_metadata_and_no_other(
         received.append(files)
         return pd.DataFrame()
 
-    rows_of(client, RowSource(recording, fills=NoFills, metadata=('run', 'can')))
+    reads = {'files': FilesTable(metadata=('run', 'can'))}
+    rows_of(client, RowSource(recording, fills=NoFills, reads=reads))
 
     (files,) = received
     assert files.index.name == 'file'
     assert files.to_dict('index') == {str(run): {'run': 1, 'can': None}}
+
+
+def test_a_row_function_receives_a_frame_per_table_read_under_its_name(
+    client: Client, fake: FakeFiles
+) -> None:
+    run = fake.measure(1, 1.0, role='sample', sample='water')
+    received = {}
+
+    def recording(**frames: pd.DataFrame) -> pd.DataFrame:
+        received.update(frames)
+        return pd.DataFrame()
+
+    reads = {
+        'raw': FilesTable(metadata=('run',)),
+        'named': FilesTable(metadata=('sample',)),
+        'runs': RunsRead,
+        'find': OffsetReads,
+    }
+    runs = pd.DataFrame({'role': ['sample']}, index=['1'])
+    find = pd.DataFrame({'offset': ['r1.offset']}, index=['1'])
+
+    rows_of(
+        client,
+        RowSource(recording, fills=NoFills, reads=reads),
+        {'runs': runs, 'find': find},
+    )
+
+    assert list(received) == ['raw', 'named', 'runs', 'find']
+    assert received['raw'].to_dict('index') == {str(run): {'run': 1}}
+    assert received['named'].to_dict('index') == {str(run): {'sample': 'water'}}
+    assert received['runs'] is runs
+    assert received['find'] is find
+
+
+@pytest.mark.parametrize(
+    ('read', 'said'),
+    [
+        ({}, '^give what is read of find, which the source reads of a batch$'),
+        (
+            {'find': pd.DataFrame(), 'files': pd.DataFrame()},
+            '^the source reads no batch as files$',
+        ),
+    ],
+    ids=['a batch read is missing', 'a name that is no batch read'],
+)
+def test_rows_of_refuses_frames_that_are_not_those_of_the_batches_read(
+    client: Client, read: dict[str, pd.DataFrame], said: str
+) -> None:
+    with pytest.raises(ValueError, match=said):
+        rows_of(client, OFFSET_BY, read)
 
 
 def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
@@ -614,7 +681,7 @@ def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
         thick,
         fills=ThickFills,
         notes=PairNotes,
-        metadata=(*PAIRS.metadata, 'thickness'),
+        reads={'files': FilesTable(metadata=(*PAIR_READS, 'thickness'))},
     )
     filling = Intake(intake.manager, sources={'thick': source})
     filling.create('plain', title='A', source='thick', label='a', follow=True)
@@ -630,49 +697,72 @@ def test_a_source_fills_a_plain_value_and_a_row_waits_until_it_has_one(
 
 
 @pytest.mark.parametrize(
-    ('fills', 'notes', 'reads', 'said'),
+    ('fills', 'notes', 'said'),
     [
-        ({'sample': RunFile | None}, {}, None, r'Fills.sample: a cell may be empty'),
-        ({'sample': RunFile}, {'sample': str}, None, 'a column is a source column'),
-        ({}, {'note': Offset | Outputs}, None, 'Notes: a union of groups'),
-        ({}, {'note': str | Referenced[Offset]}, None, 'Notes: note: takes text'),
-        ({}, {}, {}, 'Reads has no field'),
-        ({}, {}, {'offset': Referenced[Offset] | None}, r'Reads.offset: a field'),
-        ({}, {}, {'offset': Offset | Referenced[Offset]}, r'Reads.offset: a field'),
-        (
-            {},
-            {},
-            {'offset': Referenced[Offset] | Referenced[Outputs]},
-            r'Reads.offset: a field',
-        ),
+        ({'sample': RunFile | None}, {}, r'Fills.sample: a cell may be empty'),
+        ({'sample': RunFile}, {'sample': str}, 'a column is a source column'),
+        ({}, {'note': Offset | Outputs}, 'Notes: a union of groups'),
+        ({}, {'note': str | Referenced[Offset]}, 'Notes: note: takes text'),
     ],
     ids=[
         '| None on a source column',
         'a column in both',
         'a note that a column cannot type',
         'a note of text or an output',
-        'reads nothing',
-        'reads | None',
-        'reads a value',
-        'reads a union',
     ],
 )
 def test_a_source_whose_models_break_a_rule_is_refused_when_made(
-    fills: dict[str, Any],
-    notes: dict[str, Any],
-    reads: dict[str, Any] | None,
-    said: str,
+    fills: dict[str, Any], notes: dict[str, Any], said: str
 ) -> None:
-    def model(name: str, fields: dict[str, Any]) -> type[BaseModel]:
-        return create_model(name, **{n: (tp, ...) for n, tp in fields.items()})
+    models = {'fills': _model('Fills', fills), 'notes': _model('Notes', notes)}
 
     with pytest.raises(ValueError, match=said):
-        RowSource(
-            pair,
-            fills=model('Fills', fills),
-            notes=model('Notes', notes),
-            reads=None if reads is None else model('Reads', reads),
-        )
+        RowSource(pair, **models, reads=FILES)
+
+
+def _model(name: str, fields: dict[str, Any]) -> type[BaseModel]:
+    return create_model(name, **{n: (tp, ...) for n, tp in fields.items()})
+
+
+@pytest.mark.parametrize(
+    ('reads', 'said'),
+    [
+        ({}, "^reads is empty: state each table that rows receives, such as reads="),
+        (
+            {'the files': FilesTable()},
+            "^reads: 'the files' cannot be a parameter of rows: use a name such as",
+        ),
+        ({'class': FilesTable()}, "^reads: 'class' cannot be a parameter of rows"),
+        ({'runs': _model('Reads', {})}, '^Reads has no field, so it reads nothing$'),
+        (
+            {'runs': _model('Reads', {'note': Offset | Outputs})},
+            r'^Reads\.note: a union of groups',
+        ),
+        (
+            {'runs': _model('Reads', {'note': str | Referenced[Offset]})},
+            '^Reads: note: takes text or an output',
+        ),
+        (
+            {'listed': FilesTable()},
+            '^rows has the parameters files, and reads states the tables listed: '
+            'name each parameter as its table in reads$',
+        ),
+    ],
+    ids=[
+        'no table',
+        'a name with a space',
+        'a keyword',
+        'a model without a field',
+        'a field that a column cannot type',
+        'a field of text or an output',
+        'a table that is no parameter of the row function',
+    ],
+)
+def test_a_source_whose_reads_break_a_rule_is_refused_when_made(
+    reads: dict[str, Any], said: str
+) -> None:
+    with pytest.raises(ValueError, match=said):
+        RowSource(pair, fills=NoFills, reads=reads)
 
 
 class TwoOffsets(BaseModel):
@@ -691,36 +781,69 @@ def _spec(outputs: type[BaseModel]) -> WorkflowSpec[Any, Any]:
     )
 
 
-def test_a_source_reads_a_batch_of_any_spec_with_one_output_that_fits() -> None:
+class ColumnsAndOutput(BaseModel):
+    role: str | None
+    thickness: float
+    offset: Referenced[Offset]
+    earlier: Referenced[Offset] | None
+    either: Offset | Referenced[Offset]
+
+
+def test_a_field_typed_as_one_reference_reads_an_output_and_any_other_a_column() -> (
+    None
+):
+    assert columns_read(ColumnsAndOutput) == ('role', 'thickness', 'earlier', 'either')
+    assert outputs_read(ColumnsAndOutput, FIND) == {'offset': 'offset'}
+    assert columns_read(OffsetReads) == ()
+    assert outputs_read(RunsRead, PLAIN) == {}
+
+
+def test_a_batch_is_read_of_any_spec_with_one_output_that_fits() -> None:
     class Found(BaseModel):
         found: Offset
         total: float
 
-    assert outputs_read(OFFSET_BY, _spec(Found)) == {'offset': 'found'}
-    assert can_read(OFFSET_BY, FIND)
-    assert not can_read(OFFSET_BY, PLAIN)
-    assert not can_read(PAIRS, FIND)
+    assert outputs_read(OffsetReads, _spec(Found)) == {'offset': 'found'}
+    assert can_read(OffsetReads, FIND, [])
+    assert not can_read(OffsetReads, PLAIN, [])
 
 
-def test_a_source_cannot_read_a_spec_with_no_output_that_fits() -> None:
+def test_a_batch_of_a_spec_with_no_output_that_fits_cannot_be_read() -> None:
     said = r'^no output of plain fits offset, which accepts Offset$'
     with pytest.raises(ValueError, match=said):
-        outputs_read(OFFSET_BY, PLAIN)
+        outputs_read(OffsetReads, PLAIN)
 
 
-def test_a_source_reads_whole_outputs_and_not_an_element() -> None:
+def test_a_whole_output_is_read_and_not_an_element() -> None:
     class Offsets(BaseModel):
         offsets: list[Offset]
 
-    assert not can_read(OFFSET_BY, _spec(Offsets))
+    assert not can_read(OffsetReads, _spec(Offsets), [])
 
 
-def test_a_source_cannot_read_a_spec_with_several_outputs_that_fit() -> None:
+def test_a_batch_of_a_spec_with_several_outputs_that_fit_cannot_be_read() -> None:
     spec = _spec(TwoOffsets)
 
-    assert not can_read(OFFSET_BY, spec)
+    assert not can_read(OffsetReads, spec, [])
     with pytest.raises(ValueError, match='the outputs offset, again of toy each fit'):
-        outputs_read(OFFSET_BY, spec)
+        outputs_read(OffsetReads, spec)
+
+
+def test_a_batch_is_read_if_its_table_has_each_column_read() -> None:
+    assert can_read(RunsRead, PLAIN, ['sample', 'role', 'name', 'thickness'])
+    assert not can_read(RunsRead, PLAIN, ['sample', 'name'])
+
+
+def test_why_a_batch_cannot_be_read_names_each_column_and_output_that_it_lacks() -> (
+    None
+):
+    assert unreadable(ColumnsAndOutput, PLAIN, ['role', 'either']) == [
+        'it has no column thickness: add the column to its batch table, or read '
+        'another batch',
+        'it has no column earlier: add the column to its batch table, or read '
+        'another batch',
+        'no output of plain fits offset, which accepts Offset',
+    ]
 
 
 # Which batch follows
@@ -757,6 +880,18 @@ def test_a_source_json_that_cannot_be_read_hides_neither_follow_nor_other_batche
     assert again.row_source('b') == 'pairs'
     with pytest.raises(ValueError, match=r'source\.json: seen_keys: '):
         again.row_source('a')
+
+
+def test_a_batch_whose_source_json_has_a_batch_read_without_a_name_does_not_follow(
+    two: Intake, client: Client, definitions: FolderDefinitions
+) -> None:
+    kept = definitions.load(SOURCE.key('a'), dict)
+    definitions.save(SOURCE.key('a'), {**kept, 'upstream': 'b'})
+    again = _again(client, definitions)
+
+    assert again.following == ()
+    with pytest.raises(ValueError, match=r'source\.json: upstream: '):
+        again.upstream('a')
 
 
 def test_a_batch_made_to_follow_follows_next_to_those_that_follow(
@@ -943,9 +1078,10 @@ def test_a_batch_refused_to_follow_does_not_follow(
 def test_batches_whose_stored_sources_read_each_other_in_a_cycle_are_named(
     two: Intake, client: Client, definitions: FolderDefinitions
 ) -> None:
-    for label, upstream in [('a', 'b'), ('b', 'a')]:
+    for label, read in [('a', 'b'), ('b', 'a')]:
         made = SOURCE.load(definitions, label)
         assert made is not None
+        upstream = {'find': read}
         SOURCE.save(definitions, label, replace(made, follows=True, upstream=upstream))
 
     with pytest.raises(ValueError, match='read each other in a cycle: a -> b -> a'):

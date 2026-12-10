@@ -17,7 +17,7 @@ tell whether their rows have a newer result.
 resolves the settings once per call, and for a row with a result only the
 cells that differ as given. A resolved cell is cached by column and value until
 the next :meth:`Batch.set_table`: a parameter resolves the same whatever the
-other parameters are. :meth:`Batch.files` uses the same cache.
+other parameters are.
 
 How the value of a parameter for a row is found: guide
 ``packages/essbatch/docs/batch.md``, "The request of a row".
@@ -37,8 +37,7 @@ from pydantic_core import to_json
 from ess.apps.client import Client, Stage
 from ess.apps.errors import FieldError, NotCleared, SubmitError
 from ess.apps.records import Record, SpecId, Status, Template
-from ess.spec import FileRef, WorkflowSpec, field_types
-from ess.spec.refs import iter_refs
+from ess.spec import WorkflowSpec, field_types
 
 from . import definition, state
 from .definition import DefinitionStore
@@ -70,11 +69,6 @@ def _typed(value: Any) -> tuple[type, Any]:
         return (type(value), tuple(_typed(v) for v in value))
     hash(value)
     return (type(value), value)
-
-
-def _files_in(params: Mapping[str, Any]) -> list[FileRef]:
-    """The references to files in ``params``, at any depth."""
-    return [ref for _, ref in iter_refs(params) if isinstance(ref, FileRef)]
 
 
 def _running(row: RowState) -> list[FieldError]:
@@ -467,36 +461,6 @@ class Batch:
             }
             for key, row in rows.to_dict('index').items()
         }
-
-    def files(self) -> set[FileRef]:
-        """
-        The files that the cells and the settings refer to, at any depth, each
-        by its identity in the file source.
-
-        Each value is resolved alone, so a rejected value, such as a file not
-        listed, hides no other file. Each element of a rejected list is
-        resolved alone too. In a group, a rejected file hides the other files
-        of the group.
-        """
-        given = [
-            *self._template.params.items(),
-            *(item for cells in self.cells().values() for item in cells.items()),
-        ]
-        unique = {
-            _cache_key(n, v) or object(): {n: v} for n, v in given if _files_in({n: v})
-        }
-        asked = {str(i): a for i, a in enumerate(unique.values())}
-        resolved, refused = self._resolve_cells(asked)
-        alone = [
-            {n: [x]}
-            for key in refused
-            for n, v in asked[key].items()
-            if isinstance(v, list)
-            for x in v
-        ]
-        more, _ = self._resolve_cells({str(i): a for i, a in enumerate(alone)})
-        named = [*resolved.values(), *more.values()]
-        return {ref for cells in named for ref in _files_in(cells)}
 
     def state(
         self, keys: Sequence[str] | None = None, *, compare: bool = True

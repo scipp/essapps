@@ -18,7 +18,7 @@ So two `Batch` objects on one label, such as two made in code, share their resul
 ## What survives a failure
 
 A step stores only `seen_keys` on disk, in `source.json`.
-It reads the rest at each step: the files, the batch table, the settings, and the records under the label.
+It reads the rest at each step: the tables that its row source reads, the batch table, the settings, and the records under the label.
 So a step that raises loses nothing, and the next step tries again.
 A step stores `seen_keys` before it reduces, so a row that the step added and a person removes stays away, also if the reduction raises.
 A restarted application reduces no row again that has a result.
@@ -55,13 +55,15 @@ An error without a row key rejects every row of the step.
 If the workspace does not accept the settings, `Batch.state()` raises a `SubmitError`, and the step submits nothing.
 Its `submit_errors` then holds the reason for every ready row without a result, such as `{'1': 'unknown spec sans-iofq/v1'}` after an upgrade removed the spec (E2).
 
-## Why a step reads every file
+## Why a step reads every run
 
-A cut-off by age or by count, of the files given to the row source, would bound the cost of a step, but it changes the results:
+A cut-off by age or by count, of the runs given to a row source, would bound the cost of a step, but it changes the results:
 
 - A partner older than the cut-off, such as a can measured at the start, is gone, and its row stays incomplete for ever.
 - A sample measured again after the cut-off gets a row with its later runs only, which is reduced with those, and nothing shows it.
 
 A person who wants "only the runs from 60339 on" chooses the rows when the batch is created.
-The rows before are then seen and never added, and the row source still reads every file.
-A step of a batch whose source reads another batch also reads every row of that batch (`Batch.shown()` and the failures of its records), on each step.
+The rows before are then seen and never added, and the row source still reads every run.
+Only a row source that reads the files table lists the files at a step, such as the source of the batch of the runs.
+A step of a batch whose source reads another batch reads every row of that batch's batch table on each step.
+If the source reads an output of that batch, the step also reads the state of each row (`Batch.shown()`).

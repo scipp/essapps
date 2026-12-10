@@ -25,7 +25,6 @@ from ess.apps.log import hold
 from ess.apps.protocol import FileSource
 from ess.spec import Binding
 
-from .corrections import CorrectedFiles
 from .definition import FolderDefinitions, Header, check_label
 
 WORKSPACE_FILE = 'workspace.json'
@@ -222,24 +221,23 @@ def open_workspace(
     bind: Sequence[Binding],
     *,
     allowed: FileSources,
-) -> tuple[Client, CorrectedFiles, FolderDefinitions]:
+) -> tuple[Client, FolderDefinitions]:
     """
-    A client of the workspace in ``folder``, its corrected file source, and
-    the folder's definitions.
+    A client of the workspace in ``folder``, and the folder's definitions.
 
     The proposal and the file source are those of ``header``, the header of
-    the folder as :func:`read_workspace_header` reads it. The corrections are
-    stored in the folder. A local workspace lists the files of ``files.csv``,
-    read again when it is replaced (:class:`~ess.apps.folder.ArrivingFiles`).
+    the folder as :func:`read_workspace_header` reads it. A local workspace
+    lists the files of ``files.csv``, read again when it is replaced
+    (:class:`~ess.apps.folder.ArrivingFiles`).
 
     Raises ``ValueError`` if ``allowed`` lacks the file source of the header,
-    and as :func:`ess.apps.folder.open_folder` and
-    :class:`~.corrections.CorrectedFiles` do.
+    and as :class:`~.definition.FolderDefinitions` and
+    :func:`ess.apps.folder.open_folder` do.
     """
     if (problem := not_allowed(header.files, allowed)) is not None:
         raise ValueError(f'{folder.resolve().name}: {problem}')
     source = allowed[header.files]
     definitions = FolderDefinitions(folder)
-    files = CorrectedFiles(source(folder, header.proposal), definitions=definitions)
+    files = source(folder, header.proposal)
     client = open_folder(folder, bind, files=files, proposal=header.proposal)
-    return client, files, definitions
+    return client, definitions

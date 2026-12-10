@@ -196,13 +196,11 @@ class Launcher:
 
     def _enter(self, folder: Path, header: WorkspaceHeader, held: ExitStack) -> Pages:
         """Open the workspace in ``folder``, held until ``held`` closes."""
-        client, files, definitions = open_workspace(
+        client, definitions = open_workspace(
             folder, header, self.app.bindings, allowed=self._allowed
         )
         held.enter_context(client)
-        return pages_of(
-            self.app, client, files, definitions, header, interval=self._interval
-        )
+        return pages_of(self.app, client, definitions, header, interval=self._interval)
 
     async def _arrive(self, request: Request) -> Response:
         """

@@ -12,22 +12,20 @@ import h5py
 import pytest
 import scipp as sc
 from ess.batch import (
+    FirstBatch,
     Header,
     WorkspaceHeader,
     create_workspace,
     file_sources,
-    files_table,
     open_workspace,
 )
 from ess.batch.web import create_app, pages_of
 from ess.instruments.loki.app import LOKI
-from ess.instruments.loki.batch import RAW_RUNS, per_run
 from ess.instruments.loki.bindings import BINDINGS, bank_histogram_binding
 from ess.instruments.loki.specs import BANK_HISTOGRAM, BankHistogramParams
 from fastapi.testclient import TestClient
 
 from ess.apps.folder import write_files_table
-from ess.spec import FileRef
 
 
 def write_run(path: Path, offsets: dict[int, list[float]]) -> Path:
@@ -76,45 +74,24 @@ def test_refuses_a_bank_that_the_file_lacks_or_without_events(tmp_path: Path) ->
         bank_histogram_binding.compute(BankHistogramParams(run=run, bank=0))
 
 
-def test_a_row_per_raw_run_in_the_order_measured() -> None:
-    files = {
-        FileRef(file='pid:p/2'): {'run': '2', 'title': 'second'},
-        FileRef(file='pid:p/1'): {'run': '1', 'title': 'first', 'sample': 'water'},
-    }
-
-    rows = per_run(files_table(files, RAW_RUNS.metadata))
-
-    assert rows.index.tolist() == ['1', '2']
-    assert rows['run'].tolist() == ['pid:p/1', 'pid:p/2']
-    assert rows['name'].tolist() == ['first', 'second']
-    assert rows['sample'].isna().tolist() == [False, True]
-
-
-def test_a_run_of_two_files_is_a_row_per_file_keyed_by_its_identity() -> None:
-    files = {
-        FileRef(file=f'pid:p/{f}'): {'run': run}
-        for f, run in zip('abc', '112', strict=True)
-    }
-    rows = per_run(files_table(files, RAW_RUNS.metadata))
-
-    assert rows.index.tolist() == ['pid:p/a', 'pid:p/b', '2']
-
-
-def test_the_page_of_raw_runs_draws_a_histogram_per_run(tmp_path: Path) -> None:
-    header = WorkspaceHeader(Header('Raw runs'))
-    folder = create_workspace(tmp_path, 'raw-runs', header)
+def test_a_batch_of_the_runs_with_the_bank_histogram_draws_a_histogram_per_run(
+    tmp_path: Path,
+) -> None:
+    header = WorkspaceHeader(Header('Runs'))
+    folder = create_workspace(tmp_path, 'runs', header)
     (folder / 'raw').mkdir()
     for r in (1, 2):
         write_run(folder / 'raw' / f'{r}.hdf', {0: [1.0, 2.0, 3.0 * r]})
     write_files_table(
         folder, [{'file': f'raw/{r}.hdf', 'run': r, 'kind': 'raw'} for r in (1, 2)]
     )
-    client, files, definitions = open_workspace(
+    client, definitions = open_workspace(
         folder, header, BINDINGS, allowed=file_sources(['local'])
     )
+    first = FirstBatch(source='runs', spec=BANK_HISTOGRAM, title='Runs')
     with client:
-        raw_runs = dataclasses.replace(LOKI, first={'local': LOKI.first['scicat']})
-        pages = pages_of(raw_runs, client, files, definitions, header)
+        histograms = dataclasses.replace(LOKI, first={'local': [first]})
+        pages = pages_of(histograms, client, definitions, header)
         app = create_app(pages)
         manager = pages.intake.manager
         (label,) = manager.headers()

@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pandas as pd
 import pytest
-from ess.batch import Batch, RowSource, rows_of
+from ess.batch import Batch, FilesTable, RowSource, rows_of
 from ess.batch.auto import step
 from pydantic import BaseModel
 
@@ -22,7 +22,7 @@ NO_PUBLISH = 'Client.publish and FakeFiles.add_published do not exist'
 
 
 def per_run(files: pd.DataFrame) -> pd.DataFrame:
-    """A row per file the source's selector matches: every raw file."""
+    """A row per file of the files table: every raw file."""
     return pd.DataFrame({'sample': files.index}, index=files['run'].map(str))
 
 
@@ -38,7 +38,9 @@ class SeriesNotes(BaseModel):
     sample: str
 
 
-PER_RUN = RowSource(per_run, fills=RunFills, metadata=('run',))
+PER_RUN = RowSource(
+    per_run, fills=RunFills, reads={'files': FilesTable(metadata=('run',))}
+)
 
 
 def iofq_batch(client: Client) -> Batch:
@@ -77,7 +79,7 @@ def test_e1_series_grows_reduction_follows(
         angles,
         fills=SeriesFills,
         notes=SeriesNotes,
-        metadata=('run', 'role', 'sample'),
+        reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
     )
     batch = Batch(
         client,

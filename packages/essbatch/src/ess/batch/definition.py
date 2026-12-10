@@ -6,8 +6,7 @@ stored so that a batch read again after a restart is the same.
 
 A :class:`DefinitionStore` stores each entry as plain data under a
 :data:`Key`. Each entry has one writer, which saves it whole at each change.
-The corrections are of files, which all batches share, so they are one entry
-of the workspace. All other entries are of a label (:data:`LABEL_ENTRIES`).
+Each entry is of a label (:data:`LABEL_ENTRIES`).
 Each entry is validated when read: data of another shape raises ``ValueError``
 naming the field.
 
@@ -17,6 +16,7 @@ The entries, their content and their writers: guide
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import string
@@ -39,14 +39,11 @@ from pydantic import (
 from pydantic_core import from_json, to_json
 
 from ess.apps.records import Template
-from ess.spec import FileRef
 
 from .table import data_of, table_of
 
 type Key = tuple[str, ...]
-"""Names an entry: ``('corrections',)``, or ``('labels', label, part)``."""
-
-CORRECTIONS: Key = ('corrections',)
+"""Names an entry, such as ``('labels', label, part)``."""
 
 
 class DefinitionWriteError(OSError):
@@ -102,7 +99,6 @@ class FolderDefinitions:
     folder (:mod:`ess.apps.folder`)::
 
         definitions/format.json
-        definitions/corrections.json
         definitions/labels/auto%2Fiofq/header.json
         definitions/labels/auto%2Fiofq/table.json
 
@@ -254,9 +250,9 @@ class SourceEntry:
     What a batch made from a row source stores of it, in ``source.json``.
 
     ``seen_keys`` are the keys of the rows of the source that the batch has
-    seen (guide, "Follow"). ``upstream`` is the label of the batch whose
-    results the source reads (:attr:`.source.RowSource.reads`), ``None`` for a
-    source that reads none.
+    seen (guide, "Follow"). ``upstream`` holds the label of each batch that
+    the source reads, by its name in :attr:`.source.RowSource.reads`; empty
+    for a source that reads no batch.
     """
 
     __pydantic_config__ = ConfigDict(extra='forbid')
@@ -264,7 +260,7 @@ class SourceEntry:
     row_source: str
     seen_keys: frozenset[str]
     follows: bool
-    upstream: str | None = None
+    upstream: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
 PLACEHOLDERS = ('title', 'name', 'key')
@@ -395,7 +391,6 @@ def _adapted[T](part: str, kind: type[T]) -> Entry[T]:
 
 
 _TEMPLATE = TypeAdapter(Template)
-_CORRECTIONS = TypeAdapter(dict[str, dict[str, Any]])
 
 
 def template_data(template: Template) -> Any:
@@ -414,7 +409,7 @@ def _source_data(made: SourceEntry) -> dict[str, Any]:
         'row_source': made.row_source,
         'seen_keys': sorted(made.seen_keys),
         'follows': made.follows,
-        'upstream': made.upstream,
+        'upstream': dict(made.upstream),
     }
 
 
@@ -440,20 +435,3 @@ def published(definitions: DefinitionStore, label: str) -> dict[str, str]:
     """
     kept = PUBLISH.load(definitions, label)
     return {} if kept is None else {p.record: p.pid for p in kept.published}
-
-
-def corrections_data(
-    corrections: Mapping[FileRef, Mapping[str, Any]],
-) -> dict[str, Any]:
-    """The corrections, by file, as plain data."""
-    return {ref.file: dict(fields) for ref, fields in corrections.items()}
-
-
-def corrections_of(data: Any) -> dict[FileRef, dict[str, Any]]:
-    """
-    The corrections of :func:`corrections_data`, by file. Raises ``ValueError``
-    naming the field of data of another shape.
-    """
-    return {
-        FileRef(file=f): fields for f, fields in _checked(_CORRECTIONS, data).items()
-    }

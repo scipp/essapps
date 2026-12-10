@@ -168,10 +168,13 @@ def test_a_workspace_opens_with_the_proposal_and_files_of_its_header(
 ) -> None:
     folder = create_workspace(tmp_path, 'commissioning', CATALOGUED)
 
-    client, files, _ = open_workspace(folder, CATALOGUED, [], allowed=fake_scicat)
+    client, _ = open_workspace(folder, CATALOGUED, [], allowed=fake_scicat)
     with client:
         assert client.proposal == '336349'
-        assert made == [(folder, '336349', files.source)]
+        ((at, proposal, fake),) = made
+        assert (at, proposal) == (folder, '336349')
+        run = fake.measure(1, 1.0)
+        assert client.files.list(Selector()) == [run]
 
 
 def test_a_workspace_of_a_file_source_not_allowed_is_refused_with_a_message(
@@ -195,9 +198,9 @@ def test_a_local_workspace_without_a_files_table_opens_and_lists_no_file(
     header = WorkspaceHeader(Header('New'))
     folder = create_workspace(tmp_path, 'new', header)
 
-    client, files, _ = open_workspace(folder, header, [], allowed=LOCAL)
+    client, _ = open_workspace(folder, header, [], allowed=LOCAL)
     with client:
-        assert files.list(Selector()) == []
+        assert client.files.list(Selector()) == []
 
 
 def test_a_file_source_of_another_name_is_refused() -> None:

@@ -14,7 +14,6 @@ import pytest
 from ess.batch import (
     Batch,
     BatchManager,
-    CorrectedFiles,
     DefinitionWriteError,
     FolderDefinitions,
     Header,
@@ -28,7 +27,7 @@ from ess.batch.definition import (
 )
 
 from ess.apps import Client, Request, Stage, Workspace, file
-from ess.apps.testing import FakeStore, StagedFunction
+from ess.apps.testing import FakeFiles, FakeStore, StagedFunction
 from ess.spec import function_binding
 
 from .toys import (
@@ -123,7 +122,7 @@ def test_rows_that_a_batch_refuses_are_refused_and_nothing_is_kept(
 
 def test_a_batch_whose_spec_is_no_longer_bound_is_refused(
     manager: BatchManager,
-    files: CorrectedFiles,
+    files: FakeFiles,
     staged_binding: StagedFunction,
     definitions: FolderDefinitions,
 ) -> None:
@@ -232,7 +231,7 @@ def test_settings_registered_later_leave_the_settings_of_a_batch_made_before(
 
 
 def test_a_batch_is_of_the_highest_version_of_its_spec_that_the_workspace_binds(
-    files: CorrectedFiles,
+    files: FakeFiles,
     staged_binding: StagedFunction,
     definitions: FolderDefinitions,
 ) -> None:

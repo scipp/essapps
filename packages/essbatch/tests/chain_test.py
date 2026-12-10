@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """A batch whose rows come from the results of another batch: a chain."""
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,6 @@ from ess.batch import (
     FolderDefinitions,
     Intake,
     Range,
-    rows_of,
 )
 from ess.batch.auto import Step
 from ess.batch.cli import main
@@ -21,19 +21,22 @@ from ess.batch.definition import SOURCE
 from ess.batch.frames import with_results
 from ess.batch.state import left_to_reduce
 from ess.batch.table import KEY, read_text
+from pydantic import BaseModel
 
-from ess.apps import Client
-from ess.apps.testing import FakeFiles
-from ess.spec import FileRef
+from ess.apps import Client, Workspace
+from ess.apps.testing import FakeFiles, FakeStore
+from ess.spec import FileRef, WorkflowSpec, function_binding
 
 from .conftest import arrive, intake_on, with_app
 from .toys import (
     CHAINED,
     FIND,
     OFFSET_BY,
-    PAIRS,
     PLAIN,
+    FindParams,
+    Finishing,
     Measure,
+    Offset,
     edit,
     offset_by,
     step_on,
@@ -78,7 +81,11 @@ def chain(manager: BatchManager, runs: dict[int, FileRef]) -> Intake:
     intake.create(FIND.name, title='Find', source='samples', label='find')
     _reduce(intake, 'find')
     intake.create(
-        PLAIN.name, title='Chain', source='offset-by', label='chain', upstream='find'
+        PLAIN.name,
+        title='Chain',
+        source='offset-by',
+        label='chain',
+        upstream={'find': 'find'},
     )
     return intake
 
@@ -111,51 +118,43 @@ def test_a_row_arrives_only_once_its_row_of_the_batch_read_is_done(
 ) -> None:
     fake.correct(sample(3, 'oil'), by='1')
     chain.add_rows('find', ['3'])
-    before = chain.rows_of('offset-by', upstream='find')
+    before = chain.rows_of('offset-by', upstream={'find': 'find'})
 
     _reduce(chain, 'find')
 
     assert '3' not in before.index
-    assert '3' in chain.rows_of('offset-by', upstream='find').index
+    assert '3' in chain.rows_of('offset-by', upstream={'find': 'find'}).index
 
 
-def test_a_source_receives_a_cell_per_output_read_of_each_row_done(
+def test_the_cell_of_an_output_is_empty_until_the_row_is_done_then_refers_to_it(
     chain: Intake, sample: Measure
 ) -> None:
     sample(3, 'oil')
     chain.add_rows('find', ['3'])  # not reduced
     received = []
 
-    def recording(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
-        received.append(read)
-        return offset_by(files, read)
+    def recording(files: pd.DataFrame, find: pd.DataFrame) -> pd.DataFrame:
+        received.append(find)
+        return offset_by(files, find)
 
     source = replace(OFFSET_BY, rows=recording)
-    Intake(chain.manager, sources={'recording': source}).rows_of('recording', 'find')
+    recorded = Intake(chain.manager, sources={'recording': source})
+    recorded.rows_of('recording', {'find': 'find'})
+    _reduce(chain, 'find')
+    recorded.rows_of('recording', {'find': 'find'})
 
-    offsets = [f'{_record(chain, "find", key)}.offset' for key in ('1', '2')]
+    offsets = [f'{_record(chain, "find", key)}.offset' for key in ('1', '2', '3')]
+    index = pd.Index(['1', '2', '3'], name=KEY, dtype='string')
     pd.testing.assert_frame_equal(
         received[0],
         pd.DataFrame(
-            {'offset': pd.array(offsets, dtype='string')},
-            index=pd.Index(['1', '2'], name=KEY, dtype='string'),
+            {'offset': pd.array([*offsets[:2], None], dtype='string')}, index=index
         ),
     )
-
-
-class _Finishing:
-    """A client whose submissions return once their reductions ended."""
-
-    def __init__(self, client: Client) -> None:
-        self._client = client
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._client, name)
-
-    def submit(self, *args: Any, **kwargs: Any) -> Any:
-        submitted = self._client.submit(*args, **kwargs)
-        self._client.wait(list(submitted.values()))  # by key, as a batch submits
-        return submitted
+    pd.testing.assert_frame_equal(
+        received[1],
+        pd.DataFrame({'offset': pd.array(offsets, dtype='string')}, index=index),
+    )
 
 
 def test_a_step_steps_the_batch_read_first_so_a_new_run_goes_through_both(
@@ -166,7 +165,7 @@ def test_a_step_steps_the_batch_read_first_so_a_new_run_goes_through_both(
     fake: FakeFiles,
 ) -> None:
     finishing = Intake(
-        BatchManager(_Finishing(client), definitions=definitions), sources=CHAINED
+        BatchManager(Finishing(client), definitions=definitions), sources=CHAINED
     )
     finishing.follow('chain')
     finishing.follow('find')
@@ -192,14 +191,16 @@ def test_the_batch_read_is_stored_and_read_after_a_restart(
 
     again.add_rows('chain', ['1'])
 
-    assert SOURCE.load(definitions, 'chain').upstream == 'find'
-    assert SOURCE.load(definitions, 'find').upstream is None
+    assert SOURCE.load(definitions, 'chain').upstream == {'find': 'find'}
+    assert SOURCE.load(definitions, 'find').upstream == {}
     assert list(again.manager.batch('chain').table().index) == ['2', '1']
 
 
-def test_a_batch_states_the_batch_that_its_source_reads(chain: Intake) -> None:
-    assert chain.upstream('chain') == 'find'
-    assert chain.upstream('find') is None
+def test_a_batch_states_each_batch_that_its_source_reads_by_name(
+    chain: Intake,
+) -> None:
+    assert chain.upstream('chain') == {'find': 'find'}
+    assert chain.upstream('find') == {}
     with pytest.raises(KeyError):
         chain.upstream('nowhere')
 
@@ -207,20 +208,41 @@ def test_a_batch_states_the_batch_that_its_source_reads(chain: Intake) -> None:
 @pytest.mark.parametrize(
     ('source', 'upstream', 'said'),
     [
-        ('offset-by', None, 'reads the results of a batch: give its label'),
-        ('pairs', 'find', 'the source pairs reads no batch'),
-        ('offset-by', 'nowhere', 'no batch has the label nowhere to read'),
+        ('offset-by', None, '^the source offset-by reads a batch as find: give its'),
+        (
+            'pairs',
+            {'find': 'find'},
+            '^the source pairs reads no batch as find, so it cannot read find$',
+        ),
         (
             'offset-by',
-            'chain',
-            'the source offset-by cannot read the batch chain: no output of plain '
-            'fits offset',
+            {'find': 'find', 'runs': 'chain'},
+            '^the source offset-by reads no batch as runs, so it cannot read chain; '
+            'it reads a batch as find$',
+        ),
+        (
+            'offset-by',
+            {'find': 'nowhere'},
+            '^the source offset-by reads nowhere as find, and no batch has the label '
+            'nowhere$',
+        ),
+        (
+            'offset-by',
+            {'find': 'chain'},
+            '^the source offset-by cannot read the batch chain as find: no output of '
+            'plain fits offset, which accepts Offset$',
         ),
     ],
-    ids=['no label', 'label for a source of files', 'no batch', 'no output fits'],
+    ids=[
+        'no label',
+        'a label for a source of files',
+        'a name that is no batch read',
+        'no batch',
+        'no output fits',
+    ],
 )
 def test_a_batch_read_that_does_not_fit_the_source_is_refused_and_nothing_made(
-    chain: Intake, source: str, upstream: str | None, said: str
+    chain: Intake, source: str, upstream: dict[str, str] | None, said: str
 ) -> None:
     with pytest.raises(ValueError, match=said):
         chain.create(
@@ -230,29 +252,55 @@ def test_a_batch_read_that_does_not_fit_the_source_is_refused_and_nothing_made(
     assert set(chain.manager.headers()) == {'find', 'chain'}
 
 
+class _TwoOffsets(BaseModel):
+    offset: Offset
+    again: Offset
+
+
+def _unused(params: Any) -> Any:
+    raise AssertionError('not reduced')
+
+
+def test_a_batch_read_whose_spec_has_several_outputs_that_fit_is_refused(
+    files: FakeFiles, definitions: FolderDefinitions
+) -> None:
+    two = WorkflowSpec(
+        name='two',
+        version=1,
+        title='Two',
+        description='A toy with two offsets.',
+        params=FindParams,
+        outputs=_TwoOffsets,
+    )
+    bindings = [function_binding(two, _unused), function_binding(PLAIN, _unused)]
+    workspace = Workspace(proposal='p1', files=files, bind=bindings, store=FakeStore())
+    manager = BatchManager(Client(workspace, submitter='anna'), definitions=definitions)
+    manager.create(two.name, title='Two', label='two')
+    said = (
+        '^the source offset-by cannot read the batch two as find: the outputs '
+        'offset, again of two each fit offset: give one of them a type of its own$'
+    )
+
+    try:
+        with pytest.raises(ValueError, match=said):
+            Intake(manager, sources=CHAINED).create(
+                PLAIN.name, title='New', source='offset-by', upstream={'find': 'two'}
+            )
+    finally:
+        workspace.close()
+
+    assert set(manager.headers()) == {'two'}
+
+
 def test_a_removed_batch_read_is_named_by_each_listing(chain: Intake) -> None:
     chain.follow('chain')
     chain.manager.remove('find')
+    said = 'the source offset-by reads find as find, and no batch has the label find'
 
-    with pytest.raises(ValueError, match='no batch has the label find to read'):
+    with pytest.raises(ValueError, match=said):
         step_on(chain, 'chain')
-    with pytest.raises(ValueError, match='no batch has the label find to read'):
+    with pytest.raises(ValueError, match=said):
         chain.available_rows('chain')
-
-
-def test_rows_of_refuses_a_source_that_reads_a_batch_without_its_results(
-    client: Client,
-) -> None:
-    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
-        rows_of(client, OFFSET_BY)
-
-
-def test_rows_of_refuses_results_for_a_source_that_reads_no_batch(
-    client: Client, chain: Intake
-) -> None:
-    read = pd.DataFrame({'offset': ['r1.offset']}, index=pd.Index(['1'], name=KEY))
-    with pytest.raises(ValueError, match='exactly for a source that reads a batch'):
-        rows_of(client, PAIRS, read)
 
 
 def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
@@ -262,7 +310,7 @@ def test_a_new_batch_of_the_rows_that_arrive_later_takes_none_now(
         PLAIN.name,
         title='Later',
         source='offset-by',
-        upstream='find',
+        upstream={'find': 'find'},
         choose=Range(later=True),
     )
 
@@ -408,13 +456,14 @@ def test_essbatch_makes_a_batch_of_the_rows_that_read_another(
     found: list[str], cli_template: Path, folder: Path
 ) -> None:
     rows, done = folder / 'rows.csv', folder / 'chain.csv'
-    assert main([*found, 'rows', 'found', '--upstream', 'find', '-o', str(rows)]) == 0
+    listed = ['rows', 'found', '--upstream', 'find=find', '-o', str(rows)]
+    assert main([*found, *listed]) == 0
     chain = [
         str(cli_template),
         '--source',
         'found',
         '--upstream',
-        'find',
+        'find=find',
         '-l',
         'chain',
     ]
@@ -431,7 +480,7 @@ def test_essbatch_makes_a_batch_of_the_rows_that_read_another(
 def test_essbatch_show_names_a_newer_result_of_the_row_read(
     found: list[str], cli_template: Path, folder: Path
 ) -> None:
-    chain = [str(cli_template), '--source', 'found', '--upstream', 'find']
+    chain = [str(cli_template), '--source', 'found', '--upstream', 'find=find']
     assert main([*found, 'reduce', *chain, '-l', 'chain']) == 0
     assert main([*found, 'reduce', '-l', 'find']) == 0
     out = folder / 'chain.csv'
@@ -452,7 +501,7 @@ def test_essbatch_show_names_a_newer_result_of_the_row_read(
 def test_essbatch_replaces_the_rows_that_read_a_result_reduced_again(
     found: list[str], cli_template: Path, folder: Path
 ) -> None:
-    chain = [str(cli_template), '--source', 'found', '--upstream', 'find']
+    chain = [str(cli_template), '--source', 'found', '--upstream', 'find=find']
     assert main([*found, 'reduce', *chain, '-l', 'chain']) == 0
     assert main([*found, 'reduce', '-l', 'find']) == 0
     changed, added, shown = (folder / f'{n}.csv' for n in ('changed', 'added', 'shown'))
@@ -485,7 +534,7 @@ def test_essbatch_follow_steps_both_batches_of_a_chain(
         '--source',
         'found',
         '--upstream',
-        'find',
+        'find=find',
         '-l',
         'chain',
     ]
@@ -509,8 +558,119 @@ def test_essbatch_sources_lists_the_spec_that_a_source_reads_once_for_its_versio
     assert main([*with_app(folder, 'FIND_TWICE'), 'sources']) == 0
 
     assert capsys.readouterr().out.splitlines()[2] == (
-        'found,sample offset,cli-find,A row per sample run whose offset is found.'
+        'found,sample offset,files: the files table with run role; find: a batch '
+        'of cli-find with the outputs offset,A row per sample run whose offset is '
+        'found.'
     )
+
+
+def test_essbatch_sources_lists_the_columns_and_outputs_read_of_each_batch(
+    folder: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    assert main([*with_app(folder, 'TWO_READ_APP'), 'sources']) == 0
+
+    assert capsys.readouterr().out.splitlines()[3] == (
+        'chosen,sample offset,runs: a batch with the columns run sample; find: a '
+        'batch of cli-find with the outputs offset,A row per row of a batch of '
+        'runs whose offset is found.'
+    )
+
+
+def test_essbatch_sources_as_json_lists_each_table_read_as_an_object(
+    folder: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    assert main([*with_app(folder, 'TWO_READ_APP'), '--json', 'sources']) == 0
+
+    reads = {s['name']: s['reads'] for s in json.loads(capsys.readouterr().out)}
+    assert reads['chosen'] == [
+        {
+            'name': 'runs',
+            'table': 'batch',
+            'specs': [],
+            'columns': ['run', 'sample'],
+            'outputs': [],
+        },
+        {
+            'name': 'find',
+            'table': 'batch',
+            'specs': ['cli-find'],
+            'columns': [],
+            'outputs': ['offset'],
+        },
+    ]
+    assert reads['pairs'] == [
+        {'name': 'files', 'table': 'files', 'metadata': ['run', 'role']}
+    ]
+
+
+@pytest.fixture
+def two_read(found: list[str], cli_template: Path, folder: Path) -> list[str]:
+    """
+    The folder with the batches ``find`` and ``runs`` of every sample run,
+    reduced; the command of an application whose source ``chosen`` reads both.
+    """
+    given = with_app(folder, 'TWO_READ_APP')
+    runs = [str(cli_template), '--source', 'pairs', '-l', 'runs']
+    assert main([*given, 'reduce', *runs]) == 0
+    return given
+
+
+READS_BOTH = ['--upstream', 'runs=runs', '--upstream', 'find=find']
+
+
+def test_essbatch_makes_a_batch_of_the_rows_that_read_two_batches(
+    two_read: list[str], cli_template: Path, folder: Path
+) -> None:
+    rows, done, batches = (folder / f'{n}.csv' for n in ('rows', 'chain', 'batches'))
+    assert main([*two_read, 'rows', 'chosen', *READS_BOTH, '-o', str(rows)]) == 0
+    chain = [str(cli_template), '--source', 'chosen', *READS_BOTH, '-l', 'chain']
+
+    assert main([*two_read, 'reduce', *chain, '-o', str(done)]) == 0
+    assert main([*two_read, 'batches', '-o', str(batches)]) == 0
+
+    with intake_on(folder) as intake:
+        records = {r.member: r.id for r in intake.manager.client.records(label='find')}
+    offsets = read_text(rows).set_index(KEY)['offset'].to_dict()
+    assert offsets == {k: f'{records[k]}.offset' for k in ['1', '2', '3']}
+    assert set(read_text(done)['status']) == {'done'}
+    assert read_text(batches).set_index('label')['upstream'].to_dict() == {
+        'chain': 'runs=runs, find=find',
+        'find': '',
+        'runs': '',
+    }
+
+
+def test_essbatch_batches_as_json_lists_the_batches_read_by_name(
+    two_read: list[str], cli_template: Path, folder: Path
+) -> None:
+    chain = [str(cli_template), '--source', 'chosen', *READS_BOTH, '-l', 'chain']
+    assert main([*two_read, 'reduce', *chain]) == 0
+    out = folder / 'batches.json'
+
+    assert main([*two_read, '--json', 'batches', '-o', str(out)]) == 0
+
+    read = {b['label']: b['upstream'] for b in json.loads(out.read_text())}
+    assert read == {'chain': {'runs': 'runs', 'find': 'find'}, 'find': {}, 'runs': {}}
+
+
+def test_essbatch_refuses_an_upstream_that_is_not_a_name_and_a_label(
+    found: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    for given in ('find', 'find=', '=find'):
+        with pytest.raises(SystemExit):
+            main([*found, 'rows', 'found', '--upstream', given])
+
+        assert f'--upstream: {given}: give NAME=LABEL' in capsys.readouterr().err
+
+
+def test_essbatch_refuses_an_upstream_given_twice_for_one_name(
+    found: list[str], cli_template: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    twice = ['--upstream', 'find=find', '--upstream', 'find=other']
+
+    assert main([*found, 'rows', 'found', *twice]) == 2
+
+    assert '--upstream gives find twice' in capsys.readouterr().err
 
 
 def test_essbatch_refuses_upstream_without_source(
@@ -519,12 +679,14 @@ def test_essbatch_refuses_upstream_without_source(
     cli_template: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    reduce = [str(cli_template), '--upstream', 'find', '-l', 'x']
+    reduce = [str(cli_template), '--upstream', 'find=find', '-l', 'x']
 
     with pytest.raises(SystemExit):
         main([*with_app(folder, 'CHAINED_APP'), 'reduce', *reduce])
 
-    assert '--upstream names the batch that --source reads' in capsys.readouterr().err
+    assert '--upstream gives the batches that --source reads' in (
+        capsys.readouterr().err
+    )
 
 
 def test_essbatch_refuses_a_source_that_reads_a_batch_without_upstream(
@@ -537,7 +699,7 @@ def test_essbatch_refuses_a_source_that_reads_a_batch_without_upstream(
 
     assert main([*found, 'reduce', *reduce]) == 2
 
-    assert 'the source found reads the results of a batch: give its label' in (
+    assert 'the source found reads a batch as find: give its label' in (
         capsys.readouterr().err
     )
     assert FolderDefinitions(folder).labels() == ['find']

@@ -19,16 +19,20 @@ I(Q) in wavelength bands is computed in the same pass as I(Q). esssans'
 ``WavelengthBands`` hold the whole wavelength range as band 0, the I(Q) of the
 request, and the bands after it.
 
-The bank histogram reads the events of a raw ESS file directly, without esssans,
-so that it works on files that esssans cannot read yet.
+The bank histogram and the run summary read a raw ESS file directly, without
+esssans, so that they work on files that esssans cannot read yet. The run summary
+reads no event: only the sizes of the datasets of the events, and the index of
+the first event of each pulse.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, NewType
 
+import h5py
 import numpy as np
 import sciline
 import scipp as sc
@@ -72,6 +76,7 @@ from .specs import (
     BEAM_CENTRE,
     BEAM_CENTRE_BANK,
     IOFQ,
+    RUN_SUMMARY,
     SUBTRACT,
     BankHistogramOutputs,
     BankHistogramParams,
@@ -80,6 +85,8 @@ from .specs import (
     BeamCentreParams,
     Corrections,
     IofQ,
+    RunSummaryOutputs,
+    RunSummaryParams,
     SubtractedIofQ,
     SubtractOutputs,
     SubtractParams,
@@ -373,8 +380,112 @@ def histogram_bank(params: BankHistogramParams) -> BankHistogramOutputs:
     return BankHistogramOutputs(histogram=histogram)
 
 
+TIME_BINS = 100
+"""The most bins of the events over the run, of equal width."""
+
+_BANK = re.compile(r'loki_detector_(\d+)')
+
+
+def _events_of_banks(instrument: h5py.Group) -> dict[int, h5py.Group]:
+    """
+    The group of the events of each bank, by bank number: its child of class
+    ``NXevent_data``, else ``detector_events``.
+    """
+    found = {}
+    for name, bank in instrument.items():
+        if not ((match := _BANK.fullmatch(name)) and isinstance(bank, h5py.Group)):
+            continue
+        classed = [
+            group
+            for group in bank.values()
+            if isinstance(group, h5py.Group)
+            and group.attrs.get('NX_class') in ('NXevent_data', b'NXevent_data')
+        ]
+        events = classed[0] if classed else bank.get('detector_events')
+        if isinstance(events, h5py.Group):
+            found[int(match.group(1))] = events
+    return dict(sorted(found.items()))
+
+
+def _event_count(events: h5py.Group) -> int | None:
+    """The length of a dataset of one value per event; None without one."""
+    for name in ('event_id', 'event_time_offset'):
+        if isinstance(data := events.get(name), h5py.Dataset):
+            return data.shape[0]
+    return None
+
+
+def _events_by_time(
+    banks: Mapping[int, h5py.Group], counts: Mapping[int, int]
+) -> sc.DataArray | None:
+    """
+    The events of ``banks`` by the time of their pulse, in :data:`TIME_BINS`
+    bins, or a bin per pulse if there are fewer pulses; None if a bank lacks
+    ``event_index`` or ``event_time_zero``, or has not one of each per pulse.
+    """
+    pulses, weights = [], []
+    for bank, events in banks.items():
+        index, zero = events.get('event_index'), events.get('event_time_zero')
+        if not (isinstance(index, h5py.Dataset) and isinstance(zero, h5py.Dataset)):
+            return None
+        if index.shape != zero.shape:
+            return None
+        unit = zero.attrs.get('units', 'ns')
+        unit = unit.decode() if isinstance(unit, bytes) else unit
+        times = sc.array(dims=['pulse'], values=zero[()], unit=unit)
+        pulses.append(times.to(unit='ns', dtype='int64').values)
+        weights.append(np.diff(index[()].astype(np.int64), append=counts[bank]))
+    ns = np.concatenate(pulses)
+    seconds = (ns - ns.min()) / 1e9 if ns.size else ns.astype(np.float64)
+    # One pulse, or none, spans no time: the bins then span a second.
+    end = float(seconds.max(initial=0.0)) or 1.0
+    values, edges = np.histogram(
+        seconds,
+        # Bins narrower than a pulse period would alternate between 0 and 1 pulse.
+        bins=min(TIME_BINS, max(np.unique(ns).size, 1)),
+        range=(0.0, end),
+        weights=np.concatenate(weights).astype(np.float64),
+    )
+    return sc.DataArray(
+        sc.array(dims=['time'], values=values, unit='counts'),
+        coords={'time': sc.array(dims=['time'], values=edges, unit='s')},
+    )
+
+
+def summarize_run(params: RunSummaryParams) -> RunSummaryOutputs:
+    """
+    Returns the events of each bank ``loki_detector_<n>`` of the run, and the
+    events of all banks over the run.
+
+    Raises
+    ------
+    ValueError
+        If the file has no bank with a dataset of its events.
+    """
+    path = 'entry/instrument'
+    with open_nexus_file(params.run) as f:
+        instrument = f.underlying.get(path)
+        banks = _events_of_banks(instrument) if instrument is not None else {}
+        counts = {b: n for b, e in banks.items() if (n := _event_count(e)) is not None}
+        if not counts:
+            raise ValueError(
+                f'{params.run.name} has no detector bank with events: no '
+                f'{path}/loki_detector_<n> with a group of class NXevent_data, or '
+                'detector_events, that holds event_id or event_time_offset'
+            )
+        by_time = _events_by_time({b: banks[b] for b in counts}, counts)
+    by_bank = sc.DataArray(
+        sc.array(
+            dims=['bank'], values=list(counts.values()), unit='counts', dtype='float64'
+        ),
+        coords={'bank': sc.array(dims=['bank'], values=list(counts), unit=None)},
+    )
+    return RunSummaryOutputs(events_by_bank=by_bank, events_by_time=by_time)
+
+
 beam_centre_binding = function_binding(BEAM_CENTRE, find_beam_centre)
 bank_histogram_binding = function_binding(BANK_HISTOGRAM, histogram_bank)
+run_summary_binding = function_binding(RUN_SUMMARY, summarize_run)
 subtract_binding = function_binding(SUBTRACT, subtract)
 iofq_binding = PipelineBinding(
     IOFQ,
@@ -397,4 +508,5 @@ BINDINGS = [
     iofq_binding,
     subtract_binding,
     bank_histogram_binding,
+    run_summary_binding,
 ]

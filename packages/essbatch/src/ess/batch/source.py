@@ -2,23 +2,26 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Row sources: code of an application that makes rows of a batch table from
-the files table, and from the results of another batch.
+the tables that it reads: the files table, and batches.
 
 A source links to specs in two relations: each field of its ``fills`` to the
 parameter of a spec with the same name, if its cells fill that parameter
-(:func:`unfit`), and each field of its ``reads`` to the one output of the spec
-of the batch read whose type fits it (:func:`outputs_read`).
-:func:`rows_of` makes the rows, from the files table (:func:`files_table`)
-and from what the row function receives of the batch read (:func:`read_of`).
+(:func:`unfit`), and each field typed ``Referenced[T]`` of a model in its
+``reads`` to the one output of the spec of the batch read whose type fits it
+(:func:`outputs_read`). :func:`rows_of` makes the rows from a frame per table
+read: the files table (:func:`files_table`), or what the row function
+receives of a batch (:func:`read_of`).
 
 Guide: ``packages/essbatch/docs/batch.md``, "Writing a row source".
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from functools import cached_property
+from keyword import iskeyword
 from typing import Any
 
 import pandas as pd
@@ -30,7 +33,7 @@ from ess.apps.files import Selector, offered
 from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types, outputs_fitting
 from ess.spec.field_types import FieldShape, FileKind, List
 
-from .table import KEY, dtypes, typed
+from .table import dtypes, typed
 
 FILE = 'file'
 """The name of the index of the files table: the file of each row."""
@@ -58,18 +61,15 @@ def files_table(
     return pd.DataFrame(columns, index=index)
 
 
-type RowFunction = (
-    Callable[[pd.DataFrame], pd.DataFrame]
-    | Callable[[pd.DataFrame, pd.DataFrame], pd.DataFrame]
-)
+type RowFunction = Callable[..., pd.DataFrame]
 """
 A function from the tables that a source reads to its rows.
 
-It receives the files table (:func:`files_table`) and, if the source has
-:attr:`RowSource.reads`, the outputs read of another batch (:func:`read_of`).
-It returns the key of each row as index, as text, and a column per field of
-:attr:`RowSource.fills` and :attr:`RowSource.notes`. A field without a column
-is an empty column.
+It receives a frame per table of :attr:`RowSource.reads`, as the keyword
+argument of that name: the files table (:func:`files_table`), or the rows of
+a batch (:func:`read_of`). It returns the key of each row as index, as text,
+and a column per field of :attr:`RowSource.fills` and :attr:`RowSource.notes`.
+A field without a column is an empty column.
 """
 
 
@@ -78,29 +78,38 @@ class NoNotes(BaseModel):
 
 
 @dataclass(frozen=True)
+class FilesTable:
+    """The files table as a table that a row source reads (:func:`files_table`)."""
+
+    metadata: tuple[str, ...] = ()
+    """The fields of the metadata of a file, each a column."""
+    selector: Selector | None = None
+    """The files that are the rows. Raw files if ``None``."""
+
+
+@dataclass(frozen=True)
 class RowSource:
     """
-    A :data:`RowFunction`, the models of its rows, and what it receives.
+    A :data:`RowFunction`, the models of its rows, and the tables it reads.
 
     Parameters
     ----------
     rows:
-        Has a second parameter if ``reads`` is given.
+        Has a parameter per name of ``reads``.
     fills:
         The source columns: the parameters that a row fills, of the specs
         that the source can fill (:func:`unfit`). A row is complete once it has
         a value in each.
     notes:
         The other columns of a row, such as a name; never part of a request.
-    metadata:
-        The fields of the metadata of a file that ``rows`` receives, each as a
-        column of the files table.
     reads:
-        What ``rows`` receives of each row of the batch read, each field
-        typed ``Referenced[T]``. Which batch is read is chosen when a batch is
-        made from the source (:meth:`~.intake.Intake.create`).
-    selector:
-        The files that are the rows of the files table. Raw files if ``None``.
+        The tables that ``rows`` receives, by the name of its parameter: a
+        :class:`FilesTable`, or a model of what it receives of each row of a
+        batch. A field of the model typed ``Referenced[T]`` reads the output
+        of the spec of the batch whose type fits (:func:`outputs_read`). A
+        field of any other type reads the column of the batch table with its
+        name. Which batch is read is chosen when a batch is made from the
+        source (:meth:`~.intake.Intake.create`).
     description:
         For a person: what a row is and how ``rows`` pairs the files.
         ``essbatch sources`` shows it.
@@ -110,16 +119,16 @@ class RowSource:
     ValueError
         If a field of ``fills`` is typed ``| None``, a field is in ``fills``
         and in ``notes``, a column cannot be typed (:func:`~.table.dtypes`),
-        or ``reads`` has no field or a field not typed ``Referenced[T]``.
+        ``reads`` is empty or has a name that cannot be a parameter, a model
+        in ``reads`` has no field or a field that a column cannot type, or the
+        parameters of ``rows`` are not the names of ``reads``.
     """
 
     rows: RowFunction
     _: KW_ONLY
     fills: type[BaseModel]
     notes: type[BaseModel] = NoNotes
-    metadata: tuple[str, ...] = ()
-    reads: type[BaseModel] | None = None
-    selector: Selector | None = None
+    reads: Mapping[str, FilesTable | type[BaseModel]]
     description: str = ''
 
     def __post_init__(self) -> None:
@@ -140,22 +149,42 @@ class RowSource:
                 dtypes(model)
             except ValueError as error:  # noqa: PERF203
                 raise ValueError(f'{model.__name__}: {error}') from None
-        if self.reads is not None:
-            reads = self.reads
-            if not reads.model_fields:
-                raise ValueError(f'{reads.__name__} has no field, so it reads nothing')
-            for name, info in reads.model_fields.items():
-                field = _shape(info)
-                if field.inline is not None or field.none or len(field.referenced) != 1:
-                    raise ValueError(
-                        f'{reads.__name__}.{name}: a field of reads is typed '
-                        'Referenced[T]'
-                    )
+        if not self.reads:
+            raise ValueError(
+                'reads is empty: state each table that rows receives, such as '
+                "reads={'files': FilesTable()}"
+            )
+        for name in self.reads:
+            if not name.isidentifier() or iskeyword(name):
+                raise ValueError(
+                    f'reads: {name!r} cannot be a parameter of rows: use a name '
+                    "such as 'files'"
+                )
+        for model in self.batches_read.values():
+            _check_read(model)
+        parameters = inspect.signature(self.rows).parameters.values()
+        if not any(p.kind is p.VAR_KEYWORD for p in parameters):
+            named = [p.name for p in parameters if p.kind is not p.VAR_POSITIONAL]
+            if set(named) != set(self.reads):
+                raise ValueError(
+                    f'rows has the parameters {", ".join(named) or "none"}, and '
+                    f'reads states the tables {", ".join(self.reads)}: name each '
+                    'parameter as its table in reads'
+                )
 
     @property
     def source_columns(self) -> tuple[str, ...]:
         """The fields of :attr:`fills`."""
         return tuple(self.fills.model_fields)
+
+    @property
+    def batches_read(self) -> dict[str, type[BaseModel]]:
+        """The models of :attr:`reads` that read a batch, by name."""
+        return {
+            name: read
+            for name, read in self.reads.items()
+            if not isinstance(read, FilesTable)
+        }
 
     @cached_property
     def _row(self) -> type[BaseModel]:
@@ -165,6 +194,21 @@ class RowSource:
 
 def _shape(info: FieldInfo) -> FieldShape:
     return field_types.shape(info.annotation, field_types.field_metadata(info))
+
+
+def _check_read(model: type[BaseModel]) -> None:
+    """Raise ``ValueError`` unless ``model`` can state what is read of a batch."""
+    if not model.model_fields:
+        raise ValueError(f'{model.__name__} has no field, so it reads nothing')
+    for name, info in model.model_fields.items():
+        try:
+            _shape(info)
+        except ValueError as error:  # noqa: PERF203
+            raise ValueError(f'{model.__name__}.{name}: {error}') from None
+    try:
+        dtypes(model)
+    except ValueError as error:
+        raise ValueError(f'{model.__name__}: {error}') from None
 
 
 def _cell(field: FieldShape) -> FieldShape:
@@ -247,20 +291,36 @@ def can_fill(source: RowSource, spec: WorkflowSpec[Any, Any]) -> bool:
     return not unfit(source, spec)
 
 
-def outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> dict[str, str]:
-    """
-    By field of :attr:`RowSource.reads`, the output of ``spec`` that fills it:
-    the one whole output whose type fits the field.
+def _output_types(model: type[BaseModel]) -> dict[str, Any]:
+    """By field of ``model`` typed ``Referenced[T]``, its ``T``."""
+    shapes = {name: _shape(info) for name, info in model.model_fields.items()}
+    return {
+        name: field.referenced[0]
+        for name, field in shapes.items()
+        if field.reference_only and len(field.referenced) == 1
+    }
 
-    Raises ``ValueError`` if ``source`` reads no batch, or if no output or
-    several fit a field.
+
+def columns_read(model: type[BaseModel]) -> tuple[str, ...]:
     """
-    if source.reads is None:
-        raise ValueError('it reads no batch')
+    The fields of ``model``, which states what is read of a batch
+    (:attr:`RowSource.reads`), that read a column of the batch table: those
+    not typed ``Referenced[T]``.
+    """
+    outputs = _output_types(model)
+    return tuple(name for name in model.model_fields if name not in outputs)
+
+
+def _outputs(
+    model: type[BaseModel], spec: WorkflowSpec[Any, Any]
+) -> tuple[dict[str, str], list[str]]:
+    """
+    By field of ``model`` typed ``Referenced[T]``, the one whole output of
+    ``spec`` whose type fits it, and why each other such field has none.
+    """
     found: dict[str, str] = {}
     why: list[str] = []
-    for name, info in source.reads.model_fields.items():
-        (tp,) = _shape(info).referenced
+    for name, tp in _output_types(model).items():
         outputs = [f.output for f in outputs_fitting(spec, tp) if not f.element]
         if len(outputs) == 1:
             found[name] = outputs[0]
@@ -274,66 +334,171 @@ def outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> dict[str, s
                 f'the outputs {", ".join(outputs)} of {spec.name} each fit {name}: '
                 'give one of them a type of its own'
             )
+    return found, why
+
+
+def outputs_read(
+    model: type[BaseModel], spec: WorkflowSpec[Any, Any]
+) -> dict[str, str]:
+    """
+    By field of ``model`` typed ``Referenced[T]``, the output of ``spec`` that
+    it reads of a batch: the one whole output whose type fits the field. Empty
+    for a model without such a field.
+
+    Raises ``ValueError`` if no output or several fit a field.
+    """
+    found, why = _outputs(model, spec)
     if why:
         raise ValueError('; '.join(why))
     return found
 
 
-def can_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> bool:
-    """Whether ``source`` can read a batch of ``spec`` (:func:`outputs_read`)."""
-    try:
-        outputs_read(source, spec)
-    except ValueError:
-        return False
-    return True
+def _no_column(name: str) -> str:
+    """Why a batch whose batch table lacks the column ``name`` cannot be read."""
+    return (
+        f'it has no column {name}: add the column to its batch table, or read '
+        'another batch'
+    )
 
 
-def read_of(results: pd.DataFrame, outputs: Mapping[str, str]) -> pd.DataFrame:
+def unreadable(
+    model: type[BaseModel], spec: WorkflowSpec[Any, Any], columns: Collection[str]
+) -> list[str]:
     """
-    What a :data:`RowFunction` receives of a batch, from its results as
-    :func:`~.frames.with_results` returns them: a row per row whose status is
-    ``done``, by key, with a cell per item of ``outputs``
-    (:func:`outputs_read`) that refers to that output of the row's record::
+    Why a batch of ``spec`` whose batch table has ``columns`` cannot be read
+    as ``model``, a reason per field; empty if it can.
 
-        #        iofq
+    A batch can be read if its batch table has each column of
+    :func:`columns_read`, and its spec one output for each other field
+    (:func:`outputs_read`).
+    """
+    lacking = [name for name in columns_read(model) if name not in columns]
+    return [*map(_no_column, lacking), *_outputs(model, spec)[1]]
+
+
+def can_read(
+    model: type[BaseModel], spec: WorkflowSpec[Any, Any], columns: Collection[str]
+) -> bool:
+    """
+    Whether a batch of ``spec`` whose batch table has ``columns`` can be read
+    as ``model`` (:func:`unreadable`).
+    """
+    return not unreadable(model, spec, columns)
+
+
+def read_of(
+    model: type[BaseModel],
+    table: pd.DataFrame,
+    outputs: Mapping[str, str] | None = None,
+    done: Mapping[str, str] | None = None,
+) -> pd.DataFrame:
+    """
+    What a :data:`RowFunction` receives of a batch read as ``model``: a row
+    per row of ``table``, the batch table, by key, and a column per field of
+    ``model``, with the dtype of the field (:func:`~.table.dtypes`).
+
+    A field of :func:`columns_read` has the cells of its column of ``table``,
+    with a number as its text for a text field, and the text of a number as
+    the number for a number field.
+    Each other field refers to its output in ``outputs``
+    (:func:`outputs_read`) of the record of the row, and is empty for a row
+    without a record in ``done``, which holds the ID of the record of each row
+    with status ``done``, by key::
+
+        read_of(Reads, table, {'iofq': 'iofq'}, {'70001': 'r1'})
+        #        role    iofq
         # key
-        # 70001  r1.iofq
-        # 70004  r4.iofq
+        # 70001  sample  r1.iofq
+        # 70004  sample  <NA>
+
+    Raises ``ValueError`` if ``table`` lacks a column read, or has a cell
+    there that does not fit the type of its field.
     """
-    # Status done means reduced with the batch's present settings, so the rows
-    # read, such as a sample and its can, share those settings.
-    done = results[results['status'] == 'done']
-    index = pd.Index(done.index, name=KEY, dtype='string')
-    cells = {
-        name: pd.array(
-            [str(OutputRef(record=r, output=output)) for r in done['record']],
-            dtype='string',
-        )
-        for name, output in outputs.items()
+    outputs, done = outputs or {}, done or {}
+    columns = columns_read(model)
+    if lacking := [name for name in columns if name not in table.columns]:
+        raise ValueError('; '.join(map(_no_column, lacking)))
+    types = dtypes(model)
+    cells: dict[str, Any] = {
+        name: _as_field(table[name], types[name]) for name in columns
     }
-    return pd.DataFrame(cells, index=index)
+    for name in _output_types(model):
+        cells[name] = [
+            str(OutputRef(record=done[key], output=outputs[name]))
+            if key in done
+            else None
+            for key in table.index
+        ]
+    frame = pd.DataFrame(cells, index=table.index, columns=list(model.model_fields))
+    return typed(frame, model)
+
+
+def _as_field(column: pd.Series, dtype: str) -> pd.Series:
+    """
+    ``column`` of a batch table for a field of ``dtype``, as :func:`read_of`
+    states.
+
+    A note column has the dtype of its cells (:func:`~.table.typed`), so a
+    table file gives a column of run numbers as numbers and an edit on the
+    page gives text.
+    """
+    numbers = {'Int64': int, 'Float64': float}
+
+    def fitted(cell: Any) -> Any:
+        if isinstance(cell, bool) or (pd.api.types.is_scalar(cell) and pd.isna(cell)):
+            return cell
+        if dtype == 'string' and isinstance(cell, int | float):
+            return str(cell)
+        if dtype in numbers and isinstance(cell, str):
+            try:
+                return numbers[dtype](cell)
+            except ValueError:
+                return cell  # typed() names the cell
+        return cell
+
+    return pd.Series(
+        [fitted(c) for c in column.tolist()], index=column.index, dtype=object
+    )
 
 
 def rows_of(
-    client: Client, source: RowSource, read: pd.DataFrame | None = None
+    client: Client, source: RowSource, read: Mapping[str, pd.DataFrame] | None = None
 ) -> pd.DataFrame:
     """
-    The rows that ``source`` makes from the files listed now, and from
-    ``read`` (:func:`read_of`) if it reads a batch, with the dtypes of its
-    fields (:func:`~.table.typed`).
+    The rows that ``source`` makes from the files listed now and from
+    ``read``, with the dtypes of its fields (:func:`~.table.typed`).
 
-    Raises ``ValueError`` if the rows cannot be a table or have a column that
-    is no field, and if ``read`` is given for a source that reads no batch or
-    the reverse.
+    Parameters
+    ----------
+    read:
+        What ``source`` receives of each batch that it reads
+        (:func:`read_of`), by its name in :attr:`RowSource.reads`.
+
+    Raises
+    ------
+    ValueError
+        If the rows cannot be a table or have a column that is no field, if
+        ``read`` lacks a batch that ``source`` reads, or has a name that
+        ``source`` does not read as a batch.
     """
-    if (read is None) != (source.reads is None):
-        raise ValueError('give what is read exactly for a source that reads a batch')
-    refs = client.files.list(source.selector or Selector())
-    listed = dict(zip(refs, client.files.metadata(refs), strict=True))
-    tables = [files_table(listed, source.metadata)]
-    if read is not None:
-        tables.append(read)
-    frame = source.rows(*tables)
+    read = read or {}
+    batches = source.batches_read
+    if lacking := [name for name in batches if name not in read]:
+        raise ValueError(
+            f'give what is read of {", ".join(lacking)}, which the source reads '
+            'of a batch'
+        )
+    if extra := [name for name in read if name not in batches]:
+        raise ValueError(f'the source reads no batch as {", ".join(extra)}')
+    frames: dict[str, pd.DataFrame] = {}
+    for name, table in source.reads.items():
+        if isinstance(table, FilesTable):
+            refs = client.files.list(table.selector or Selector())
+            listed = dict(zip(refs, client.files.metadata(refs), strict=True))
+            frames[name] = files_table(listed, table.metadata)
+        else:
+            frames[name] = read[name]
+    frame = source.rows(**frames)
     fields = source._row.model_fields
     if extra := [c for c in frame.columns if c not in fields]:
         raise ValueError(

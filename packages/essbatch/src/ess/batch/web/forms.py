@@ -46,6 +46,7 @@ from ess.apps.fields import (
 )
 from ess.spec.refs import Loc
 
+from ..table import cell_of
 from .models import Alternative, Edit, Editor, Node
 
 
@@ -320,6 +321,19 @@ def editor(field: Field) -> Editor | None:
     return None
 
 
+def note_editor(field: Field) -> Editor | None:
+    """
+    The editor of a note cell of ``field``: that of :func:`editor` for a text,
+    a number, a ``bool``, an enum or a ``Literal``; ``None`` for any other
+    field, such as a picker of files.
+    """
+    inner, _ = _inner(field)
+    made = editor(field)
+    if not isinstance(inner, ScalarField) or made is None:
+        return None
+    return None if made.type == 'select' and not made.options else made
+
+
 def edited(fields: Fields) -> list[str]:
     """The names of the fields that a cell edits."""
     return [n for n, f in fields.fields.items() if editor(f) is not None]
@@ -336,6 +350,22 @@ def cell(field: Field, value: Any) -> Any:
     if not inner.options:
         return value
     return inner.label_of(value)
+
+
+def note_cell(field: Field, cell: Any) -> Any:
+    """
+    Where the editor of a note cell holding ``cell``, a cell of the batch
+    table, starts: the label of the option whose cell it is for a picker.
+    """
+    inner, _ = _inner(field)
+    if cell is None or not isinstance(inner, Input):
+        return None
+    if not inner.options:
+        return cell
+    return next(
+        (k for k, v in inner.options.items() if v is not UNSET and cell_of(v) == cell),
+        None,
+    )
 
 
 def read(field: Field, sent: Any) -> Any:

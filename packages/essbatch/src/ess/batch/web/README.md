@@ -24,8 +24,9 @@ Each command lists its options with `--help`.
 Open `http://localhost:8000/`.
 `FOLDER` is a workspace folder (`ess.apps.folder`); without it, the demos create a temporary folder and print its path.
 `ROOT` is a folder of workspace folders ([the batch guide](../../../../docs/batch.md), "Workspaces of a root folder").
-The LoKI page reads the masks from a record. Reduce the detector and the masks first, with the `essbatch` commands in [the docstring of `ess.instruments.loki.app`](../../../../../essinstruments/src/ess/instruments/loki/app.py). `loki.arrivals` does this itself.
-Both `loki.arrivals` and the fake demo write the runs of the experiment in `ess.batch.demo_experiment`, and make the batches "I(Q)", of each sample run and can run, and "Subtracted", of each sample run minus its can, whose row source reads "I(Q)". With `--follow` (LoKI) or `--arrive` (the fake demo) both follow. `/` lists the batches.
+Both `loki.arrivals` and the fake demo write the runs of the experiment in `ess.batch.demo_experiment`.
+The fake demo makes three batches: "Runs", a row per run, which follows; "I(Q)", of each sample run and can run, whose row source reads "Runs"; and "Subtracted", of each sample run minus its can, whose row source reads "Runs" and "I(Q)".
+`/` shows the batch that follows if only one does, else lists the batches; with `--arrive` all three follow.
 
 ## The objects and their state
 
@@ -35,8 +36,7 @@ An arrow points from a caller to what it calls:
 flowchart TD
     browser["browser: static/app.js"]
     api["api.create_app: routes, the timer of Follow"]
-    pages["Pages: the lock, the open pages, making and removing batches, counts"]
-    runs["Runs: the listing of the files, the Runs view"]
+    pages["Pages: the lock, the open pages, the listing of the files, making and removing batches, counts"]
     last_step["LastStep: the outcome of the last step of Follow"]
     page["Page, one per batch: the settings draft, submit errors, revision"]
     intake["Intake: row sources, Follow"]
@@ -48,10 +48,9 @@ flowchart TD
     api -->|routes of a batch| page
     pages --> intake
     pages --> manager
-    pages --> runs
     pages --> last_step
     pages --> writing
-    page --> runs
+    page --> pages
     page --> last_step
     page --> intake
     page --> manager
@@ -66,7 +65,7 @@ Each piece of state has one owner, and only the owner writes it:
 | Owner | State | Lost when the server stops |
 |---|---|---|
 | the batch layer | batch tables, settings, headers, the batches that follow, output options, what was published | no: in the definitions |
-| `Runs` | the listing of the files; corrections of runs (through `CorrectedFiles`) | the listing only |
+| `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
 | `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
 | the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the output options | yes |
@@ -92,7 +91,7 @@ def edit(page: PageOfLabel, body: CellEdit) -> State:
 with pages.lock:
     try:
         pages.check(label)          # NotFound (404) if the batch was removed
-        page._fit()                 # rebuild the forms if the parameter columns changed
+        page._fit()                 # rebuild the fields if the columns changed
         table = batch.table()       # a copy
         table.loc[keys, column] = value
         batch.set_table(table)      # the batch validates and writes to disk
@@ -106,7 +105,7 @@ A request returns what the page needs next:
 | Request | Returns |
 |---|---|
 | an action on a batch | the `State` after it |
-| an action on the workspace (`api/batches`, `api/runs/cells`, `api/batch/remove`, `api/outputs/clear`) | `Made` or `Notice`, since the page without a batch has no `State` |
+| an action on the workspace (`api/batches`, `api/batch/remove`, `api/outputs/clear`) | `Made` or `Notice`, since the page without a batch has no `State` |
 | a read (`api/plot`, `api/row`, `api/results.zip`, ...) | what it reads, also when it is a POST because the body is long |
 | any request that fails | 422 `{message}` (`errors.Rejected`), or 404 for a label without a batch (`errors.NotFound`) |
 
@@ -118,7 +117,7 @@ Code of the application, such as a row source, the file source or a view of the 
 FastAPI runs each route in a thread of its pool.
 The app's lifespan runs one more thread, which calls `Pages.tick`, one step of Follow on each batch that follows, every `Pages.interval` seconds.
 One reentrant lock, `Pages.lock`, serializes every request, every step of Follow and every count of rows.
-Each public method of `Pages`, `Page` and `Runs` takes it.
+Each public method of `Pages` and `Page` takes it.
 `LastStep` is used only under it.
 Once `Pages.close` has run, taking the lock raises `Rejected`, so that a request that waited for it submits nothing and writes nothing.
 
@@ -145,9 +144,9 @@ sequenceDiagram
             server-->>page: the State
         end
     end
-    loop 2 s after each answer, while the Batches or Runs view is shown and the browser tab is visible
+    loop 2 s after each answer, while the Batches view is shown and the browser tab is visible
         page->>server: GET api/batches/counts
-        server-->>page: the rows of each batch by status, the files of each batch
+        server-->>page: the rows of each batch by status, or why they cannot be counted
         page->>server: GET api/map, in the Batches view only
         server-->>page: the workflows, their batches, unmet needs, and the edges
     end
@@ -172,13 +171,19 @@ If anything changed, it lists the files again and increments `Page.revision`.
 No signal reports that a file arrived, so the listing is only refreshed at a poll, an action or a step of Follow.
 `start` is new at each start of the server; a page that sees another `start` reloads.
 
-The Runs view gets the batches of each run from `api/batches/counts`, not from `api/runs`, since Follow adds rows that refer to runs without a change of the runs.
 The page without a batch polls no state; it reloads the list of batches with each count.
 
 ## The browser
 
 `static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
+
+The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
+A cell of a note or a parameter column is edited alike, with the editor of its field, and `api/cells` sets it.
+The field of a note is its field in the notes of the registered row source of the batch (`ess.batch.RowSource.notes`), with its title and editor: a `Literal` or an enum is a select of its values.
+A note whose field holds no text, number, `bool`, enum or `Literal`, such as a file, is not edited.
+A note of no such field, such as one of a table file, is a text.
+A note is not part of a request, so its edit changes the status of no row.
 
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
 A list of the values of an enum or a `Literal` is a box per value, and the boxes ticked are the list, in the order of the values.
@@ -190,13 +195,11 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header follows the hierarchy: the link to the launch page, the application, the views of the workspace (**Batches**, **Runs**), then the batch shown, as the button of the Rows view.
-The Batches and the Runs view use the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch, in the list, on the map or in the Runs view, shows its rows.
-The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each table that the source reads.
-These are the runs and, for a source with `reads`, the batch whose results it reads.
-The first row of the list is the runs, and a click on it shows the Runs view.
-A page without a Runs view lists no runs and links only to the batch read.
+The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the batch shown, as the button of the Rows view.
+The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
+A click on a batch, in the list or on the map, shows its rows.
+The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
+The form "New batch" offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
@@ -208,11 +211,11 @@ Every request that depends on the actions before it waits in one queue (`queued`
 
 | In the queue | Why |
 |---|---|
-| each action of a batch (`act`), corrections of runs, the removal of a batch, **Clear all outputs** | each changes what the next one reads |
+| each action of a batch (`act`), the removal of a batch, **Clear all outputs** | each changes what the next one reads |
 | a file download (the batch table, the settings, the results) | it must include an edit that the click sent at the blur of its input |
 | **Make** of a new batch | it may start with the settings that an **Apply** before it set |
 
-The poll, the counts and the other reads (`api/runs`, `api/sources`, `api/plot`, ...) are sent at once.
+The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are sent at once.
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
@@ -292,7 +295,7 @@ A parent that mounts batch apps while it runs, as the launch app does, enters th
 
 `create_launch_app(Launcher(root, app, allowed=...))` serves at `/` the list of the workspaces of `root` and the form "New workspace".
 The application (`ess.batch.App`) gives the bindings, the first batches and what the pages show; the server gives the file sources it allows (`ess.batch.file_sources`).
-Once the launcher opened a workspace, `pages_of(app, client, files, definitions, header)` makes its `Pages`.
+Once the launcher opened a workspace, `pages_of(app, client, definitions, header)` makes its `Pages`.
 So the launch page knows no instrument.
 `python -m ess.batch.web MODULE:APP ROOT` serves it.
 The header of each batch page links back to the launch page (`create_app(pages, home=...)`).

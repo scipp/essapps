@@ -3,8 +3,13 @@
 """
 LoKI's row sources for :mod:`ess.batch`. It needs the extra ``[loki-app]``.
 
+``runs`` reads the files table and makes the batch of the runs. ``measured-runs``
+and ``subtracted`` read that batch, so a role, a sample or a can that a person
+edits there reaches the rows that they make later. Every source keys a row by
+the key of its run in the batch of the runs.
+
 ``essbatch`` reads them from the application, ``-a ess.instruments.loki.app:LOKI``,
-and one source by its name, such as ``essbatch -a ... rows measured-runs``.
+and one source by its name, such as ``essbatch -a ... rows runs``.
 """
 
 import sys
@@ -12,13 +17,36 @@ from collections import Counter
 from typing import Literal
 
 import pandas as pd
-from ess.batch import RowSource
-from ess.batch.table import KEY, NAME
-from pydantic import BaseModel
+from ess.batch import FilesTable, RowSource
+from ess.batch.table import KEY
+from pydantic import BaseModel, Field
 
 from ess.spec import Referenced, RunFile, TransmissionRunFile
 
 from .specs import IOFQ, IofQ
+
+Role = Literal['sample', 'transmission', 'background', 'empty_beam']
+
+
+class RunFills(BaseModel):
+    run: RunFile
+
+
+class RunNotes(BaseModel):
+    name: str | None = None
+    role: Role | None = None
+    sample: str | None = Field(default=None, title='Sample name')
+    can: str | None = Field(
+        default=None,
+        title='Can run',
+        description='For a sample run: the run number of the can to subtract.',
+    )
+
+
+class RunsRead(BaseModel):
+    run: RunFile
+    role: Role | None
+    sample: str | None
 
 
 class MeasuredFills(BaseModel):
@@ -31,13 +59,14 @@ class MeasuredNotes(BaseModel):
     role: Literal['sample', 'background']
 
 
-class RawFills(BaseModel):
-    run: RunFile
-
-
-class RawNotes(BaseModel):
-    name: str | None
+class SamplesRead(BaseModel):
+    role: Role | None
     sample: str | None
+    can: str | None
+
+
+class IofQRead(BaseModel):
+    iofq: Referenced[IofQ]
 
 
 class SubtractedFills(BaseModel):
@@ -50,173 +79,167 @@ class SubtractedNotes(BaseModel):
     can: str | None
 
 
-class SubtractedReads(BaseModel):
-    iofq: Referenced[IofQ]
-
-
-def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
-    """
-    Returns a row per run of role sample or background, with its role and the
-    last transmission run of its sample.
-
-    Files with this metadata::
-
-        #        run  role          sample
-        # file
-        # run:1    1  sample        water
-        # run:2    2  transmission  water
-        # run:3    3  transmission  water
-
-    make one row, keyed by the run::
-
-        #      name   role    run    transmission
-        # key
-        # 1    water  sample  run:1  run:3
-
-    A can is a run of role ``background``, and its sample is the name of the can.
-    """
-    # A file source lists files in no promised order, and the last transmission
-    # run must not depend on it.
-    files = _in_order_measured(files)
-    of_sample = files[(files['role'] == 'transmission') & files['sample'].notna()]
-    transmission = dict(zip(of_sample['sample'], of_sample.index, strict=True))
-    measured = files[files['role'].isin(['sample', 'background'])]
-    rows = pd.DataFrame(
-        {
-            'name': measured['sample'].map(_text),
-            'role': measured['role'],
-            'run': measured.index,
-            'transmission': measured['sample'].map(transmission),
-        },
-        index=measured.index,
-    )
-    return rows.set_axis(_keys(measured))
-
-
 def per_run(files: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per raw run, in the order measured, with no role needed.
+    Returns a row per raw run, in the order measured, with the title of its
+    file as ``name``, and its role, sample and can from its metadata.
 
     A row is keyed by its run, or by the file where two files have the same run,
-    such as a run ingested twice. ``NAME``, shown on the page and in the plot,
-    is the file's ``title``.
+    such as a run ingested twice::
+
+        #               run    title  role    sample  can
+        # file
+        # pid:p/70004  70004  water  sample  water   70001
+
+    makes::
+
+        #        run          name   role    sample  can
+        # key
+        # 70004  pid:p/70004  water  sample  water   70001
     """
-    files = _in_order_measured(files)
+    files = files.loc[
+        sorted(files.index, key=lambda f: (_measured(str(files.at[f, 'run'])), f))
+    ]
     runs = Counter(files['run'].dropna().map(str))
     keys = [
         str(run) if runs[str(run)] == 1 else file for file, run in files['run'].items()
     ]
     rows = pd.DataFrame(
         {
-            NAME: files['title'].map(_text),
-            'sample': files['sample'].map(_text),
             'run': files.index,
+            'name': files['title'].map(_text),
+            **{name: files[name].map(_text) for name in ('role', 'sample', 'can')},
         },
         index=files.index,
     )
     return rows.set_axis(pd.Index(keys, name=KEY))
 
 
-def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
+def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per sample run whose I(Q) is in ``read``, the I(Q) of the
-    rows done of a batch of I(Q), with its I(Q) and that of its can, for a
-    batch of ``loki-subtract``.
+    Returns a row per run of role sample or background, with its role and the
+    last transmission run of its sample, of ``runs``, the batch of the runs::
 
-    The role, the sample and the can of a run are read from the files now. A
-    file of role sample names its can by the can's run number::
+        #        run        role          sample
+        # key
+        # 70001  run:70001  sample        water
+        # 70002  run:70002  transmission  water
+        # 70003  run:70003  transmission  water
 
-        #            run  role    sample  can
-        # file
-        # run:70004  70004  sample  water   70001
+    makes::
 
-    with ``read`` holding ``'r4.iofq'`` at ``70004`` and ``'r1.iofq'`` at
-    ``70001``, make one row, keyed by the run::
+        #        name   role    run        transmission
+        # key
+        # 70001  water  sample  run:70001  run:70003
+
+    A can is a run of role ``background``, and its sample is the name of the can.
+    """
+    runs = runs.loc[sorted(runs.index, key=_measured)]
+    role = runs['role'].fillna('')
+    of_sample = runs[(role == 'transmission') & runs['sample'].notna()]
+    # The last of each sample wins.
+    transmission = dict(zip(of_sample['sample'], of_sample['run'], strict=True))
+    measured = runs[role.isin(['sample', 'background'])]
+    return pd.DataFrame(
+        {
+            'name': measured['sample'],
+            'role': measured['role'],
+            'run': measured['run'],
+            'transmission': measured['sample'].map(transmission),
+        },
+        index=measured.index,
+    )
+
+
+def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
+    """
+    Returns a row per sample run of ``runs``, the batch of the runs, whose I(Q)
+    is done in ``iofq``, a batch of I(Q), with that I(Q) and the I(Q) of its
+    can. The column ``can`` refers to the can by its run number, the key of
+    the can's row::
+
+        # runs:                              iofq:
+        #        role        sample  can            iofq
+        # key                                key
+        # 70001  background  can     <NA>    70001  r1.iofq
+        # 70004  sample      water   70001   70004  r4.iofq
+
+    makes::
 
         #        name   can    sample   background
         # key
         # 70004  water  70001  r4.iofq  r1.iofq
 
-    ``background`` is empty while the can has no row in ``read``, and if the
-    sample run names no can.
+    ``background`` is empty while the can's row is not done, and if the sample
+    run names no can.
     """
-    iofq = read['iofq'].to_dict()
-    files = _in_order_measured(files)
-    files = files.set_axis(_keys(files))
-    samples = files[(files['role'] == 'sample') & files.index.isin(list(iofq))]
-    can = samples['can'].map(lambda can: None if can in (None, '') else str(can))
+    done = iofq['iofq'].dropna().to_dict()
+    role = runs['role'].fillna('')
+    samples = runs[(role == 'sample') & runs.index.isin(list(done))]
+    can = samples['can'].map(_text)
     return pd.DataFrame(
         {
-            'name': samples['sample'].map(_text),
+            'name': samples['sample'],
             'can': can,
-            'sample': samples.index.map(iofq),
-            'background': can.map(iofq),
+            'sample': samples.index.map(done),
+            'background': can.map(done),
         },
         index=samples.index,
     )
 
 
 def _text(value: object) -> str | None:
-    """``value`` as text, ``None`` if it is ``None``."""
-    return None if value is None else str(value)
+    """``value`` as text, ``None`` if it is empty."""
+    return None if value is None or pd.isna(value) or value == '' else str(value)
 
 
-def _keys(files: pd.DataFrame) -> pd.Index:
-    """The key of the row of each file: its run, else the file."""
-    keys = [file if run is None else str(run) for file, run in files['run'].items()]
-    return pd.Index(keys, name=KEY)
+def _measured(key: str) -> tuple[int, str]:
+    """Orders keys by run number, keys that are no run number last."""
+    return (int(key), '') if key.isdigit() else (sys.maxsize, key)
 
 
-def _in_order_measured(files: pd.DataFrame) -> pd.DataFrame:
-    """``files`` by run number, then the files without one, by file."""
-
-    def position(item: tuple[str, object]) -> tuple[int, str]:
-        file, run = item
-        return (int(str(run)), '') if str(run).isdigit() else (sys.maxsize, file)
-
-    ordered = sorted(files['run'].items(), key=position)
-    return files.loc[[file for file, _ in ordered]]
-
-
-RAW_RUNS = RowSource(
+RUNS = RowSource(
     per_run,
-    fills=RawFills,
-    notes=RawNotes,
-    metadata=('run', 'title', 'sample'),
-    description='A row per raw run, keyed by its run number, with no pairing '
-    'and no role needed; for the bank histogram.',
+    fills=RunFills,
+    notes=RunNotes,
+    reads={'files': FilesTable(metadata=('run', 'title', 'role', 'sample', 'can'))},
+    description='The batch of the runs: a row per raw run, in the order '
+    'measured, keyed by its run number, or by its file if two files have the '
+    'same run. name is the title of the file. role, sample and can are taken '
+    'from the metadata of the file when the row is added; a person edits '
+    'them in the batch.',
 )
 """A row per raw run, made by :func:`per_run`."""
 MEASURED_RUNS = RowSource(
     pair_by_sample,
     fills=MeasuredFills,
     notes=MeasuredNotes,
-    metadata=('run', 'role', 'sample'),
-    description='A row per run of role sample or background in files.csv, keyed '
-    'by its run number, with its role. Its transmission is the run of role '
-    'transmission whose sample in files.csv is that of the run; of several, the '
-    'one with the highest run number, whether measured before or after the run. '
-    'A run without a sample name has no transmission run. For a batch of I(Q), '
-    'of which a batch of loki-subtract reads the I(Q) of a sample and of a can.',
+    reads={'runs': RunsRead},
+    description='For a batch of I(Q): a row per run of role sample or '
+    'background in the batch of the runs, keyed as its row there, with its '
+    'role. Its transmission is the run of role transmission with the same '
+    'sample in the batch of the runs; of several, the one with the highest run '
+    'number, whether measured before or after the run. A run without a sample '
+    'name has no transmission run.',
 )
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 SUBTRACTED = RowSource(
     subtracted,
     fills=SubtractedFills,
     notes=SubtractedNotes,
-    metadata=('run', 'role', 'sample', 'can'),
-    reads=SubtractedReads,
+    reads={'runs': SamplesRead, 'iofq': IofQRead},
     description='For a batch of loki-subtract: a row per run of role sample in '
-    'files.csv whose I(Q) is done in the batch of loki-iofq that it reads, such '
-    'as one of measured-runs, keyed by its run number. sample is that I(Q). '
-    'background is the I(Q) of the can that the column can of files.csv names '
-    'by its run number, once the row of the can is done in the batch read; until '
-    'then the row is incomplete, and so is a sample run that names no can.',
+    'the batch of the runs whose I(Q) is done in a batch of loki-iofq, such as '
+    'one of measured-runs, keyed by its run number. sample is that I(Q). '
+    'background is the I(Q) of the can whose run number the column can of the '
+    'batch of the runs holds, once the row of the can is done in the batch of '
+    'I(Q); until then the row is incomplete, and so is a sample run without a '
+    'can.',
 )
 """A row per sample run done in a batch of I(Q), made by :func:`subtracted`."""
 SOURCES = {
+    'runs': RUNS,
     'measured-runs': MEASURED_RUNS,
-    'raw-runs': RAW_RUNS,
     'subtracted': SUBTRACTED,
 }
 """The sources of LoKI's batches, by name."""

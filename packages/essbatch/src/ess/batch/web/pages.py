@@ -20,15 +20,15 @@ from pydantic import BaseModel
 from ess.apps.client import Client
 from ess.apps.fields import Fields
 from ess.apps.listing import Listing
-from ess.apps.records import Status
+from ess.apps.records import Record, Status
 from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
-from ..corrections import CorrectedFiles
 from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
-from ..source import Range, RowSource, can_fill, can_read
+from ..reduction import record_name
+from ..source import Range, RowSource, can_fill, can_read, columns_read
 from ..table import read_table
 from ..workflow_map import (
     Param,
@@ -46,6 +46,7 @@ from .errors import (
     reject_on_error,
 )
 from .last_step import LastStep
+from .listing import SafeListing
 from .models import (
     BatchCounts,
     Batches,
@@ -58,7 +59,6 @@ from .models import (
     SpecChoice,
 )
 from .page import Page
-from .runs import Runs
 from .tempfiles import read_file
 
 if TYPE_CHECKING:
@@ -108,10 +108,6 @@ class Pages:
     views:
         The views of results (:class:`~ess.apps.plotting.View`), by spec name.
         The first is the default.
-    files:
-        The file source of the client, in which a person corrects runs.
-    marks:
-        The fields of a run that a person corrects, as a pydantic model.
     folder:
         The location of the data shown in the header, such as a folder path.
     writers:
@@ -133,8 +129,6 @@ class Pages:
         The reentrant lock of every request, step of Follow and count. Once
         the pages are closed (:meth:`close`), taking it raises
         :class:`~.errors.Rejected`, so every later request is rejected.
-    runs:
-        The files listed, for the pickers and the Runs view of every page.
     last_step:
         The outcome of the last step of Follow on each batch, for its page.
     """
@@ -146,8 +140,6 @@ class Pages:
         interval: float = 5.0,
         title: str = '',
         views: Mapping[str, Sequence[View]] | None = None,
-        files: CorrectedFiles | None = None,
-        marks: type[BaseModel] | None = None,
         folder: str = '',
         writers: Mapping[str, Sequence[Writer]] | None = None,
         description_templates: Mapping[str, str] | None = None,
@@ -179,13 +171,7 @@ class Pages:
         self.views = {} if views is None else views
         self.folder = folder
         self.lock = _Lock()
-        self.runs = Runs(
-            intake.manager.client,
-            self.lock,
-            marks=marks,
-            corrected=files,
-            titles=self.titles,
-        )
+        self._listing = SafeListing(intake.manager.client, origin=self._origin())
         self.last_step = LastStep(intake, interval)
         self._pages: dict[str, Page] = {}
 
@@ -207,6 +193,37 @@ class Pages:
                     raise Rejected(f'Cannot show {label}: {error}') from None
                 self._pages[label] = page
             return page
+
+    @property
+    def listing(self) -> SafeListing:
+        """
+        What the client listed at the last :meth:`list_again`, for the
+        pickers of every page.
+        """
+        return self._listing
+
+    def list_again(self) -> None:
+        """Replace :attr:`listing` with what the client lists now."""
+        with self.lock:
+            self._listing = SafeListing(
+                self.intake.manager.client,
+                previous=self._listing,
+                origin=self._origin(),
+            )
+
+    def _origin(self) -> Callable[[Record], str | None]:
+        """
+        Names a record of a batch by its row and the title of its batch now,
+        such as ``row 70001 of Cans``.
+        """
+        titles = self.titles()
+
+        def origin(record: Record) -> str | None:
+            if record.label is None:
+                return None
+            return record_name(record, lambda label: titles.get(label, label))
+
+        return origin
 
     def titles(self) -> dict[str, str]:
         """The title of each batch, by label."""
@@ -253,7 +270,7 @@ class Pages:
             for label, outcome in stepped.items():
                 self.last_step.record(label, outcome)
             if any(label not in self._pages for label in stepped):
-                self.runs.list_again()
+                self.list_again()
             for label in stepped:
                 if (page := self._pages.get(label)) is not None:
                     page.after_step()
@@ -271,14 +288,10 @@ class Pages:
                 )
                 for label, header in self.intake.manager.headers().items()
             ]
-            return Batches(
-                application=self.title,
-                runs=self.runs.revision,
-                rows=rows,
-            )
+            return Batches(application=self.title, rows=rows)
 
-    def _made_from(self, label: str) -> dict[str, str | None]:
-        """The row source of the batch of ``label`` and the batch that it reads."""
+    def _made_from(self, label: str) -> dict[str, Any]:
+        """The row source of the batch of ``label`` and the batches that it reads."""
         # The page of the batch shows why its source.json cannot be read. The
         # list of every page must not fail with it.
         try:
@@ -294,26 +307,22 @@ class Pages:
         The choices of the form "New batch".
 
         Each registered row source comes with the specs that it can fill
-        (:func:`~ess.batch.source.can_fill`). A row source that reads a batch
-        comes with the batches it can read (:func:`~ess.batch.source.can_read`),
-        which may be none. A row source is left out if it can fill no spec.
-        The last choice is no row source, with every spec. The parameters
-        offered as columns are the source columns, then each other parameter
-        whose cell the page can edit.
+        (:func:`~ess.batch.source.can_fill`), and, for each batch that it
+        reads, the batches that it can read
+        (:func:`~ess.batch.workflow_map.batch_choices`), which may be none. A
+        row source is left out if it can fill no spec. The last choice is no
+        row source, with every spec. The parameters offered as columns are
+        the source columns, then each other parameter whose cell the page can
+        edit.
         """
         with self.lock:
             manager = self.intake.manager
             specs = manager.specs()
-            listing = self.runs.listing
-            batches = batch_choices(manager)
+            listing = self.listing
+            batches = batch_choices(manager, self.intake.sources)
 
             def choice(name: str | None, source: RowSource | None) -> SourceChoice:
                 source_columns = () if source is None else source.source_columns
-                read = (
-                    None
-                    if source is None or source.reads is None
-                    else [spec for spec in specs if can_read(source, spec)]
-                )
                 return SourceChoice(
                     name=name,
                     source_columns=list(source_columns),
@@ -322,12 +331,13 @@ class Pages:
                         for spec in specs
                         if source is None or can_fill(source, spec)
                     ],
-                    reads=None if read is None else ' or '.join(s.title for s in read),
-                    upstream=[
-                        b
-                        for b, spec in batches
-                        if source is not None and can_read(source, spec)
-                    ],
+                    reads={
+                        read: _batch_read(model, specs)
+                        for read, model in (
+                            {} if source is None else source.batches_read
+                        ).items()
+                    },
+                    upstream={} if name is None else batches[name],
                 )
 
             given = [choice(n, s) for n, s in self.intake.sources.items()]
@@ -365,12 +375,14 @@ class Pages:
         first: str | None = None,
         last: str | None = None,
         later: bool = False,
-        upstream: str | None = None,
+        upstream: Mapping[str, str] | None = None,
     ) -> SourceRows:
         """
-        The rows of the row source ``source`` now, from the results of the
-        batch ``upstream`` if it reads a batch, each marked for a new batch of
+        The rows of the row source ``source`` now, from the batches of
+        ``upstream``, each marked for a new batch of
         ``Range(first, last, later)`` (:meth:`~ess.batch.Intake.marked`).
+        ``upstream`` holds the label of each batch that the source reads, by
+        its name in :attr:`~ess.batch.RowSource.reads`.
 
         Raises :class:`~.errors.Rejected` if no row source has that name, if
         ``upstream`` does not fit it, if the range is invalid, or if the
@@ -379,7 +391,8 @@ class Pages:
         with self.lock:
             with reject_on_error():
                 given = self.intake.marked(source, Range(first, last, later), upstream)
-            return view.listed(given, self.intake.sources[source].source_columns)
+            found = self.intake.sources[source]
+            return view.listed(given, found.source_columns, found.notes)
 
     def create(self, new: NewBatch, file: tuple[str, bytes] | None = None) -> Made:
         """
@@ -389,7 +402,7 @@ class Pages:
         With ``new.source``, the batch holds the rows of
         ``Range(new.first, new.last, new.later)`` among the rows of the source
         complete now (:meth:`~ess.batch.Intake.create`), which reads the
-        batch ``new.upstream`` if it reads one. With a table
+        batches of ``new.upstream``. With a table
         ``file``, given as name and content, it holds the rows of the file.
         Otherwise it holds no rows. Each of ``new.parameter_columns`` that is
         not a source column becomes an empty column. With ``new.follow``, the
@@ -504,26 +517,19 @@ class Pages:
 
     def counts(self) -> BatchCounts:
         """
-        The number of rows of each batch by status, and the files that each
-        batch refers to (:meth:`~ess.batch.Batch.files`).
+        The number of rows of each batch by status.
 
         The state of each batch is read as its page reads it
         (:meth:`~ess.batch.Batch.shown`), without asking its row source. A
         batch that cannot be loaded, such as one whose batch table cannot be
-        read, has its reason in ``failed`` and no files.
+        read, has its reason in ``failed``.
         """
         with self.lock:
-            read, failed = self.intake.manager.read_each(
-                lambda batch: (batch.shown()[0], batch.files())
-            )
+            read, failed = self.intake.manager.read_each(lambda batch: batch.shown()[0])
             return BatchCounts(
                 rows={
                     label: dict(Counter(s.status for s in states.values()))
-                    for label, (states, _) in read.items()
-                },
-                files={
-                    label: sorted(ref.file for ref in named)
-                    for label, (_, named) in read.items()
+                    for label, states in read.items()
                 },
                 failed=failed,
             )
@@ -532,7 +538,6 @@ class Pages:
 def pages_of(
     app: App,
     client: Client,
-    files: CorrectedFiles,
     definitions: FolderDefinitions,
     header: WorkspaceHeader,
     *,
@@ -569,8 +574,6 @@ def pages_of(
         interval=interval,
         title=app.title,
         views=app.views,
-        files=files,
-        marks=app.marks,
         folder=header.header.title,
         writers=app.writers,
         description_templates=app.description_templates,
@@ -600,3 +603,20 @@ def _spec_choice(
             and field_types.holds_marker(fields[n].rebuild_annotation())
         ],
     )
+
+
+def _batch_read(model: type[BaseModel], specs: Sequence[WorkflowSpec[Any, Any]]) -> str:
+    """
+    What a row source reads of a batch as ``model``, for a person, such as
+    ``a batch of I(Q) with the columns run and role``.
+    """
+    said = 'a batch'
+    columns = columns_read(model)
+    if len(columns) < len(model.model_fields):
+        given = [s.title for s in specs if can_read(model, s, columns)]
+        said += f' of {" or ".join(given) or "no workflow bound"}'
+    if columns:
+        named = ', '.join(columns[:-1])
+        both = f'{named} and {columns[-1]}' if named else columns[0]
+        said += f' with the column{"s" * (len(columns) > 1)} {both}'
+    return said

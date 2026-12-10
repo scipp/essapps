@@ -57,7 +57,7 @@ from .export import by_writer, export_table
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
-from .source import Range, can_read
+from .source import FilesTable, Range, RowSource, columns_read, outputs_read
 from .table import KEY, SUFFIXES, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
 from .workflow_map import Giver, Unmet, WorkflowMap, workspace_map
@@ -85,9 +85,9 @@ template holds the settings that the rows share.
 
 The options before the command give the folder and the application
 (ess.batch.App): the reductions that the folder runs, the row sources (which
-make rows from the files) and the file formats of the results besides scipp
-HDF5. publish also needs the catalogue (-c), a function from the proposal of
-the folder to the catalogue, which needs the extra scicat:
+make rows from the files and from batches) and the file formats of the results
+besides scipp HDF5. publish also needs the catalogue (-c), a function from the
+proposal of the folder to the catalogue, which needs the extra scicat:
 
     B="essbatch -w FOLDER -a package.module:APP"
 
@@ -168,21 +168,27 @@ After a new result of the beam centre, NEW, pass it to I(Q):
     $B reduce -l iofq --set beam_centre=$NEW.centre --remaining --settings-changed
 
 A row may read a result of another batch, such as the I(Q) of a sample run
-and of its can. A row source with a value in the column reads of sources makes
-its rows from the results of a batch of one of those specs, which --upstream
-names when the batch is made. Its description states when a row is complete, such as
-once the I(Q) of the sample run and of its can are done:
+and of its can. The column reads of sources lists the tables that a row source
+makes its rows from, each as NAME: the files table, or a batch, with the
+columns and outputs read of it. --upstream NAME=LABEL chooses the batch read
+as NAME when the batch is made, once per batch that the source reads. The
+description of the source states when a row is complete, such as once the
+I(Q) of the sample run and of its can are done:
 
-    $B reduce iofq.yaml --source measured-runs -l iofq
-    $B rows subtracted --upstream iofq   # the rows that subtracted makes now
-    $B reduce subtract.yaml --source subtracted --upstream iofq -l subtract
-    $B follow -l iofq --steps 1   # iofq follows
-    $B follow -l subtract         # subtract follows too: each step steps iofq,
-                                  # then subtract, which reads its results
+    $B reduce runs.yaml --source runs -l runs
+    $B reduce iofq.yaml --source measured-runs --upstream runs=runs -l iofq
+    $B rows subtracted --upstream runs=runs --upstream iofq=iofq
+                                  # the rows that subtracted makes now
+    $B reduce subtract.yaml --source subtracted --upstream runs=runs \\
+        --upstream iofq=iofq -l subtract
+    $B follow -l runs --steps 1   # runs follows
+    $B follow -l iofq --steps 1   # iofq follows too
+    $B follow -l subtract         # and subtract: each step steps runs, then
+                                  # iofq, then subtract, which reads both
 
-A row keeps the records it was added with. After a new can is named in the
-run table, or an I(Q) is reduced again (show lists it in the column newer),
-take the rows as the source makes them now, and reduce them:
+A row keeps the records it was added with. After a new can is written into
+the batch runs, or an I(Q) is reduced again (show lists it in the column
+newer), take the rows as the source makes them now, and reduce them:
 
     $B available -l subtract --changed
     $B add -l subtract --replace KEY...
@@ -203,8 +209,6 @@ one of two ways:
                   column role to it. files then does not overwrite it, so
                   that what you added is not lost: add a run that arrives
                   later by hand. Suits a set of runs that is complete.
-A run corrected on the page (its Runs view) stores the correction in the
-folder, not in files.csv. The commands see it too, either way.
 
 workspace.json of the folder holds its proposal and its file source: "local",
 the files of files.csv, or "scicat:PROFILE", the raw datasets of the proposal
@@ -646,15 +650,14 @@ def _missing(unmet: Unmet) -> str:
 
 def _row_sources(given: _Context) -> pd.DataFrame:
     """
-    A row per row source: its name, what it fills, the specs bound whose
-    batches it can read, and its description.
+    A row per row source: its name, what it fills, the tables that it reads,
+    and its description.
     """
-    specs = [binding.spec for binding in given.app.bindings]
     sources = [
         [
             name,
             _names(given, source.source_columns),
-            _names(given, dict.fromkeys(s.name for s in specs if can_read(source, s))),
+            _reads(given, source),
             source.description,
         ]
         for name, source in given.app.sources.items()
@@ -663,10 +666,67 @@ def _row_sources(given: _Context) -> pd.DataFrame:
     return pd.DataFrame(sources, columns=columns)
 
 
+def _reads(given: _Context, source: RowSource) -> list[dict[str, Any]] | str:
+    """
+    The tables that ``source`` reads, each with what is read of it, and for a
+    batch whose outputs are read the specs bound that give them: as a list
+    for JSON, else as text::
+
+        files: the files table with run role; find: a batch of cli-find with
+        the columns by and the outputs offset
+    """
+    tables: list[dict[str, Any]] = []
+    for name, read in source.reads.items():
+        if isinstance(read, FilesTable):
+            tables.append(
+                {'name': name, 'table': 'files', 'metadata': list(read.metadata)}
+            )
+            continue
+        columns = columns_read(read)
+        specs: dict[str, None] = {}
+        for binding in given.app.bindings:
+            with suppress(ValueError):
+                if outputs_read(read, binding.spec):
+                    specs[binding.spec.name] = None
+        tables.append(
+            {
+                'name': name,
+                'table': 'batch',
+                'specs': list(specs),
+                'columns': list(columns),
+                'outputs': [n for n in read.model_fields if n not in columns],
+            }
+        )
+    return tables if given.args.json else '; '.join(map(_read_text, tables))
+
+
+def _read_text(table: Mapping[str, Any]) -> str:
+    """A table of :func:`_reads` as text."""
+    if table['table'] == 'files':
+        fields = ' '.join(table['metadata'])
+        read = f' with {fields}' if fields else ''
+        return f'{table["name"]}: the files table{read}'
+    of = f' of {" or ".join(table["specs"])}' if table['specs'] else ''
+    parts = [
+        f'the {what} {" ".join(table[what])}'
+        for what in ('columns', 'outputs')
+        if table[what]
+    ]
+    return f'{table["name"]}: a batch{of} with {" and ".join(parts)}'
+
+
+def _upstream(args: argparse.Namespace) -> dict[str, str]:
+    """The batches of ``--upstream``, by name; ``ValueError`` for a name twice."""
+    names = [name for name, _ in args.upstream]
+    if twice := sorted({name for name in names if names.count(name) > 1}):
+        raise ValueError(f'--upstream gives {", ".join(twice)} twice')
+    return dict(args.upstream)
+
+
 def _rows(given: _Context) -> pd.DataFrame:
     """The rows that the row source of the name given makes now."""
     args = given.args
-    return given.intake().rows_of(args.source, upstream=args.upstream)
+    return given.intake().rows_of(args.source, upstream=_upstream(args))
 
 
 def _batches(given: _Context) -> pd.DataFrame:
@@ -685,7 +745,7 @@ def _batches(given: _Context) -> pd.DataFrame:
             'rows': len(states),
             'reduced': sum(s.result_readable for s in states),
             'row_source': intake.row_source(batch.label),
-            'upstream': intake.upstream(batch.label),
+            'upstream': _pairs(given, intake.upstream(batch.label)),
         }
 
     read, failed = intake.manager.read_each(counted)
@@ -709,6 +769,13 @@ def _batches(given: _Context) -> pd.DataFrame:
     return pd.DataFrame(listed, columns=columns).astype(
         {'rows': 'Int64', 'reduced': 'Int64'}
     )
+
+
+def _pairs(given: _Context, upstream: Mapping[str, str]) -> dict[str, str] | str:
+    """``upstream`` as an object for JSON, else as text: ``'runs=runs, iofq=iofq'``."""
+    if given.args.json:
+        return dict(upstream)
+    return ', '.join(f'{name}={label}' for name, label in upstream.items())
 
 
 def _table(batch: Batch, keys: list[str] | None = None) -> pd.DataFrame:
@@ -780,7 +847,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
             choose=Range(args.first, args.last, later=args.later),
             settings=settings,
             label=label,
-            upstream=args.upstream,
+            upstream=_upstream(args),
         )
     else:
         batch = manager.create(
@@ -1290,18 +1357,29 @@ def _map_check(args: argparse.Namespace) -> str | None:
 
 def _rows_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
-        'source', metavar='NAME', help='the name of a row source of -a/--app'
+        'source', metavar='SOURCE', help='the name of a row source of -a/--app'
     )
-    _upstream_argument(command, 'NAME')
+    _upstream_argument(command, 'SOURCE')
 
 
 def _upstream_argument(command: argparse.ArgumentParser, source: str) -> None:
     command.add_argument(
         '--upstream',
-        metavar='LABEL',
-        help=f'the batch whose results {source} reads, for a row source with '
-        'specs in the column reads of sources',
+        type=_batch_read,
+        action='append',
+        default=[],
+        metavar='NAME=LABEL',
+        help=f'the batch LABEL that {source} reads as NAME, a batch in the '
+        'column reads of sources; once per batch that it reads',
     )
+
+
+def _batch_read(text: str) -> tuple[str, str]:
+    """A NAME=LABEL of --upstream; argparse rejects another."""
+    name, equals, label = text.partition('=')
+    if not (name and equals and label):
+        raise argparse.ArgumentTypeError(f'{text}: give NAME=LABEL')
+    return name, label
 
 
 def _show_arguments(command: argparse.ArgumentParser) -> None:
@@ -1378,7 +1456,7 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         help='make a new batch of the rows of the row source NAME in '
         '-a/--app that are complete now; not with a table file',
     )
-    _upstream_argument(command, '--source')
+    _upstream_argument(command, 'the row source of --source')
     command.add_argument(
         '--first', metavar='KEY', help='with --source, the rows from the row KEY on'
     )
@@ -1569,8 +1647,8 @@ def _reduce_check(args: argparse.Namespace) -> str | None:
         return 'give a table file or --source, not both'
     if args.source is None and (args.first or args.last or args.later):
         return '--first, --last and --later pick rows of --source'
-    if args.source is None and args.upstream is not None:
-        return '--upstream names the batch that --source reads'
+    if args.source is None and args.upstream:
+        return '--upstream gives the batches that --source reads'
     return None
 
 
@@ -1641,24 +1719,27 @@ _COMMANDS = {
     'sources': _Command(
         _row_sources,
         description='List the row sources of -a/--app by name, with the '
-        'parameters that each fills for each row, the specs whose batches it '
-        'can read, if it reads one, and what a row is.',
+        'parameters that each fills for each row, the tables that it reads, '
+        'and what a row is. A table read is the files table, with the fields '
+        'of the metadata read, or a batch, with the columns and outputs read '
+        'of it, and the specs that give those outputs.',
         check=_with_app('sources'),
         folder=False,
     ),
     'rows': _Command(
         _rows,
-        description='Write the rows that the row source NAME makes from the '
-        'files now, and from the results of the batch of --upstream for a source '
-        'that reads a batch. It writes no batch.',
+        description='Write the rows that the row source SOURCE makes from the '
+        'files now, and from the batches of --upstream for a source that reads '
+        'a batch. It writes no batch.',
         arguments=_rows_arguments,
     ),
     'batches': _Command(
         _batches,
         description='List the batches of the folder: label, title, spec, number '
         'of rows, how many have a completed result (current or not: show lists '
-        'which rows are done), the row source it was made from, and whether it '
-        'follows that source.',
+        'which rows are done), the row source it was made from, the batches '
+        'that the source reads, as NAME=LABEL, and whether it follows that '
+        'source.',
     ),
     'show': _Command(
         _show,
@@ -1750,7 +1831,7 @@ _COMMANDS = {
         description='Let the batch of LABEL follow its row source, if given, '
         'and do a step on every batch that follows every SECONDS until Ctrl-C '
         'or SIGTERM, or for N steps; then wait for the running reductions. '
-        'A batch steps after the batch whose results its source reads. A step '
+        'A batch steps after every batch that its source reads. A step '
         'adds the rows of the source that are complete and that the batch has '
         'not seen before, and reduces the rows that are ready and have no '
         'result. It writes a line per batch and step that did something, an '
@@ -1909,7 +1990,7 @@ def _opened(given: _Context, command: _Command) -> _Result:
             raise ValueError(f'files.csv: {error}') from None
     allowed = file_sources([header.files])  # logs in at the first query
     try:
-        client, _, definitions = open_workspace(
+        client, definitions = open_workspace(
             folder, header, given.app.bindings, allowed=allowed
         )
     except RuntimeError as error:  # another process holds the folder

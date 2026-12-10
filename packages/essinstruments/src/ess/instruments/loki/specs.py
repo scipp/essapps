@@ -152,6 +152,35 @@ BANK_HISTOGRAM = WorkflowSpec(
 )
 
 
+class RunSummaryParams(BaseModel):
+    run: RunFile = Field(description='The run to summarize.')
+
+
+class RunSummaryOutputs(BaseModel, arbitrary_types_allowed=True):
+    events_by_bank: sc.DataArray = Field(
+        description='The number of events of each detector bank, over bank.'
+    )
+    events_by_time: sc.DataArray | None = Field(
+        default=None,
+        description='The events of all banks by the time of their pulse, in '
+        'seconds since the first pulse. None if a bank lacks event_index or '
+        'event_time_zero.',
+    )
+
+
+RUN_SUMMARY = WorkflowSpec(
+    name='loki-run-summary',
+    version=1,
+    title='Run summary',
+    description='The events of each detector bank of a run, and the events over '
+    'the run, read from the sizes and pulse indices of the events in the file, '
+    'without loading the events. The events over the run are missing for a file '
+    'whose banks lack the index of the events of each pulse.',
+    params=RunSummaryParams,
+    outputs=RunSummaryOutputs,
+)
+
+
 class BeamCentreParams(BaseModel):
     run: RunFile = Field(description='The run to find the beam centre from.')
 

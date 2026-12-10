@@ -27,7 +27,7 @@ To add rows without a memory, a step brings back a row that a person removed.
 
 - **A removed row stays away.** Its key is seen, so no step adds it again, and the table holds no mark for it. "Add rows from the source" brings it back.
 - **A row is added once it is complete**, with a value in each of `batch.source_columns`. A sample run measured before its transmission run is added when the transmission run is listed.
-- **A step sets no cell and removes no row.** A transmission run measured again changes no earlier row, and a person sets the cell. A correction of a run, which the source reads, removes a bad run from later rows. A source whose row grows, such as the runs of a sample so far, gives the grown list a new key.
+- **A step sets no cell and removes no row.** A transmission run measured again changes no earlier row, and a person sets the cell. An edited cell of a batch that the source reads, such as the role of a run ([ADR 0016](0016-the-runs-are-a-batch.md)), removes a bad run from later rows. A source whose row grows, such as the runs of a sample so far, gives the grown list a new key.
 - **The choice of rows at making replaces a scope.** "From run 60339 on" is the choice of rows when the batch is made, and Follow adds the rows that arrive later.
 - **A step reduces the rows that are ready and have no record** under the batch's label. A person reduces a row that has a result, also an outdated one.
 - **The next batch is made from the source.** No row moves between batches. The earlier batch keeps its rows until a person removes them.

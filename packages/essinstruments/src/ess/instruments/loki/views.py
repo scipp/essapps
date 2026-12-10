@@ -17,10 +17,12 @@ from .specs import (
     BANK_HISTOGRAM,
     BEAM_CENTRE,
     IOFQ,
+    RUN_SUMMARY,
     SUBTRACT,
     BankHistogramOutputs,
     BeamCentreOutputs,
     IofQOutputs,
+    RunSummaryOutputs,
     SubtractOutputs,
 )
 
@@ -57,6 +59,21 @@ def counts(outputs: BankHistogramOutputs) -> Curve:
     return Curve(outputs.histogram, quantity='Counts')
 
 
+def events_by_bank(outputs: RunSummaryOutputs) -> Curve:
+    return Curve(outputs.events_by_bank, quantity='Events')
+
+
+def events_by_time(outputs: RunSummaryOutputs) -> Curve:
+    by_time = outputs.events_by_time
+    if by_time is None:
+        raise ValueError(
+            'the file of this run does not state the time of each pulse of a '
+            'bank: event_index or event_time_zero is missing, or they differ in '
+            'length'
+        )
+    return Curve(by_time, quantity='Events')
+
+
 def centre_on_image(outputs: BeamCentreOutputs) -> Image:
     """The image of the bank that the centre was found from, and the centre."""
     centre = outputs.centre
@@ -77,6 +94,10 @@ VIEWS: Views = {
         View(title='Transmission', function=transmission, returns=Curve),
     ],
     SUBTRACT.name: [_IOFQ],
+    RUN_SUMMARY.name: [
+        View(title='Events by bank', function=events_by_bank, returns=Curve),
+        View(title='Events over the run', function=events_by_time, returns=Curve),
+    ],
     BANK_HISTOGRAM.name: [View(title='Counts', function=counts, returns=Curve)],
     BEAM_CENTRE.name: [
         View(title='Centre on image', function=centre_on_image, returns=Image)
