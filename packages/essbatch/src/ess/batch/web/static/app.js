@@ -1367,7 +1367,8 @@ async function renderPlot() {
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
-  view.legend = {colors, row};
+  // The outputs of a row name it in the title, not in a legend.
+  view.legend = {colors, row: outputs.length ? null : row};
   renderLegend();
   const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
