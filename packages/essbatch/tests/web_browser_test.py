@@ -1648,11 +1648,36 @@ def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
         shown = page.locator('#chain [aria-current]').bounding_box()
         header = page.locator('header.top').bounding_box()
         steps = page.locator('#chain ol > li').count()
+        ends = page.evaluate(VISIBLE_ENDS)
 
     assert steps == 5
     assert files['x'] + files['width'] <= 1100
     assert shown['x'] + shown['width'] <= files['x']
+    assert max(ends) <= files['x']
     assert header['height'] == 48
+
+
+VISIBLE_ENDS = """() => [...document.querySelectorAll('#chain ol > li')].map((step) => {
+  const drawn = step.querySelector('.link, .batch, .fork').getBoundingClientRect();
+  const box = step.getBoundingClientRect();
+  return getComputedStyle(step).overflowX === 'clip' ? Math.min(drawn.right, box.right)
+    : drawn.right;
+})"""
+"""The right edge of what each step of the chain shows, in pixels."""
+
+
+def test_a_menu_of_the_chain_in_a_narrow_window_stays_left_of_the_folder(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'again', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'runs') as page:
+        page.set_viewport_size({'width': 600, 'height': 700})
+        page.wait_for_selector('#chain .fork', state='attached')
+        folder = page.locator('#folder').bounding_box()
+        ends = page.evaluate(VISIBLE_ENDS)
+
+    assert max(ends) <= folder['x']
 
 
 def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
@@ -3387,6 +3412,20 @@ def test_the_batch_page_of_a_workspace_links_back_to_the_launch_page(
 
     launch.wait_for_url(launch.root)
     launch.wait_for_selector('#workspaces tr.item')
+
+
+def test_the_link_back_to_the_launch_page_stays_on_one_line_in_a_narrow_window(
+    launch: Any, launcher: Launcher
+) -> None:
+    create_workspace(launcher.root, 'commissioning', CATALOGUED)
+    launch.set_viewport_size({'width': 600, 'height': 700})
+    launch.goto(f'{launch.root}workspaces/commissioning/')
+    launch.wait_for_selector('#home:not([hidden])')
+
+    home = launch.locator('#home')
+    size = home.evaluate('a => parseFloat(getComputedStyle(a).fontSize)')
+
+    assert home.bounding_box()['height'] < 2 * size
 
 
 def test_the_form_hides_the_file_source_if_one_is_allowed(

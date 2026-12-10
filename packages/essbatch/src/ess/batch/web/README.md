@@ -202,7 +202,10 @@ A picker of results that has none to offer names the workflows whose batches giv
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
 The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown (`State.chain`).
-The chain holds the batches that the batch shown reads, by level, the batch shown, as the button of the Rows view, and the batches that read it, by level.
+The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches that read it, by level.
+A batch reads those of `Intake.upstream`.
+It is one level after the last level of the batches of the chain that it reads, so a batch upstream that reads none of them is on the first level.
+A read that would close a cycle does not count.
 The server computes the levels (`chain.levels`); the page draws them.
 An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
 The batches of one level upstream show side by side without an arrow, since neither reads the other.

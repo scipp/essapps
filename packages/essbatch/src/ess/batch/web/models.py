@@ -210,29 +210,25 @@ class HeaderShown(BaseModel):
 
 
 class Linked(BaseModel):
-    """
-    A batch of a :class:`Chain`, or a label read that no batch has, such as
-    that of a removed batch. ``workflow`` is the title of its spec, empty if
-    the batch cannot be loaded. ``proposal`` is the proposal of the workspace,
-    for a batch whose row source reads the files table; ``None`` otherwise, or
-    if the workspace has none.
-    """
+    """One batch of a :class:`Chain`. A removed batch has only its ``label``."""
 
     label: str
     workflow: str = ''
+    """The title of its spec; empty if the batch cannot be loaded."""
     proposal: str | None = None
+    """
+    The proposal of the workspace if the row source of the batch reads the
+    files table; ``None`` otherwise, or if the workspace has none.
+    """
 
 
 class Chain(BaseModel):
     """
-    The page's batch, ``shown``, the batches that it reads, and those that
-    read it, directly or through others, by level.
+    The batch shown, the batches that it reads and the batches that read it,
+    by level. Levels: ``web/README.md``, "The browser".
 
-    A batch reads those of :meth:`~ess.batch.Intake.upstream`. It is one
-    level after the last level of the batches of the chain that it reads. In
-    ``upstream``, a batch that reads none of them is on the first level.
-    ``downstream`` starts after ``shown``. With ``Runs``; ``I(Q)``, which
-    reads ``Runs``; and ``Subtracted``, which reads both::
+    With ``Runs``; ``I(Q)``, which reads ``Runs``; and ``Subtracted``, which
+    reads both::
 
         # chain of Subtracted: upstream [[Runs], [I(Q)]], downstream []
         # chain of Runs:       upstream [], downstream [[I(Q)], [Subtracted]]

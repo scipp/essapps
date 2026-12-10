@@ -16,9 +16,9 @@ def levels(
     :class:`~.models.Chain` holds them.
 
     ``reads`` holds the labels that each batch reads, by label, ``label``
-    among them. A label read that is no key, such as that of a removed batch,
-    reads nothing. Within a level, the labels are in the order of ``reads``,
-    then those read that are no key.
+    among them. A label that is read and is not a key of ``reads``, such as
+    that of a removed batch, reads nothing. Within a level, the labels are in
+    the order of ``reads``, then the labels read that are not keys.
     """
     readers: dict[str, list[str]] = defaultdict(list)
     for reader, read in reads.items():
@@ -61,10 +61,7 @@ def _by_level(
     before: Callable[[str], Iterable[str]],
     rank: Mapping[str, int],
 ) -> list[list[str]]:
-    """
-    ``names`` by level: a name is one level after the last level of the names
-    ``before`` it. A name that closes a cycle is not before the one it closes.
-    """
+    """``names`` by level; the rule is in ``web/README.md``, "The browser"."""
     level: dict[str, int] = {}
 
     def level_of(name: str, path: frozenset[str]) -> int:

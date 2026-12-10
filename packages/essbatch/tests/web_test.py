@@ -3981,7 +3981,7 @@ def test_the_chain_puts_a_batch_read_after_the_batches_that_it_reads(
     assert chain_of(read_again, 'shifted') == ([['runs'], ['again']], [])
 
 
-def test_two_batches_read_that_read_neither_other_share_a_level_of_the_chain(
+def test_two_batches_that_do_not_read_each_other_share_a_level_of_the_chain(
     read_again: Pages,
 ) -> None:
     intake = read_again.intake

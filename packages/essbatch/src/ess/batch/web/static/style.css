@@ -117,7 +117,7 @@ header.top {
   background: var(--panel);
 }
 header.top h1 { font-size: 15px; white-space: nowrap; }
-.home { color: var(--accent-dark); text-decoration: none; }
+.home { flex: none; color: var(--accent-dark); text-decoration: none; white-space: nowrap; }
 .home::before { content: "\2190  "; }
 /* The views of the workspace, then the chain of the batch shown. */
 .views { display: flex; flex: none; align-items: center; gap: 0; }
@@ -163,6 +163,11 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain a.link:hover, .chain button.link:hover { border-color: var(--accent); }
 .chain .link .batch-title { font-weight: 400; }
 .chain .removed { border-style: dashed; color: var(--muted); }
+/* A step too narrow for its link cuts it, rather than overlap the next. A
+   fork cuts its button only, so that its menu still opens below. */
+.chain .step:not(#chain-shown, :has(> .fork)) { overflow: clip; overflow-clip-margin: 3px; }
+.chain .fork { min-width: 0; }
+.chain .fork > .menu-button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chain .fork .caret { margin-left: 4px; }
 .chain .fork .menu-items { left: 0; right: auto; }
 .chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }

@@ -374,12 +374,8 @@ function rowsFrom(batch, batches) {
   return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
-// The header's chain of the batch shown (`state.chain`): a step per level
-// upstream, the batch shown, then a step per level downstream. The batches of
-// a level upstream show side by side. A level of several batches downstream
-// is a menu, and ends the chain, since each of them starts a branch of its
-// own. Drawn again only when the chain or a batch changes, so that a focused
-// link stays.
+// Drawn again only when the chain or a batch changes, so that a focused link
+// stays.
 function renderChain(state) {
   const {chain, batches} = state;
   const drawn = JSON.stringify([chain, batches]);
