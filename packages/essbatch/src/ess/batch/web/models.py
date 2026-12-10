@@ -113,16 +113,6 @@ class Cell(BaseModel):
     outputs: list[str] = []
 
 
-class RunCell(Cell):
-    """
-    A cell of a run. ``edited`` is true if a person corrected it, ``original``
-    is the text of the value in the file.
-    """
-
-    edited: bool = False
-    original: str = ''
-
-
 class Row(BaseModel):
     """
     One row of the batch table.
@@ -248,11 +238,10 @@ class OutputShown(BaseModel):
 
 class State(BaseModel):
     """
-    What the page of a batch shows, except a row's details, the plot and the runs.
+    What the page of a batch shows, except a row's details and the plot.
 
     ``start`` changes when the server restarts, ``revision`` with each change.
-    ``runs`` is the revision of the runs, ``None`` if the page has no Runs
-    view. ``notes`` are the note columns except ``name``.
+    ``notes`` are the note columns except ``name``.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
@@ -264,7 +253,6 @@ class State(BaseModel):
 
     revision: int
     start: str
-    runs: int | None
     batches: list[BatchRow]
     label: str
     title: str
@@ -302,32 +290,14 @@ class RowDetail(BaseModel):
     differs: list[str]
 
 
-class RunRow(BaseModel):
-    key: str
-    file: str
-    cells: dict[str, RunCell]
-
-
-class Runs(BaseModel):
-    """
-    The runs. If the file source raises, ``rows`` is empty and ``problem`` is
-    the reason.
-    """
-
-    revision: int
-    columns: list[Column]
-    rows: list[RunRow]
-    problem: str | None = None
-
-
 class BatchRow(BaseModel):
     """
     A batch of the workspace, and whether it follows its row source.
 
-    ``row_source`` is the name of the row source that it was made from, and
-    ``upstream`` the label of the batch whose results that source reads. Each
-    is ``None`` if the batch has none, or if its ``source.json`` cannot be
-    read.
+    ``row_source`` is the name of the row source that it was made from,
+    ``None`` if it has none or its ``source.json`` cannot be read.
+    ``upstream`` holds the label of each batch that the source reads, by its
+    name in :attr:`~ess.batch.RowSource.reads`.
     """
 
     label: str
@@ -335,17 +305,16 @@ class BatchRow(BaseModel):
     description: str
     follows: bool
     row_source: str | None = None
-    upstream: str | None = None
+    upstream: dict[str, str] = {}
 
 
 class Batches(BaseModel):
     """
-    The batches of the workspace, with ``application`` and ``runs`` as in
-    :class:`State`, for the page without a batch.
+    The batches of the workspace, with ``application`` as in :class:`State`,
+    for the page without a batch.
     """
 
     application: str
-    runs: int | None
     rows: list[BatchRow]
 
 
@@ -369,17 +338,17 @@ class SourceChoice(BaseModel):
     ``source_columns`` are the parameters that it fills. ``specs`` are the
     specs that fit it.
 
-    ``reads`` is ``None`` for a source that reads no batch. For a source that
-    reads the results of a batch, it holds the titles of the specs whose
-    batches it can read, joined by ``or``, and ``upstream`` the batches it can
-    read.
+    ``reads`` states, for a person, what the source reads of each batch, by
+    its name in :attr:`~ess.batch.RowSource.reads`, such as
+    ``a batch of I(Q) with the column run``. ``upstream`` holds the batches
+    that it can read under each name.
     """
 
     name: str | None
     source_columns: list[str]
     specs: list[SpecChoice]
-    reads: str | None = None
-    upstream: list[BatchChoice] = []
+    reads: dict[str, str] = {}
+    upstream: dict[str, list[BatchChoice]] = {}
 
 
 class SourceRow(BaseModel):
@@ -402,13 +371,11 @@ class SourceRows(BaseModel):
 
 class BatchCounts(BaseModel):
     """
-    By batch label: ``rows`` counts the rows by status, ``files`` lists the
-    files that the batch refers to, sorted, and ``failed`` is why a batch
-    could not be counted.
+    By batch label: ``rows`` counts the rows by status, and ``failed`` is why
+    a batch could not be counted.
     """
 
     rows: dict[str, dict[str, int]]
-    files: dict[str, list[str]]
     failed: dict[str, str]
 
 
@@ -449,17 +416,14 @@ class PlotView(Keys):
     view: str | None = None
 
 
-class Cells(BaseModel):
-    keys: list[str]
-    column: str
-
-
-class CellEdit(Cells):
+class CellEdit(BaseModel):
     """
     Sets the cells of ``column`` of the rows ``keys`` to ``value``, which is
     the label of the option for a ``select``.
     """
 
+    keys: list[str]
+    column: str
     value: Any = None
 
 
@@ -479,8 +443,8 @@ class NewBatch(BaseModel):
 
     With a ``source``, ``first``, ``last`` and ``later`` choose its rows
     among the complete rows of the source (:class:`~ess.batch.Range`).
-    ``upstream`` is the label of the batch whose results the source reads, if
-    it reads one.
+    ``upstream`` holds the label of each batch that the source reads, by its
+    name in :attr:`~ess.batch.RowSource.reads`.
     The columns that the source fills are columns whether or not
     ``parameter_columns`` lists them.
     The batch starts with the settings of the batch ``settings_from``, else
@@ -498,7 +462,7 @@ class NewBatch(BaseModel):
     settings_from: str | None = None
     later: bool = False
     follow: bool = False
-    upstream: str | None = None
+    upstream: dict[str, str] = {}
 
     @model_validator(mode='after')
     def _follows_a_source(self) -> Self:

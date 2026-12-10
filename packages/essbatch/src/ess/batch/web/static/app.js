@@ -42,17 +42,13 @@ const view = {
   legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
   detail: '', // what the row tab shows, to draw it again only on a change
   dismissed: '', // the submit errors whose message was closed
-  runs: 0, // the revision of the runs shown
-  runData: null, // the runs last loaded, with their columns
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted
   map: null, // the map of the workflows, as last loaded
-  files: {}, // the files that each batch refers to, from the last count
   columns: '', // the notes and the columns that the grid of the rows shows
   publishing: false, // whether a publish request is in flight
 };
 let rows; // the Grid of the rows
-let runs; // the Grid of the runs
 
 function remembered(path, names) {
   try {
@@ -169,7 +165,7 @@ async function refresh() {
 
 // Polls the state every second, with a banner while the server does not
 // respond. If the server rejects the first state, or the batch is gone, the
-// page shows why, and the batches and the runs. A change of batch starts a
+// page shows why, and the batches. A change of batch starts a
 // poll of its own and ends this one, so that one poll runs at a time.
 async function poll(at = changes) {
   if (at !== changes) return;
@@ -184,8 +180,8 @@ async function poll(at = changes) {
     } else if (error instanceof Offline) {
       $('offline').textContent = `${error.message} The page tries again every second; what it shows may be old.`;
       $('offline').hidden = false;
-      // No first state yet: show the Batches and Runs views, and nothing of
-      // the batch before, until it arrives. `view.page`, the view chosen,
+      // No first state yet: show the Batches view, and nothing of the batch
+      // before, until it arrives. `view.page`, the view chosen,
       // stays.
       if (!view.state) {
         document.body.inert = false;
@@ -228,7 +224,7 @@ function render(state) {
     // Show the view chosen, also after the page showed no batch while the
     // server did not respond.
     if (built || document.body.classList.contains('no-batch')) {
-      showPage(state.runs === null && view.page === 'runs' ? 'rows' : view.page);
+      showPage(view.page);
     }
     document.body.classList.remove('no-batch');
     document.body.inert = false;
@@ -249,8 +245,7 @@ function render(state) {
   showColumns(state);
   // The first state of a batch replaces the rows of the batch before.
   rows.update(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
-  if (state.runs !== null && state.runs !== view.runs) loadRuns();
-  showBatches({application: state.application, runs: state.runs, rows: state.batches});
+  showBatches({application: state.application, rows: state.batches});
   renderSubmitErrors(state.submit_errors);
   renderFollow(state.follow);
   $('files-problem').hidden = !state.files_problem;
@@ -317,7 +312,6 @@ function build(state) {
       remember();
     },
   });
-  if (state.runs === null) document.querySelector('[data-view="runs"]').hidden = true;
   showTab(view.tab);
 }
 
@@ -331,98 +325,6 @@ function downloadResults(rows, name) {
   download('results.zip', name, {keys: done.map((row) => row.key)});
 }
 
-async function loadRuns() {
-  const shown = await request('runs', {kind: 'runs'});
-  if (!shown) return;
-  view.runs = shown.revision;
-  view.runData = shown;
-  $('n-runs').textContent = shown.rows.length;
-  if (view.page === 'runs') drawRuns();
-  drawBatches();
-}
-
-// The batches that refer to each run, by run key, in the order of the list of
-// batches. Built from `view.files`, which a failed count does not change.
-function batchesOfRuns() {
-  const of = new Map();
-  for (const {label, title} of view.batchData?.rows ?? []) {
-    for (const file of view.files[label] ?? []) {
-      if (!of.has(file)) of.set(file, []);
-      of.get(file).push({label, title});
-    }
-  }
-  return of;
-}
-
-// The batches of a run, as links that behave as the rows of the list of
-// batches (see `onChoose` in list.js).
-const batchLinks = (cell) =>
-  h(
-    'span',
-    {class: 'batch-links'},
-    cell.getValue().map(({label, title}, i) => [
-      i ? ', ' : '',
-      h('a', {href: batchUrl(label), text: title, onclick: onChoose(() => choose(label))}),
-    ]),
-  );
-const batchTitles = (batches) => batches.map((b) => b.title).join(', ');
-// Two batches may share a title, so the tooltip shows the label too.
-const batchNames = (batches) => batches.map((b) => `${b.title} (${b.label})`).join(', ');
-
-// Draws the runs last loaded, each with the batches that refer to it. Called
-// when the Runs view is shown, and after each change while it is, such as a
-// count.
-function drawRuns() {
-  const {columns, rows: shown, problem} = view.runData ?? {};
-  if (!shown) return;
-  const fields = columns.map((c) => c.title.toLowerCase()).join(' or ');
-  $('runs-hint').textContent = problem ?? `Correct the ${fields} of a run. It changes no row of a batch; Follow adds the rows that become complete.`;
-  $('runs-hint').classList.toggle('bad', Boolean(problem));
-  if (!runs) {
-    runs = new Grid($('runs'), {
-      columns: [
-        {title: 'Run', field: 'file', minWidth: 160, widthGrow: 2},
-        ...cellColumns(columns, {
-          current: () => view.runData.columns,
-          revert: (key, column) => correctRuns('runs/cells/revert', {keys: [key], column}),
-          say: showMessage,
-        }),
-        {
-          title: 'Batches',
-          field: 'batches',
-          minWidth: 120,
-          widthGrow: 2,
-          formatter: batchLinks,
-          tooltip: (event, cell) => batchNames(cell.getValue()),
-          // A run in no batch sorts first.
-          sorter: (a, b) => batchTitles(a).localeCompare(batchTitles(b)),
-        },
-      ],
-      edits: Object.fromEntries(columns.map((c) => [`cells.${c.name}.value`, c])),
-      placeholder: 'No runs in this folder.',
-      edit: (keys, column, value) => correctRuns('runs/cells', {keys, column, value}),
-      select: () => {},
-    });
-  }
-  const of = batchesOfRuns();
-  runs.update(shown.map((row) => ({...row, batches: of.get(row.key) ?? []})));
-}
-
-// Posts a correction of runs, an action of the workspace, and returns whether
-// it was done. The page of a batch then refreshes its state, whose revision of
-// the runs has changed, and so loads the runs. The page without a batch loads
-// the runs itself.
-function correctRuns(url, body) {
-  return queued(async () => {
-    const done = await request(url, {body});
-    if (!done) return false;
-    toast(done.notice);
-    if (view.state) await refresh().catch(() => {});
-    else await loadRuns();
-    return true;
-  });
-}
-
 // `listed` comes with each state, or from api/batches on the page without a
 // batch.
 function showBatches(listed) {
@@ -432,75 +334,42 @@ function showBatches(listed) {
   drawFollowChoice();
 }
 
-// While the Batches or the Runs view is shown, counts the rows of each batch
-// and fetches the files that each refers to, and in the Batches view the map
-// of the workflows. The next count starts 2 s after the response to the one
-// before, since the server reads the state of every batch for a count, and
-// the pages and Follow wait meanwhile. The Runs view
-// counts too and does not wait for a change of the runs, since Follow adds
-// rows that refer to runs without changing them. A failed count shows no
-// counts, and the Runs view still shows the batches of the last count. A page that
-// shows no batch also loads the list with each count. Nothing counts while
-// the browser tab is hidden.
+// While the Batches view is shown, counts the rows of each batch and fetches
+// the map of the workflows. The next count starts 2 s after the response to
+// the one before, since the server reads the state of every batch for a
+// count, and the pages and Follow wait meanwhile. A failed count shows no
+// counts. A page that shows no batch also loads the list with each count.
+// Nothing counts while the browser tab is hidden.
 let counting = false; // whether a count is on its way
 let nextCount; // the timer of the next count
 async function countBatches() {
   clearTimeout(nextCount);
-  if (counting || !['batches', 'runs'].includes(view.page) || document.hidden) return;
+  if (counting || view.page !== 'batches' || document.hidden) return;
   counting = true;
   const listed = document.body.classList.contains('no-batch') && (await request('batches'));
   if (listed) showBatches(listed);
   view.counts = await request('batches/counts');
-  if (view.counts) view.files = view.counts.files;
-  if (view.page === 'batches') view.map = (await request('map')) ?? view.map;
+  view.map = (await request('map')) ?? view.map;
   counting = false;
   drawBatches();
-  if (view.page === 'runs') drawRuns();
   nextCount = setTimeout(countBatches, 2000);
 }
 
 // Where the rows of `batch` come from, as nodes: the name of its row source
-// and the tables that the source reads. These are the runs, unless the page
-// has no Runs view (`runs` is null), and the batch of `batches` whose results
-// it reads. None for a batch made without a row source.
-function rowsFrom(batch, batches, runs) {
+// and a link to each batch of `batches` that the source reads. None for a
+// batch made without a row source.
+function rowsFrom(batch, batches) {
   if (!batch?.row_source) return [];
-  const read = [];
-  if (runs !== null) read.push(runsLink());
-  if (batch.upstream) {
-    const upstream = batches.find((b) => b.label === batch.upstream);
+  const read = Object.values(batch.upstream).map((label) => {
+    const upstream = batches.find((b) => b.label === label);
+    if (!upstream) return 'a removed batch';
     const open = (event) => {
       event.stopPropagation(); // a click on the row would show the batch of the row
       onChoose(() => choose(upstream.label))(event);
     };
-    read.push(upstream ? h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open}) : 'a removed batch');
-  }
+    return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
+  });
   return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
-}
-
-// A button that shows the Runs view, as text among text.
-function runsLink() {
-  const open = (event) => {
-    event.stopPropagation(); // a click on a row of the list would show its batch
-    showPage('runs');
-  };
-  return h('button', {type: 'button', class: 'view-link', text: 'Runs', onclick: open});
-}
-
-// The row of the runs in the list of batches: the table that every row source
-// reads. It has no status and does not follow: the runs are listed again with
-// each poll.
-function runsRow() {
-  const hint = 'The files listed, with what a person corrected. Every row source reads them.';
-  return h(
-    'tr',
-    {class: 'runs-table', onclick: onChoose(() => showPage('runs'))},
-    h('td', {}, runsLink(), h('div', {class: 'hint text description', text: hint})),
-    h('td', {class: 'n'}),
-    h('td'),
-    h('td', {class: 'rows-from', text: 'the files'}),
-    h('td'),
-  );
 }
 
 // The list of batches and the map, with their counts or why a count failed.
@@ -516,7 +385,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
-      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows, view.batchData.runs)),
+      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
   for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
@@ -533,13 +402,6 @@ function drawBatches() {
     status.className = failed ? 'bad' : '';
     status.replaceChildren(failed ?? '', ...pills(n ?? {}));
   }
-  if (view.batchData.runs !== null) {
-    const body = $('batches').tBodies[0];
-    // `fillList` replaces the rows when the list changes.
-    if (!body.querySelector('.runs-table')) body.prepend(runsRow());
-    const listed = view.runData?.rows.length;
-    body.querySelector('.runs-table .n').textContent = listed === undefined ? '' : `${listed} ${listed === 1 ? 'run' : 'runs'}`;
-  }
   if (view.map) {
     drawMap($('map'), view.map, {
       batch: {
@@ -554,8 +416,8 @@ function drawBatches() {
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
-// A click on a batch in the list (see `onChoose` in list.js), in the Batches
-// column of the Runs view or on the map shows the rows of that batch. Back
+// A click on a batch in the list (see `onChoose` in list.js), in "Rows from"
+// or on the map shows the rows of that batch. Back
 // then returns to the view left, also if the batch was the one shown.
 function choose(label) {
   if (label !== shownLabel()) return show(batchUrl(label), 'rows', 'pushState');
@@ -661,9 +523,19 @@ const chosenSpec = () => chosenSource().specs.find((s) => s.name === $('new-batc
 // without one.
 const chosenTitle = () => $('new-batch').elements.spec.selectedOptions[0]?.textContent ?? '';
 const fits = (choice, spec) => choice.name !== null && choice.specs.some((s) => s.name === spec);
-// The label of the batch whose results the source chosen reads; null if it
-// reads none, or there is no batch to read.
-const chosenUpstream = () => (way() === 'source' && chosenSource().reads !== null && $('new-batch').elements.upstream.value) || null;
+// The label of the batch chosen for each batch that the source chosen reads,
+// by the name of the read; null while one of them has no batch to read.
+function chosenUpstream() {
+  if (way() !== 'source') return {};
+  const chosen = {};
+  for (const select of $('new-reads').querySelectorAll('select')) {
+    if (!select.value) return null;
+    chosen[select.dataset.read] = select.value;
+  }
+  return chosen;
+}
+// `chosenUpstream()` as the query of api/sources/rows: NAME=LABEL each.
+const upstreamQuery = () => Object.entries(chosenUpstream() ?? {}).map(([read, label]) => `${read}=${label}`);
 
 // Lists the sources that fit the workflow chosen. The source a person chose
 // stays if it fits. Otherwise the source is that of the batch shown if it
@@ -707,18 +579,31 @@ function chooseSource() {
   if (kind === 'source') loadSourceRows(source.name);
 }
 
-// The batches that `source` can read, if it reads one: the batch shown if it
-// is one of them, else the first.
+// A select per batch that `source` reads, labelled with the name of the
+// read, of the batches it can read there: the batch shown if it is one of
+// them, else the first.
 function chooseUpstream(source) {
-  const reads = source?.reads ?? null;
-  const {upstream} = $('new-batch').elements;
-  $('new-reads').hidden = reads === null;
-  upstream.replaceChildren(...(source?.upstream ?? []).map((b) => h('option', {value: b.label, text: b.title})));
-  if (source?.upstream.some((b) => b.label === view.state?.label)) upstream.value = view.state.label;
-  $('new-reads-hint').textContent = reads === null ? '' : source.upstream.length ? `The rows come from the results of this batch of ${reads}.` : noUpstream(reads);
+  const reads = Object.entries(source?.reads ?? {});
+  $('new-reads').replaceChildren(
+    ...reads.map(([name, read]) => {
+      const offered = source.upstream[name];
+      const select = h('select', {id: `new-upstream-${name}`, 'data-read': name}, ...offered.map((b) => h('option', {value: b.label, text: b.title})));
+      if (offered.some((b) => b.label === view.state?.label)) select.value = view.state.label;
+      select.onchange = () => loadSourceRows(source.name);
+      const hint = offered.length ? `${capitalized(read)}.` : noUpstream(name, read);
+      return h('div', {class: 'field'}, h('label', {for: select.id, text: `Reads ${name}`}), select, h('small', {text: hint}));
+    }),
+  );
 }
 
-const noUpstream = (reads) => `This source reads the results of a batch of ${reads}, and there is none. Make one first.`;
+const noUpstream = (name, read) => `This source reads ${read} as ${name}, and there is none. Make one first.`;
+
+// What the source chosen reads and has no batch for, in words.
+const missingUpstream = () =>
+  Object.entries(chosenSource().reads)
+    .filter(([name]) => !chosenSource().upstream[name].length)
+    .map(([name, read]) => noUpstream(name, read))
+    .join(' ');
 
 // The text beside the Follow box.
 function drawFollowChoice() {
@@ -776,12 +661,13 @@ function chooseSpec() {
 }
 
 // Loads the rows of the source for the range. Only a complete row can be the
-// first or the last. A source that reads a batch has no rows without one.
+// first or the last. A source that reads batches has no rows until each has
+// a batch chosen.
 async function loadSourceRows(name) {
   const {elements} = $('new-batch');
   sourceRows = null;
   for (const end of [elements.first, elements.last]) end.replaceChildren();
-  if (chosenSource().reads !== null && !chosenUpstream()) {
+  if (!chosenUpstream()) {
     $('new-source-rows').replaceChildren();
     return;
   }
@@ -804,14 +690,14 @@ async function loadSourceRows(name) {
 // without marks.
 async function markRange(name = chosenSource().name) {
   const {first, last, later} = rangeChosen();
-  const upstream = chosenUpstream();
-  const ends = {name, ...(first && {first}), ...(last && {last}), ...(later && {later}), ...(upstream && {upstream})};
+  const upstream = upstreamQuery();
+  const ends = {name, ...(first && {first}), ...(last && {last}), ...(later && {later}), upstream};
   const said = (text) => {
     $('new-rows').textContent = text;
     if (sourceRows) drawRange(false);
   };
   const loaded = await request(`sources/rows?${query(ends)}`, {kind: 'source-rows', say: said});
-  if (!loaded || way() !== 'source' || chosenSource().name !== name || chosenUpstream() !== upstream) return null;
+  if (!loaded || way() !== 'source' || chosenSource().name !== name || upstreamQuery().join('&') !== upstream.join('&')) return null;
   sourceRows = loaded;
   drawRange();
   return loaded;
@@ -877,8 +763,7 @@ async function makeBatch(event) {
   };
   const [file] = elements.table.files;
   if (way() === FILE && !file) return say('Choose a table file.');
-  const {reads} = chosenSource();
-  if (way() === 'source' && reads !== null && !chosenUpstream()) return say(noUpstream(reads));
+  if (!chosenUpstream()) return say(missingUpstream());
   button.disabled = true;
   const [url, body] = way() === FILE
     ? [`batches/table?${query({...header, name: file.name})}`, file]
@@ -1123,7 +1008,7 @@ function renderSettings(state) {
 // so that a typed value stays while the page polls.
 function renderBatch(state) {
   const {header, label} = state;
-  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches, state.runs);
+  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches);
   const fixed = {
     Workflow: [header.workflow],
     'Rows from': from,
@@ -1634,9 +1519,9 @@ function openMenu(menu) {
 }
 
 // Shows the view `page`. A `chosen` view becomes `view.page` and is stored,
-// also in the entry of the history, for Back and Forward. The Batches and the
-// Runs view are of the workspace and use the full width; the right pane and
-// the Files menu are of the batch and show with its rows.
+// also in the entry of the history, for Back and Forward. The Batches view is
+// of the workspace and uses the full width; the right pane and the Files menu
+// are of the batch and show with its rows.
 function showPage(page, chosen = true) {
   if (chosen) {
     view.page = page;
@@ -1645,14 +1530,11 @@ function showPage(page, chosen = true) {
   }
   document.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === page)));
   $('view-rows').hidden = page !== 'rows';
-  $('view-runs').hidden = page !== 'runs';
   $('view-batches').hidden = page !== 'batches';
   document.querySelector('main').classList.toggle('wide', page !== 'rows');
   $('files').hidden = page !== 'rows';
-  if (page === 'runs') drawRuns();
-  if (page === 'batches' || page === 'runs') countBatches();
-  const grid = {rows, runs}[page];
-  grid?.built.then(() => grid.table.redraw());
+  if (page === 'batches') countBatches();
+  else rows?.built.then(() => rows.table.redraw());
 }
 
 function showTab(tab) {
@@ -1698,7 +1580,6 @@ function wire() {
     sourcePicked = true;
     chooseSource();
   };
-  newBatch.elements.upstream.onchange = () => loadSourceRows(chosenSource().name);
   newBatch.elements.first.onchange = () => {
     chooseFollow();
     markRange();
@@ -1817,8 +1698,8 @@ function wire() {
 
 // The page without a batch: at the root when the server redirects to no
 // batch, or at a batch that cannot be shown, with `why`. It shows the Batches
-// view, with "New batch" open if there is no batch, and the Runs view, loaded
-// once. No state is polled; the list of batches reloads with each count.
+// view, with "New batch" open if there is no batch. No state is polled; the
+// list of batches reloads with each count.
 async function showWorkspace(why = '') {
   document.body.classList.add('no-batch');
   document.body.inert = false;
@@ -1828,10 +1709,8 @@ async function showWorkspace(why = '') {
   if (!listed) return;
   showBatches(listed);
   if (!view.batchData.rows.length) openNewBatch();
-  const {application, runs} = view.batchData;
+  const {application} = view.batchData;
   if (application) document.title = $('title').textContent = application;
-  document.querySelector('[data-view="runs"]').hidden = runs === null;
-  if (runs !== null) loadRuns();
 }
 
 // The link of the header to the page that lists the workspaces, if the

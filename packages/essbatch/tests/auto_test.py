@@ -16,7 +16,6 @@ import pytest
 from ess.batch import (
     Batch,
     BatchManager,
-    CorrectedFiles,
     DefinitionWriteError,
     FilesTable,
     FolderDefinitions,
@@ -405,7 +404,7 @@ class Submits:
 
 
 def test_a_refusal_that_names_no_row_refuses_every_row_of_the_step(
-    files: CorrectedFiles, staged_binding: StagedFunction, sample: Measure
+    files: FakeFiles, staged_binding: StagedFunction, sample: Measure
 ) -> None:
     bind = [function_binding(PLAIN, staged_binding.function)]
     with closing(Workspace(proposal='p1', files=files, bind=bind)) as storeless:
@@ -451,7 +450,7 @@ def test_a_row_added_by_a_person_is_reduced_by_the_next_step(
 
 
 def test_a_row_whose_key_changes_is_added_and_reduced_under_its_new_key(
-    client: Client, sample: Measure, files: CorrectedFiles
+    client: Client, sample: Measure, files: FakeFiles
 ) -> None:
     def by_name(files: pd.DataFrame) -> pd.DataFrame:
         return pair(files).set_index('name', drop=False).rename_axis(KEY)

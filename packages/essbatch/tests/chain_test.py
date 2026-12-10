@@ -11,7 +11,6 @@ import pandas as pd
 import pytest
 from ess.batch import (
     BatchManager,
-    CorrectedFiles,
     FolderDefinitions,
     Intake,
     Range,
@@ -263,7 +262,7 @@ def _unused(params: Any) -> Any:
 
 
 def test_a_batch_read_whose_spec_has_several_outputs_that_fit_is_refused(
-    files: CorrectedFiles, definitions: FolderDefinitions
+    files: FakeFiles, definitions: FolderDefinitions
 ) -> None:
     two = WorkflowSpec(
         name='two',

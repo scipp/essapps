@@ -137,7 +137,7 @@ class Page:
     def __init__(self, pages: Pages, label: str) -> None:
         self.pages = pages
         self.label = label
-        pages.runs.list_again()
+        pages.list_again()
         self._columns: tuple[str, ...] | None = None
         self._fit()
         # The errors of the last failed submission that a cell or setting shows.
@@ -183,9 +183,9 @@ class Page:
             return
         self._columns = batch.parameter_columns
         self._cells = Fields(
-            batch.spec.params, self.pages.runs.listing, fields=batch.parameter_columns
+            batch.spec.params, self.pages.listing, fields=batch.parameter_columns
         )
-        self.draft = Draft(batch, self.pages.runs.listing)
+        self.draft = Draft(batch, self.pages.listing)
         self._titles = view.titles(batch.spec.params)
 
     def _follows(self) -> bool:
@@ -202,8 +202,8 @@ class Page:
         pages = self.pages
         return (
             self.batch.revision,
-            pages.runs.listing.cursor,
-            pages.runs.listing.revision,
+            pages.listing.cursor,
+            pages.listing.revision,
             pages.intake.manager.revision,
             pages.intake.following,
             pages.last_step.token(self.label),
@@ -215,13 +215,13 @@ class Page:
 
     def _list_again(self) -> None:
         """List the files again and refresh the pickers of the cells and the form."""
-        self.pages.runs.list_again()
-        self.draft.refresh(self.pages.runs.listing)
-        self._cells.refresh(self.pages.runs.listing)
+        self.pages.list_again()
+        self.draft.refresh(self.pages.listing)
+        self._cells.refresh(self.pages.listing)
 
     def _show_settings(self) -> None:
         """Show the batch's settings in the form, which then holds no change."""
-        self.draft.reset(self.batch.settings, self.pages.runs.listing)
+        self.draft.reset(self.batch.settings, self.pages.listing)
 
     def _states(
         self, keys: Sequence[str] | None = None
@@ -235,7 +235,7 @@ class Page:
         # The feed catches a record that ended after the last listing but
         # before ``_seen`` was read: ``_live`` holds the new value already, and
         # the listing lacks the record.
-        changes = self.batch.client.changes(after=self.pages.runs.listing.cursor)
+        changes = self.batch.client.changes(after=self.pages.listing.cursor)
         # A table changed by another caller may name files that the listing lacks.
         if changes.records or self._live() != self._seen:
             self._list_again()
@@ -261,7 +261,7 @@ class Page:
 
     @_locked
     def state(self, notice: str = '') -> State:
-        """Everything the page shows except a row's details, the plot and the runs."""
+        """Everything the page shows except a row's details and the plot."""
         batch = self.batch
         columns = batch.parameter_columns
         states, unusable = self._states()
@@ -312,7 +312,6 @@ class Page:
         return State(
             revision=self.revision,
             start=self.start,
-            runs=self.pages.runs.revision,
             batches=self.pages.batches().rows,
             label=self.label,
             title=header.title,
@@ -353,7 +352,7 @@ class Page:
                 view.submit_problem(e, named, titles) for e in self._submit_errors
             ],
             follow=self.pages.last_step.shown(self.label),
-            files_problem=self.pages.runs.listing.failure,
+            files_problem=self.pages.listing.failure,
             output=view.output(
                 self.pages.writing,
                 self.label,
@@ -375,7 +374,7 @@ class Page:
 
     def _cell_text(self, name: str, cell: Any) -> str:
         """What a cell of the column ``name`` that holds ``cell`` shows."""
-        listing = self.pages.runs.listing
+        listing = self.pages.listing
         return view.cell_text(listing, self.batch.spec.params, name, cell)
 
     def _row(
@@ -416,7 +415,7 @@ class Page:
             cells={
                 c: Cell(
                     value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
-                    text=view.text(self.pages.runs.listing, given.get(c, UNSET)),
+                    text=view.text(self.pages.listing, given.get(c, UNSET)),
                     problem=problems.get(c),
                     outputs=view.outputs(given.get(c, UNSET)),
                 )
@@ -441,7 +440,7 @@ class Page:
     def relist(self) -> str:
         """List the files again. No row changes."""
         self._list_again()
-        return 'Listed the runs again.'
+        return 'Listed the files again.'
 
     @_action
     def edit(self, edit: CellEdit) -> str:
@@ -728,7 +727,7 @@ class Page:
         columns (:meth:`~ess.batch.Batch.settable`). Raises as
         :meth:`Fields.set`.
         """
-        self.draft.fill(self.batch.settable(params), self.pages.runs.listing)
+        self.draft.fill(self.batch.settable(params), self.pages.listing)
 
     @_action
     def use_settings(self, key: str) -> str:
@@ -814,8 +813,8 @@ class Page:
         if record is None or state.spec_changed:
             # another spec's or an unbound spec's params are not this one's
             return RowDetail(key=key, reduced_with=None, created=None, differs=[])
-        given = Fields(self.batch.spec.params, self.pages.runs.listing)
-        given.set(record.request.params, self.pages.runs.listing)
+        given = Fields(self.batch.spec.params, self.pages.listing)
+        given.set(record.request.params, self.pages.listing)
         return RowDetail(
             key=key,
             reduced_with=forms.tree(given),

@@ -206,8 +206,6 @@ one of two ways:
                   column role to it. files then does not overwrite it, so
                   that what you added is not lost: add a run that arrives
                   later by hand. Suits a set of runs that is complete.
-A run corrected on the page (its Runs view) stores the correction in the
-folder, not in files.csv. The commands see it too, either way.
 
 workspace.json of the folder holds its proposal and its file source: "local",
 the files of files.csv, or "scicat:PROFILE", the raw datasets of the proposal
@@ -1989,7 +1987,7 @@ def _opened(given: _Context, command: _Command) -> _Result:
             raise ValueError(f'files.csv: {error}') from None
     allowed = file_sources([header.files])  # logs in at the first query
     try:
-        client, _, definitions = open_workspace(
+        client, definitions = open_workspace(
             folder, header, given.app.bindings, allowed=allowed
         )
     except RuntimeError as error:  # another process holds the folder

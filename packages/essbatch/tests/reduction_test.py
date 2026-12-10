@@ -11,7 +11,6 @@ import pandas as pd
 import pytest
 from ess.batch import (
     Batch,
-    CorrectedFiles,
     DefinitionWriteError,
     FolderDefinitions,
     RowState,
@@ -33,7 +32,6 @@ from ess.apps.testing import CountingClient, FakeFiles, FakeStore, StagedFunctio
 from ess.spec import (
     Binding,
     FileRef,
-    Referenced,
     RunFile,
     SampleRunFile,
     WorkflowSpec,
@@ -48,7 +46,6 @@ from .toys import (
     STAGED,
     Gate,
     Measure,
-    Offset,
     Outputs,
     Refusing,
     edit,
@@ -261,7 +258,7 @@ def test_an_empty_cell_of_a_column_with_a_default_gets_it(measured: Batch) -> No
 
 
 def test_an_empty_cell_of_a_parameter_that_takes_none_gives_none(
-    files: CorrectedFiles, sample: Measure
+    files: FakeFiles, sample: Measure
 ) -> None:
     sample(1, 'water')
     bind = [function_binding(OPTIONAL, lambda _: Outputs(total=1.0))]
@@ -276,7 +273,7 @@ def test_an_empty_cell_of_a_parameter_that_takes_none_gives_none(
 
 
 def test_a_whole_number_is_an_int_in_the_request_where_all_columns_are_numbers(
-    files: CorrectedFiles,
+    files: FakeFiles,
 ) -> None:
     bind = [function_binding(NUMBERS, lambda _: Outputs(total=1.0))]
     with local(proposal='p1', files=files, bind=bind) as client:
@@ -856,7 +853,7 @@ class Changing:
     identity there, or to no file for ``None``.
     """
 
-    def __init__(self, files: CorrectedFiles) -> None:
+    def __init__(self, files: FakeFiles) -> None:
         self.files = files
         self.names: dict[FileRef, FileRef | None] = {}
 
@@ -883,9 +880,7 @@ class Changing:
 
 
 @pytest.fixture
-def bound_twice(
-    files: CorrectedFiles, sample: Measure
-) -> Iterator[tuple[Client, Changing]]:
+def bound_twice(files: FakeFiles, sample: Measure) -> Iterator[tuple[Client, Changing]]:
     """A client that runs PLAIN and PLAIN_V2, of rows 1 and 2 reduced by PLAIN."""
     changing = Changing(files)
     bind = [
@@ -933,7 +928,7 @@ def test_a_changed_setting_is_found_when_no_result_s_files_are_known(
 
 
 @pytest.fixture
-def strict(files: CorrectedFiles, sample: Measure) -> Iterator[Client]:
+def strict(files: FakeFiles, sample: Measure) -> Iterator[Client]:
     """A client that runs STRICT, with sample run 1."""
     sample(1, 'water')
     bind = [function_binding(STRICT, lambda _: Outputs(total=1.0))]
@@ -1044,7 +1039,7 @@ class Redefined(BaseModel):
 
 
 def test_a_result_of_a_spec_of_the_same_version_but_another_definition_is_outdated(
-    files: CorrectedFiles, sample: Measure, tmp_path: Path
+    files: FakeFiles, sample: Measure, tmp_path: Path
 ) -> None:
     redefined = PLAIN.model_copy(update={'params': Redefined})
     sample(1, 'water')
@@ -1469,7 +1464,7 @@ def test_a_record_of_another_submitter_is_a_rows_result(
     assert measured.state()['1'].record == theirs
 
 
-def test_persisting_goes_with_the_batch(files: CorrectedFiles, sample: Measure) -> None:
+def test_persisting_goes_with_the_batch(files: FakeFiles, sample: Measure) -> None:
     store = FakeStore()
     binding = function_binding(PLAIN, lambda _: Outputs(total=1.0))
     sample(1, 'water')
@@ -1602,94 +1597,3 @@ def test_a_record_that_a_cell_reads_is_read_again_when_it_finishes(
 
     problems = measured.shown()[0]['2'].problems
     assert [e.msg for e in problems] == ['the record it reads is failed']
-
-
-# The files that a batch names
-
-
-class Background(BaseModel):
-    run: RunFile | None = None
-
-
-class NamingParams(BaseModel):
-    sample: RunFile
-    runs: list[RunFile] = Field(default_factory=list)
-    can: RunFile | None = None
-    background: Background = Field(default_factory=Background)
-    offset: Offset | Referenced[Offset] | None = None
-
-
-NAMING = WorkflowSpec(
-    name='naming',
-    version=1,
-    title='Naming',
-    description='A toy that names files in cells, lists, settings and groups.',
-    params=NamingParams,
-    outputs=Outputs,
-)
-
-
-@pytest.fixture
-def naming(files: CorrectedFiles, fake: FakeFiles) -> Iterator[Client]:
-    """A client that runs NAMING, with runs 1 to 5, identified as ``uuid:run-N``."""
-    for run in range(1, 6):
-        fake.measure(run, float(run))
-    bind = [function_binding(NAMING, lambda _: Outputs(total=1.0))]
-    with local(proposal='p1', files=files, bind=bind) as client:
-        yield client
-
-
-def identities(*numbers: int) -> set[FileRef]:
-    return {FileRef(file=f'uuid:run-{n}') for n in numbers}
-
-
-def naming_batch(
-    client: Client, cells: dict[str, dict[str, Any]], **settings: Any
-) -> Batch:
-    table = pd.DataFrame.from_dict(
-        {k: {'runs': None, 'offset': None, **c} for k, c in cells.items()},
-        orient='index',
-    )
-    return Batch(client, NAMING, label='n', table=table, settings=settings)
-
-
-def test_a_batch_names_the_files_of_its_cells_at_any_depth_by_identity(
-    naming: Client,
-) -> None:
-    batch = naming_batch(
-        naming,
-        {
-            'a': {'sample': 'run:1', 'runs': ['uuid:run-2', 'run:3']},
-            'b': {'sample': 'uuid:run-4', 'offset': 'r1.offset'},  # runs empty
-        },
-    )
-
-    assert batch.files() == identities(1, 2, 3, 4)
-
-
-def test_a_batch_names_the_files_of_its_settings_at_any_depth(naming: Client) -> None:
-    batch = naming_batch(
-        naming,
-        {'a': {'sample': 'run:1'}},
-        can=file(run=2),
-        background={'run': file(run=3)},
-    )
-
-    assert batch.files() == identities(1, 2, 3)
-
-
-def test_a_value_refused_names_no_file_and_hides_no_other(naming: Client) -> None:
-    batch = naming_batch(
-        naming, {'a': {'sample': 'run:1', 'runs': ['run:99']}}, can=file(run=98)
-    )
-
-    assert batch.files() == identities(1)
-
-
-def test_an_element_of_a_list_not_listed_hides_no_other_element(
-    naming: Client,
-) -> None:
-    runs = ['run:2', 'run:99', 'uuid:run-3']
-    batch = naming_batch(naming, {'a': {'sample': 'run:1', 'runs': runs}})
-
-    assert batch.files() == identities(1, 2, 3)

@@ -73,8 +73,6 @@ class App:
     The batches that a workspace opened with no batch gets, in the order they
     are made, by the kind of its file source (:data:`FILE_SOURCE_KINDS`).
     """
-    marks: type[BaseModel] | None = None
-    """The fields of a run that a person may correct in the Runs view."""
     views: Views = field(default_factory=dict)
     """
     The views of the results of a spec that the page offers, by spec name

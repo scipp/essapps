@@ -13,7 +13,6 @@ from ess.batch import (
     App,
     Batch,
     BatchManager,
-    CorrectedFiles,
     FileSources,
     FirstBatch,
     FolderDefinitions,
@@ -63,8 +62,9 @@ def fake(tmp_path: Path) -> FakeFiles:
 
 
 @pytest.fixture
-def files(fake: FakeFiles) -> CorrectedFiles:
-    return CorrectedFiles(fake)
+def files(fake: FakeFiles) -> FakeFiles:
+    """The file source of ``client``."""
+    return fake
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def staged_binding(gate: toys.Gate) -> StagedFunction:
 
 @pytest.fixture
 def workspace(
-    files: CorrectedFiles, staged_binding: StagedFunction, gate: toys.Gate
+    files: FakeFiles, staged_binding: StagedFunction, gate: toys.Gate
 ) -> Iterator[Workspace]:
     plain = function_binding(toys.PLAIN, staged_binding.function)
     find = function_binding(toys.FIND, _find)
@@ -595,8 +595,7 @@ def intake_on(folder: Path) -> Iterator[Intake]:
     """The intake of an application on the folder, with the sources by name."""
     module = import_module('cli_toys_batch_files')
     definitions = FolderDefinitions(folder)
-    files = CorrectedFiles(folder_files(folder), definitions=definitions)
-    with open_folder(folder, module.BINDINGS, files=files) as client:
+    with open_folder(folder, module.BINDINGS, files=folder_files(folder)) as client:
         manager = BatchManager(client, definitions=definitions)
         yield Intake(manager, sources=module.SOURCES)
 

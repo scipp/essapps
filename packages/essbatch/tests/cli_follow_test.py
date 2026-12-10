@@ -14,7 +14,6 @@ import pytest
 from ess.batch import (
     Batch,
     BatchManager,
-    CorrectedFiles,
     FolderDefinitions,
     Intake,
 )
@@ -22,7 +21,7 @@ from ess.batch.cli import follow, main
 
 from ess.apps import Client, Status, Stopped, Workspace
 from ess.apps.log import Event, Log
-from ess.apps.testing import FakeStore, StagedFunction
+from ess.apps.testing import FakeFiles, FakeStore, StagedFunction
 from ess.spec import function_binding
 
 from . import toys
@@ -189,7 +188,7 @@ class FullDisk(Log):
 
 
 def test_a_workspace_that_stopped_ends_the_steps(
-    files: CorrectedFiles,
+    files: FakeFiles,
     staged_binding: StagedFunction,
     definitions: FolderDefinitions,
     sample: toys.Measure,

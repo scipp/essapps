@@ -22,7 +22,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from anyio import to_thread
-from fastapi import APIRouter, Body, Depends, FastAPI, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -38,7 +38,6 @@ from .models import (
     BatchCounts,
     Batches,
     CellEdit,
-    Cells,
     Edit,
     HeaderEdit,
     Home,
@@ -54,7 +53,6 @@ from .models import (
     Reduce,
     RemoveBatch,
     RowDetail,
-    Runs,
     SourceChoice,
     SourceRows,
     State,
@@ -96,6 +94,23 @@ def _download(content: bytes, name: str, media: str) -> Response:
         media_type=media,
         headers={'Content-Disposition': f'attachment; filename="{name}"'},
     )
+
+
+def _named(pairs: Iterable[str]) -> dict[str, str]:
+    """
+    ``NAME=LABEL`` pairs as a dict. Raises :class:`~.errors.Rejected` for a
+    pair without ``=``.
+    """
+    named: dict[str, str] = {}
+    for pair in pairs:
+        name, equals, label = pair.partition('=')
+        if not equals:
+            raise Rejected(
+                f'upstream={pair}: give NAME=LABEL, the name that the source reads '
+                'a batch as and the label of that batch'
+            )
+        named[name] = label
+    return named
 
 
 def serve(app: FastAPI, *, port: int) -> None:
@@ -181,7 +196,7 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
 
     @batch.post('/api/relist')
     def relist(page: PageOfLabel) -> State:
-        """List the runs again; no row changes."""
+        """List the files again; no row changes."""
         return page.relist()
 
     @batch.post('/api/cells')
@@ -397,27 +412,17 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         first: str | None = None,
         last: str | None = None,
         later: bool = False,
-        upstream: str | None = None,
+        upstream: Annotated[list[str], Query()] = [],  # noqa: B006
     ) -> SourceRows:
         """
-        The rows of the row source ``name`` now, from the results of the
-        batch ``upstream`` if it reads one, each marked for a new batch of the
-        rows from ``first`` to ``last``, or of no row if ``later``.
+        The rows of the row source ``name`` now, each marked for a new batch
+        of the rows from ``first`` to ``last``, or of no row if ``later``.
+
+        ``upstream`` is repeated once per batch that the source reads, as
+        ``NAME=LABEL``: its name in the reads of the source, and the label of
+        the batch, such as ``?name=subtracted&upstream=runs=r1&upstream=iofq=i``.
         """
-        return pages.rows_of(name, first, last, later, upstream)
-
-    @workspace.get('/api/runs')
-    def runs() -> Runs:
-        return pages.runs.shown()
-
-    @workspace.post('/api/runs/cells')
-    def correct(body: CellEdit) -> Notice:
-        """Correct a field of runs. No batch table changes."""
-        return pages.runs.correct(body)
-
-    @workspace.post('/api/runs/cells/revert')
-    def revert_run(body: Cells) -> Notice:
-        return pages.runs.revert(body)
+        return pages.rows_of(name, first, last, later, _named(upstream))
 
     app.include_router(batch)
     app.include_router(workspace)

@@ -77,9 +77,6 @@ button.quiet { border-color: transparent; background: transparent; color: var(--
 button.quiet:hover:not(:disabled) { border-color: var(--line); background: var(--panel); }
 button.danger { border-color: var(--bad); background: var(--bad); color: #fff; font-weight: 600; }
 button.small { height: 24px; min-width: 24px; padding: 0 6px; }
-/* A button that shows another view, as a link among text. */
-button.view-link { height: auto; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
-button.view-link:hover { text-decoration: underline; }
 
 input[type="text"], input[type="email"], input[type="number"], input[type="datetime-local"], select {
   height: 28px;
@@ -129,8 +126,7 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   border-radius: 0;
   margin-left: -1px;
 }
-.views [data-view="batches"] { border-radius: var(--radius) 0 0 var(--radius); }
-.views [data-view="runs"], .views [data-view="batches"]:has(+ [hidden]) { border-radius: 0 var(--radius) var(--radius) 0; }
+.views [data-view="batches"] { border-radius: var(--radius); }
 .views .within { margin: 0 8px; color: var(--muted); font-size: 16px; }
 .views .batch {
   display: flex;
@@ -404,28 +400,6 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .tabulator-cell .text { overflow: hidden; text-overflow: ellipsis; }
 .tabulator-cell .muted { color: #9aa1ab; }
 .tabulator-cell.bad .muted { color: var(--bad); }
-.tabulator-cell.edited .text { font-style: italic; }
-.tabulator-cell.edited .text::after {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-left: 4px;
-  border-radius: 50%;
-  background: var(--accent);
-  vertical-align: 2px;
-}
-.tabulator-cell .revert {
-  opacity: 0;
-  height: 20px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font-size: 13px;
-}
-.tabulator-row:hover .revert,
-.tabulator-cell .revert:focus-visible { opacity: 1; }
 .tabulator-row .tabulator-cell.bad {
   box-shadow: inset 2px 0 0 var(--bad);
   background: var(--bad-soft);
@@ -460,12 +434,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
   text-align: left;
 }
 .list td { padding: 6px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
-.list a, .batch-links a, .summary a { color: var(--accent); text-decoration: none; }
-.list a:hover, .batch-links a:hover, .summary a:hover { text-decoration: underline; }
+.list a, .summary a { color: var(--accent); text-decoration: none; }
+.list a:hover, .summary a:hover { text-decoration: underline; }
 .list td small { margin-left: 8px; }
 .list td .pill { margin: 0 4px 2px 0; }
-.list tr.item, .list tr.runs-table { cursor: pointer; }
-.list tr.item:not([aria-current]):hover, .list tr.runs-table:hover { background: #f5f8fc; }
+.list tr.item { cursor: pointer; }
+.list tr.item:not([aria-current]):hover { background: #f5f8fc; }
 .list tr.item .text { cursor: text; }
 .list tr[aria-current="page"] { background: var(--accent-soft); }
 .list tr[aria-current="page"] a { font-weight: 600; }
@@ -564,6 +538,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .range { display: flex; gap: 16px; }
 .range select { max-width: 200px; }
 #new-range .source-rows { grid-column: 2; max-height: 168px; }
+/* A field per batch that the source reads, each a field of the form */
+#new-reads { display: contents; }
 /* Rarely filled: one line, more as the text grows. */
 .new-batch textarea { min-height: calc(1lh + 10px); }
 
@@ -603,7 +579,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 
 body[inert] main { opacity: 0.6; transition: opacity 0.1s 0.3s; }
 
-/* The page without a batch: the Batches and Runs views only */
+/* The page without a batch: the Batches view only */
 
 .no-batch [data-view="rows"], .no-batch .views .within, .no-batch #files, .no-batch main .right { display: none; }
 .no-batch main { grid-template-columns: minmax(0, 1fr); }

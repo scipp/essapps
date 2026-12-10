@@ -10,7 +10,7 @@ from one step to the next. :class:`~.intake.Intake` stores them in
 
 How a step works: ``packages/essbatch/docs/batch.md``, "Follow".
 Decision: ``docs/developer/adr/0013-follow-adds-the-rows-not-considered.md``.
-Cost: ``docs/developer/automatic-reduction.md``, "Why a step reads every file".
+Cost: ``docs/developer/automatic-reduction.md``, "Why a step reads every run".
 """
 
 from __future__ import annotations

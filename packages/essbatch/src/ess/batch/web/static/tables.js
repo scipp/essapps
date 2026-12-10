@@ -29,8 +29,6 @@ Tabulator.registerModule(Tooltip);
 
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
-const empty = (column) => (column.default ? `empty: ${column.default}` : 'empty');
-
 const matching = (options, text) =>
   options.filter((o) => o.toLowerCase().includes(text.trim().toLowerCase()));
 
@@ -161,38 +159,16 @@ const editorOf = (column, options, say) =>
     ? {editor: cellEditor(column, options, say)}
     : {editable: false};
 
-// With `revert`, a cell set by hand gets a button that restores its
-// `original` value.
-function cellFormatter(column, revert) {
+function cellFormatter(column) {
   return (cell) => {
-    const data = cell.getData();
     // A row drawn before the rows of new columns arrive has no such cell.
-    const c = data.cells[column.name] ?? {};
+    const c = cell.getData().cells[column.name] ?? {};
     const element = cell.getElement();
     element.classList.toggle('bad', Boolean(c.problem));
-    element.classList.toggle('edited', Boolean(c.edited));
     const shown = c.text
       ? h('span', {class: 'text', text: c.text})
       : h('span', {class: 'text muted', text: c.problem ? 'missing' : column.default || '—'});
-    const back = c.original || empty(column);
-    return h(
-      'span',
-      {class: 'cell'},
-      shown,
-      revert &&
-        c.edited &&
-        h('button', {
-          type: 'button',
-          class: 'revert',
-          title: `Set by hand. Back to ${back}`,
-          'aria-label': `Back to ${back}`,
-          text: '↺',
-          onclick: (event) => {
-            event.stopPropagation();
-            revert(data.key, column.name);
-          },
-        }),
-    );
+    return h('span', {class: 'cell'}, shown);
   };
 }
 
@@ -203,20 +179,17 @@ const withOutputs = (c) => (c.outputs?.length ? `${c.text}\n${c.outputs.join(', 
 function cellTooltip(column) {
   return (event, cell) => {
     const c = cell.getData().cells[column.name] ?? {};
-    if (c.problem) return c.problem;
-    if (c.edited) return `${c.text || empty(column)}, set by hand; it was ${c.original || empty(column)}`;
-    return withOutputs(c);
+    return c.problem || withOutputs(c);
   };
 }
 
 // Tabulator columns for the columns {name, title, editor, default} that the
 // server sends. `current()` returns the columns of the state shown, whose
-// options an editor lists. `revert(key, name)`, if given, restores a cell set
-// by hand. `menu(column)`, if given, returns the items of the header menu, in
-// the form of Tabulator's `headerMenu`.
+// options an editor lists. `menu(column)`, if given, returns the items of the
+// header menu, in the form of Tabulator's `headerMenu`.
 // A column gets a share of the free width by the width of its header, so
 // that the title shows whole where the grid has room.
-export function cellColumns(columns, {current, revert, say, menu}) {
+export function cellColumns(columns, {current, say, menu}) {
   const options = (column) => () => current().find((c) => c.name === column.name).editor.options;
   return columns.map((column) => {
     const items = menu?.(column) ?? [];
@@ -229,7 +202,7 @@ export function cellColumns(columns, {current, revert, say, menu}) {
       widthGrow: Math.max(1, header / 96),
       headerSort: false,
       cssClass: column.editor ? `editable ${column.editor.type}` : '',
-      formatter: cellFormatter(column, revert),
+      formatter: cellFormatter(column),
       tooltip: cellTooltip(column),
       ...(items.length > 0 && {headerMenu: items}),
       ...editorOf(column, options(column), say),

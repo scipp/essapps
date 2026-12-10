@@ -21,7 +21,6 @@ import yaml
 from ess.batch import (
     Batch,
     BatchManager,
-    CorrectedFiles,
     DefinitionStore,
     FolderDefinitions,
     Header,
@@ -63,6 +62,7 @@ from . import toys
 from .toys import (
     CHAINED,
     FIND,
+    FROM_RUNS,
     PLAIN,
     SOURCES,
     STAGED,
@@ -77,10 +77,6 @@ from .toys import (
 
 BINS = ['binning', 'bins']
 """The path of the number of bins in the settings form."""
-
-
-class Marks(BaseModel):
-    role: str | None = None
 
 
 def _points(*values: float) -> sc.DataArray:
@@ -149,8 +145,8 @@ def batch(manager: BatchManager, label: str) -> Batch:
 
 
 @pytest.fixture
-def pages(intake: Intake, files: CorrectedFiles) -> Pages:
-    return Pages(intake, views=VIEWS, files=files, marks=Marks)
+def pages(intake: Intake) -> Pages:
+    return Pages(intake, views=VIEWS)
 
 
 def opened(pages: Pages, label: str) -> TestClient:
@@ -166,23 +162,17 @@ def home(app: FastAPI) -> TestClient:
 
 
 def demo_pages(
-    client: Client,
-    files: CorrectedFiles,
-    definitions: FolderDefinitions,
-    header: WorkspaceHeader,
+    client: Client, definitions: FolderDefinitions, header: WorkspaceHeader
 ) -> Pages:
     """The pages of the demo on a workspace that :func:`demo.open_demo` opened."""
-    return pages_of(demo.DEMO_APP, client, files, definitions, header)
+    return pages_of(demo.DEMO_APP, client, definitions, header)
 
 
 def demo_app(
-    client: Client,
-    files: CorrectedFiles,
-    definitions: FolderDefinitions,
-    header: WorkspaceHeader,
+    client: Client, definitions: FolderDefinitions, header: WorkspaceHeader
 ) -> FastAPI:
     """The app of the demo on a workspace that :func:`demo.open_demo` opened."""
-    return create_app(demo_pages(client, files, definitions, header))
+    return create_app(demo_pages(client, definitions, header))
 
 
 def labelled(app: FastAPI, title: str) -> str:
@@ -346,15 +336,14 @@ def test_an_action_of_one_page_reaches_another_at_its_next_poll(
     assert polled.json()['revision'] > now['revision']
 
 
-def test_a_rescan_offers_the_runs_it_found_and_changes_no_row(
+def test_listing_the_files_again_offers_the_runs_found_and_changes_no_row(
     http: TestClient, sample: Measure
 ) -> None:
-    before = state(http)['runs']
     sample(4, 'salt')
 
     listed = http.post('/api/relist').json()
 
-    assert listed['runs'] > before  # the Runs view asks for the runs again
+    assert listed['notice'] == 'Listed the files again.'
     assert [row['key'] for row in listed['rows']] == ['1', '2', '3']
     (transmission,) = [c for c in listed['columns'] if c['name'] == 'transmission']
     assert any(o.startswith('run 1004') for o in transmission['editor']['options'])
@@ -857,7 +846,7 @@ class ParamsV2(BaseModel):
 
 
 def test_a_row_reduced_by_another_spec_version_is_outdated(
-    files: CorrectedFiles, sample: Measure, definitions: DefinitionStore
+    files: FakeFiles, sample: Measure, definitions: DefinitionStore
 ) -> None:
     v2 = PLAIN.model_copy(update={'version': 2, 'params': ParamsV2})
     bind = [function_binding(s, lambda _: Outputs(total=1.0)) for s in (PLAIN, v2)]
@@ -1078,12 +1067,12 @@ def kept_settings(store: DefinitionStore, label: str, params: dict[str, Any]) ->
 def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
     tmp_path: Path,
 ) -> None:
-    client, files, store, header = demo.open_demo(tmp_path)
+    client, store, header = demo.open_demo(tmp_path)
 
     with client:
-        label = labelled(demo_app(client, files, store, header), 'I(Q)')
+        label = labelled(demo_app(client, store, header), 'I(Q)')
         kept_settings(store, label, {'gone': 1})
-        shown = state(opened(demo_pages(client, files, store, header), label))
+        shown = state(opened(demo_pages(client, store, header), label))
 
     assert shown['settings_problem'] == (
         'Settings that this form cannot show: gone = 1: not a setting here; '
@@ -1094,13 +1083,13 @@ def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
 def test_settings_kept_that_the_form_cannot_show_are_named_and_kept_until_apply(
     tmp_path: Path,
 ) -> None:
-    client, files, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header = demo.open_demo(tmp_path)
     params = {'wavelength': 5.0, 'corrections': {'banks': 3, 'solid_angle': False}}
 
     with client:
-        label = labelled(demo_app(client, files, definitions, header), 'I(Q)')
+        label = labelled(demo_app(client, definitions, header), 'I(Q)')
         kept_settings(definitions, label, params)
-        page = opened(demo_pages(client, files, definitions, header), label)
+        page = opened(demo_pages(client, definitions, header), label)
         shown = state(page)
         still = definitions.load(SETTINGS.key(label), lambda d: d['params'])
         after = page.post('/api/settings/apply').json()
@@ -1146,14 +1135,13 @@ def flaky() -> Flaky:
 
 
 @pytest.fixture
-def kept(client: Client, fake: FakeFiles, sample: Measure, flaky: Flaky) -> TestClient:
-    """A page on a batch and runs whose definitions are :class:`Flaky`."""
+def kept(client: Client, sample: Measure, flaky: Flaky) -> TestClient:
+    """A page on a batch whose definitions are :class:`Flaky`."""
     sample(1, 'water')
     sample(2, 'sds')
     intake = Intake(BatchManager(client, definitions=flaky), sources=SOURCES)
     label = toys.from_pairs(intake, STAGED.name, title='Kept', label='kept')
-    files = CorrectedFiles(fake, definitions=flaky)
-    return opened(Pages(intake, files=files, marks=Marks), label)
+    return opened(Pages(intake), label)
 
 
 def test_a_change_the_definitions_cannot_keep_answers_422_and_nothing_changes(
@@ -1194,26 +1182,6 @@ def test_settings_not_kept_stay_in_the_form_to_apply_again(
     assert flaky.kept[SETTINGS.key('kept')]['params']['binning'] == {'bins': 7}
 
 
-def test_a_correction_of_several_runs_is_one_write_and_all_or_none(
-    kept: TestClient, flaky: Flaky
-) -> None:
-    keys = [r['key'] for r in kept.get('/api/runs').json()['rows'][:2]]
-    edit = {'keys': keys, 'column': 'role', 'value': 'transmission'}
-    saves = flaky.saves
-
-    flaky.fail = True
-    refused = kept.post('/api/runs/cells', json=edit)
-    roles = [
-        r['cells']['role']['edited'] for r in kept.get('/api/runs').json()['rows'][:2]
-    ]
-    flaky.fail = False
-    kept.post('/api/runs/cells', json=edit)
-
-    assert refused.status_code == 422
-    assert roles == [False, False]
-    assert flaky.saves == saves + 1
-
-
 def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
     tmp_path: Path,
 ) -> None:
@@ -1223,7 +1191,6 @@ def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
 
     client, page = served()
     with client:
-        run = page.get('/api/runs').json()['rows'][1]['key']
         page.post(
             '/api/cells', json={'keys': ['60303'], 'column': 'thickness', 'value': 2.5}
         )
@@ -1232,20 +1199,13 @@ def test_what_a_person_set_on_the_page_is_there_when_it_is_served_again(
             json={'path': ['wavelength', 'start'], 'op': 'set', 'value': 3},
         )
         page.post('/api/settings/apply')
-        page.post(
-            '/api/runs/cells',
-            json={'keys': [run], 'column': 'sample', 'value': 'moved'},
-        )
         before = state(page)
-        runs = page.get('/api/runs').json()
 
     client, page = served()
     with client:
         after = state(page)
-        assert page.get('/api/runs').json()['rows'] == runs['rows']
     wavelength = {tuple(n['path']): n for n in after['settings']}['wavelength',]
     assert wavelength['child']['children'][0]['value'] == 3.0
-    assert runs['rows'][1]['cells']['sample']['edited']
     assert after['rows'] == before['rows']
     assert after['settings'] == before['settings']
     shown = {r['key']: r for r in after['rows']}['60303']['cells']['thickness']
@@ -1912,35 +1872,6 @@ def test_columns_do_not_change_while_the_form_holds_a_change(
     assert form_bins(state(http)) == 9
 
 
-def test_a_correction_of_a_run_changes_no_row_and_can_be_taken_back(
-    http: TestClient, fake: FakeFiles
-) -> None:
-    key = fake.measure(4, 1.0, role='sample', sample='oil').file
-    http.post('/api/relist')
-    runs = state(http)['runs']
-    before = state(http)['rows']
-
-    edit = {'keys': [key], 'column': 'role', 'value': 'transmission'}
-    http.post('/api/runs/cells', json=edit)
-
-    assert state(http)['rows'] == before
-    (cell,) = [
-        r['cells']['role']
-        for r in http.get('/api/runs').json()['rows']
-        if r['key'] == key
-    ]
-    assert (cell['text'], cell['edited'], cell['original']) == (
-        'transmission',
-        True,
-        'sample',
-    )
-    assert state(http)['runs'] > runs
-    reverted = http.post(
-        '/api/runs/cells/revert', json={'keys': [key], 'column': 'role'}
-    ).json()
-    assert reverted == {'notice': 'Role set back on 1 run.'}
-
-
 # Forms, on a spec with a list and an optional group
 
 
@@ -1967,35 +1898,16 @@ FORMS = WorkflowSpec(
 
 
 @pytest.fixture
-def form(
-    fake: FakeFiles, files: CorrectedFiles, definitions: DefinitionStore
-) -> Iterator[TestClient]:
+def form(fake: FakeFiles, definitions: DefinitionStore) -> Iterator[TestClient]:
     """The page of a batch of ``FORMS``, with the mask files run 7 and run 8."""
     for run in (7, 8):
         fake.measure(run, {'pixels': [run]}, kind='mask')
     bind = [function_binding(FORMS, lambda _: BaseModel())]
-    with local(proposal='p1', files=files, bind=bind) as client:
+    with local(proposal='p1', files=fake, bind=bind) as client:
         pages = started(client, definitions)
         rows = pd.DataFrame(columns=['sample'])
         label = pages.intake.manager.create(FORMS.name, title='Forms', table=rows).label
         yield opened(pages, label)
-
-
-def test_a_correction_whose_runs_cannot_be_listed_says_that_it_was_kept(
-    http: TestClient, files: CorrectedFiles, fake: FakeFiles
-) -> None:
-    state(http)  # the page is made while the files can be listed
-    (run, *_) = http.get('/api/runs').json()['rows']
-    fake.list = lambda selector: (_ for _ in ()).throw(OSError('half written'))
-
-    edit = {'keys': [run['key']], 'column': 'role', 'value': 'sample'}
-    answer = http.post('/api/runs/cells', json=edit)
-
-    assert dict(files.corrections(FileRef(file=run['key']))) == {'role': 'sample'}
-    assert answer.status_code == 422
-    assert answer.json()['message'] == (
-        'Corrected, but the runs cannot be listed: half written'
-    )
 
 
 def settings(form: TestClient, edit: dict[str, Any]) -> dict[str, Any]:
@@ -2135,7 +2047,7 @@ CENTRED = WorkflowSpec(
 
 
 def test_a_picker_of_results_in_an_alternative_names_the_workflows_that_give_one(
-    files: CorrectedFiles, definitions: DefinitionStore
+    files: FakeFiles, definitions: DefinitionStore
 ) -> None:
     bind = [
         function_binding(spec, lambda _: BaseModel()) for spec in (MASKING, CENTRED)
@@ -2295,7 +2207,7 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     groups = demo_experiment.measurements()
     # The can D2O buffer, a sample in it, and Silica 20 nm, whose can is late.
     demo.measure(tmp_path, groups[0] + groups[1] + groups[4])
-    client, files, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header = demo.open_demo(tmp_path)
 
     def step() -> dict[str, dict[str, Any]]:
         app.state.pages.tick()
@@ -2305,7 +2217,7 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
         return {r['key']: r for r in state(subtracted)['rows']}
 
     with client:
-        app = demo_app(client, files, definitions, header)
+        app = demo_app(client, definitions, header)
         iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
         for page in (iofq, subtracted):
             page.post('/api/follow')
@@ -2337,10 +2249,10 @@ def test_the_demo_draws_the_sample_the_can_and_their_difference_of_one_row(
     groups = demo_experiment.measurements()
     # The can D2O buffer and a sample in it.
     demo.measure(tmp_path, groups[0] + groups[1])
-    client, files, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header = demo.open_demo(tmp_path)
 
     with client:
-        app = demo_app(client, files, definitions, header)
+        app = demo_app(client, definitions, header)
         iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
         for page in (iofq, subtracted):
             page.post('/api/follow')
@@ -2491,7 +2403,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'description': 'The second series',
             'follows': True,
             'row_source': 'pairs',
-            'upstream': None,
+            'upstream': {},
         },
         {
             'label': 'scan',
@@ -2499,7 +2411,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'description': '',
             'follows': False,
             'row_source': 'pairs',
-            'upstream': None,
+            'upstream': {},
         },
     ]
 
@@ -2532,25 +2444,6 @@ def test_a_page_learns_from_its_poll_that_another_batch_follows(
         ('Scan', False),
     ]
     assert http.get('/api/batches').json()['rows'] == listed
-
-
-def test_a_correction_on_one_page_shows_in_the_runs_view_of_another(
-    http: TestClient, pages: Pages, intake: Intake, fake: FakeFiles
-) -> None:
-    key = fake.measure(4, 1.0, role='sample', sample='oil').file
-    other = opened(
-        pages, intake.create(STAGED.name, title='Other', source='pairs').label
-    )
-    runs = state(other)['runs']
-
-    edit = {'keys': [key], 'column': 'role', 'value': 'transmission'}
-    http.post('/api/runs/cells', json=edit)
-
-    assert state(other)['runs'] > runs
-    shown = {
-        r['key']: r['cells']['role'] for r in other.get('/api/runs').json()['rows']
-    }
-    assert shown[key]['text'] == 'transmission'
 
 
 def test_counts_are_given_in_the_words_of_the_page(
@@ -2626,60 +2519,8 @@ def test_a_batch_that_cannot_be_counted_has_its_reason(
 
     counted = restarted(client, definitions).counts()
 
-    assert list(counted.rows) == list(counted.files) == ['a']
+    assert list(counted.rows) == ['a']
     assert 'table.json: not a table' in counted.failed['b']
-
-
-# The batches of each run
-
-
-def named(http: TestClient) -> dict[str, list[str]]:
-    """The identities of the files that each batch names, by label."""
-    return http.get('/api/batches/counts').json()['files']
-
-
-def test_the_counts_name_the_runs_of_each_batch_also_a_run_two_share(
-    http: TestClient, manager: BatchManager, client: Client
-) -> None:
-    manager.create(
-        'plain', title='Water', table=toys.rows(client).loc[['1']], label='w'
-    )
-
-    assert named(http) == {
-        'scan': [
-            'uuid:run-1',
-            'uuid:run-1001',
-            'uuid:run-1002',
-            'uuid:run-2',
-            'uuid:run-3',
-        ],
-        'w': ['uuid:run-1', 'uuid:run-1001'],
-    }
-
-
-def test_a_row_that_follow_adds_names_its_runs_in_the_next_count(
-    pages: Pages, intake: Intake, sample: Measure
-) -> None:
-    label = toys.from_pairs(intake, STAGED.name, title='Scan', follow=True)
-    page = TestClient(create_app(pages))
-    before = named(page)[label]
-    sample(1, 'water')
-
-    pages.tick()
-
-    assert (before, named(page)[label]) == ([], ['uuid:run-1', 'uuid:run-1001'])
-
-
-def test_a_run_named_otherwise_than_the_runs_view_lists_it_is_matched(
-    http: TestClient, batch: Batch, fake: FakeFiles
-) -> None:
-    fake.measure(7, 1.0, role='sample', sample='oil')
-    toys.edit(batch, '3', transmission='run:7')
-
-    listed = {r['key'] for r in http.get('/api/runs').json()['rows']}
-
-    assert 'uuid:run-7' in listed
-    assert 'uuid:run-7' in named(http)['scan']
 
 
 # Making a batch
@@ -2724,8 +2565,8 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
                 'default_columns': ['sample', 'transmission'],
             },
         ],
-        'reads': None,
-        'upstream': [],
+        'reads': {},
+        'upstream': {},
     }
     assert (none['name'], none['source_columns']) == (None, [])
     assert [s['name'] for s in none['specs']] == [
@@ -2743,7 +2584,7 @@ def test_the_sources_offer_the_specs_that_fit_and_the_parameters_a_cell_edits(
 
 
 def test_a_batch_without_a_source_has_a_column_per_required_reference_or_file(
-    files: CorrectedFiles, definitions: DefinitionStore
+    files: FakeFiles, definitions: DefinitionStore
 ) -> None:
     class Params(BaseModel):
         sample: SampleRunFile
@@ -2776,7 +2617,7 @@ def test_a_source_that_no_spec_fits_is_not_offered_and_no_source_always_is(
     class Odd(BaseModel):
         sample: Referenced[toys.Offset]  # a parameter sample accepts a file
 
-    odd = RowSource(pair, fills=Odd)
+    odd = RowSource(pair, fills=Odd, reads=toys.PAIRS.reads)
     manager = BatchManager(client, definitions=definitions)
 
     pages = Pages(Intake(manager, sources={'odd': odd}))
@@ -3194,7 +3035,8 @@ def test_the_root_without_a_batch_serves_the_page_and_the_routes_of_the_workspac
     assert page.headers['content-type'].startswith('text/html')
     assert http.get('/static/app.js').status_code == 200
     assert http.get('/api/batches').json()['rows'] == []
-    assert len(http.get('/api/runs').json()['rows']) == 2
+    rows = http.get('/api/sources/rows', params={'name': 'pairs'}).json()['rows']
+    assert [r['key'] for r in rows] == ['1']
 
 
 def test_the_root_is_not_kept_by_the_browser_with_or_without_a_batch(
@@ -3209,22 +3051,6 @@ def test_the_root_is_not_kept_by_the_browser_with_or_without_a_batch(
     assert (page.status_code, redirect.status_code) == (200, 307)
     assert page.headers['cache-control'] == 'no-store'
     assert redirect.headers['cache-control'] == 'no-store'
-
-
-def test_runs_are_corrected_without_a_batch(pages: Pages, sample: Measure) -> None:
-    sample(1, 'water')
-    http = TestClient(create_app(pages))
-    (run, *_) = http.get('/api/runs').json()['rows']
-    edit = {'keys': [run['key']], 'column': 'role', 'value': 'background'}
-
-    answer = http.post('/api/runs/cells', json=edit)
-
-    assert answer.json() == {'notice': 'Role corrected on 1 run.'}
-    (shown, *_) = http.get('/api/runs').json()['rows']
-    assert (shown['cells']['role']['text'], shown['cells']['role']['edited']) == (
-        'background',
-        True,
-    )
 
 
 def test_a_batch_whose_rows_cannot_be_read_answers_422_and_the_list_stays(
@@ -3257,8 +3083,6 @@ def test_a_batch_shows_while_the_files_cannot_be_listed(
     column = next(c for c in shown['columns'] if c['name'] == 'sample')
     assert column['editor']['options'] == []
     assert http.post('/api/plot', json={'keys': []}).json()['figures'] != []
-    runs = http.get('/api/runs').json()
-    assert (runs['rows'], runs['problem']) == ([], shown['files_problem'])
     fake.list = listed
     assert http.post('/api/relist').json()['files_problem'] is None
 
@@ -3697,9 +3521,7 @@ def reduce_rows(batch: Batch, keys: Sequence[str]) -> Record:
 
 
 @pytest.fixture
-def chained(
-    manager: BatchManager, files: CorrectedFiles, sample: Measure, fake: FakeFiles
-) -> Pages:
+def chained(manager: BatchManager, sample: Measure, fake: FakeFiles) -> Pages:
     """
     The pages of an intake of ``CHAINED`` with the batch ``find`` (Find) of
     runs 1 and 2, done. Run 2 takes its offset by run 1.
@@ -3709,7 +3531,7 @@ def chained(
     intake = Intake(manager, sources=CHAINED)
     intake.create(FIND.name, title='Find', source='samples', label='find')
     reduce_rows(manager.batch('find'), ['1', '2'])
-    return Pages(intake, files=files, marks=Marks)
+    return Pages(intake)
 
 
 CHAIN = {'title': 'Chain', 'source': 'offset-by', 'spec': PLAIN.name}
@@ -3720,7 +3542,7 @@ CHAIN = {'title': 'Chain', 'source': 'offset-by', 'spec': PLAIN.name}
 def chain(chained: Pages) -> TestClient:
     """The page of the batch Chain, made from ``offset-by`` reading ``find``."""
     made = TestClient(create_app(chained)).post(
-        '/api/batches', json=CHAIN | {'upstream': 'find'}
+        '/api/batches', json=CHAIN | {'upstream': {'find': 'find'}}
     )
     assert made.status_code == 200, made.json()
     return opened(chained, made.json()['label'])
@@ -3742,8 +3564,11 @@ def test_a_source_that_reads_a_batch_is_offered_with_the_batches_it_can_read(
     before = offered()
     pages.intake.create(FIND.name, title='Find', source='samples', label='find')
 
-    assert (before['reads'], before['upstream']) == ('Find', [])
-    assert offered()['upstream'] == [{'label': 'find', 'title': 'Find'}]
+    assert (before['reads'], before['upstream']) == (
+        {'find': 'a batch of Find'},
+        {'find': []},
+    )
+    assert offered()['upstream'] == {'find': [{'label': 'find', 'title': 'Find'}]}
 
 
 def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
@@ -3783,11 +3608,11 @@ def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     chained: Pages,
 ) -> None:
     workspace = TestClient(create_app(chained))
-    asked = {'name': 'offset-by', 'upstream': 'find'}
+    asked = {'name': 'offset-by', 'upstream': 'find=find'}
 
     listed = workspace.get('/api/sources/rows', params=asked).json()
     unread = workspace.post('/api/batches', json=CHAIN)
-    made = workspace.post('/api/batches', json=CHAIN | {'upstream': 'find'}).json()
+    made = workspace.post('/api/batches', json=CHAIN | {'upstream': {'find': 'find'}})
 
     assert [(r['key'], r['mark']) for r in listed['rows']] == [
         ('1', 'incomplete'),
@@ -3795,7 +3620,67 @@ def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     ]
     assert unread.status_code == 422
     assert unread.json()['message'].startswith('The batch was not made: the source')
-    assert [r['key'] for r in state(opened(chained, made['label']))['rows']] == ['2']
+    assert [r['key'] for r in state(opened(chained, made.json()['label']))['rows']] == [
+        '2'
+    ]
+
+
+@pytest.fixture
+def from_runs(manager: BatchManager, sample: Measure) -> Pages:
+    """
+    The pages of an intake of ``FROM_RUNS`` with the batch ``runs`` of a row
+    per run, and the batch ``find`` of the sample runs 1 and 2, done.
+    """
+    sample(1, 'water')
+    sample(2, 'sds')
+    intake = Intake(manager, sources=FROM_RUNS)
+    intake.create(FIND.name, title='Runs', source='runs', label='runs')
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    reduce_rows(manager.batch('find'), ['1', '2'])
+    return Pages(intake)
+
+
+def test_a_source_that_reads_two_batches_is_offered_the_batches_of_each(
+    from_runs: Pages,
+) -> None:
+    offered = TestClient(create_app(from_runs)).get('/api/sources').json()
+
+    (shifted,) = (s for s in offered if s['name'] == 'shifted')
+    assert shifted['reads'] == {
+        'runs': 'a batch with the columns sample, role and name',
+        'find': 'a batch of Find',
+    }
+    runs, find = {'label': 'runs', 'title': 'Runs'}, {'label': 'find', 'title': 'Find'}
+    assert shifted['upstream'] == {'runs': [runs], 'find': [find, runs]}
+
+
+def test_the_rows_of_a_source_that_reads_two_batches_are_listed_from_both(
+    from_runs: Pages,
+) -> None:
+    workspace = TestClient(create_app(from_runs))
+    upstream = ['runs=runs', 'find=find']
+
+    listed = workspace.get(
+        '/api/sources/rows', params={'name': 'shifted', 'upstream': upstream}
+    )
+    lacking = workspace.get(
+        '/api/sources/rows', params={'name': 'shifted', 'upstream': upstream[:1]}
+    )
+    unnamed = workspace.get(
+        '/api/sources/rows', params={'name': 'shifted', 'upstream': ['runs']}
+    )
+
+    assert [(r['key'], r['mark']) for r in listed.json()['rows']] == [
+        ('1', 'taken'),
+        ('2', 'taken'),
+    ]
+    assert lacking.json()['message'] == (
+        'The source shifted reads a batch as find: give its label.'
+    )
+    assert unnamed.json()['message'] == (
+        'upstream=runs: give NAME=LABEL, the name that the source reads a batch as '
+        'and the label of that batch'
+    )
 
 
 def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(
@@ -3805,11 +3690,11 @@ def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(
 
     assert (listed['Find']['row_source'], listed['Find']['upstream']) == (
         'samples',
-        None,
+        {},
     )
     assert (listed['Chain']['row_source'], listed['Chain']['upstream']) == (
         'offset-by',
-        'find',
+        {'find': 'find'},
     )
 
 
@@ -3821,8 +3706,8 @@ def test_a_source_json_that_cannot_be_read_leaves_the_list_of_batches(
 
     listed = {b['title']: b for b in chain.get('/api/batches').json()['rows']}
 
-    assert (listed['Find']['row_source'], listed['Find']['upstream']) == (None, None)
-    assert listed['Chain']['upstream'] == 'find'
+    assert (listed['Find']['row_source'], listed['Find']['upstream']) == (None, {})
+    assert listed['Chain']['upstream'] == {'find': 'find'}
 
 
 def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(

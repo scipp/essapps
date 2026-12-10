@@ -16,7 +16,6 @@ from typing import Any
 import pytest
 from ess.batch import (
     BatchManager,
-    CorrectedFiles,
     FolderDefinitions,
     Intake,
 )
@@ -26,7 +25,6 @@ from ess.batch.web.errors import Rejected
 from ess.batch.web.models import CellEdit, Edit, NewBatch, Reduce, State
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
 
 from ess.apps import Client, Status
 from ess.apps.testing import FakeFiles
@@ -37,14 +35,9 @@ from .toys import SOURCES, STAGED, STAGED_NAMES, Gate, Measure
 BINS = ['binning', 'bins']
 
 
-class Marks(BaseModel):
-    role: str | None = None
-    sample: str | None = None
-
-
 @pytest.fixture
-def pages(intake: Intake, files: CorrectedFiles) -> Pages:
-    return Pages(intake, files=files, marks=Marks)
+def pages(intake: Intake) -> Pages:
+    return Pages(intake)
 
 
 @pytest.fixture
@@ -95,8 +88,9 @@ def test_a_step_shows_new_rows_and_runs_and_reduces_them(
 
     after = page.state()
     assert after.revision > before.revision
-    assert page.pages.runs.shown().revision > before.runs  # type: ignore[operator]
-    assert len(page.pages.runs.shown().rows) == 3
+    (column,) = (c for c in after.columns if c.name == 'sample')
+    assert column.editor is not None
+    assert {'run 1 (sample)', 'run 2 (sample)'} <= set(column.editor.options)
     # oil waits for its transmission run
     assert statuses(after) == {'water': 'running'}
     assert (after.follow.failure, after.follow.incomplete) == (None, 1)
@@ -119,24 +113,13 @@ def test_a_row_that_waits_is_added_and_reduced_once_it_is_complete(
 
 
 def revisions(page: Page) -> tuple[int, int]:
-    return page.revision, page.pages.runs.revision
-
-
-def correct_and_poll(page: Page) -> None:
-    """Correct a run, and poll the page at once, as the page does after one."""
-    run = page.pages.runs.shown().rows[0].key
-    page.pages.runs.correct(CellEdit(keys=[run], column='sample', value='tea'))
-    page.poll(page.revision, page.start)
+    return page.revision, page.pages.listing.revision
 
 
 @pytest.mark.parametrize(
     'action',
-    [
-        lambda page: None,
-        lambda page: page.relist(),
-        lambda page: correct_and_poll(page),
-    ],
-    ids=['nothing', 'rescan', 'correction'],
+    [lambda page: None, lambda page: page.relist()],
+    ids=['nothing', 'rescan'],
 )
 def test_a_step_that_finds_nothing_new_changes_no_revision(
     page: Page, client: Client, sample: Measure, action: Any
@@ -380,14 +363,13 @@ def test_a_step_that_raises_is_said_and_the_next_step_runs(
     client: Client,
     sample: Measure,
     fake: FakeFiles,
-    files: CorrectedFiles,
 ) -> None:
     sample(1, 'water')
     nameless = fake.measure(7, 1.0, role='transmission')  # the source needs a name
 
     page.pages.tick()
     failed = page.state().follow
-    files.correct(nameless, sample='oil')
+    fake.correct(nameless, sample='oil')
     page.pages.tick()
 
     assert failed is not None
@@ -766,21 +748,16 @@ def test_the_failure_of_a_step_shows_on_the_page_of_the_batch_that_follows_only(
 
 
 @pytest.fixture
-def unmarked(intake: Intake, label: str) -> tuple[Pages, Page]:
-    """
-    Pages without a Runs view, and the page of a batch that does not follow,
-    once a step on ``label`` has run.
-    """
-    pages = Pages(intake)
+def other(pages: Pages, intake: Intake, label: str) -> Page:
+    """The page of a batch that does not follow, once a step on ``label`` has run."""
     other = pages.page(intake.create(STAGED.name, title='Other', source='pairs').label)
     pages.tick()
-    return pages, other
+    return other
 
 
 def test_a_run_that_a_step_finds_reaches_the_pickers_of_another_page(
-    unmarked: tuple[Pages, Page], sample: Measure
+    pages: Pages, other: Page, sample: Measure
 ) -> None:
-    pages, other = unmarked
     seen = other.revision
     sample(1, 'water', partner=False)  # a row that waits, so no record is made
 
@@ -794,9 +771,8 @@ def test_a_run_that_a_step_finds_reaches_the_pickers_of_another_page(
 
 
 def test_files_that_a_step_cannot_list_are_said_on_another_page_until_listed(
-    unmarked: tuple[Pages, Page], fake: FakeFiles
+    pages: Pages, other: Page, fake: FakeFiles
 ) -> None:
-    pages, other = unmarked
     listed = fake.list
     fake.list = lambda selector: (_ for _ in ()).throw(OSError('half written'))
 
@@ -840,23 +816,6 @@ def test_why_follow_refused_rows_of_one_batch_is_not_said_on_the_next_that_follo
 
     assert reasons(refused)['water'].startswith('Follow could not reduce it: ')
     assert reasons(other.state()) == {'water': ''}
-
-
-def test_a_correction_on_another_page_moves_the_version_of_the_runs_once(
-    page: Page, pages: Pages, intake: Intake, sample: Measure
-) -> None:
-    sample(1, 'water')
-    other = pages.page(intake.create(STAGED.name, title='Other', source='pairs').label)
-    pages.tick()
-    before = pages.runs.revision
-
-    run = pages.runs.shown().rows[0].key
-    pages.runs.correct(CellEdit(keys=[run], column='sample', value='tea'))
-    other.poll(other.revision, other.start)
-    pages.tick()
-    pages.tick()
-
-    assert pages.runs.revision == before + 1
 
 
 def test_the_counts_of_the_batch_that_follows_are_the_chips_of_its_page(

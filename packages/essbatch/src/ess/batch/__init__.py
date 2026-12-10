@@ -8,7 +8,6 @@ Guide for application developers: ``packages/essbatch/docs/batch.md``.
 """
 
 from .app import App, FirstBatch
-from .corrections import CorrectedFiles
 from .definition import DefinitionStore, DefinitionWriteError, FolderDefinitions, Header
 from .intake import Intake
 from .manager import BatchManager
@@ -47,7 +46,6 @@ __all__ = [
     'App',
     'Batch',
     'BatchManager',
-    'CorrectedFiles',
     'DefinitionStore',
     'DefinitionWriteError',
     'FileSources',
