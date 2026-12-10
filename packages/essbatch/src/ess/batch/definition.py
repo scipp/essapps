@@ -418,7 +418,8 @@ SETTINGS = Entry('settings', template_data, template_of)
 TABLE = Entry('table', data_of, table_of)
 """Read as stored; :meth:`.manager.BatchManager.batch` types it for the spec."""
 SOURCE = Entry('source', _source_data, partial(_checked, TypeAdapter(SourceEntry)))
-EXPORT_OPTIONS = _adapted('export_options', ExportOptions)
+# Folders of format 2 hold this file as output_options.json.
+EXPORT_OPTIONS = _adapted('output_options', ExportOptions)
 PUBLISH = _adapted('publish', Publishing)
 
 LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, EXPORT_OPTIONS, PUBLISH)

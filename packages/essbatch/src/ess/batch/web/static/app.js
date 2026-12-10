@@ -1613,11 +1613,15 @@ function showPage(page, chosen = true) {
   else rows?.built.then(() => rows.table.redraw());
 }
 
-function showTab(tab) {
+const TABS = ['settings', 'result', 'row', 'export', 'batch'];
+
+function showTab(name) {
+  // A tab stored before a rename, such as `output`, has no pane.
+  const tab = TABS.includes(name) ? name : 'result';
   view.tab = tab;
   remember();
   document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-  for (const name of ['settings', 'result', 'row', 'export', 'batch']) $(`tab-${name}`).hidden = name !== tab;
+  for (const pane of TABS) $(`tab-${pane}`).hidden = pane !== tab;
   if (tab === 'row' && view.state) loadRow();
   if (tab === 'result' && !$('plot').hidden) plots().forEach((plot) => Plotly.Plots.resize(plot));
 }

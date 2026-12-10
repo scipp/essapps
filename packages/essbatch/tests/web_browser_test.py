@@ -1745,6 +1745,23 @@ def test_each_batch_keeps_its_filter_selection_and_sort_and_the_page_its_tab(
     assert names.all_inner_texts() == ['oil', 'sds', 'water']
 
 
+def test_a_tab_stored_under_a_name_that_no_tab_has_shows_the_result(
+    page: Any,
+) -> None:
+    page.click('[data-tab=settings]')
+    page.evaluate("""() => {
+      const key = Object.keys(sessionStorage).find(
+        (k) => sessionStorage.getItem(k).includes('"tab"'));
+      sessionStorage.setItem(key, JSON.stringify({page: 'rows', tab: 'output'}));
+    }""")
+
+    page.reload()
+
+    page.wait_for_selector('#rows .tabulator-row')
+    assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
+    assert page.is_visible('#tab-result')
+
+
 def test_nothing_of_the_batch_before_stays_after_a_change(
     second: str, page: Any, url: str, client: Client, manager: BatchManager
 ) -> None:

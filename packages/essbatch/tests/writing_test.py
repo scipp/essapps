@@ -65,6 +65,15 @@ def test_export_options_set_are_kept_with_the_batch(
     assert again.options(done_batch.label) == options
 
 
+def test_export_options_are_stored_in_the_file_that_older_workspaces_hold(
+    writing: Writing, done_batch: Batch, tmp_path: Path
+) -> None:
+    writing.set_options(done_batch.label, ExportOptions(format='text'))
+
+    stored = [p.name for p in (tmp_path / 'workspace').rglob('*options.json')]
+    assert stored == ['output_options.json']
+
+
 @pytest.mark.parametrize(
     ('options', 'match'),
     [

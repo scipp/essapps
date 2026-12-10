@@ -947,13 +947,13 @@ It shows a parameter or an output by its title, else by its name in words: an ou
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
 | `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
 | `definitions/labels/<label>/source.json` | `{"row_source": "measured-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": {"runs": "runs"}}` | `Intake` |
-| `definitions/labels/<label>/export_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
+| `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
 | `definitions/format.json` | `{"format": 2}`: the format of the files above | `FolderDefinitions`, before its first write |
 | `store/`, the log | the records | the workspace |
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
 
-`source.json` exists only for a batch made from a row source, `export_options.json` once export options are set, and `publish.json` once a result is published.
+`source.json` exists only for a batch made from a row source, `output_options.json` once export options are set, and `publish.json` once a result is published.
 Each file of `definitions/` has one writer, and `FolderDefinitions` writes it whole through a temporary file.
 `write_workspace_header` writes `workspace.json` whole through a temporary file; nothing changes it once it is written.
 `settings.json` has the shape of a template file of the client, and `table.json` that of pandas' `to_json(orient='table')`.
