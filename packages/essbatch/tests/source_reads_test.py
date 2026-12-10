@@ -32,9 +32,7 @@ def _offsets(scaled: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({'offset': scaled['offset']}, index=scaled.index)
 
 
-def test_a_field_with_a_default_reads_its_column_where_the_batch_table_has_it() -> (
-    None
-):
+def test_a_field_with_a_default_reads_its_column_where_the_batch_table_has_it() -> None:
     table = pd.DataFrame(
         {'sample': ['run:1'], 'name': ['water']}, index=pd.Index(['1'], name=KEY)
     )
@@ -98,7 +96,7 @@ def intake(tmp_path: Path) -> Iterator[Intake]:
 
 def _scaled(intake: Intake, source: str) -> None:
     """The batch ``s`` of both samples, reduced, then with a new factor."""
-    batch =intake.create(SCALE.name, title='Scaled', source=source, label='s')
+    batch = intake.create(SCALE.name, title='Scaled', source=source, label='s')
     intake.manager.client.wait(list(batch.reduce(['1', '2']).values()))
     batch.settings = {'factor': 2.0}
     assert {k: s.status for k, s in batch.state().items()} == {

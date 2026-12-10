@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Literal, NamedTuple
 
@@ -94,6 +94,10 @@ class RowState:
     newer:
         The references of the row, in its cells and the settings, to a record
         whose row has a newer result. Neither a problem nor part of the status.
+    final:
+        Whether the row is not reduced again: its batch reduces a row once,
+        and its result completed and is ``done``, ``settings changed`` or
+        ``cleared``. An ``outdated`` result is not final.
     """
 
     key: str
@@ -107,6 +111,7 @@ class RowState:
     settings_changed: bool = False
     overrides: frozenset[str] = frozenset()
     newer: tuple[Newer, ...] = ()
+    final: bool = False
 
     @property
     def status(self) -> RowStatus:
@@ -250,6 +255,7 @@ def row_states(
     overrides: Mapping[str, AbstractSet[str]],
     newer: Mapping[str, Record] = MappingProxyType({}),
     settings: Mapping[str, Any] = MappingProxyType({}),
+    once: bool = False,
 ) -> dict[str, RowState]:
     """
     The state of each row of ``cells``, by key.
@@ -283,6 +289,8 @@ def row_states(
         ``settings`` reference, by the ID of the record read.
     settings:
         The settings outside the columns, which every row uses.
+    once:
+        Whether the batch reduces a row once (:attr:`RowState.final`).
     """
     refused = refused or {}
     states = {}
@@ -305,7 +313,7 @@ def row_states(
             key, row, parameter_columns, status, cleared if reduced else {}
         )
         found_problems += refused.get(key, ())
-        states[key] = RowState(
+        state = RowState(
             key=key,
             record=record,
             record_status=row_status,
@@ -327,15 +335,20 @@ def row_states(
                 if isinstance(ref, OutputRef) and ref.record in newer
             ),
         )
+        final = state.status in ('done', 'settings changed', 'cleared')
+        states[key] = replace(state, final=final) if once else state
     return states
 
 
 def ready(states: Mapping[str, RowState]) -> list[str]:
-    """The keys of the rows that can be reduced now: complete and not running."""
+    """
+    The keys of the rows that can be reduced now: complete, not running, and
+    not :attr:`RowState.final`.
+    """
     return [
         k
         for k, s in states.items()
-        if not s.problems and s.record_status is not Status.PENDING
+        if not s.problems and s.record_status is not Status.PENDING and not s.final
     ]
 
 
@@ -343,7 +356,7 @@ def with_changed_settings(states: Mapping[str, RowState]) -> list[str]:
     """
     The rows of :attr:`RowState.settings_changed`; none in states not compared.
     """
-    return [k for k, s in states.items() if s.settings_changed]
+    return [k for k, s in states.items() if s.settings_changed and not s.final]
 
 
 def left_to_reduce(states: Mapping[str, RowState]) -> list[str]:

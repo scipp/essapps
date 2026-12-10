@@ -167,6 +167,11 @@ class Batch:
         The parameters that the row source of the batch fills
         (:attr:`~.source.RowSource.source_columns`). An empty cell there makes
         the row incomplete, whatever the settings and the default.
+    once:
+        Whether a row is reduced once: a row whose result is ``done``,
+        ``settings changed`` or ``cleared`` is not reduced again, and
+        :meth:`clear` clears nothing. For an export whose effect cannot be
+        undone, such as a dataset in the catalogue.
 
     Attributes
     ----------
@@ -198,8 +203,10 @@ class Batch:
         persist: bool | Sequence[str] = False,
         definitions: DefinitionStore | None = None,
         source_columns: Collection[str] = (),
+        once: bool = False,
     ) -> None:
         self.client = client
+        self.once = once
         self.spec = spec
         self.label = label
         self.source_columns = frozenset(source_columns)
@@ -571,6 +578,7 @@ class Batch:
             overrides=overrides,
             newer=newer,
             settings=settings,
+            once=self.once,
         )
         return states, state.problems(None, settings, (), status, cleared)
 
@@ -712,10 +720,24 @@ class Batch:
         Raises ``SubmitError`` if a row cannot run or is still running, naming
         its key and column. A reason about the settings outside the columns,
         such as a reference to a cleared record, appears once, without a key.
+        In a batch that reduces a row once, it raises for a row whose
+        result is final (:attr:`.state.RowState.final`).
         """
         cells, found = self._cells_and_results(keys)
         states, settings = self._states(cells, found, None, {})
         rows = [e for k in keys for e in (*states[k].problems, *_running(states[k]))]
+        if self.once and found:
+            compared = self.state(list(found))
+            rows += [
+                FieldError(
+                    k,
+                    (),
+                    f'its result is {compared[k].status}; a row of '
+                    f'{self.spec.title} runs once',
+                )
+                for k in keys
+                if k in compared and compared[k].final
+            ]
         refused = [*settings, *rows]
         if refused:
             raise SubmitError(refused)
@@ -782,7 +804,8 @@ class Batch:
 
         Raises ``KeyError`` naming a key that is no row. Raises ``ValueError``,
         and clears nothing, if a record is running or another reads it, worded
-        by :func:`clear_refusal`.
+        by :func:`clear_refusal`. A batch that reduces a row once clears
+        nothing, so that its results keep their outputs.
         """
         if keys is not None and (
             unknown := [k for k in keys if k not in self._table.index]
@@ -791,7 +814,7 @@ class Batch:
         records = [
             r
             for r in self.client.records(label=self.label)
-            if keys is None or r.member in keys
+            if (keys is None or r.member in keys) and not self.once
         ]
         stages = {} if self.stage is None else {self.stage: self.label}
         clear_records(self.client, records, self.definitions, stages)

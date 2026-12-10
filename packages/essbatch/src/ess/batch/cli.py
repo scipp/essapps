@@ -53,7 +53,7 @@ from . import frames
 from .app import App, imported, imported_app
 from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
-from .export import by_writer, export_table
+from .export import by_writer, export_table, exports_root, is_export_spec
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
@@ -459,15 +459,21 @@ class _Context:
         if self.folder is None:
             raise RuntimeError('the command does not open the folder')
         client, definitions = self.folder
-        return BatchManager(client, definitions=definitions, staged=self.app.staged)
+        return BatchManager(
+            client,
+            definitions=definitions,
+            staged=self.app.staged,
+            once=self.app.once,
+            exports=exports_root(self.args.workspace),
+        )
 
     def batch(self, label: str) -> Batch:
         """The batch of ``label``; ``ValueError`` if the label has none."""
         return self.manager.batch(_known(self.manager, label))
 
     def intake(self) -> Intake:
-        """The batches of the folder, with the row sources."""
-        return Intake(self.manager, sources=self.app.sources)
+        """The batches of the folder, with the row sources and the export sources."""
+        return Intake(self.manager, sources=self.app.row_sources)
 
 
 def _known(manager: BatchManager, label: str) -> str:
@@ -566,10 +572,14 @@ def _names(given: _Context, names: Iterable[str]) -> list[str] | str:
 
 
 def _specs(given: _Context) -> pd.DataFrame:
-    """A row per spec bound: name, version, title, and the names of its outputs."""
+    """
+    A row per spec bound, but the export specs: name, version, title, and the
+    names of its outputs.
+    """
     specs = [
         [spec.name, spec.version, spec.title, _names(given, spec.outputs.model_fields)]
         for spec in given.client.specs()
+        if not is_export_spec(spec)
     ]
     return pd.DataFrame(specs, columns=['name', 'version', 'title', 'outputs'])
 
@@ -583,7 +593,7 @@ def _template(given: _Context) -> str:
         spec = given.client.spec_named(args.spec)
     except KeyError as error:
         raise ValueError(f'{error.args[0]}; specs lists them') from None
-    return template_to_fill(spec, given.client.specs(), given.app.sources)
+    return template_to_fill(spec, given.client.specs(), given.app.row_sources)
 
 
 def _report_failed(failed: Mapping[str, str]) -> None:
@@ -599,7 +609,8 @@ def _map(given: _Context) -> str:
     """
     intake = given.intake()
     if given.args.dot:
-        return dot(intake.manager.specs()) + '\n'
+        specs = intake.manager.specs()
+        return dot([s for s in specs if not is_export_spec(s)]) + '\n'
     _report_failed(intake.manager.read_each(lambda batch: batch.spec)[1])
     mapped = workspace_map(intake)
     if given.args.json:
@@ -847,7 +858,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
         if settings is not None:
             batch.settings = batch.settable(settings)
     elif args.source is not None:
-        intake = Intake(manager, sources=given.app.sources)
+        intake = Intake(manager, sources=given.app.row_sources)
         batch = intake.create(
             spec.name,
             title=label,
@@ -1997,10 +2008,11 @@ def _opened(given: _Context, command: _Command) -> _Result:
         except ValueError as error:
             raise ValueError(f'files.csv: {error}') from None
     allowed = file_sources([header.files])  # logs in at the first query
+    # The catalogue of -c is called at the first export to it.
+    catalogue = None if args.catalogue is None else _catalogue(args.catalogue)
+    bind = given.app.bind(exports=exports_root(folder), catalogue=catalogue)
     try:
-        client, definitions = open_workspace(
-            folder, header, given.app.bindings, allowed=allowed
-        )
+        client, definitions = open_workspace(folder, header, bind, allowed=allowed)
     except RuntimeError as error:  # another process holds the folder
         raise _CommandError(str(error)) from None
     with client:
@@ -2030,8 +2042,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # A name of the command line, so rejected before the folder is opened,
         # also while another process holds it.
         source = getattr(args, 'source', None)
-        if source is not None and source not in given.app.sources:
-            raise _UsageError(not_registered(source, given.app.sources))
+        if source is not None and source not in given.app.row_sources:
+            raise _UsageError(not_registered(source, given.app.row_sources))
         result = _opened(given, command) if command.folder else command.run(given)
     except _UsageError as error:
         parser.error(str(error))

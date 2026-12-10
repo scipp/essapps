@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+"""An export batch on the page of the demo, as the page shows any batch."""
+
+import functools
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from ess.batch.export import create_export, exports_root, is_export_spec
+from ess.batch.web import Pages, demo, pages_of
+from fastapi.testclient import TestClient
+
+from ess.apps import Client
+from ess.apps.scicat import principal_investigator
+
+from .web_test import opened, statuses
+
+
+@pytest.fixture
+def catalogue() -> functools._lru_cache_wrapper:  # type: ignore[type-arg]
+    """One fake SciCat per proposal, which the page and the exports share."""
+    return functools.cache(demo.fake_catalogue)
+
+
+@pytest.fixture
+def pages(tmp_path: Path, catalogue: functools._lru_cache_wrapper) -> Iterator[Pages]:  # type: ignore[type-arg]
+    """The pages of the demo with two samples, with the runs reduced."""
+    client, definitions, header = demo.open_demo(
+        tmp_path, samples=2, catalogue=catalogue
+    )
+    with client:
+        made = pages_of(
+            demo.DEMO_APP,
+            client,
+            definitions,
+            header,
+            catalogue=catalogue,
+            exports=exports_root(tmp_path),
+        )
+        runs = page_of(made, 'Runs')
+        reduce(runs, client)
+        assert set(statuses(runs).values()) == {'done'}
+        yield made
+
+
+def page_of(pages: Pages, title: str) -> TestClient:
+    headers = pages.intake.manager.headers()
+    (label,) = [label for label, h in headers.items() if h.title == title]
+    return opened(pages, label)
+
+
+def reduce(http: TestClient, client: Client) -> None:
+    answer = http.post('/api/reduce', json={'which': 'remaining'})
+    assert answer.status_code == 200, answer.json()
+    client.wait(client.records())
+
+
+def test_the_new_batch_form_and_the_map_offer_no_export(pages: Pages) -> None:
+    choices = pages.sources()
+    specs = {s.name for c in choices for s in c.specs}
+    nodes = {n.name for n in pages.map().nodes}
+
+    assert not any(c.name and c.name.startswith('export-') for c in choices)
+    assert specs == nodes == {'demo-run', 'demo-iofq', 'demo-subtract'}
+    assert all(
+        is_export_spec(s) is s.name.startswith('export-')
+        for s in pages.intake.manager.specs()
+    )
+
+
+def test_an_export_batch_reduces_on_the_page_and_a_failed_upload_fails_its_row(
+    pages: Pages,
+    catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
+) -> None:
+    client = pages.intake.manager.client
+    runs = pages.intake.manager.headers()
+    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
+    contact = principal_investigator(catalogue(client.proposal), client.proposal)
+    batch = create_export(pages.intake, label, 'catalogue', contact=contact)
+    page = opened(pages, batch.label)
+    keys = sorted(statuses(page))
+    scicat = catalogue(client.proposal).client
+    scicat.disabled['create_dataset_model'] = RuntimeError('SciCat is down')
+    first = page.post('/api/reduce', json={'which': 'selected', 'keys': keys[:1]})
+    assert first.status_code == 200, first.json()
+    client.wait(client.records())
+    del scicat.disabled['create_dataset_model']
+
+    failed = statuses(page)
+    reduce(page, client)
+
+    assert failed[keys[0]] == 'failed'
+    assert set(statuses(page).values()) == {'done'}
+    assert len(scicat.datasets) == len(keys)
+    assert (
+        page.post(
+            '/api/reduce', json={'which': 'selected', 'keys': keys[:1]}
+        ).status_code
+        != 200
+    )

@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import json
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -61,6 +62,7 @@ from .. import (
     write_workspace_header,
 )
 from ..demo_experiment import AT_START, SAMPLES, Run, measurements, scattering
+from ..export import exports_root
 from ..table import KEY
 from ..workspaces import WORKSPACE_FILE
 from . import create_app, pages_of, serve
@@ -507,13 +509,17 @@ def measure(directory: Path, runs: Sequence[Run]) -> None:
 
 
 def open_demo(
-    directory: Path, *, samples: int = len(SAMPLES)
+    directory: Path,
+    *,
+    samples: int = len(SAMPLES),
+    catalogue: Callable[[str], Catalogue] | None = None,
 ) -> tuple[Client, FolderDefinitions, WorkspaceHeader]:
     """
     A client of the demo's workspace in ``directory``, the folder's
     definitions, and its header. A folder without ``files.csv`` gets
     the runs of ``samples`` samples, and one without ``workspace.json`` a local
-    workspace of the proposal ``local``.
+    workspace of the proposal ``local``. The exports go to the catalogue of
+    ``catalogue``, and to files under ``directory / 'exports'``.
     """
     if not (directory / 'files.csv').exists():
         runs = [run for group in measurements(samples) for run in group]
@@ -522,7 +528,10 @@ def open_demo(
         write_workspace_header(directory, WorkspaceHeader(Header('Demo')))
     header = read_workspace_header(directory)
     opened = open_workspace(
-        directory, header, DEMO_APP.bindings, allowed=file_sources(['local'])
+        directory,
+        header,
+        DEMO_APP.bind(exports=exports_root(directory), catalogue=catalogue),
+        allowed=file_sources(['local']),
     )
     return *opened, header
 
@@ -615,8 +624,12 @@ def main() -> None:
             measure(directory, arrived)
 
         plan = [partial(arrive, g) for g in groups[start:]]
+    # One fake SciCat per proposal, which the page and the exports share.
+    catalogue = functools.cache(fake_catalogue) if args.fake_catalogue else None
     try:
-        client, definitions, header = open_demo(directory, samples=args.samples)
+        client, definitions, header = open_demo(
+            directory, samples=args.samples, catalogue=catalogue
+        )
     except ValueError as error:  # such as definitions of another format
         raise SystemExit(str(error)) from None
     with client, every(args.arrive or 0, plan):
@@ -626,7 +639,8 @@ def main() -> None:
             definitions,
             header,
             interval=args.interval,
-            catalogue=fake_catalogue if args.fake_catalogue else None,
+            catalogue=catalogue,
+            exports=exports_root(directory),
         )
         serve(create_app(pages), port=args.port)
 

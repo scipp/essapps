@@ -68,8 +68,10 @@ A function from the tables that a source reads to its rows.
 
 It receives a frame per table of :attr:`RowSource.reads`, as the keyword
 argument of that name: the files table (:func:`files_table`), or the rows of
-a batch (:func:`read_of`). It returns the key of each row as index, as text,
-and a column per field of :attr:`RowSource.fills` and :attr:`RowSource.notes`.
+a batch (:func:`read_of`). Where :class:`~.intake.Intake` lists the source,
+the frame of a batch has its title as ``attrs['title']``. It returns the key
+of each row as index, as text, and a column per field of
+:attr:`RowSource.fills` and :attr:`RowSource.notes`.
 A field without a column is an empty column.
 """
 

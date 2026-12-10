@@ -13,6 +13,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -25,6 +26,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
 from ..definition import FolderDefinitions
+from ..export import is_export_spec
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
@@ -358,11 +360,12 @@ class Pages:
         row source is left out if it can fill no spec. The last choice is no
         row source, with every spec. The parameters offered as columns are
         the source columns, then each other parameter whose cell the page can
-        edit.
+        edit. Export specs are not offered (:func:`~ess.batch.export.is_export_spec`),
+        so neither are the export sources, which fill only them.
         """
         with self.lock:
             manager = self.intake.manager
-            specs = manager.specs()
+            specs = [s for s in manager.specs() if not is_export_spec(s)]
             listing = self.listing
             batches = batch_choices(manager, self.intake.sources)
 
@@ -400,10 +403,15 @@ class Pages:
         """
         The titles of the workflows whose outputs may fill each position in
         the parameters of the spec ``name``, by position
-        (:attr:`~ess.batch.workflow_map.Position.givers`).
+        (:attr:`~ess.batch.workflow_map.Position.givers`). No export spec
+        gives.
         """
         with self.lock:
-            specs = self.intake.manager.specs()
+            specs = [
+                s
+                for s in self.intake.manager.specs()
+                if s.name == name or not is_export_spec(s)
+            ]
             mapped = workflow_map(specs, self.intake.sources, [], set())
         titles = {spec.name: spec.title for spec in specs}
         return {
@@ -589,6 +597,7 @@ def pages_of(
     interval: float = 5.0,
     settings: Mapping[str, Mapping[str, Any]] | None = None,
     catalogue: Callable[[str], Catalogue] | None = None,
+    exports: Path | None = None,
 ) -> Pages:
     """
     The pages of the batches of a workspace that was opened, of ``app``.
@@ -606,11 +615,19 @@ def pages_of(
     catalogue:
         Returns the catalogue of the proposal of the workspace, to publish
         results to (:class:`Pages`). ``None``: no publishing.
+    exports:
+        The exports root that the workspace was bound with (:meth:`.App.bind`),
+        whose folder of a batch goes when the batch is removed.
     """
     manager = BatchManager(
-        client, definitions=definitions, settings=settings, staged=app.staged
+        client,
+        definitions=definitions,
+        settings=settings,
+        staged=app.staged,
+        once=app.once,
+        exports=exports,
     )
-    intake = Intake(manager, sources=app.sources)
+    intake = Intake(manager, sources=app.row_sources)
     if not manager.headers():
         kind = header.files.partition(':')[0]
         create_first(intake, app.first.get(kind, ()))

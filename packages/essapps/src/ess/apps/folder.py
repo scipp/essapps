@@ -73,7 +73,7 @@ class FolderStore:
             raise LookupError(str(error)) from None
 
 
-_OWN = ('files.csv', 'log.jsonl', 'store', 'definitions')
+_OWN = ('files.csv', 'log.jsonl', 'store', 'definitions', 'exports')
 """The entries of a workspace folder that hold no data files, which a scan skips."""
 
 

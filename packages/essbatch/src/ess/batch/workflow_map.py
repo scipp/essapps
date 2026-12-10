@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import Edge, field_references
 
+from .export import is_export_spec
 from .source import RowSource, can_fill, can_read, columns_read, outputs_read
 
 if TYPE_CHECKING:
@@ -364,6 +365,8 @@ def workspace_map(intake: Intake) -> WorkflowMap:
     in the version that a new batch gets, with the row sources of ``intake``
     and the batches of each (:func:`workflow_map`). A batch that cannot be
     loaded is left out; one whose ``source.json`` cannot be read reads none.
+    The export specs (:func:`~.export.is_export_spec`) and their batches are
+    left out.
     """
     manager = intake.manager
     read, _ = manager.read_each(
@@ -372,13 +375,14 @@ def workspace_map(intake: Intake) -> WorkflowMap:
             any(s.result_readable for s in batch.state(compare=False).values()),
         )
     )
+    read = {label: r for label, r in read.items() if not is_export_spec(r[0])}
     made_from: dict[str, MadeFrom] = {}
     for label in read:
         with suppress(ValueError):
             if (source := intake.row_source(label)) is not None:
                 made_from[label] = MadeFrom(source, intake.upstream(label))
     return workflow_map(
-        manager.specs(),
+        [s for s in manager.specs() if not is_export_spec(s)],
         intake.sources,
         _choices(manager, {label: spec for label, (spec, _) in read.items()}),
         {label for label, (_, readable) in read.items() if readable},

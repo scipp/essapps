@@ -258,7 +258,11 @@ class Intake:
                     f'{"; ".join(why)}'
                 )
             read[name] = _Read(
-                batch, model, outputs_read(model, batch.spec), found.statuses_read[name]
+                batch,
+                self.manager.headers()[label].title,
+                model,
+                outputs_read(model, batch.spec),
+                found.statuses_read[name],
             )
         return read
 
@@ -542,12 +546,14 @@ class Intake:
 
 class _Read(NamedTuple):
     """
-    A batch that a source reads: the model it is read as, the output read for
-    each field of the model that reads one (:func:`~.source.outputs_read`),
-    and the statuses of the rows whose results are read.
+    A batch that a source reads, its title, the model it is read as, the
+    output read for each field of the model that reads one
+    (:func:`~.source.outputs_read`), and the statuses of the rows whose
+    results are read.
     """
 
     batch: Batch
+    title: str
     model: type[BaseModel]
     outputs: dict[str, str]
     statuses: tuple[RowStatus, ...]
@@ -566,9 +572,11 @@ def _read_of(read: _Read) -> pd.DataFrame:
             if state.status in read.statuses and state.record is not None
         }
     try:
-        return read_of(read.model, batch.table(), read.outputs, done)
+        frame = read_of(read.model, batch.table(), read.outputs, done)
     except ValueError as error:
         raise ValueError(f'the batch {batch.label}: {error}') from None
+    frame.attrs['title'] = read.title
+    return frame
 
 
 def _upstream_first(reads: Mapping[str, Collection[str]]) -> tuple[str, ...]:

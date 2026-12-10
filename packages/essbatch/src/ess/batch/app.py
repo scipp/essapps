@@ -9,19 +9,35 @@ Guide: ``packages/essbatch/docs/batch.md``, "An application".
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from importlib import import_module
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
 from ess.apps.plotting import Views
-from ess.apps.writers import Writer
+from ess.apps.protocol import RecordBinding
+from ess.apps.writers import SCIPP_HDF5, Writer
 from ess.spec import Binding, WorkflowSpec
 
+from .export import (
+    EXPORT_METHODS,
+    CatalogueExport,
+    ExportMethod,
+    FilesExport,
+    export_source,
+    export_source_name,
+    export_spec,
+    exported_output,
+)
 from .intake import Intake
 from .source import RowSource, columns_read, outputs_read, unreadable
+
+if TYPE_CHECKING:
+    from ess.apps.scicat import Catalogue
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -57,8 +73,14 @@ class App:
     name, for each batch that its source reads, one first batch made before
     it that the source can read (:func:`~.source.unreadable`), a spec named in
     ``first``, ``staged``, ``views``, ``writers`` or ``description_templates``
-    is not bound in ``bindings``, or a spec in ``views`` has no view or two
-    views of one title.
+    is not bound in ``bindings``, a spec in ``views`` has no view or two
+    views of one title, or a description template holds a placeholder that is
+    not a name.
+
+    The batch layer derives an export spec per export method for each spec
+    bound that can be exported, and its export row source
+    (:attr:`export_specs`, :attr:`export_sources`). :meth:`bind` binds them
+    with the bindings.
     """
 
     title: str
@@ -131,6 +153,94 @@ class App:
                     self._check_first(batch, batches[:position])
                 except ValueError as error:  # noqa: PERF203
                     raise ValueError(f'first[{kind!r}]: {error}') from None
+        try:
+            self.export_sources  # noqa: B018 # made now, so that a bad template raises
+        except ValueError as error:
+            raise ValueError(f'description_templates: {error}') from None
+
+    @cached_property
+    def _exported(self) -> dict[str, WorkflowSpec[Any, Any]]:
+        """The specs bound that can be exported, the highest version of a name."""
+        found: dict[str, WorkflowSpec[Any, Any]] = {}
+        for binding in self.bindings:
+            spec = binding.spec
+            if (other := found.get(spec.name)) is None or other.version < spec.version:
+                found[spec.name] = spec
+        return {n: s for n, s in found.items() if exported_output(s) is not None}
+
+    def formats(self, spec: str) -> list[Writer]:
+        """The writers of the results of the spec named ``spec``, the default first."""
+        return [*self.writers.get(spec, ()), SCIPP_HDF5]
+
+    @cached_property
+    def export_specs(self) -> dict[str, dict[ExportMethod, WorkflowSpec[Any, Any]]]:
+        """
+        The export spec of each export method, by the name of the spec that it
+        exports (:func:`~.export.export_spec`).
+        """
+        return {
+            name: {
+                method: export_spec(
+                    spec,
+                    method,
+                    formats=[w.name for w in self.formats(name)],
+                    about=bool(self.description_templates.get(name)),
+                )
+                for method in EXPORT_METHODS
+            }
+            for name, spec in self._exported.items()
+        }
+
+    @cached_property
+    def export_sources(self) -> dict[str, RowSource]:
+        """The export row source of each spec that can be exported, by its name."""
+        return {
+            export_source_name(name): export_source(
+                spec, self.description_templates.get(name, '')
+            )
+            for name, spec in self._exported.items()
+        }
+
+    @property
+    def row_sources(self) -> dict[str, RowSource]:
+        """:attr:`sources` and :attr:`export_sources`, which an intake registers."""
+        return {**self.sources, **self.export_sources}
+
+    @property
+    def once(self) -> frozenset[str]:
+        """
+        The names of the catalogue export specs, whose rows a batch reduces
+        once (:class:`~.manager.BatchManager`).
+        """
+        return frozenset(
+            specs['catalogue'].name for specs in self.export_specs.values()
+        )
+
+    def bind(
+        self,
+        *,
+        exports: Path,
+        catalogue: Callable[[str], Catalogue] | None = None,
+    ) -> list[Binding[Any, Any] | RecordBinding]:
+        """
+        :attr:`bindings`, and a binding of each export spec.
+
+        Parameters
+        ----------
+        exports:
+            The exports root: a files export writes a row into
+            ``exports/<label>/<key>``.
+        catalogue:
+            Returns the catalogue of a proposal. Without it, the catalogue
+            export specs are bound all the same, and each record of them fails
+            and says that the server has no catalogue.
+        """
+        made: list[Binding[Any, Any] | RecordBinding] = list(self.bindings)
+        for name, specs in self.export_specs.items():
+            formats = self.formats(name)
+            made.append(FilesExport(specs['files'], formats, exports))
+            made.append(CatalogueExport(specs['catalogue'], formats, catalogue))
+        return made
 
     def _check_first(self, batch: FirstBatch, before: Sequence[FirstBatch]) -> None:
         """

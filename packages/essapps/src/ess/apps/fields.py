@@ -24,14 +24,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from enum import Enum
 from numbers import Integral, Real
-from typing import Any, Literal, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, GetCoreSchemaHandler
 from pydantic.fields import FieldInfo
-from pydantic_core import to_json, to_jsonable_python
+from pydantic_core import core_schema, to_json, to_jsonable_python
 
 from ess.spec import File, FileRef, OutputRef, field_types
 from ess.spec.field_types import Choice, FieldShape, FileKind, Group, List, Scalar
@@ -173,6 +174,7 @@ def _make(
             case FileKind(marker):
                 return FileField(marker, listing, label)
             case Scalar(tp):
+                tp = _offered(tp, field.metadata)
                 return ScalarField(label, tp, default, description)
     alternatives: dict[str, Field] = {}
     match inline:
@@ -198,11 +200,48 @@ type MakeInput = Callable[[str, Listing], Input]
 """Makes the field of a new element of a list, with its label."""
 
 
+@dataclass(frozen=True)
+class OneOf:
+    """
+    A marker of a text field: the values that a form offers, and the only
+    values that validation accepts::
+
+        format: Annotated[str, OneOf(('nxcansas', 'scipp-hdf5'))] = 'nxcansas'
+
+    Unlike a ``Literal``, the values are not part of the type, so they leave
+    the digest of a spec (:attr:`ess.spec.WorkflowSpec.digest`) unchanged.
+    """
+
+    values: tuple[str, ...]
+
+    def __get_pydantic_core_schema__(
+        self, source: Any, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            self._check, handler(source)
+        )
+
+    def _check(self, value: str) -> str:
+        if value not in self.values:
+            raise ValueError(f'not one of {", ".join(self.values)}')
+        return value
+
+
+def _offered(tp: Any, metadata: Sequence[Any]) -> Any:
+    """``tp``, or a ``Literal`` of the values of a :class:`OneOf` in ``metadata``."""
+    for marker in metadata:
+        if isinstance(marker, OneOf):
+            return Literal[marker.values]
+    return tp
+
+
 def _choices(tp: Any) -> dict[str, Any] | None:
     """
-    The values of ``tp`` by label if it is an enum or a ``Literal``, ``None``
-    otherwise.
+    The values of ``tp`` by label if it is an enum, a ``Literal``, or text
+    marked :class:`OneOf`; ``None`` otherwise.
     """
+    if get_origin(tp) is Annotated:
+        tp = _offered(tp, tp.__metadata__)
     tp = field_types.plain(tp)
     if isinstance(tp, type) and issubclass(tp, Enum):
         return {m.name: m for m in tp}
