@@ -272,10 +272,19 @@ def test_the_page_lists_the_rows_with_their_names_notes_and_why_one_is_incomplet
     }
     assert [c['name'] for c in state(http)['notes']] == ['run']
     assert shown['1']['cells']['run']['text'] == '1'
-    assert shown['1']['cells']['sample']['text'] == 'run 1'
+    assert shown['1']['cells']['sample']['text'] == '1'
     assert statuses(http) == {'1': 'ready', '2': 'ready', '3': 'incomplete'}
     assert shown['3']['cells']['transmission']['problem'] == 'Transmission is missing'
     assert state(http)['action']['label'] == 'Reduce 2 remaining'
+
+
+def test_a_cell_of_a_run_shows_its_number_and_has_its_label_for_the_tooltip(
+    http: TestClient,
+) -> None:
+    cell = rows(http)['1']['cells']['sample']
+
+    assert (cell['text'], cell['label']) == ('1', 'run 1')
+    assert cell['value'].startswith('run 1')  # the option of the editor
 
 
 def test_a_poll_at_the_same_version_answers_204_but_not_after_a_restart(
@@ -398,7 +407,7 @@ def test_a_file_cell_is_set_by_the_label_of_its_option_and_kept_as_its_name(
     http.post('/api/cells', json=edit)
 
     assert statuses(http)['3'] == 'ready'
-    assert rows(http)['3']['cells']['transmission']['text'] == 'run 1001'
+    assert rows(http)['3']['cells']['transmission']['text'] == '1001'
     table = batch.table()
     assert table.at['3', 'transmission'] == table.at['1', 'transmission']
 
@@ -445,6 +454,7 @@ def test_a_note_cell_is_edited_and_the_table_holds_its_value(
     assert row['cells']['sample'] == {
         'value': 'H2O buffer',
         'text': 'H2O buffer',
+        'label': '',
         'problem': None,
         'outputs': [],
     }
@@ -1817,7 +1827,7 @@ def test_rows_are_added_as_the_source_makes_them(
 
     assert added['notice'] == 'Added 1 row.'
     assert [r['key'] for r in added['rows']] == ['1', '2', '3', '4']
-    assert added['rows'][-1]['cells']['sample']['text'] == 'run 4'
+    assert added['rows'][-1]['cells']['sample']['text'] == '4'
     assert available(http) == {}
 
 
@@ -3911,7 +3921,7 @@ def test_a_source_json_that_cannot_be_read_leaves_the_list_of_batches(
     assert listed['Chain']['upstream'] == {'find': 'find'}
 
 
-def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(
+def test_a_cell_that_refers_to_an_output_shows_its_row_and_its_label_the_batch_now(
     chained: Pages, chain: TestClient
 ) -> None:
     record = chained.intake.manager.batch('find').state()['1'].record
@@ -3920,9 +3930,10 @@ def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(
 
     opened(chained, 'find').post('/api/batch', json={'title': 'Offsets'})
 
-    assert before['text'].startswith('row 1 of Find: Offset (')
+    assert before['text'] == '1'
+    assert before['label'].startswith('row 1 of Find: Offset (')
     assert before['outputs'] == [f'{record.id}.offset']
-    assert rows(chain)['2']['cells']['offset']['text'].startswith('row 1 of Offsets')
+    assert rows(chain)['2']['cells']['offset']['label'].startswith('row 1 of Offsets')
 
 
 def test_a_choice_from_a_result_names_its_row_and_batch_and_sets_the_setting(

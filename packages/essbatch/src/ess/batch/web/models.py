@@ -106,12 +106,16 @@ class Column(BaseModel):
 class Cell(BaseModel):
     """
     One cell. ``value`` is where its editor starts, ``text`` is what it shows.
-    ``problem`` is why the row cannot be reduced, if the reason is at this cell.
-    ``outputs`` are the outputs that it refers to, as ``RECORD.OUTPUT``.
+    ``label`` is the text with what the column's header states, such as
+    ``'row 60303 of I(Q): IofQ (11:45)'`` for ``'60303'``, empty if it is
+    ``text``. ``problem`` is why the row cannot be reduced, if the reason is
+    at this cell. ``outputs`` are the outputs that it refers to, as
+    ``RECORD.OUTPUT``.
     """
 
     value: Any = None
     text: str = ''
+    label: str = ''
     problem: str | None = None
     outputs: list[str] = []
 

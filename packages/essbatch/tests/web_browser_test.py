@@ -461,7 +461,7 @@ def test_typing_in_a_run_cell_replaces_what_it_shows(page: Any, batch: Batch) ->
     page.keyboard.type('1002')
     page.keyboard.press('Enter')
 
-    cell(page, 'water', 'transmission').filter(has_text='run 1002').wait_for()
+    cell(page, 'water', 'transmission').filter(has_text='1002').wait_for()
     table = batch.table()
     assert table.at['1', 'transmission'] == table.at['2', 'transmission']
 
@@ -498,7 +498,7 @@ def test_an_option_clicked_in_an_empty_run_cell_is_written(
     cell(page, 'blank', 'transmission').click()
     page.locator('.choices [role=option]', has_text='run 1002').click()
 
-    cell(page, 'blank', 'transmission').filter(has_text='run 1002').wait_for()
+    cell(page, 'blank', 'transmission').filter(has_text='1002').wait_for()
     table = batch.table()
     assert table.at['blank', 'transmission'] == table.at['2', 'transmission']
 
@@ -2229,10 +2229,51 @@ def test_a_batch_that_reads_another_is_made_on_the_form_and_names_the_rows_read(
 ) -> None:
     make_chain(chained)
 
-    offset = cell(chained, 'sds', 'offset')
-    assert offset.inner_text().startswith('row 1 of Find: Offset (')
+    assert cell(chained, 'sds', 'offset').inner_text() == '1'
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Chain')
     assert list(manager.batch(label).table().index) == ['2']
+
+
+def test_the_tooltip_of_a_cell_of_an_output_has_its_label(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+    record = manager.batch('find').state()['1'].record
+    assert record is not None
+
+    cell(chained, 'sds', 'offset').hover()
+
+    chained.wait_for_selector('.tabulator-tooltip')
+    label, outputs = chained.inner_text('.tabulator-tooltip').split('\n')
+    assert label.startswith('row 1 of Find: Offset (')
+    assert outputs == f'{record.id}.offset'
+
+
+def test_the_row_tab_shows_a_cell_of_an_output_as_the_grid_with_its_label_as_title(
+    chained: Any,
+) -> None:
+    make_chain(chained)
+    select(chained, 'sds')
+    chained.click('[data-tab=row]')
+
+    shown = chained.locator('#tab-row dt:text-is("Offset") + dd')
+    shown.wait_for()
+
+    assert shown.inner_text().split('\n')[0] == '1'
+    assert (shown.get_attribute('title') or '').startswith('row 1 of Find: Offset (')
+
+
+def test_an_output_of_a_row_with_a_newer_result_shows_the_time_of_its_record(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+    record = manager.batch('find').state()['1'].record
+    assert record is not None
+
+    reduce_again(manager, 'find', '1')
+
+    old = f'1 ({record.created.astimezone():%H:%M})'
+    cell(chained, 'sds', 'offset').locator(f'.text:text-is("{old}")').wait_for()
 
 
 def test_a_row_whose_record_read_has_a_newer_result_is_marked(

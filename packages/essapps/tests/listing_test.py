@@ -5,14 +5,21 @@
 import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
 from pydantic import BaseModel
 
 from ess.apps import Client, Listing, Record, Workspace, local
 from ess.apps.testing import CountingClient, FakeFiles, read_file
-from ess.spec import File, FileRef, RunFile, WorkflowSpec, function_binding
+from ess.spec import (
+    File,
+    FileRef,
+    Referenced,
+    RunFile,
+    WorkflowSpec,
+    function_binding,
+)
 
 type Spec = WorkflowSpec[Any, Any]
 
@@ -296,3 +303,131 @@ def test_a_label_starts_with_the_origin_of_its_record_if_named(
     )
     assert listing.labels[named.id] == f'row 2 of Cans: Find centre ({time})'
     assert not listing.labels[unnamed.id].startswith('row')
+
+
+class Columns(BaseModel):
+    runs: list[RunFile]
+    mask: Annotated[Path, File(kind='mask')]
+    centre: Referenced[BeamCentre]
+
+
+class TwoCentres(BaseModel):
+    near: BeamCentre
+    far: BeamCentre
+
+
+TWO: Spec = WorkflowSpec(
+    name='two',
+    version=1,
+    title='Two centres',
+    description='Two beam centres in a run.',
+    params=FindParams,
+    outputs=TwoCentres,
+)
+
+
+def two(params: FindParams) -> TwoCentres:
+    x = read_file(params.run)['x']
+    return TwoCentres(near=BeamCentre(x=x), far=BeamCentre(x=-x))
+
+
+def of_batch(record: Record) -> str | None:
+    return None if record.label is None else f'row {record.member} of {record.label}'
+
+
+def column(listing: Listing, name: str, *values: Any) -> list[str]:
+    return listing.column_texts(values, Columns.model_fields[name])
+
+
+def test_a_column_of_runs_shows_their_numbers(
+    client: Client, files: FakeFiles, run: FileRef
+) -> None:
+    other = files.measure(102, {'counts': 1.0})
+
+    assert column(Listing(client), 'runs', [run, other], [other]) == ['101, 102', '102']
+
+
+def test_a_column_of_files_of_another_kind_shows_their_labels(
+    client: Client, files: FakeFiles
+) -> None:
+    mask = files.measure(7, {'counts': 1.0}, kind='mask')
+
+    assert column(Listing(client), 'mask', mask) == ['run 7']
+
+
+def test_a_column_shows_an_output_by_the_key_of_its_row(
+    client: Client, run: FileRef
+) -> None:
+    cans = [
+        client.compute(FIND, params={'run': run}, label='Cans', member=m)
+        for m in ('2', '3')
+    ]
+    listing = Listing(client, origin=of_batch)
+
+    shown = column(listing, 'centre', *(r.ref('centre') for r in cans))
+
+    assert shown == ['2', '3']
+    assert listing.text(cans[0].ref('centre')).startswith('row 2 of Cans: BeamCentre')
+
+
+def test_a_column_of_rows_of_two_batches_shows_the_origin_of_each(
+    client: Client, run: FileRef
+) -> None:
+    can = client.compute(FIND, params={'run': run}, label='Cans', member='2')
+    sample = client.compute(FIND, params={'run': run}, label='Samples', member='2')
+    listing = Listing(client, origin=of_batch)
+
+    shown = column(listing, 'centre', can.ref('centre'), sample.ref('centre'))
+
+    assert shown == ['row 2 of Cans', 'row 2 of Samples']
+
+
+def test_a_column_shows_which_output_of_a_spec_with_two_that_fit(
+    files: FakeFiles, run: FileRef
+) -> None:
+    with local(proposal='p1', files=files, bind=[function_binding(TWO, two)]) as c:
+        record = c.compute(TWO, params={'run': run}, label='Cans', member='2')
+        listing = Listing(c, origin=of_batch)
+
+        shown = column(listing, 'centre', record.ref('near'), record.ref('far'))
+
+    assert shown == ['2: Near', '2: Far']
+
+
+def test_an_output_of_a_row_with_a_newer_record_shows_its_time(
+    client: Client, run: FileRef
+) -> None:
+    old = client.compute(FIND, params={'run': run}, label='Cans', member='2')
+    new = client.compute(FIND, params={'run': run}, label='Cans', member='2')
+    listing = Listing(client, origin=of_batch)
+
+    shown = column(listing, 'centre', old.ref('centre'))
+
+    assert shown == [f'2 ({old.created.astimezone():%H:%M})']
+    assert column(listing, 'centre', new.ref('centre')) == ['2']
+
+
+def test_outputs_whose_short_texts_are_equal_show_their_labels(
+    client: Client, run: FileRef
+) -> None:
+    first, second, _ = (
+        client.compute(FIND, params={'run': run}, label='Cans', member='2')
+        for _ in range(3)
+    )
+    if first.created.minute != second.created.minute:
+        pytest.skip('a short text holds the minute, and it changed between records')
+    listing = Listing(client, origin=of_batch)
+    refs = [first.ref('centre'), second.ref('centre')]
+
+    assert column(listing, 'centre', *refs) == [listing.text(r) for r in refs]
+
+
+def test_an_output_of_a_record_of_no_row_shows_its_label(
+    client: Client, run: FileRef
+) -> None:
+    record = client.compute(FIND, params={'run': run})
+    listing = Listing(client, origin=of_batch)
+
+    assert column(listing, 'centre', record.ref('centre')) == [
+        listing.text(record.ref('centre'))
+    ]

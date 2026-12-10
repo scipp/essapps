@@ -172,9 +172,13 @@ function cellFormatter(column) {
   };
 }
 
-// The text of a cell that refers to outputs, with the outputs as `RECORD.OUTPUT`,
-// the form in which a cell can be set to them elsewhere.
-const withOutputs = (c) => (c.outputs?.length ? `${c.text}\n${c.outputs.join(', ')}` : c.text);
+// The label of a cell, with what the header of its column states, and the
+// outputs it refers to as `RECORD.OUTPUT`, the form in which a cell can be set
+// to them elsewhere.
+const withOutputs = (c) => {
+  const label = c.label || c.text;
+  return c.outputs?.length ? `${label}\n${c.outputs.join(', ')}` : label;
+};
 
 function cellTooltip(column) {
   return (event, cell) => {

@@ -1473,8 +1473,8 @@ function renderRow(detail) {
       'dl',
       {class: 'summary'},
       view.state.columns.map((c) => {
-        const {text, outputs} = row.cells[c.name];
-        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—'}, outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
+        const {text, label, outputs} = row.cells[c.name];
+        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—', title: label || null},outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
       }),
     ),
     row.reason && h('div', {class: `reason ${reasonClass ?? ''}`, text: row.reason}),

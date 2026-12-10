@@ -309,11 +309,19 @@ class Page:
         )
         may = set(publishable(states))
         batches = self.pages.titles()
+        # An empty cell is shown empty, not as the setting or default that the
+        # request uses.
+        given = {
+            key: {c: v for c, v in requested[key].items() if c in states[key].overrides}
+            for key in requested
+        }
+        shown = self._shown(given)
         rows = [
             self._row(
                 key,
                 cells,
-                requested[key],
+                given[key],
+                shown[key],
                 named[key],
                 states[key],
                 unsubmitted.get(key, ''),
@@ -409,11 +417,31 @@ class Page:
         listing = self.pages.listing
         return view.cell_text(listing, self.batch.spec.params, name, cell)
 
+    def _shown(
+        self, given: Mapping[str, Mapping[str, Any]]
+    ) -> dict[str, dict[str, tuple[str, str]]]:
+        """
+        The text and the label of each cell of ``given``, by row and column,
+        as :class:`~.models.Cell` has them.
+        """
+        listing = self.pages.listing
+        fields = self.batch.spec.params.model_fields
+        shown: dict[str, dict[str, tuple[str, str]]] = {key: {} for key in given}
+        for c in self.batch.parameter_columns:
+            keys = [key for key, cells in given.items() if c in cells]
+            values = [given[k][c] for k in keys]
+            texts = listing.column_texts(values, fields[c])
+            for key, value, text in zip(keys, values, texts, strict=True):
+                label = listing.text(value)
+                shown[key][c] = (text, '' if label == text else label)
+        return shown
+
     def _row(
         self,
         key: str,
         cells: Mapping[str, Any],
-        requested: Mapping[str, Any],
+        given: Mapping[str, Any],
+        shown: Mapping[str, tuple[str, str]],
         name: str,
         state: RowState,
         unsubmitted: str,
@@ -427,9 +455,6 @@ class Page:
         record = state.record
         failure = '' if record is None else failures.get(record.id, '')
         reason, changed = view.reason(state, problems, unsubmitted, failure, titles)
-        # An empty cell is shown empty, not as the setting or default that the
-        # request uses.
-        given = {c: requested[c] for c in requested if c in state.overrides}
         pid = '' if record is None else published.get(record.id, '')
         return Row(
             key=key,
@@ -450,7 +475,8 @@ class Page:
                 **{
                     c: Cell(
                         value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
-                        text=view.text(self.pages.listing, given.get(c, UNSET)),
+                        text=shown.get(c, ('', ''))[0],
+                        label=shown.get(c, ('', ''))[1],
                         problem=problems.get(c),
                         outputs=view.outputs(given.get(c, UNSET)),
                     )
