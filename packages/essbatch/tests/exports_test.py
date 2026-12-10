@@ -248,7 +248,7 @@ def test_a_description_template_added_later_changes_no_export_spec() -> None:
     }
 
 
-@pytest.mark.parametrize('column', ['row', 'about', 'result'])
+@pytest.mark.parametrize('column', ['about', 'result'])
 def test_a_description_template_may_not_name_a_column_of_the_export_batch(
     column: str,
 ) -> None:
@@ -272,7 +272,7 @@ def test_an_export_batch_has_a_row_per_row_with_a_result_keyed_alike(
     assert table['result'].to_dict() == {
         k: str(s.record.ref('offset')) for k, s in scaled.items() if s.record
     }
-    assert table['row'].to_dict() == {'1': 'water', '2': 'sample A'}
+    assert table['name'].to_dict() == {'1': 'water', '2': 'sample A'}
     assert table['about'].to_dict() == {
         '1': 'Morning, run 1: water',
         '2': 'Morning, run 2: sample A',
@@ -291,11 +291,11 @@ def test_an_export_batch_of_a_batch_without_a_template_column_is_refused(
         assert list(world.manager.headers()) == ['scaled']
 
 
-def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_row(
+def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_the_row(
     world: World,
 ) -> None:
     assert export_settings(world.manager, 'scaled', ADA) == {
-        'dataset_name': 'Morning {row}',
+        'dataset_name': 'Morning {name}',
         'description': '',
         'owner': 'Ada Lovelace',
         'contact_email': 'ada@example.org',
@@ -307,7 +307,7 @@ def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_row(
         for label in (batch.label, to_catalogue.label)
     }
 
-    assert batch.settings['dataset_name'] == 'Morning {row}'
+    assert batch.settings['dataset_name'] == 'Morning {name}'
     assert sorted(titles.values()) == ['Morning: SciCat', 'Morning: files']
 
 
@@ -418,6 +418,18 @@ def test_a_catalogue_export_publishes_the_result_of_each_row(
     assert len(scicat.datasets) == 2
 
 
+def test_a_row_without_a_name_names_its_dataset_by_its_key(
+    world: World, scicat: FakeClient
+) -> None:
+    batch = world.export('catalogue')
+    edit(batch, '1', name='')
+
+    world.run(batch)
+
+    pid = world.output(batch, '1', 'pid')
+    assert scicat.get_dataset(pid.removeprefix('pid:')).name == 'Morning 1'
+
+
 def test_a_row_exported_to_the_catalogue_is_not_exported_again(
     world: World, scicat: FakeClient
 ) -> None:
@@ -440,7 +452,7 @@ def test_a_row_whose_settings_changed_is_not_exported_again(
 
     states = batch.state()
 
-    assert states['1'].status == 'settings changed'
+    assert states['1'].status == 'done'
     assert states['1'].final
     assert ready(states) == []
     with pytest.raises(ValueError, match='it ran already'):
@@ -465,7 +477,7 @@ def test_a_row_whose_dataset_name_cell_changed_is_not_exported_again(
 
     states = batch.state()
 
-    assert states['1'].status == 'outdated'
+    assert states['1'].status == 'done'
     assert states['1'].final
     assert left_to_reduce(states) == []
     with pytest.raises(ValueError, match='runs once'):

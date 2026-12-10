@@ -604,9 +604,12 @@ class Pages:
             rows = None
             if file is not None:
                 name, content = file
-                params = manager.spec_named(new.spec).params
+                spec = manager.spec_named(new.spec)
+                outputs = tuple(spec.outputs.model_fields)
                 try:
-                    rows = read_file(name, content, lambda p: read_table(p, params))
+                    rows = read_file(
+                        name, content, lambda p: read_table(p, spec.params, outputs)
+                    )
                 except ValueError as error:
                     raise ValueError(f'{name}: {error}') from None
             elif new.source is not None:

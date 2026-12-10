@@ -21,10 +21,11 @@ from collections.abc import Callable, Mapping, Sequence
 import pandas as pd
 
 from ess.apps.client import Client
-from ess.apps.records import Template
+from ess.apps.records import Status, Template
 from ess.spec.refs import loc_text
 
 from . import definition
+from .export import output_texts, plain_outputs
 from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
 from .table import RESULT
@@ -147,7 +148,10 @@ def with_results(
 ) -> pd.DataFrame:
     """
     The rows of ``keys`` of the batch table, or all rows, with the columns of
-    :data:`RESULT` set from ``states``.
+    :data:`RESULT` set from ``states``, then a column per output of the spec
+    of text, a number, or true or false (:func:`~.export.plain_outputs`) that
+    is no parameter column. Those replace a column of the table of the same
+    name, as a table that this function returned holds.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
     row's result, ``failure`` why that result failed, ``published`` its
@@ -156,7 +160,8 @@ def with_results(
 
         background: row 70001 of iofq has a newer result 9f3a...
 
-    Each is empty text where there is no value.
+    Each is empty text where there is no value, as an output of a row without
+    a completed record is.
     """
     client = batch.client
     kept = batch.definitions
@@ -169,12 +174,22 @@ def with_results(
     found = [r for r in records if r is not None]
     failure = dict(zip((r.id for r in found), client.failure(found), strict=True))
     title = stored_title(kept)
-    return frame.drop(columns=list(RESULT), errors='ignore').assign(
+    params = {*batch.parameter_columns, *RESULT}
+    names = [n for n in plain_outputs(batch.spec) if n not in params]
+    states_of = [states[key] for key in keys]
+    texts = [
+        output_texts(client, s.record, names)
+        if s.record is not None and s.record_status is Status.COMPLETED
+        else {}
+        for s in states_of
+    ]
+    return frame.drop(columns=[*RESULT, *names], errors='ignore').assign(
         status=[states[key].status for key in keys],
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
         published=['' if r is None else published.get(r.id, '') for r in records],
         newer=[newer_text(states[key], title) for key in keys],
+        **{n: [t.get(n, '') for t in texts] for n in names},
     )
 
 

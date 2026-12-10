@@ -44,9 +44,11 @@ def test_a_table_with_results_has_what_came_of_each_row(
 
     table = with_results(batch, batch.state())
 
-    assert list(table.columns) == ['run', 'name', *toys.COLUMNS, *RESULT]
+    assert list(table.columns) == ['run', 'name', *toys.COLUMNS, *RESULT, 'total']
     assert list(table['status']) == ['done', 'ready']
     assert table.loc['2', 'record'] == ''
+    assert table.loc['1', 'total'] != ''
+    assert table.loc['2', 'total'] == ''
 
 
 def test_reduce_batch_reduces_the_rows_of_keys_and_returns_them_in_order(
@@ -77,7 +79,7 @@ def test_each_row_completes_as_a_record_labelled_and_keyed_by_the_row(
         {r.member: r.id for r in records}[k] for k in 'ab'
     ]
     pd.testing.assert_frame_equal(
-        result.drop(columns=list(RESULT)),
+        result.drop(columns=[*RESULT, 'total']),
         table,
         check_dtype=False,
         check_index_type=False,

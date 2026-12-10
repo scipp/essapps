@@ -24,7 +24,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 
 import pandas as pd
 import scipp as sc
@@ -133,27 +133,27 @@ type ExportMethod = Literal['files', 'catalogue']
 
 EXPORT_METHODS: tuple[ExportMethod, ...] = ('files', 'catalogue')
 
-ROW_PLACEHOLDERS = ('row', 'key')
-"""The placeholders of the dataset name of an export: the row and its key."""
+ROW_PLACEHOLDERS = ('name', 'key')
+"""The placeholders of the dataset name of an export: the row's name and key."""
 
 
 class FilesExported(BaseModel):
     """The outputs of a files export: the folder, and the names of its files."""
 
-    folder: str
-    files: list[str]
+    folder: str = Field(title='Folder')
+    files: list[str] = Field(title='Files')
 
 
 class CatalogueExported(BaseModel):
     """The output of a catalogue export: the identity of the dataset."""
 
-    pid: str
+    pid: str = Field(title='Dataset')
 
 
 def _dataset_name(name: str) -> str:
     """``name`` if its placeholders are those of :data:`ROW_PLACEHOLDERS`."""
     if bad := [p for p in placeholders(name) if p not in ROW_PLACEHOLDERS]:
-        raise ValueError(f'a name may hold {{row}} and {{key}}, not {{{bad[0]}}}')
+        raise ValueError(f'a name may hold {{name}} and {{key}}, not {{{bad[0]}}}')
     if not name.strip():
         raise ValueError('a name is not empty')
     return name
@@ -241,9 +241,9 @@ def export_spec(
     contact: Any = (Annotated[str, Field(min_length=1)], ...) if required else (str, '')
     fields: dict[str, Any] = {
         'result': (Referenced[tp], Field(title='Result')),
-        'row': (str, Field(title='Row')),
+        'name': (str, Field(default='', title='Name')),
         'about': (str, Field(default='', title='About')),
-        'dataset_name': (DatasetName, Field(default='{row}', title='Dataset name')),
+        'dataset_name': (DatasetName, Field(default='{name}', title='Dataset name')),
         'description': (str, ''),
         'format': (Annotated[str, OneOf(tuple(formats))], formats[0]),
         'outputs': (list[Annotated[str, OneOf(outputs)]], list(outputs)),
@@ -274,13 +274,14 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     keyed alike, which refers to the result of the row if its status is
     ``done`` or ``settings changed``.
 
-    It fills ``result``, ``row``, the note ``name`` of the row read or else
-    its key, and ``about``: ``template`` filled per row with ``{title}``, the
-    title of the batch read, ``{name}``, ``{key}``, and the columns of the
-    batch read, each cell as text. Without ``template``, ``about`` is empty.
-    A batch that lacks a column of ``template`` cannot be read
-    (:func:`~.source.unreadable`). ``{title}`` is empty where the frame of the
-    batch read has no title, as outside :class:`~.intake.Intake`.
+    It fills ``result``; ``name``, the note ``name`` of the row read, empty
+    if it has none; and ``about``: ``template`` filled per row with
+    ``{title}``, the title of the batch read, ``{name}``, the name of the row
+    read or else its key, ``{key}``, and the columns of the batch read, each
+    cell as text. Without ``template``, ``about`` is empty. A batch that lacks
+    a column of ``template`` cannot be read (:func:`~.source.unreadable`).
+    ``{title}`` is empty where the frame of the batch read has no title, as
+    outside :class:`~.intake.Intake`.
 
     Raises ``ValueError`` if ``spec`` cannot be exported
     (:func:`exported_output`), or if ``template`` has a placeholder that is
@@ -305,25 +306,22 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     )
     fills: dict[str, Any] = {
         'result': (Referenced[tp], ...),
-        'row': (str, ...),
+        'name': (str, ...),
         'about': (str, ...),
     }
 
     def rows(results: pd.DataFrame) -> pd.DataFrame:
-        names = [
-            key if pd.isna(name) or not str(name) else str(name)
-            for key, name in results['name'].items()
-        ]
+        names = ['' if pd.isna(name) else str(name) for name in results['name']]
         title = results.attrs.get('title', '')
         about = [
             template.format_map(
                 {c: cell_text(results.at[key, c]) for c in columns}
-                | {'title': title, 'name': name, 'key': key}
+                | {'title': title, 'name': name or key, 'key': key}
             )
             for key, name in zip(results.index, names, strict=True)
         ]
         return pd.DataFrame(
-            {'result': results['result'], 'row': names, 'about': about},
+            {'result': results['result'], 'name': names, 'about': about},
             index=results.index,
         )
 
@@ -338,7 +336,7 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     )
 
 
-_FILLED = ('result', 'row', 'about')
+_FILLED = ('result', 'name', 'about')
 """The parameters of an export spec that its row source fills."""
 
 
@@ -370,7 +368,9 @@ def _write_result(
     key = record.member or result.member or result.id
     texts = (params['about'], params['description'])
     metadata = DatasetMetadata(
-        name=params['dataset_name'].format_map({'row': params['row'], 'key': key}),
+        name=params['dataset_name'].format_map(
+            {'name': params['name'] or key, 'key': key}
+        ),
         owner=params['owner'],
         contact_email=params['contact_email'],
         description='\n\n'.join(t for t in texts if t),
@@ -518,7 +518,7 @@ def _published(record: Record, client: Client, result: str) -> str | None:
         if status is Status.COMPLETED:
             if 'pid' not in client.readable([other])[0]:
                 return 'a dataset'
-            return _plain(client.output(other, 'pid'))
+            return output_text(client.output(other, 'pid'))
     return None
 
 
@@ -529,14 +529,49 @@ def _record_of(reference: Any) -> str | None:
     return getattr(reference, 'record', None)
 
 
-def _plain(value: Any) -> str:
+def output_text(value: Any) -> str:
     """
-    ``value`` as text. An output of a record of a spec no longer bound reads
-    as a ``DataGroup`` of its value.
+    An output ``value`` as text: a list one item per line. An output of a
+    record of a spec no longer bound reads as a ``DataGroup`` of its value.
     """
     if isinstance(value, sc.DataGroup) and 'value' in value:
-        return str(value['value'])
+        value = value['value']
+    if isinstance(value, list | tuple):
+        return '\n'.join(str(v) for v in value)
     return str(value)
+
+
+_PLAIN = (str, int, float, bool)
+
+
+def plain_outputs(
+    spec: WorkflowSpec[Any, Any], *, lists: bool = False
+) -> tuple[str, ...]:
+    """
+    The outputs of ``spec`` of text, a number, or true or false, such as the
+    ``pid`` of a catalogue export: those that a column can show. With
+    ``lists``, also those of a list of such, such as the ``files`` of a files
+    export.
+    """
+    names = []
+    for name, info in spec.outputs.model_fields.items():
+        tp, _ = field_types.optional(info.annotation)
+        if tp in _PLAIN or (
+            lists and get_origin(tp) is list and get_args(tp)[0] in _PLAIN
+        ):
+            names.append(name)
+    return tuple(names)
+
+
+def output_texts(
+    client: Client, record: Record, names: Sequence[str]
+) -> dict[str, str]:
+    """
+    The outputs ``names`` that the completed ``record`` returned, by name,
+    each as :func:`output_text`.
+    """
+    readable = client.readable([record])[0]
+    return {n: output_text(client.output(record, n)) for n in names if n in readable}
 
 
 def export_settings(
@@ -544,12 +579,12 @@ def export_settings(
 ) -> dict[str, Any]:
     """
     The first settings of an export batch of the batch ``label``: the title of
-    the batch before ``{row}`` as the dataset name, its description, and
+    the batch before ``{name}`` as the dataset name, its description, and
     ``contact`` as owner and contact, such as the principal investigator.
     """
     header = manager.headers()[label]
     title = header.title.replace('{', '{{').replace('}', '}}')
-    settings = {'dataset_name': f'{title} {{row}}', 'description': header.description}
+    settings = {'dataset_name': f'{title} {{name}}', 'description': header.description}
     if contact is not None:
         settings |= {'owner': contact.name, 'contact_email': contact.email}
     return settings

@@ -136,6 +136,8 @@ class Row(BaseModel):
     the row reads whose rows have a newer result
     (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is
     true if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
+    ``outputs`` holds the text of each output of :class:`State`
+    ``output_columns`` that its result returned.
     """
 
     key: str
@@ -150,11 +152,14 @@ class Row(BaseModel):
     publishable: bool = False
     newer: str = ''
     final: bool = False
+    outputs: dict[str, str] = {}
 
 
 class Action(BaseModel):
     """
     The primary button: its ``label``, and ``blocked``, why it is disabled.
+    ``verb`` is what its label and its menu do: ``'Export'`` for a batch of
+    an export spec.
 
     ``remaining``, ``again`` and ``settings_changed`` count the rows that a
     :class:`Reduce` of ``'remaining'``, ``'all'`` and ``'settings changed'``
@@ -164,6 +169,7 @@ class Action(BaseModel):
     """
 
     label: str
+    verb: Literal['Reduce', 'Export'] = 'Reduce'
     blocked: str | None
     remaining: int
     again: int
@@ -305,7 +311,9 @@ class State(BaseModel):
 
     ``start`` changes when the server restarts, ``revision`` with each change.
     ``notes`` are the note columns except ``name``, ``columns`` the
-    parameter columns.
+    parameter columns except ``name``, and ``output_columns`` the outputs of
+    text, a number, or true or false (:func:`~ess.batch.export.plain_outputs`)
+    that are no column of the table.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
@@ -327,6 +335,7 @@ class State(BaseModel):
     folder: str
     notes: list[Column]
     columns: list[Column]
+    output_columns: list[Column] = []
     rows: list[Row]
     counts: dict[str, int]
     action: Action
@@ -459,6 +468,10 @@ class Plot(BaseModel):
     its row, for a view that draws a curve per row. A view that draws one row
     sets ``row`` to the key of that row, and names each curve, or each marker
     of an image, by its label.
+
+    For a spec without a view, ``outputs`` are the title and the text of each
+    output of one row (:func:`~ess.batch.export.plain_outputs` with lists),
+    such as the files that an export wrote.
     """
 
     figures: list[dict[str, Any]]
@@ -466,6 +479,7 @@ class Plot(BaseModel):
     kind: str | None = None
     colors: dict[str, str] = {}
     row: str | None = None
+    outputs: list[tuple[str, str]] = []
 
 
 # Requests

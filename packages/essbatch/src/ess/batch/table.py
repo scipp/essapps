@@ -44,18 +44,22 @@ KEY = 'key'
 """The name of the index of a batch table."""
 
 NAME = 'name'
-"""The note column that names a row on the page and in a published dataset."""
+"""
+The column that names a row on the page and in a published dataset: a note,
+or the parameter ``name`` of an export spec.
+"""
 
 
-def row_names(frame: pd.DataFrame, columns: Collection[str]) -> dict[str, str]:
+def row_names(frame: pd.DataFrame) -> dict[str, str]:
     """
     The name of each row of ``frame``, by key: its cell at :data:`NAME`, else
-    its key. ``columns`` are the parameter columns of ``frame``.
+    its key; an empty cell names no row.
     """
-    if NAME not in frame.columns or NAME in columns:
+    if NAME not in frame.columns:
         return {key: key for key in frame.index}
     return {
-        key: key if pd.isna(name) else str(name) for key, name in frame[NAME].items()
+        key: key if pd.isna(name) or str(name) == '' else str(name)
+        for key, name in frame[NAME].items()
     }
 
 
@@ -458,9 +462,13 @@ def read_text(path: Path) -> pd.DataFrame:
     return _reader(path)(path, dtype=str, keep_default_na=False)
 
 
-def read_table(path: Path, model: type[BaseModel]) -> pd.DataFrame:
+def read_table(
+    path: Path, model: type[BaseModel], outputs: Collection[str] = ()
+) -> pd.DataFrame:
     """
     The batch table in a table file, for the params model ``model``.
+    It drops the columns of :data:`RESULT` and of ``outputs``, the outputs of
+    the spec, that are not parameters (:func:`~.frames.with_results`).
 
     How the columns are read is in the guide, "Table files". A ``.xlsx`` file
     keeps 15 significant digits, as Excel does: ``0.1 + 0.2`` reads back as
@@ -470,14 +478,17 @@ def read_table(path: Path, model: type[BaseModel]) -> pd.DataFrame:
     """
     reader = _reader(path)
     try:
-        return _read_table(reader, path, model)
+        return _read_table(reader, path, model, outputs)
     except (TypeError, ValueError) as error:
         # TypeError: what pandas raises for 2.5 in an Int64 column
         raise ValueError(f'{path}: {error}') from None
 
 
 def _read_table(
-    reader: Callable[..., pd.DataFrame], path: Path, model: type[BaseModel]
+    reader: Callable[..., pd.DataFrame],
+    path: Path,
+    model: type[BaseModel],
+    outputs: Collection[str],
 ) -> pd.DataFrame:
     types = dtypes(model)
     xlsx = path.suffix == '.xlsx'
@@ -498,7 +509,8 @@ def _read_table(
     )
     if KEY not in frame.columns:
         raise ValueError(f'a table has a column {KEY!r}, the key of each row')
-    frame = frame.drop(columns=list(RESULT), errors='ignore').set_index(KEY)
+    results = [*RESULT, *(o for o in outputs if o not in model.model_fields)]
+    frame = frame.drop(columns=results, errors='ignore').set_index(KEY)
     for name, column in frame.items():
         if types.get(name) == 'object':
             frame[name] = pd.Series(

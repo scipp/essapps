@@ -513,7 +513,7 @@ class Batch:
         of another spec. Raises ``KeyError`` if the table has no row ``key``.
         """
         row = self.shown([key])[0][key]
-        name = row_names(self._table, self.parameter_columns)[key]
+        name = row_names(self._table)[key]
         if row.record is None:
             raise ValueError(f'{name} has no result')
         if row.spec_changed:

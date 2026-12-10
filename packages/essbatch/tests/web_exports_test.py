@@ -124,7 +124,7 @@ def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     ]
     cleared = page.post('/api/clear', json={'keys': []}).json()
 
-    assert set(statuses(page).values()) == {'settings changed'}
+    assert set(statuses(page).values()) == {'done'}
     assert all(row['final'] for row in shown['rows'])
     action = shown['action']
     assert (action['remaining'], action['again'], action['settings_changed']) == (
@@ -295,3 +295,97 @@ def test_the_result_cell_of_an_export_batch_shows_the_key_of_the_row_read(
         cell = row['cells']['result']
         assert cell['text'] == row['key']
         assert cell['full_text'].startswith(f"row {row['key']} of Runs: ")
+
+
+# The page of an export batch
+
+
+def exported(pages: Pages, method: str) -> TestClient:
+    """The page of an export batch of "Runs" by ``method``, its rows done."""
+    made = pages.export(label_of(pages, 'Runs'), method)  # type: ignore[arg-type]
+    page = opened(pages, made.label)
+    reduce(page, pages.intake.manager.client)
+    return page
+
+
+def test_the_button_and_the_notices_of_an_export_batch_say_export(
+    pages: Pages,
+) -> None:
+    made = pages.export(label_of(pages, 'Runs'), 'files')
+    page = opened(pages, made.label)
+    n = len(state(page)['rows'])
+    before = state(page)['action']
+    answer = page.post('/api/reduce', json={'which': 'remaining'}).json()
+    pages.intake.manager.client.wait(pages.intake.manager.client.records())
+    after = state(page)['action']
+
+    assert (before['verb'], before['label']) == ('Export', f'Export {n} remaining')
+    assert answer['notice'] == f'Exporting {n} rows.'
+    assert after['label'] == 'Nothing left to export'
+
+
+def test_a_reduction_batch_keeps_the_verb_reduce(pages: Pages) -> None:
+    action = state(page_of(pages, 'I(Q)'))['action']
+
+    assert action['verb'] == 'Reduce'
+    assert action['label'].startswith('Reduce ')
+
+
+def test_the_rows_of_an_export_batch_are_named_by_the_rows_read_once(
+    pages: Pages,
+) -> None:
+    runs = {r['key']: r['name'] for r in state(page_of(pages, 'Runs'))['rows']}
+    shown = state(exported(pages, 'files'))
+
+    assert {r['key']: r['name'] for r in shown['rows']} == runs
+    assert [c['name'] for c in shown['columns']] == ['result', 'about']
+
+
+def test_a_files_export_shows_its_folder_as_a_column(pages: Pages) -> None:
+    shown = state(exported(pages, 'files'))
+
+    assert [c['name'] for c in shown['output_columns']] == ['folder']
+    for row in shown['rows']:
+        assert row['outputs']['folder'].endswith(row['key'])
+
+
+def test_a_catalogue_export_shows_the_identity_of_each_dataset(
+    pages: Pages,
+) -> None:
+    shown = state(exported(pages, 'catalogue'))
+
+    assert [c['name'] for c in shown['output_columns']] == ['pid']
+    assert all(row['outputs']['pid'].startswith('pid:') for row in shown['rows'])
+
+
+def test_a_row_not_exported_shows_no_output(pages: Pages) -> None:
+    made = pages.export(label_of(pages, 'Runs'), 'files')
+    shown = state(opened(pages, made.label))
+
+    assert all(row['outputs'] == {} for row in shown['rows'])
+
+
+def test_the_result_of_a_row_of_a_files_export_lists_its_folder_and_files(
+    pages: Pages,
+) -> None:
+    page = exported(pages, 'files')
+    key = state(page)['rows'][0]['key']
+
+    plot = page.post('/api/plot', json={'keys': [key]}).json()
+
+    assert plot['row'] == key
+    assert plot['figures'] == []
+    outputs = dict(plot['outputs'])
+    assert list(outputs) == ['Folder', 'Files']
+    assert outputs['Folder'].endswith(key)
+    assert '_record.json' in outputs['Files'].split('\n')
+
+
+def test_a_spec_with_a_plain_output_has_a_column_of_it_in_the_table_file(
+    pages: Pages,
+) -> None:
+    page = exported(pages, 'catalogue')
+
+    text = page.get('/api/table.csv').text
+
+    assert text.splitlines()[0].endswith(',pid')

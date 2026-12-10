@@ -244,7 +244,7 @@ function render(state) {
   renderChips(state.counts);
   if (old?.action.running && !state.action.running) {
     const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
-    toast(`Reducing ended: ${ended.join(', ')}.`);
+    toast(`${VERBING[state.action.verb]} ended: ${ended.join(', ')}.`);
   }
   showColumns(state);
   // The first state of a batch replaces the rows of the batch before.
@@ -279,8 +279,17 @@ function gridColumns(state) {
     // A column that the source fills stays a column: its rows are incomplete until their runs arrive.
     menu: (column) => (column.from_source ? [] : [{label: 'Make this a setting', action: () => makeSetting(column)}]),
   });
+  // An output of text or a number, such as the identity of a dataset that an export made.
+  const outputs = state.output_columns.map((column) => ({
+    title: column.title,
+    field: `outputs.${column.name}`,
+    minWidth: 120,
+    headerSort: false,
+    headerTooltip: column.description ?? '',
+    tooltip: (event, cell) => cell.getValue(),
+  }));
   return {
-    columns: [named, ...notes, ...cells, statusColumn, ...(state.export.catalogue ? [publishedColumn] : [])],
+    columns: [named, ...notes, ...cells, statusColumn, ...outputs, ...(state.export.catalogue ? [publishedColumn] : [])],
     edits: Object.fromEntries([...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c])),
   };
 }
@@ -290,7 +299,9 @@ function gridColumns(state) {
 function showColumns(state) {
   // Options are not compared: an editor reads them when it opens (`current`).
   const shown = JSON.stringify(
-    [state.notes, state.columns].map((columns) => columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source])),
+    [state.notes, state.columns, state.output_columns].map((columns) =>
+      columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source]),
+    ),
   );
   if (shown === view.columns) return;
   const first = view.columns === '';
@@ -975,14 +986,18 @@ async function makeSetting(column) {
   dialog.showModal();
 }
 
+// The verb of the primary button, as a running action shows it.
+const VERBING = {Reduce: 'Reducing', Export: 'Exporting'};
+
 // The reduce button, its menu, and the badges of the Settings tab.
 function renderAction(action, settingsChanged) {
   const button = $('reduce');
   const running = action.progress !== null;
   const [finished, started] = action.progress ?? [0, 0];
   button.querySelector('.label').textContent = running
-    ? `Reducing: ${finished} of ${started} done`
+    ? `${VERBING[action.verb]}: ${finished} of ${started} done`
     : action.label;
+  document.querySelectorAll('.verb').forEach((word) => (word.textContent = action.verb));
   button.querySelector('.bar').style.width = running ? `${(100 * finished) / started}%` : '0';
   button.classList.toggle('running', running);
   button.disabled = running || action.remaining === 0 || Boolean(action.blocked);
@@ -1056,7 +1071,8 @@ function renderSubmitErrors(errors) {
     return;
   }
   if (key === view.dismissed || key === shownMessage) return;
-  showMessage('Nothing was reduced.', errors.map((e) => e.text), key);
+  const done = view.state.action.verb === 'Export' ? 'exported' : 'reduced';
+  showMessage(`Nothing was ${done}.`, errors.map((e) => e.text), key);
 }
 
 function renderFollow(follow) {
@@ -1492,7 +1508,7 @@ async function renderPlot() {
   view.plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, kind, colors, row} = answer;
+  const {figures, note, kind, colors, row, outputs} = answer;
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
@@ -1506,10 +1522,11 @@ async function renderPlot() {
     : n
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
-  if (!first) $('plot-title').textContent = 'Results';
+  if (!first) $('plot-title').textContent = one && outputs.length ? one.name : 'Results';
+  renderOutputs(outputs);
   document.querySelector('.axes').hidden = !first || !curves;
   $('plot-note').textContent = first ? note : '';
-  $('plot-empty').hidden = Boolean(first);
+  $('plot-empty').hidden = Boolean(first) || outputs.length > 0;
   $('plot').hidden = !first;
   if (!first) {
     $('plot-empty').textContent = note;
@@ -1529,6 +1546,19 @@ async function renderPlot() {
     xaxis: axis(figure.layout.xaxis, scale(figure, 'x')),
     yaxis: axis(figure.layout.yaxis, scale(figure, 'y')),
   }));
+}
+
+// The outputs of one row of a spec without a view, such as the files that an
+// export wrote: a term per output, a line per item of a list.
+function renderOutputs(outputs) {
+  const list = $('plot-outputs');
+  list.hidden = !outputs.length;
+  list.replaceChildren(
+    ...outputs.flatMap(([title, text]) => [
+      h('dt', {text: title}),
+      h('dd', {}, ...text.split('\n').map((line) => h('div', {text: line}))),
+    ]),
+  );
 }
 
 // The legend. For a view that draws a curve per row: a line per row, with the
@@ -1690,7 +1720,7 @@ function showTab(name) {
 
 function reduceSettingsChanged() {
   const n = view.state.action.settings_changed;
-  const question = `Reduce the ${count(n)} with changed settings again, with the settings now?`;
+  const question = `${view.state.action.verb} the ${count(n)} with changed settings again, with the settings now?`;
   if (confirm(question)) act('reduce', {which: 'settings changed'});
 }
 

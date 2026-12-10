@@ -3345,6 +3345,67 @@ def test_export_in_the_header_makes_an_export_batch_and_shows_it(
     assert page.inner_text('[data-tab=result][aria-selected=true]') == 'Result'
 
 
+def test_the_button_of_an_export_batch_and_its_menu_say_export(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'files')
+    shows(page, 'Files export')
+    page.wait_for_selector('#reduce:not([disabled])')
+    button = page.inner_text('#reduce .label')
+    page.click('#reduce-more')
+    entries = page.locator('#reduce-split [data-reduce]').all_inner_texts()
+
+    assert button.startswith('Export ')
+    assert [entry.split(' ')[0] for entry in entries] == ['Export'] * 4
+
+
+def exported_by_menu(page: Any, method: str) -> None:
+    """Make an export batch of the batch shown by ``method``, and export its rows."""
+    export_by_menu(page, method)
+    page.wait_for_selector('#exports', state='hidden')
+    page.wait_for_selector('#reduce:not([disabled])')
+    page.click('#reduce')
+    page.wait_for_selector('#reduce .label:has-text("Nothing left to export")')
+
+
+def test_a_catalogue_export_shows_the_dataset_of_each_row_after_its_status(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exported_by_menu(page, 'catalogue')
+    page.wait_for_selector('#rows .tabulator-cell[tabulator-field="outputs.pid"]')
+
+    titles = page.locator('#rows .tabulator-col-title').all_inner_texts()
+    pids = page.locator(
+        '#rows .tabulator-cell[tabulator-field="outputs.pid"]'
+    ).all_inner_texts()
+
+    assert titles[titles.index('Status') + 1] == 'Dataset'
+    assert 'Name' in titles
+    assert 'Row' not in titles
+    assert pids
+    assert all(pid.startswith('pid:') for pid in pids)
+
+
+def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exported_by_menu(page, 'files')
+    first = page.locator('#rows .tabulator-row').first
+    said = first.locator('.tabulator-cell[tabulator-field=name]').inner_text()
+    first.locator('input').click()
+    page.wait_for_selector(f'#plot-title:text-is("{said}")')
+
+    terms = page.locator('#plot-outputs dt').all_inner_texts()
+    files = page.locator('#plot-outputs dd').nth(1).inner_text().split('\n')
+
+    assert page.inner_text('#plot-title') == said
+    assert terms == ['Folder', 'Files']
+    assert '_record.json' in files
+
+
 def test_the_chip_of_the_batch_read_returns_and_its_export_chip_goes_back(
     exporting: Any,
 ) -> None:

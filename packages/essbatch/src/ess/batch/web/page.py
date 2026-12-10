@@ -54,7 +54,7 @@ from ess.apps.records import Status
 
 from .. import definition, frames, plots
 from ..definition import ExportOptions
-from ..export import export_table
+from ..export import export_table, output_texts, plain_outputs
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
@@ -168,6 +168,9 @@ class Page:
         self._fit()
         # The errors of the last failed submission that a cell or setting shows.
         self._submit_errors: list[FieldError] = []
+        # The outputs of each completed record as text, read once, by record
+        # ID: a record does not change once completed.
+        self._outputs: dict[str, dict[str, str]] = {}
         self.revision = 1
         self.start = uuid.uuid4().hex[:8]
         # What :meth:`_live` returned at the last change of the revision.
@@ -320,8 +323,11 @@ class Page:
         failures = self._failures(states)
         table = batch.table()
         requested = batch.cells()
-        named = row_names(table, columns)
+        named = row_names(table)
         titles = self._titles
+        outputs = [
+            n for n in plain_outputs(batch.spec) if n not in {*table.columns, NAME}
+        ]
         published = definition.published(
             self.pages.intake.manager.definitions, self.label
         )
@@ -352,6 +358,7 @@ class Page:
                 published,
                 key in may,
                 lambda label: batches.get(label, label),
+                outputs,
             )
             for key, cells in table.to_dict('index').items()
         ]
@@ -397,10 +404,22 @@ class Page:
                     default_full_text=shown_defaults.get(c, _NO_TEXT).full_text,
                 )
                 for c in columns
+                # The column Name shows the parameter name of an export spec.
+                if c != NAME
+            ],
+            output_columns=[
+                Column(
+                    name=n,
+                    title=batch.spec.outputs.model_fields[n].title or n,
+                    description=batch.spec.outputs.model_fields[n].description,
+                )
+                for n in outputs
             ],
             rows=rows,
             counts=view.counts(states),
-            action=view.action(states, unapplied or problem, unapplied),
+            action=view.action(
+                states, unapplied or problem, unapplied, view.verb(batch.spec)
+            ),
             settings=forms.tree(
                 self.draft.fields,
                 marks,
@@ -427,6 +446,26 @@ class Page:
             views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
             notice=notice,
         )
+
+    def _output_texts(self, state: RowState) -> dict[str, str]:
+        """
+        The outputs of the result of a row that a column or the tab Result
+        shows, by name (:func:`~..export.plain_outputs` with lists); none
+        unless the result completed and is not cleared.
+        """
+        record = state.record
+        if (
+            record is None
+            or state.record_status is not Status.COMPLETED
+            or state.cleared
+        ):
+            return {}
+        if record.id not in self._outputs:
+            names = plain_outputs(self.batch.spec, lists=True)
+            self._outputs[record.id] = (
+                output_texts(self.batch.client, record, names) if names else {}
+            )
+        return self._outputs[record.id]
 
     def _failures(self, states: Mapping[str, RowState]) -> dict[str, str]:
         ended = [
@@ -483,13 +522,17 @@ class Page:
         published: Mapping[str, str],
         may_publish: bool,
         title: Callable[[str], str],
+        outputs: Sequence[str],
     ) -> Row:
         titles = self._titles
         problems = view.problems(key, (*state.problems, *self._submit_errors), titles)
         record = state.record
         failure = '' if record is None else failures.get(record.id, '')
-        reason, changed = view.reason(state, problems, unsubmitted, failure, titles)
+        reason, changed = view.reason(
+            state, problems, unsubmitted, failure, titles, view.verb(self.batch.spec)
+        )
         pid = '' if record is None else published.get(record.id, '')
+        texts = self._output_texts(state) if outputs else {}
         return Row(
             key=key,
             name=name,
@@ -502,6 +545,7 @@ class Page:
             publishable=may_publish and not pid,
             newer=frames.newer_text(state, title),
             final=state.final,
+            outputs={n: texts[n] for n in outputs if n in texts},
             cells={
                 **{
                     c.name: self._note_cell(c.name, cells[c.name])
@@ -722,8 +766,9 @@ class Page:
     def reduce(self, request: Reduce) -> str:
         """Submit the rows asked for, all or none."""
         table = self._table(request.keys)
+        verb = view.verb(self.batch.spec)
         if unapplied := self.draft.unapplied():
-            raise Rejected(f'Nothing was reduced: {unapplied.lower()}.')
+            raise Rejected(f'Nothing was {verb.past}: {unapplied.lower()}.')
         try:
             keys = (
                 request.keys
@@ -736,15 +781,16 @@ class Page:
                 e for e in error.errors if self._placed(e, table.index)
             ]
             unplaced = [e for e in error.errors if e not in self._submit_errors]
-            named = row_names(table, self.batch.parameter_columns)
+            named = row_names(table)
             raise _NotReduced(
                 [view.submit_problem(e, named, self._titles).text for e in unplaced],
                 len(self._submit_errors),
+                verb,
             ) from None
         self._submit_errors = []
         self._list_again()
         n = len(records)
-        return f'Reducing {_rows(n)}.' if n else ''
+        return f'{verb.ing} {_rows(n)}.' if n else ''
 
     @_action
     def cancel(self) -> str:
@@ -766,7 +812,8 @@ class Page:
                 'so its outputs stay.'
             )
         cleared = _rows(len(keys)) if keys else 'the batch'
-        return f'Cleared the outputs of {cleared}. Reduce computes them again.'
+        again = view.verb(self.batch.spec).base
+        return f'Cleared the outputs of {cleared}. {again} computes them again.'
 
     # Follow
 
@@ -853,7 +900,7 @@ class Page:
         (:meth:`~ess.batch.Batch.settings_of`).
         """
         table = self._table([key])
-        name = row_names(table, self.batch.parameter_columns)[key]
+        name = row_names(table)[key]
         try:
             settings = self.batch.settings_of(key)
         except ValueError as error:
@@ -979,12 +1026,15 @@ class Page:
         else:
             # Follow adds rows at the end, so the last results are the newest.
             chosen = done[-_DRAWN:]
-            note = 'No results yet. Reduce rows to see them here.' if not done else ''
+            verb = view.verb(batch.spec).base
+            note = f'No results yet. {verb} rows to see them here.' if not done else ''
             if len(done) > _DRAWN:
                 note = f'The newest {_DRAWN} of {len(done)}. Select rows to choose.'
+        named = row_names(table)
+        if chosen and shown_as is None:
+            return self._outputs_plot(chosen[0] if keys else chosen[-1], named)
         if not chosen or shown_as is None:
             return Plot(figures=[], note=note)
-        named = row_names(table, batch.parameter_columns)
         if not shown_as.returns.overlay:
             one = chosen[0] if keys else chosen[-1]
             note = f'Shows {named[one.key]}.'
@@ -1010,6 +1060,20 @@ class Page:
         kind = shown_as.returns.__name__
         return Plot(figures=figures, note=note, kind=kind, colors=colors, row=row)
 
+    def _outputs_plot(self, state: RowState, named: Mapping[str, str]) -> Plot:
+        """
+        The tab Result of a row of a spec without a view: its outputs of text,
+        a number, or a list of such, such as the files that an export wrote.
+        """
+        fields = self.batch.spec.outputs.model_fields
+        texts = self._output_texts(state)
+        return Plot(
+            figures=[],
+            note='' if texts else f'{named[state.key]} has no output to show.',
+            row=state.key,
+            outputs=[(fields[n].title or n, t) for n, t in texts.items()],
+        )
+
     # Files
 
     @_locked
@@ -1031,8 +1095,11 @@ class Page:
         """
         self._settled()
         try:
-            params = self.batch.spec.params
-            table = read_file(name, content, lambda path: read_table(path, params))
+            spec = self.batch.spec
+            outputs = tuple(spec.outputs.model_fields)
+            table = read_file(
+                name, content, lambda path: read_table(path, spec.params, outputs)
+            )
             with (
                 reject_on_write_error()
             ):  # an error of the definitions, not of the file
@@ -1113,11 +1180,11 @@ class _NotReduced(Rejected):
     as a row still running. The state holds the others.
     """
 
-    def __init__(self, errors: list[str], placed: int) -> None:
+    def __init__(self, errors: list[str], placed: int, verb: view.Verb) -> None:
         if placed:
             errors.append(
                 'one value is rejected.'
                 if placed == 1
                 else f'{placed} values are rejected.'
             )
-        super().__init__(f'Nothing was reduced: {"; ".join(errors)}')
+        super().__init__(f'Nothing was {verb.past}: {"; ".join(errors)}')

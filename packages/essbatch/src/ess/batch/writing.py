@@ -208,7 +208,7 @@ class Writing:
                 f'{{{unknown[0]}}}, which is no column of the batch: add a '
                 f'column {unknown[0]}'
             )
-        names = row_names(table, batch.parameter_columns)
+        names = row_names(table)
         metadata = {}
         for key, row in table.to_dict('index').items():
             fields = {column: cell_text(cell) for column, cell in row.items()}

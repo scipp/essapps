@@ -53,12 +53,12 @@
         <div class="toolbar">
           <div class="split" id="reduce-split">
             <button type="button" class="primary" id="reduce"><span class="label">Reduce</span><span class="bar"></span></button>
-            <button type="button" class="primary more" id="reduce-more" aria-haspopup="true" aria-label="Other ways to reduce">▾</button>
+            <button type="button" class="primary more" id="reduce-more" aria-haspopup="true" aria-label="Other ways to reduce or export">▾</button>
             <div class="menu-items" role="menu" hidden>
-              <button type="button" data-reduce="remaining">Reduce remaining <small id="n-remaining"></small></button>
-              <button type="button" data-reduce="settings changed">Reduce rows with changed settings <small id="n-settings-changed"></small></button>
-              <button type="button" data-reduce="all">Reduce all again <small id="n-again"></small></button>
-              <button type="button" data-reduce="selected">Reduce selected <small id="n-selected"></small></button>
+              <button type="button" data-reduce="remaining"><span><span class="verb">Reduce</span> remaining</span> <small id="n-remaining"></small></button>
+              <button type="button" data-reduce="settings changed"><span><span class="verb">Reduce</span> rows with changed settings</span> <small id="n-settings-changed"></small></button>
+              <button type="button" data-reduce="all"><span><span class="verb">Reduce</span> all again</span> <small id="n-again"></small></button>
+              <button type="button" data-reduce="selected"><span><span class="verb">Reduce</span> selected</span> <small id="n-selected"></small></button>
             </div>
           </div>
           <button type="button" class="danger" id="cancel" hidden>Cancel</button>
@@ -166,6 +166,7 @@
         <p class="note" id="plot-note"></p>
         <div id="plot"></div>
         <div class="empty" id="plot-empty" hidden></div>
+        <dl class="outputs" id="plot-outputs" hidden></dl>
         <div class="legend-summary" id="legend-summary"></div>
         <ul class="legend" id="legend" aria-label="Legend"></ul>
       </div>
@@ -173,7 +174,7 @@
         <p class="hint" id="settings-hint" title="At a column, a row may give its own value in its cell. A change is in force for the rows not reduced yet.">Shared by every row. A change is in force after Apply.</p>
         <div class="settings-bar settings-changed" id="settings-changed" hidden>
           <span class="settings-bar-state" id="settings-changed-state"></span>
-          <button type="button" id="reduce-settings-changed">Reduce them again</button>
+          <button type="button" id="reduce-settings-changed"><span class="verb">Reduce</span> them again</button>
         </div>
         <div class="settings-bar draft" id="draft">
           <span class="settings-bar-state" id="draft-state"></span>

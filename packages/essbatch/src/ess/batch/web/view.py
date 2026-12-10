@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import pandas as pd
 from pydantic import BaseModel
@@ -22,9 +22,10 @@ from ess.apps.errors import FieldError
 from ess.apps.fields import UNSET, Field, Fields, ScalarField
 from ess.apps.listing import Listing
 from ess.apps.records import Status
-from ess.spec import OutputRef, field_types
+from ess.spec import OutputRef, WorkflowSpec, field_types
 from ess.spec.refs import iter_refs
 
+from ..export import is_export_spec
 from ..state import RowState, left_to_reduce, ready, with_changed_settings
 from ..table import NAME, as_request, row_names
 from ..workflow_map import Output
@@ -43,6 +44,25 @@ from .models import (
 
 if TYPE_CHECKING:
     from ..writing import Writing
+
+
+class Verb(NamedTuple):
+    """The verb of the primary button, as the page and its notices use it."""
+
+    base: Literal['Reduce', 'Export']
+    ing: str
+    past: str
+    noun: str
+
+
+REDUCE = Verb('Reduce', 'Reducing', 'reduced', 'reduction')
+EXPORT = Verb('Export', 'Exporting', 'exported', 'export')
+
+
+def verb(spec: WorkflowSpec[Any, Any]) -> Verb:
+    """:data:`EXPORT` for an export spec, else :data:`REDUCE`."""
+    return EXPORT if is_export_spec(spec) else REDUCE
+
 
 ORDER = (
     'ready',
@@ -116,7 +136,7 @@ def listed(
     ``given`` has a column ``incomplete`` and may have a column ``taken``.
     Every other column except ``NAME`` and ``source_columns`` is a note.
     """
-    named = row_names(given, ())
+    named = row_names(given)
     marks = {'incomplete', 'taken'}
     shown = [c for c in given.columns if c not in {NAME, *source_columns, *marks}]
     titled = titles(notes)
@@ -249,13 +269,15 @@ def reason(
     unsubmitted: str,
     failure: str,
     titles: Mapping[str, str],
+    verb: Verb = REDUCE,
 ) -> tuple[str, str]:
     """
     Why a row has its status, and for ``settings changed``, the titles of the
     settings changed since.
 
     ``problems`` are the messages at its cells, ``unsubmitted`` is why Follow
-    could not reduce it, ``failure`` is why its result failed.
+    could not reduce it, ``failure`` is why its result failed. ``verb`` is
+    that of the primary button.
     """
     status = state.status
     if unsubmitted:
@@ -267,13 +289,14 @@ def reason(
     if status == 'settings changed':
         named = _changed(state, titles)
         return (
-            f'The settings changed since the reduction{f": {named}" if named else ""}.'
-            ' "Reduce" leaves such rows; "Reduce rows with changed settings"'
-            ' reduces them with the settings now.',
+            f'The settings changed since the {verb.noun}'
+            f'{f": {named}" if named else ""}. "{verb.base}" leaves such rows;'
+            f' "{verb.base} rows with changed settings" {verb.base.lower()}s'
+            ' them with the settings now.',
             f'{named} changed' if named else '',
         )
     if status == 'cleared':
-        return 'Its outputs were cleared. "Reduce" computes them again.', ''
+        return f'Its outputs were cleared. "{verb.base}" computes them again.', ''
     if status == 'outdated' and state.outdated:
         return _outdated(state, titles), ''
     if status == 'outdated':
@@ -319,16 +342,19 @@ def counts(states: Mapping[str, RowState]) -> dict[str, int]:
 
 
 def action(
-    states: Mapping[str, RowState], blocked: str | None, label: str | None = None
+    states: Mapping[str, RowState],
+    blocked: str | None,
+    label: str | None = None,
+    verb: Verb = REDUCE,
 ) -> Action:
-    """The primary button, labelled ``label`` if ``blocked``."""
+    """The primary button, labelled ``label`` if ``blocked``, with ``verb``."""
     left = [] if blocked else left_to_reduce(states)
     kinds = {states[k].status for k in left}
     n = len(left)
     if blocked:
         label = label or 'Check the settings'
     elif not left:
-        label = 'Nothing left to reduce'
+        label = f'Nothing left to {verb.base.lower()}'
     elif kinds == {'failed'}:
         label = f'Retry {n} failed'
     elif kinds == {'cancelled'}:
@@ -336,11 +362,12 @@ def action(
     elif kinds <= {'failed', 'cancelled'}:
         label = f'Retry {n}'
     elif kinds == {'outdated'}:
-        label = f'Reduce {n} outdated'
+        label = f'{verb.base} {n} outdated'
     else:
-        label = f'Reduce {n} remaining'
+        label = f'{verb.base} {n} remaining'
     return Action(
         label=label,
+        verb=verb.base,
         blocked=blocked,
         remaining=n,
         again=len(ready(states)),

@@ -837,7 +837,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
     else:
         spec = manager.spec_named(template.spec.name)
     if args.table is not None:
-        rows = read_table(args.table, spec.params)
+        rows = read_table(args.table, spec.params, tuple(spec.outputs.model_fields))
     elif batch is not None:
         rows = batch.table()
     elif args.source is None:

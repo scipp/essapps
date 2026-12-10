@@ -807,6 +807,10 @@ main.wide .right { display: none; }
   text-align: center;
 }
 .note { margin: 0; color: var(--muted); font-size: 12px; }
+.outputs { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; overflow-y: auto; }
+.outputs[hidden] { display: none; }
+.outputs dt { color: var(--muted); }
+.outputs dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .legend-summary { display: flex; flex: none; flex-direction: column; margin: 0; color: var(--muted); }
 .legend-summary:empty { display: none; }
 .legend {
