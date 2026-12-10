@@ -321,12 +321,21 @@ class Runs(BaseModel):
 
 
 class BatchRow(BaseModel):
-    """A batch of the workspace, and whether it follows its row source."""
+    """
+    A batch of the workspace, and whether it follows its row source.
+
+    ``row_source`` is the name of the row source that it was made from, and
+    ``upstream`` the label of the batch whose results that source reads. Each
+    is ``None`` if the batch has none, or if its ``source.json`` cannot be
+    read.
+    """
 
     label: str
     title: str
     description: str
     follows: bool
+    row_source: str | None = None
+    upstream: str | None = None
 
 
 class Batches(BaseModel):

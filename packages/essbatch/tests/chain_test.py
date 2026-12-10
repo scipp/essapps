@@ -199,6 +199,13 @@ def test_the_batch_read_is_stored_and_read_after_a_restart(
     assert list(again.manager.batch('chain').table().index) == ['2', '1']
 
 
+def test_a_batch_states_the_batch_that_its_source_reads(chain: Intake) -> None:
+    assert chain.upstream('chain') == 'find'
+    assert chain.upstream('find') is None
+    with pytest.raises(KeyError):
+        chain.upstream('nowhere')
+
+
 @pytest.mark.parametrize(
     ('source', 'upstream', 'said'),
     [
