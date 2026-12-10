@@ -55,13 +55,15 @@ An error without a row key rejects every row of the step.
 If the workspace does not accept the settings, `Batch.state()` raises a `SubmitError`, and the step submits nothing.
 Its `submit_errors` then holds the reason for every ready row without a result, such as `{'1': 'unknown spec sans-iofq/v1'}` after an upgrade removed the spec (E2).
 
-## Why a step reads every file
+## Why a step reads every run
 
-A cut-off by age or by count, of the files given to the row source, would bound the cost of a step, but it changes the results:
+A cut-off by age or by count, of the runs given to a row source, would bound the cost of a step, but it changes the results:
 
 - A partner older than the cut-off, such as a can measured at the start, is gone, and its row stays incomplete for ever.
 - A sample measured again after the cut-off gets a row with its later runs only, which is reduced with those, and nothing shows it.
 
 A person who wants "only the runs from 60339 on" chooses the rows when the batch is created.
-The rows before are then seen and never added, and the row source still reads every file.
-A step of a batch whose source reads another batch also reads every row of that batch (`Batch.shown()` and the failures of its records), on each step.
+The rows before are then seen and never added, and the row source still reads every run.
+Only a row source that reads the files table lists the files at a step, such as the source of the batch of the runs.
+A step of a batch whose source reads another batch reads every row of that batch's batch table on each step.
+If the source reads an output of that batch, the step also reads the state of each row (`Batch.shown()`).

@@ -4,7 +4,7 @@ For a developer who knows `ess.reduce.streaming.StreamProcessor` and wants to un
 After reading you can name the part of `ess.batch` that does the work of each part of a `StreamProcessor`, and what a batch has that a `StreamProcessor` lacks.
 
 The terms of the batch layer are those of [batch.md, "Terms"](../../packages/essbatch/docs/batch.md#terms).
-The example is LoKI's two batches: "I(Q)", of the row source `measured-runs`, and "Subtracted", whose row source `subtracted` reads "I(Q)".
+The example is LoKI's three batches: "Runs", of the row source `runs`, "I(Q)", whose row source `measured-runs` reads "Runs", and "Subtracted", whose row source `subtracted` reads "Runs" and "I(Q)".
 
 ## The same shape
 
@@ -16,20 +16,24 @@ A file or a row is an event, and a chunk is what arrives between two steps of Fo
 ```mermaid
 flowchart LR
     files[("files table")]
+    runs[("batch table of the runs")]
+    summaries["records of the runs"]
     iofq[("batch table of I(Q)")]
     done["records of I(Q)"]
     subtracted[("batch table of Subtracted")]
     out["records of Subtracted"]
-    files -->|"measured-runs"| iofq
+    files -->|"runs"| runs
+    runs -->|"a summary, mapped over the rows"| summaries
+    runs -->|"measured-runs"| iofq
     iofq -->|"loki-iofq, mapped over the rows"| done
-    files -->|"subtracted"| subtracted
+    runs -->|"subtracted"| subtracted
     done -->|"subtracted"| subtracted
     subtracted -->|"loki-subtract, mapped over the rows"| out
 ```
 
 A cylinder is a table, which holds everything received so far, as an accumulator does.
 An arrow into a table is its row source: how rows are accumulated into it.
-An arrow out of a table is a provider: a spec mapped over the rows.
+An arrow into a box is a provider: a spec mapped over the rows.
 A box is what that provider returns.
 
 | `StreamProcessor` | Batch layer |
@@ -54,10 +58,13 @@ A box is what that provider returns.
 | runs in | the controller, at each step | the workspace |
 | on a new chunk | runs again on every row | reduces the rows without a result |
 
-**A row source receives every file at each step, not the new chunk.**
-A pairing needs the earlier files, such as the can of a sample ([automatic-reduction.md](automatic-reduction.md#why-a-step-reads-every-file)).
-So a batch table accumulates from the whole of the table before it.
+**A row source receives every row of each table that it reads at each step, not the new chunk.**
+A pairing needs the earlier runs, such as the can of a sample ([automatic-reduction.md](automatic-reduction.md#why-a-step-reads-every-run)).
+So a batch table accumulates from the whole of the tables before it.
 `StreamProcessor` rejects an accumulator that depends on another one, so one `StreamProcessor` has no such chain.
+
+**Only the source `runs` reads the files table, and no person edits that table.**
+The batch of the runs is a batch table like the others: a person edits its cells, and the rows that the other sources make later read them.
 
 **A spec is not a provider: it is the operation on one row, as an operation on one event.**
 The provider is the spec mapped over the rows, and `Batch.reduce` is that loop.
@@ -71,8 +78,8 @@ Since the spec reads one row, a new row changes no record of the rows before it.
 
 - **A row has a key.** A person removes, replaces or edits one row, and each row has a status. An event in an accumulator cannot be addressed.
 - **A rule for an input that changes after a row read it.** `StreamProcessor.set_context` applies to later chunks, and nothing marks what was accumulated before. A batch changes no row either ([ADR 0013](adr/0013-follow-adds-the-rows-not-considered.md)), and marks the row: `settings changed`, `outdated`, or a newer result of a record that it reads ([batch.md](../../packages/essbatch/docs/batch.md#the-state-of-a-row-and-the-rules-over-it)).
-- **A person writes to the table.** The batch table is stored, and no step computes it again from the files ([ADR 0012](adr/0012-a-batch-is-a-table.md)). What a `StreamProcessor` accumulated can be computed again from its chunks.
-- **A row may fail, or still run.** A row source receives only the rows of the batch read with status `done`.
+- **A person writes to the table.** The batch table is stored, and no step computes it again from the tables that its source reads ([ADR 0012](adr/0012-a-batch-is-a-table.md)). What a `StreamProcessor` accumulated can be computed again from its chunks.
+- **A row may fail, or still run.** A row source receives every row of a batch that it reads, and the cell of an output is empty until the row has status `done`.
 
 ## Three levels of accumulation
 

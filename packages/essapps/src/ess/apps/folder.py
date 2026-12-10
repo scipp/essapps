@@ -252,8 +252,6 @@ def open_folder(
 
     The workflows run in ``workers`` threads of this process. Closing the client
     closes the workspace. ``files`` is ``folder_files(directory)`` if ``None``.
-    A wrapper of it, such as :class:`~ess.batch.CorrectedFiles`, corrects the
-    metadata in ``files.csv`` while the client is open.
 
     Raises ``FileNotFoundError`` if ``files`` is ``None`` and ``files.csv`` is
     missing, and

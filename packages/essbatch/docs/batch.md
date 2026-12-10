@@ -4,7 +4,7 @@
 This page is for someone who uses `ess.batch` from Python, or wants to understand how a batch works.
 It is built on the client of `ess.apps`; [the client guide](../../../docs/developer/roles/client-authors.ipynb) explains specs, records, labels and stages.
 Publishing results to SciCat (`ess.batch.publish`) needs the extra `essbatch[scicat]` (scitacean).
-The decisions behind it are [ADR 0012](../../../docs/developer/adr/0012-a-batch-is-a-table.md) (a batch is a template and a table) and [ADR 0013](../../../docs/developer/adr/0013-follow-adds-the-rows-not-considered.md) (Follow adds the rows not seen).
+The decisions behind it are [ADR 0012](../../../docs/developer/adr/0012-a-batch-is-a-table.md) (a batch is a template and a table), [ADR 0013](../../../docs/developer/adr/0013-follow-adds-the-rows-not-considered.md) (Follow adds the rows not seen) and [ADR 0016](../../../docs/developer/adr/0016-the-runs-are-a-batch.md) (the runs are a batch, and a row source reads tables).
 The command `essbatch` (`ess.batch.cli`, see `essbatch --help`) and the page ([`web/README.md`](../src/ess/batch/web/README.md)) are two applications of this layer.
 [batch-as-stream-processor.md](../../../docs/developer/batch-as-stream-processor.md) compares the parts of this layer with those of `StreamProcessor`.
 
@@ -49,7 +49,7 @@ flowchart TD
     source --> client
 ```
 
-Not drawn: the page lists the runs, and the manager finds the specs bound, through the client.
+Not drawn: the manager finds the specs bound through the client.
 `table` and `state` are functions on plain data, which any part may use.
 `writing` and `publish` write the results of a batch to files and to SciCat.
 
@@ -62,7 +62,10 @@ Not drawn: the page lists the runs, and the manager finds the specs bound, throu
 | label | the name of a batch, unique in a workspace; the label of its records |
 | setting | the value of a parameter for the whole batch: an item of `batch.settings` |
 | result of a row | the newest record under the label with the key of the row as member |
-| row source | the application's code that makes rows from the files, and maybe from the results of another batch (a `RowSource`) |
+| files table | a row per file of the file source, a column per field of metadata |
+| row source | the application's code that makes rows from the tables it reads (a `RowSource`) |
+| batch read | a batch whose columns and outputs a row source reads |
+| batch of the runs | a batch whose row source reads the files table and makes a row per run |
 | source columns | the parameters that the row source of a batch fills: `batch.source_columns` |
 | complete, incomplete | a row of a source with, or without, a value in each source column |
 | seen, `seen_keys` | the keys of its source that a batch has added, left out, or held |
@@ -82,7 +85,7 @@ The batch table of the example below, as `batch.table()` returns it:
 #        name      run        transmission  thickness
 # key
 # 60339  water     run:60339  run:60305     <NA>
-# 60340  sample A  run:60340  run:60307     2.0
+# 60340  sample A  run:60340  run:60306     2.0
 ```
 
 | Part | What it is |
@@ -105,25 +108,41 @@ The batch layer raises `ValueError` for a request it rejects, `KeyError` for a l
 
 An afternoon at LoKI.
 The spec `loki-iofq` has, among others, the parameters `run` and `transmission` (files) and `thickness: float = 1.0`.
-The row source `sample-runs` (`SAMPLE_RUNS` in [Writing a row source](#writing-a-row-source)) makes one row per sample run and fills `run` and `transmission`.
+The application registers two row sources ([Writing a row source](#writing-a-row-source)).
+`runs` reads the files table and makes a row per run, with its role, its sample and its can as notes.
+`measured-runs` reads the batch of the runs and makes a row per sample run, with the transmission run of its sample.
 
-**1. A batch is made from the source.** Runs 60337 to 60340 are listed, each with its transmission run.
+**1. The batch of the runs, then a batch of I(Q) that reads it.** The transmission runs 60305 to 60307 and the sample runs 60337 to 60340 are listed.
 
 ```python
-intake = Intake(manager, sources={'sample-runs': SAMPLE_RUNS})
-intake.rows_of('sample-runs')         # what the source makes now
+intake = Intake(manager, sources={'runs': RUNS, 'measured-runs': MEASURED_RUNS})
+runs = intake.create('loki-bank-histogram', title='Runs', source='runs',
+                     label='runs', follow=True)
+runs.table()
+#        run        role          sample    can
+# key
+# 60305  run:60305  transmission  water     <NA>
+# ...
+# 60307  run:60307  transmission  sample A  <NA>
+# 60337  run:60337  sample        water     <NA>
+# ...
+# 60340  run:60340  sample        sample A  <NA>
+intake.rows_of('measured-runs', upstream={'runs': 'runs'})   # what the source makes now
 #        name      run        transmission
 # key
 # 60337  water     run:60337  run:60305
 # ...
-# 60340  sample A  run:60340  run:60306
-batch = intake.create('loki-iofq', title='Afternoon', source='sample-runs',
-                      choose=Range(first='60339'), label='afternoon',
-                      follow=True)
+# 60340  sample A  run:60340  run:60307
+batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
+                      upstream={'runs': 'runs'}, choose=Range(first='60339'),
+                      label='afternoon', follow=True)
 ```
 
+The spec of the batch of the runs reads one run, such as a histogram of a detector bank.
+It shares the queue of the workspace with every other batch, so it has to be cheap.
+`upstream` gives the label of each batch that the source reads, by its name in `reads` of the source.
 `intake.create` lists the source once and passes the complete rows to `choose`; `Range(first='60339')` picks those from 60339 on.
-On disk: `header.json`, `settings.json`, `table.json` with rows 60339 and 60340, and `source.json` with `seen_keys` = 60337 to 60340 and `"follows": true`.
+On disk: `header.json`, `settings.json`, `table.json` with rows 60339 and 60340, and `source.json` with `seen_keys` = 60337 to 60340, `"follows": true` and `"upstream": {"runs": "runs"}`.
 Rows 60337 and 60338 are seen and not in the batch table, so Follow never adds them.
 A row that is incomplete when the batch is made, such as a sample run whose transmission run is not listed yet, is not seen: Follow adds it once it is complete.
 
@@ -131,7 +150,7 @@ A row that is incomplete when the batch is made, such as a sample run whose tran
 
 ```python
 table = batch.table()                 # a copy of the batch table; later: manager.batch('afternoon')
-table.loc['60340', 'transmission'] = 'run:60307'
+table.loc['60340', 'transmission'] = 'run:60306'
 batch.set_table(table)
 batch.reduce(['60339', '60340'])      # {key: Record}
 ```
@@ -155,13 +174,16 @@ After `set_table`, row 60340 has status `outdated`, since its cell 2.0 differs f
 `batch.set_table(table.drop(columns='thickness'))` drops the column, and every row uses 1.5 again.
 
 **4. Follow adds a row once its transmission run is listed.** The page calls `intake.step()` every few seconds.
+A step steps `runs` before `afternoon`, so a run listed gets its row in `runs` first, and `measured-runs` reads that row in the same step.
 
-| | What happens | Batch table | `seen_keys` |
+| | What happens | Batch table of `afternoon` | `seen_keys` of `afternoon` |
 |---|---|---|---|
 | a | sample run 60341 is listed; its transmission run is not | unchanged; `done.incomplete == ('60341',)` | unchanged |
 | b | transmission run 60342 is listed | 60341 is added and reduced | + 60341 |
 | c | a person removes row 60340 | 60339, 60341 | unchanged, so 60340 is not added again |
 | d | the transmission of sample 60339 is measured again | unchanged: row 60339 keeps its cell | unchanged |
+| e | run 60343 of water is listed without a role | unchanged | unchanged |
+| f | a person sets the role of 60343 in `runs` to `sample` | 60343 is added and reduced | + 60343 |
 
 ```python
 done = intake.step()['afternoon']   # by label: a Step, or the exception it raised
@@ -171,14 +193,16 @@ done.records                 # the records of the rows reduced, by key
 ```
 
 In step b, `table.json` is written first, then `source.json`.
+In step f, the edit reaches the row that `measured-runs` makes later.
+An edit in `runs` changes no row that `afternoon` has.
 
-**5. A restart.** The process stops; sample run 60343 and its transmission run arrive meanwhile.
+**5. A restart.** The process stops; sample run 60345 and its transmission run arrive meanwhile.
 
 ```python
 manager = BatchManager(client, definitions=definitions)
-intake = Intake(manager, sources={'sample-runs': SAMPLE_RUNS})
-intake.following             # ('afternoon',)
-intake.step()                # adds 60343 and reduces it
+intake = Intake(manager, sources={'runs': RUNS, 'measured-runs': MEASURED_RUNS})
+intake.following             # ('runs', 'afternoon')
+intake.step()                # runs adds both runs; afternoon adds 60345 and reduces it
 ```
 
 The results are read from the records, so no row is reduced twice.
@@ -188,8 +212,8 @@ They stop Follow on the afternoon, and make the next batch from the source, with
 
 ```python
 intake.stop('afternoon')
-evening = intake.create('loki-iofq', title='Evening', source='sample-runs',
-                        choose=Range(first='60400'),
+evening = intake.create('loki-iofq', title='Evening', source='measured-runs',
+                        upstream={'runs': 'runs'}, choose=Range(first='60400'),
                         settings=manager.batch('afternoon').settings, label='evening',
                         follow=True)
 ```
@@ -202,51 +226,58 @@ Every row complete now is then seen, and none is reduced again.
 
 ## Writing a row source
 
-A row source is a function from the files table to rows, a model of the parameters that a row fills, and a model of its notes:
+A row source is a function that makes rows, the tables that it reads, and the models of its columns.
+The source `runs` of the example reads the files table:
 
 ```python
-from ess.batch import RowSource
+from ess.batch import FilesTable, RowSource
 from ess.spec import RunFile, TransmissionRunFile
 
-class SampleFills(BaseModel):
+class RunFills(BaseModel):
     run: RunFile
-    transmission: TransmissionRunFile
 
-class SampleNotes(BaseModel):
-    name: str | None
+class RunNotes(BaseModel):
+    role: str | None
+    sample: str | None
+    can: str | None
 
-def pair_by_sample(files: pd.DataFrame) -> pd.DataFrame:
+def per_run(files: pd.DataFrame) -> pd.DataFrame:
     # files: a row per file, and a column per field of metadata
-    #            run    role          name
+    #            run    role          sample  can
     # file
-    # run:60339  60339  sample        water
-    # run:60340  60340  transmission  water
-    transmissions = files[files['role'] == 'transmission']
-    transmission = dict(zip(transmissions['name'], transmissions.index))
-    samples = files[files['role'] == 'sample']
+    # run:60305  60305  transmission  water   None
+    # run:60339  60339  sample        water   None
     rows = pd.DataFrame(
-        {'name': samples['name'], 'run': samples.index,
-         'transmission': samples['name'].map(transmission)},   # empty if none is listed
-        index=samples.index,
+        {'run': files.index, 'role': files['role'], 'sample': files['sample'],
+         'can': files['can'].map(lambda can: None if can is None else str(can))},
+        index=files.index,
     )
-    return rows.set_axis(samples['run'].map(str)).rename_axis('key')
+    return rows.set_axis(files['run'].map(str)).rename_axis('key')
+    #        run        role          sample  can
+    # key
+    # 60305  run:60305  transmission  water   None
+    # 60339  run:60339  sample        water   None
 
-SAMPLE_RUNS = RowSource(
-    pair_by_sample,
-    fills=SampleFills,
-    notes=SampleNotes,
-    metadata=('run', 'role', 'name'),
+READ_OF_A_FILE = ('run', 'role', 'sample', 'can')   # the fields of metadata, each a column
+
+RUNS = RowSource(
+    per_run,
+    fills=RunFills,
+    notes=RunNotes,
+    reads={'files': FilesTable(metadata=READ_OF_A_FILE)},
 )
 ```
 
-- The function receives the files table. Its index is the file as a cell holds it, such as `'run:60339'`.
-- The files table has a column per field of `metadata`, and no other. A cell is `None` where a file lacks the field, also in a field that only a correction sets.
-- Each field of `fills` is a source column: here `run` and `transmission`. A row is complete once it has a value in each, and Follow adds it only then.
+- `reads` states each table that the function receives, as the keyword argument of that name. `RowSource` rejects a function whose parameters are other names.
+- A `FilesTable` is the files table. Its index is the file as a cell holds it, such as `'run:60339'`.
+- The files table has a column per field of `metadata`, and no other. A cell is `None` where a file lacks the field.
+- `selector` of a `FilesTable`, such as `Selector(role='sample')`, picks the files that are rows; raw files if not given.
+- Each field of `fills` is a source column: here `run`. A row is complete once it has a value in each, and Follow adds it only then.
 - A field of `fills` is not typed `| None`: a cell may be empty until its value exists, so `RowSource` rejects `| None` there.
-- Each field of `notes` is a note column, here `name`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in a published dataset.
+- Each field of `notes` is a note column, here `role`, `sample` and `can`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in a published dataset.
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
 - The columns are the fields of `fills` and `notes`. A field without a column is an empty column, and a column without a field is rejected.
-- Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(name)` for a name that may be a number. A model whose field no column can hold is rejected when the `RowSource` is made.
+- Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(can)` for a can that the metadata states as a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
 A source can fill a spec if each field of `fills` is a parameter of the same name whose type it can fill, and no field of `notes` has the name of a parameter.
@@ -267,51 +298,127 @@ A file column fits a file parameter if a form offers a file with the column's me
 A column of any other type fits a parameter of the same type, with `| None` on the parameter left aside: a source may fill a thickness that it reads from the metadata of a file.
 A note named as a parameter does not fill it: rename the note.
 
-A row source with `reads` also receives the outputs of another batch ([Chains](#chains)).
-Each field of `reads` is typed `Referenced[T]`, with no union and no `| None`.
-The source can read a batch of a spec that has exactly one whole output whose type fits each field.
-A spec with no such output, or with several, cannot be read, and `intake.create(..., upstream=...)` raises.
-If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
-The batch read is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
-LoKI's source of a batch of `loki-subtract`, shortened:
+### Reading a batch
+
+A model in `reads` states what the function receives of a batch: a column per field.
+The source `measured-runs` of the example reads the batch of the runs:
 
 ```python
+class RunsRead(BaseModel):
+    run: RunFile
+    role: str | None
+    sample: str | None
+
+class MeasuredFills(BaseModel):
+    run: RunFile
+    transmission: TransmissionRunFile
+
+class MeasuredNotes(BaseModel):
+    name: str | None
+
+def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
+    # runs: every row of the batch read, by key
+    #        run        role          sample
+    # key
+    # 60305  run:60305  transmission  water
+    # 60339  run:60339  sample        water
+    role = runs['role'].fillna('')
+    transmissions = runs[role == 'transmission']
+    transmission = dict(zip(transmissions['sample'], transmissions['run']))
+    samples = runs[role == 'sample']
+    return pd.DataFrame(
+        {'name': samples['sample'], 'run': samples['run'],
+         'transmission': samples['sample'].map(transmission)},   # empty if none is listed
+        index=samples.index,
+    )
+    #        name   run        transmission
+    # key
+    # 60339  water  run:60339  run:60305
+
+MEASURED_RUNS = RowSource(
+    pair_by_sample,
+    fills=MeasuredFills,
+    notes=MeasuredNotes,
+    reads={'runs': RunsRead},
+)
+```
+
+- Of a batch, the function receives every row of its batch table with its cells now, by key.
+- A field of the model typed `Referenced[T]` reads an output of the batch (below). Any other field reads the column of that name of the batch table, with the dtype of the field.
+- A batch whose batch table lacks a column read cannot be read: `intake.create` raises and names the column. A cell that does not fit its field raises `ValueError` naming the row and the column.
+- Which batch is read under each name is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
+
+A person edits a note cell of the batch of the runs on the page, with the editor of its field in `notes`, such as the role of a run tagged wrongly.
+The edit reaches the rows that a source makes from the batch later.
+It changes no row that a batch table has: a person replaces such a row to take the edit ([Follow](#follow)).
+A person who removes the row of a run from the batch of the runs keeps the run out of every row made later.
+
+A field typed `Referenced[T]`, with no union and no `| None`, reads an output of the batch: its cell refers to that output of the result of the row, such as `'r1.iofq'`.
+The cell is empty until the row has status `done`.
+The source can read a batch of a spec that has exactly one whole output whose type fits each such field.
+A spec with no such output, or with several, cannot be read, and `intake.create` raises.
+If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
+LoKI's source of a batch of `loki-subtract`, shortened, reads the batch of the runs and a batch of I(Q):
+
+```python
+class RunsOfSamples(BaseModel):
+    role: str | None
+    can: str | None
+
+class IofQRead(BaseModel):
+    iofq: Referenced[IofQ]
+
 class SubtractedFills(BaseModel):
     sample: Referenced[IofQ]
     background: Referenced[IofQ]
 
-class SubtractedReads(BaseModel):
-    iofq: Referenced[IofQ]
+class SubtractedNotes(BaseModel):
+    can: str | None
 
-def subtracted(files: pd.DataFrame, read: pd.DataFrame) -> pd.DataFrame:
-    # read: a row per row of the batch read whose status is done, by key, and
-    # a cell per field of SubtractedReads that refers to the output that fits it
-    #        iofq
-    # key
-    # 70001  r1.iofq
-    # 70004  r4.iofq
-    iofq = read['iofq'].to_dict()
-    files = files.set_axis(files['run'].map(str)).rename_axis('key')
-    samples = files[(files['role'] == 'sample') & files.index.isin(read.index)]
+def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
+    # runs:                     iofq:
+    #        role        can           iofq
+    # key                       key
+    # 70001  background  <NA>   70001  r1.iofq
+    # 70004  sample      70001  70004  r4.iofq
+    # 70005  sample      70001  70005  <NA>       # not done yet
+    done = iofq['iofq'].dropna().to_dict()
+    samples = runs[(runs['role'].fillna('') == 'sample') & runs.index.isin(list(done))]
     return pd.DataFrame(
-        {'sample': samples.index.map(iofq),
-         'background': samples['can'].map(iofq)},   # empty until the can is done
+        {'can': samples['can'], 'sample': samples.index.map(done),
+         'background': samples['can'].map(done)},   # empty until the can is done
         index=samples.index,
     )
+    #        can    sample   background
+    # key
+    # 70004  70001  r4.iofq  r1.iofq
 
 SUBTRACTED = RowSource(
     subtracted,
     fills=SubtractedFills,
-    metadata=('run', 'role', 'can'),
-    reads=SubtractedReads,
+    notes=SubtractedNotes,
+    reads={'runs': RunsOfSamples, 'iofq': IofQRead},
 )
 ```
 
-- `read` is the second parameter of the function, after the files table.
-- `read` holds no notes of the batch read. Read the metadata, such as `role` and `can`, from the files table.
-- A row whose row in the batch read is not done yet leaves a source column empty, or is left out. Either way Follow adds it once it is complete.
-- The function joins the rows read to its own rows by key. So the batch read must be keyed as the function expects: `subtracted` expects run numbers, as `measured-runs` keys its rows. A batch of `loki-iofq` with other keys gives no rows.
-- Without an `Intake`, `rows_of(client, SUBTRACTED, read_of(results, outputs_read(SUBTRACTED, IOFQ)))` lists the rows from `results`, a table that `frames.reduce_table` returns.
+- A sample whose row of I(Q), or that of its can, is not done yet leaves a source column empty, or is left out. Either way Follow adds its row once it is complete.
+- The function joins the rows of the tables it reads by key. So a batch read must be keyed as the function expects: `subtracted` expects run numbers, as `runs` and `measured-runs` key their rows. A batch of `loki-iofq` with other keys gives no rows.
+
+### A row function without a workspace
+
+A row function is a function of frames, so a test calls it without a workspace.
+`files_table` makes the files table, and `read_of` what the function receives of a batch table:
+
+```python
+files = files_table({FileRef(file='run:60339'): {'run': 60339, 'role': 'sample'}},
+                    READ_OF_A_FILE)
+runs = read_of(RunsRead, per_run(files))
+pair_by_sample(runs=runs)
+iofq = read_of(IofQRead, iofq_table, outputs_read(IofQRead, IOFQ), done={'70001': 'r1'})
+```
+
+`iofq_table` is a batch table of I(Q). `done` holds the ID of the result of each row with status `done`, by key; the other rows have an empty output cell.
+`rows_of(client, MEASURED_RUNS, {'runs': runs})` also types the rows and checks them against the models, as a step does. It lists the files through `client` for each files table read.
 
 ## Cells and their dtypes
 
@@ -535,23 +642,27 @@ A `Batch` made in code, `Batch(client, spec, label=..., settings=..., table=...)
 An `Intake` holds the manager and the row sources, by name, and brings rows of a source into a batch:
 
 ```python
-intake = Intake(manager, sources={'sample-runs': SAMPLE_RUNS})
-batch = intake.create('loki-iofq', title='Afternoon', source='sample-runs',
-                      choose=Range(first='60339'), parameter_columns=['thickness'])
-intake.rows_of('sample-runs')            # what the source makes now
-intake.marked('sample-runs', Range(first='60339'))
+intake = Intake(manager, sources={'runs': RUNS, 'measured-runs': MEASURED_RUNS,
+                                  'subtracted': SUBTRACTED})
+runs = intake.create('loki-bank-histogram', title='Runs', source='runs', label='runs')
+batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
+                      upstream={'runs': 'runs'}, choose=Range(first='60339'),
+                      parameter_columns=['thickness'])
+intake.rows_of('measured-runs', {'runs': 'runs'})    # what the source makes now
+intake.marked('measured-runs', Range(first='60339'), {'runs': 'runs'})
                                          # rows_of, with columns incomplete and taken
 intake.create(..., choose=Range(later=True), follow=True)
                                          # no row now: Follow adds the rows that arrive later
-intake.row_source(batch.label)           # 'sample-runs'; None for a batch made without a source: it cannot follow
+intake.row_source(batch.label)           # 'measured-runs'; None for a batch made without a source: it cannot follow
 subtract = intake.create('loki-subtract', title='Subtracted', source='subtracted',
-                         upstream=batch.label)   # a source with reads: the label of the batch read
-intake.rows_of('subtracted', upstream=batch.label)
-intake.upstream(subtract.label)          # batch.label; None for a batch whose source reads none
+                         upstream={'runs': 'runs', 'iofq': batch.label})
+intake.upstream(subtract.label)          # {'runs': 'runs', 'iofq': batch.label}; {} for a batch whose source reads none
 ```
 
-The batch stores `upstream`, and every later listing of its source reads the results of that batch as they are then.
-If that batch is removed, every listing of the source raises `ValueError`.
+`upstream` holds the label of each batch that the source reads, by its name in `reads`.
+`intake.create` raises `ValueError`, and makes nothing, if `upstream` does not fit the source ([Reading a batch](#reading-a-batch)).
+The batch stores `upstream`, and every later listing of its source reads those batches as they are then.
+If a batch read is removed, every listing of the source raises `ValueError` naming it.
 
 ## Follow
 
@@ -570,7 +681,7 @@ stateDiagram-v2
 ```
 
 ```python
-intake.create(..., source='sample-runs', follow=True)    # follows, next to the batches that follow
+intake.create(..., source='measured-runs', follow=True)  # follows, next to the batches that follow
 intake.following              # the labels of the batches that follow, in the order of a step
 intake.stop(label)            # this batch follows no more
 intake.follow(label)          # this batch follows too
@@ -583,12 +694,13 @@ intake.add_rows(label, keys, replace=True)  # set the cells of these rows at the
 ```
 
 Any number of batches follow.
-`intake.step()` steps them in the order of `intake.following`: a batch after the batch whose results its source reads (its `upstream`), else by label.
+`intake.step()` steps them in the order of `intake.following`: a batch after every batch that its source reads (its `upstream`), else by label.
 A step that raises does not keep the next batch from its step.
 Two batches that follow the same source each add and reduce every new run.
 
-A person replaces a row that the source would make differently now, as after a new can is named in the run table, or after a result that the row reads is reduced again.
+A person replaces a row that the source would make differently now, as after a person names another can in the batch of the runs, or after a result that the row reads is reduced again.
 `replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness that a person set.
+A row of the batch of the runs that is replaced takes the metadata that the file source lists now, and loses a note that a person edited.
 A row whose cells changed has status `outdated`: `left_to_reduce` lists it, and a step does not reduce it.
 
 A step is `auto.add(batch, given, seen_keys)`, then `auto.reduce`, with `given` every row the source makes now. As code:
@@ -619,12 +731,12 @@ sequenceDiagram
     participant definitions
     timer->>intake: step()
     loop each batch that follows, in the order of intake.following
-        intake->>definitions: read source.json: the source, seen_keys
+        intake->>definitions: read source.json: the source, seen_keys, upstream
         opt the source reads a batch
-            Note over intake: read_of: the rows done of the batch read, a cell per field of reads
+            Note over intake: read_of: every row of each batch read, a cell per field of its model
         end
         intake->>source: rows_of(client, source, read)
-        Note over source: lists the files
+        Note over source: lists the files, if it reads the files table
         source-->>intake: given: every row the source makes now
         intake->>auto: add(batch, given, seen_keys)
         auto->>batch: table()
@@ -656,7 +768,7 @@ after run 3:  si@2,3,4  runs=[2, 3, 4]   # listed after run 4: a new key too
 Each list is a new row, which a step adds and reduces. The earlier rows keep their results.
 The key names the whole list, since a step adds a row only under a key that is not seen.
 
-`auto.step(batch, rows_of(client, source), seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
+`auto.step(batch, rows_of(client, source, read), seen_keys)` runs the same step on a `Batch` made in code, with `seen_keys` in memory: give the next step `done.seen_keys`.
 A batch of the manager persists what it submits. A `Batch` made in code for `auto.step` needs `persist=True`, since nothing releases its records.
 The batch layer has no timer: the page's server (`every` of `ess.batch.web.api`) and `essbatch follow` (`cli.follow`) call `intake.step()`.
 
@@ -689,7 +801,7 @@ for key, record in centres.items():
 iofq.set_table(table)
 ```
 
-Without such code, a row source whose `reads` has a field `Referenced[BeamCentre]` makes the rows of `iofq` from the results of `find` ([Writing a row source](#writing-a-row-source)).
+Without such code, a row source that reads `find` with a field `Referenced[BeamCentre]` makes the rows of `iofq` from the results of `find` ([Reading a batch](#reading-a-batch)).
 Both batches can follow, and a step steps `find` before `iofq` ([Follow](#follow)).
 So a row of `find` whose reduction ended before the step of `iofq` comes into `iofq` in the same step, and one that still runs comes at a later step.
 A row of `iofq` keeps the record of `find` that it was added with: a newer result of that row of `find` does not reach it until a person replaces the row ([Follow](#follow)).
@@ -720,7 +832,7 @@ ROOT/
 Every workspace folder has a `workspace.json`: `open_workspace` and `essbatch` refuse a folder without one.
 `create_workspace` writes it, and `essbatch files` writes it if it is missing.
 The proposal and the file source belong to the workspace, not to a batch.
-Cells such as `run:385`, `seen_keys` and the corrections refer to files by names that only this file source resolves.
+Cells such as `run:385`, and keys such as `385`, refer to files by names that only this file source resolves.
 So another proposal is another workspace.
 Several workspaces may share a proposal: the name of the folder identifies a workspace.
 
@@ -731,7 +843,7 @@ folder = create_workspace(root, '336349', header)   # ROOT/336349/workspace.json
 workspaces(root)                                    # ['336349', ...], sorted
 header = read_workspace_header(folder)
 allowed = file_sources(['local', 'scicat:staging.ess'])
-client, files, definitions = open_workspace(folder, header, BINDINGS, allowed=allowed)
+client, definitions = open_workspace(folder, header, BINDINGS, allowed=allowed)
 remove_workspace(root, '336349')                    # deletes the folder
 ```
 
@@ -755,12 +867,14 @@ LOKI = App(
     staged=STAGED,
     first={
         'local': [
-            FirstBatch(source='measured-runs', spec=IOFQ, title='I(Q)'),
-            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted'),
+            FirstBatch(source='runs', spec=BANK_HISTOGRAM, title='Runs', follow=True),
+            FirstBatch(source='measured-runs', spec=IOFQ, title='I(Q)',
+                       reads={'runs': 'Runs'}),
+            FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted',
+                       reads={'runs': 'Runs', 'iofq': 'I(Q)'}),
         ],
-        'scicat': [FirstBatch(source='raw-runs', spec=BANK_HISTOGRAM, title='Raw runs')],
+        'scicat': [...],
     },
-    marks=Marks,  # what a person may correct about a run in the Runs view
     views={
         IOFQ.name: [
             View(title='I(Q)', function=iofq, returns=Curve),
@@ -782,9 +896,10 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 `first` holds the batches that a workspace opened with no batch gets, by the kind of its file source.
 `description_templates` holds the description template of the results of a spec, filled per row: `{title}`, `{name}` and `{key}` as in the name of the output options, and each column of the batch.
 A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the description of the output options.
-A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r17.iofq`, not the name of the sample.
+A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r4.iofq`, not the name of the sample.
 The page shows the description template above the description, and `essbatch output-options` as a comment.
-The row source `subtracted` reads a batch of I(Q), so "Subtracted" reads the batch "I(Q)" made before it: the last first batch before it that the source can read.
+A local workspace gets "Runs" first, and it follows, so that each run listed gets a row.
+The `reads` of a first batch gives, for each batch that its source reads, the title of a first batch made before it in the same list: "Subtracted" reads "Runs" as `runs` and "I(Q)" as `iofq`.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
 What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to publish to (`pages_of(..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
@@ -828,10 +943,9 @@ It shows a parameter or an output by its title, else by its name in words: an ou
 | `definitions/labels/<label>/header.json` | `{"title": ..., "description": ...}` | manager |
 | `definitions/labels/<label>/settings.json` | a template: the spec, the settings, the source columns as `blanks` | `Batch` |
 | `definitions/labels/<label>/table.json` | `{"schema": ..., "data": [{"key": "60339", "run": "run:60339", ...}]}` | `Batch.set_table` |
-| `definitions/labels/<label>/source.json` | `{"row_source": "sample-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": null}` | `Intake` |
+| `definitions/labels/<label>/source.json` | `{"row_source": "measured-runs", "seen_keys": ["60337", ...], "follows": true, "upstream": {"runs": "runs"}}` | `Intake` |
 | `definitions/labels/<label>/output_options.json` | `{"format": "nxcansas", "outputs": ["iofq"], "name": "{title} {name}", ...}` | `Writing` |
 | `definitions/labels/<label>/publish.json` | `{"published": [{"key": "60339", "record": ..., "pid": ...}]}` | `Publisher` |
-| `definitions/corrections.json` | metadata of files set by hand | `CorrectedFiles` |
 | `definitions/format.json` | `{"format": 2}`: the format of the files above | `FolderDefinitions`, before its first write |
 | `store/`, the log | the records | the workspace |
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
@@ -853,14 +967,15 @@ A folder read with the wrong meaning would reduce rows with wrong values, and no
 
 ## Testing an application
 
-- Test the source on a files table, without a workspace: `files_table({FileRef(file='run:1'): {'run': 1, 'role': 'sample'}}, SOURCE.metadata)`.
+- Test a row function on frames, without a workspace ([A row function without a workspace](#a-row-function-without-a-workspace)).
 - Test the batch on `ess.apps.local()` or a folder workspace with fake workflows (`ess.apps.testing`). They start in milliseconds, and reject and fail as real ones do.
 - Use `FolderDefinitions(tmp_path)`, and make the manager and the `Intake` again to test a restart.
-- `packages/essbatch/tests/toys.py` and `conftest.py` show the pattern.
+- `packages/essbatch/tests/toys.py` and `conftest.py` show the pattern. In `toys.py`, `RUNS` is the source of a batch of the runs, and `PAIRED` and `SHIFTED` read that batch.
 
 ## What it does not do
 
 - A step never changes a cell or removes a row.
-- A correction of a run changes no batch.
+- Nothing follows the file source: a change of `files.csv` or of the catalogue changes no row that a batch has, the batch of the runs too.
+- A role written into a batch table changes no picker: a picker offers files by the metadata of the file source.
 - No range of runs is stored: "from run 60339 on" is the choice of rows when the batch is made.
 - The batch layer has no lock: whoever serves holds one.

@@ -506,9 +506,8 @@ class FileSource(Protocol):
     workspace's proposal may read. Tests use ``testing.FakeFiles``.
 
     The workspace and the forms decide which files fit a field or a selector
-    only by the metadata that :meth:`metadata` and :meth:`list` return. A
-    source that corrects the metadata of a file, such as the role of a wrongly
-    tagged run, must correct it in both. A role is optional. At a raw file field
+    only by the metadata that :meth:`metadata` and :meth:`list` return, so
+    both state the same metadata of a file. A role is optional. At a raw file field
     the workspace does not check it (see :meth:`Selector.of`).
 
     A source that cannot answer, such as when a mount is gone or a catalogue

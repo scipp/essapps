@@ -79,7 +79,7 @@ For us: a record never changes, and a changed template affects only requests mad
 
 **Exclusions carry a reason.**
 A user can type an exclude reason next to a run in the search results; excluded runs are not transferred to the table, and the reasons save with the batch ([QtSearchModel.cpp L180-L181](https://github.com/mantidproject/mantid/blob/0a137707b24563d2e5d690951651fcee052ce635/qt/scientific_interfaces/ISISReflectometry/GUI/Runs/QtSearchModel.cpp#L180-L181), [RunsPresenter.cpp L492](https://github.com/mantidproject/mantid/blob/0a137707b24563d2e5d690951651fcee052ce635/qt/scientific_interfaces/ISISReflectometry/GUI/Runs/RunsPresenter.cpp#L492)).
-For us: a person marks a file `exclude=True` (`CorrectedFiles`), and a source of rows that reads it leaves the file out; no reason is kept.
+For us: a person removes the row of the run from the batch of the runs, and no row made later reads the run ([ADR 0016](../adr/0016-the-runs-are-a-batch.md)); no reason is kept.
 
 **Provenance is a script, not a structured request.**
 The reflectometry interface removed its notebook export in Mantid 4.1 "as this was not used and not useful" ([release notes](https://github.com/mantidproject/mantid/blob/0a137707b24563d2e5d690951651fcee052ce635/docs/source/release/v4.1.0/reflectometry.rst?plain=1#L164)); since 6.10 the ORSO output file embeds the reduction script ([release notes](https://github.com/mantidproject/mantid/blob/0a137707b24563d2e5d690951651fcee052ce635/docs/source/release/v6.10.0/reflectometry.rst?plain=1#L13)).

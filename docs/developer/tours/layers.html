@@ -172,23 +172,28 @@ client.output(records[60339], 'iofq', select={'Q': slice(0, 10)})` },
     code: `client = connect('https://reduce.example', proposal='p1')
 app = App(client)` },
   { level: 11, caller: 'trigger', placement: 'service', planned: SERVICE, title: 'A loop instead of a person',
-    body: `<p>Automatic reduction is one more controller. A batch made with <code>follow=True</code> is stepped every few seconds. Each step adds the rows of its source that are new and filled, and reduces the rows that have no result, persisted. The application's source says which files make a row.</p>
+    body: `<p>Automatic reduction is one more controller. A batch made with <code>follow=True</code> is stepped every few seconds. Each step adds the rows of its source that are new and filled, and reduces the rows that have no result, persisted. The application's source says which runs make a row.</p>
+           <p>Here it reads the batch of the runs, which follows too and has a row per run. A person who edits the role of a run there changes the rows made later.</p>
            <p>It runs on a server at DMSC, outside the workspace. The workspace never decides what to run.</p>`,
     code: `class Angles(BaseModel):
     runs: list[RunFile]
 
-def angles(files):
-    runs = {}
-    for f in files.sort_values('run').itertuples():
-        runs.setdefault(f.sample, []).append(f.Index)
-    return pd.DataFrame({'runs': runs.values()}, index=list(runs))
+class RunsRead(BaseModel):     # columns of the batch of the runs
+    run: RunFile
+    role: str | None
+    sample: str | None
 
-source = RowSource(angles, fills=Angles, metadata=('run', 'sample'),
-                   selector=Selector(role='sample'))
+def angles(runs):
+    measured = runs[runs['role'].fillna('') == 'sample']
+    by_sample = measured.groupby('sample')['run'].agg(list)
+    return pd.DataFrame({'runs': by_sample}).rename_axis('key')
+
+source = RowSource(angles, fills=Angles, reads={'runs': RunsRead})
 intake = Intake(BatchManager(client, definitions=FolderDefinitions(folder)),
-                sources={'angles': source})
+                sources={'runs': RUNS, 'angles': source})
+intake.create('summary', title='Runs', source='runs', label='runs', follow=True)
 intake.create('stitch', title='reflectivity', source='angles', follow=True,
-              settings={'reference': file(run=500)})
+              upstream={'runs': 'runs'}, settings={'reference': file(run=500)})
 intake.step()   # called every few seconds` },
   { level: 11, caller: 'all', placement: 'service', planned: SERVICE, title: 'Many controllers, one history',
     body: `<p>All clients of a proposal share its history. A notebook can reference a transmission that the automatic reduction computed, and the app lists that record in its pickers.</p>
