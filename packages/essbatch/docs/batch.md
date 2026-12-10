@@ -116,7 +116,7 @@ The application registers two row sources ([Writing a row source](#writing-a-row
 
 ```python
 intake = Intake(manager, sources={'runs': RUNS, 'measured-runs': MEASURED_RUNS})
-runs = intake.create('loki-bank-histogram', title='Runs', source='runs',
+runs = intake.create('loki-run-summary', title='Runs', source='runs',
                      label='runs', follow=True)
 runs.table()
 #        run        role          sample    can
@@ -138,7 +138,7 @@ batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
                       label='afternoon', follow=True)
 ```
 
-The spec of the batch of the runs reads one run, such as a histogram of a detector bank.
+The spec of the batch of the runs reads one run: `loki-run-summary` returns the events of each detector bank and the events over the run.
 It shares the queue of the workspace with every other batch, so it has to be cheap.
 `upstream` gives the label of each batch that the source reads, by its name in `reads` of the source.
 `intake.create` lists the source once and passes the complete rows to `choose`; `Range(first='60339')` picks those from 60339 on.
@@ -644,7 +644,7 @@ An `Intake` holds the manager and the row sources, by name, and brings rows of a
 ```python
 intake = Intake(manager, sources={'runs': RUNS, 'measured-runs': MEASURED_RUNS,
                                   'subtracted': SUBTRACTED})
-runs = intake.create('loki-bank-histogram', title='Runs', source='runs', label='runs')
+runs = intake.create('loki-run-summary', title='Runs', source='runs', label='runs')
 batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
                       upstream={'runs': 'runs'}, choose=Range(first='60339'),
                       parameter_columns=['thickness'])
@@ -867,13 +867,15 @@ LOKI = App(
     staged=STAGED,
     first={
         'local': [
-            FirstBatch(source='runs', spec=BANK_HISTOGRAM, title='Runs', follow=True),
+            FirstBatch(source='runs', spec=RUN_SUMMARY, title='Runs', follow=True),
             FirstBatch(source='measured-runs', spec=IOFQ, title='I(Q)',
                        reads={'runs': 'Runs'}),
             FirstBatch(source='subtracted', spec=SUBTRACT, title='Subtracted',
                        reads={'runs': 'Runs', 'iofq': 'I(Q)'}),
         ],
-        'scicat': [...],
+        'scicat': [
+            FirstBatch(source='runs', spec=RUN_SUMMARY, title='Runs', follow=True),
+        ],
     },
     views={
         IOFQ.name: [
