@@ -202,6 +202,75 @@ def test_export_batch_takes_settings_of_set(
     assert (names, owners) == (['Run row-0', 'Run row-1'], {'Anna'})
 
 
+def test_export_batch_takes_a_value_of_set_that_starts_with_a_brace_as_text(
+    found: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    named = ['--set', 'dataset_name={name} again']
+
+    code = main([*found, 'export-batch', '-l', 'find', '--to', 'files', *named])
+
+    assert code == 0
+    assert main([*found, 'template', '-l', 'find-files']) == 0
+    assert "dataset_name: '{name} again'" in capsys.readouterr().out
+
+
+def test_export_batch_names_the_setting_of_set_that_is_refused(
+    found: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    export = ['export-batch', '-l', 'find', '--to', 'files', '--set', 'format=pdf']
+
+    code = main([*found, *export])
+
+    assert code == 2
+    assert capsys.readouterr().err.startswith('--set format: ')
+
+
+@pytest.mark.parametrize('as_label', [[], ['--as', 'find-files']])
+def test_export_batch_again_says_how_to_export_the_rows_left_or_make_another(
+    found: list[str], capsys: pytest.CaptureFixture[str], as_label: list[str]
+) -> None:
+    export = ['export-batch', '-l', 'find', '--to', 'files']
+    assert main([*found, *export]) == 0
+    capsys.readouterr()
+
+    code = main([*found, *export, *as_label])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        'find-files: the export batch exists; reduce -l find-files '
+        'exports its rows left, --as LABEL makes another\n'
+    )
+
+
+def test_export_batch_as_the_label_of_another_batch_is_refused(
+    found: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    export = ['export-batch', '-l', 'find', '--to', 'files', '--as', 'find']
+
+    code = main([*found, *export])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        'find: another batch has the label; --as LABEL gives another\n'
+    )
+
+
+def test_a_second_export_batch_to_the_catalogue_is_refused_naming_the_first(
+    found: list[str], capsys: pytest.CaptureFixture[str], scicat: FakeClient
+) -> None:
+    export = ['export-batch', '-l', 'find', '--to', 'catalogue']
+    assert main([*found, *CATALOGUED, *export]) == 0
+    capsys.readouterr()
+
+    code = main([*found, *CATALOGUED, *export, '--as', 'second'])
+
+    assert code == 2
+    assert capsys.readouterr().err == (
+        'find has an export batch to SciCat already: find: SciCat export\n'
+    )
+    assert len(scicat.datasets) == 2
+
+
 def test_export_batch_to_the_catalogue_without_one_is_refused(
     found: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:

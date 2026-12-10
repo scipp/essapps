@@ -303,6 +303,10 @@ def test_a_batch_exported_to_scicat_is_not_offered_scicat_again(
     assert made.status_code == 200
     assert offered == ['files']
     assert again.status_code == 422
+    assert again.json()['message'] == (
+        'The batch was not made: Runs has an export batch to SciCat already: '
+        'Runs: SciCat export.'
+    )
     assert state(opened(pages, made.json()['label']))['export_methods'] == []
 
 

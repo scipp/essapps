@@ -989,6 +989,7 @@ The other parameters are settings, or columns where a person makes them so (ADR 
 
 `create_export` gives the batch its first settings: the title of the batch read before `{name}`, its description, and the owner and contact given; `settings` replaces any of them.
 It titles the batch after the batch read, "Afternoon: SciCat export" or "Afternoon: Files export", then "Afternoon: Files export 2".
+It refuses a second export batch of the afternoon to the catalogue, and names the first.
 `intake.create(export_spec_name('loki-iofq', 'files'), source='export-loki-iofq', upstream={'results': 'afternoon'}, ...)` makes the same batch with other settings.
 An export batch may follow, and exports each result once its row is `done`.
 
@@ -1005,7 +1006,7 @@ A result is exported to the catalogue once, since a dataset is not replaced.
 A row is final if its record completed and refers to the result that the row refers to now: `RowState.final` is true, whatever the status.
 A final row has status `done`, whatever changed since, and is not reduced again: `batch.reduce` raises "it ran already", and the rules, the counts and the menus of the page leave it out.
 So a row whose dataset name a person edited after the export stays as it is.
-The binding refuses a result that a completed record of a catalogue export spec exported already, and names the PID, such as in a second export batch of the afternoon.
+The binding refuses a result that a completed record of a catalogue export spec exported already, and names the PID, such as in a second export batch of the afternoon that `intake.create` made.
 In one process the uploads run one at a time, and the binding also refuses a result that it uploaded.
 A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated` and not final, and it is exported as a new dataset.
 Cancel does not stop an upload that has started: the dataset exists, the row is `cancelled`, and the log of the server names the PID in a warning.
@@ -1015,6 +1016,7 @@ The catalogue export specs are bound also without a catalogue, and each of their
 `ess.batch.export.runs_once` tells the batch, the manager and the page which specs export once; the `Intake` registers `App.row_sources`, the row sources and the export sources.
 The form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
 On the command line, `essbatch export-batch -l afternoon --to catalogue` makes the export batch `afternoon-catalogue` with the first settings of `create_export`, and exports each row; `--set NAME=VALUE` changes a setting, `--as LABEL` names the batch, and `--to catalogue` needs `-c`.
+Run again, it refuses, since the export batch exists: `reduce -l afternoon-catalogue` exports its rows left.
 `essbatch reduce -l afternoon-catalogue` then exports the rows left, such as a failed upload.
 `essbatch export -l afternoon DIR` writes the results to `DIR` in a format of the spec, and makes no export batch.
 

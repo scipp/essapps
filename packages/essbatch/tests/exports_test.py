@@ -20,6 +20,8 @@ from ess.batch.export import (
     FilesExport,
     create_export,
     export_settings,
+    export_source_name,
+    export_spec_name,
     exports_root,
     is_export_spec,
     runs_once,
@@ -120,6 +122,20 @@ class World:
 
     def export(self, method: str, **options: Any) -> Batch:
         return create_export(self.intake, 'scaled', method, contact=ADA, **options)  # type: ignore[arg-type]
+
+    def another(self, label: str) -> Batch:
+        """
+        A second catalogue export batch of ``scaled``, made by the intake,
+        since :func:`create_export` refuses one.
+        """
+        return self.intake.create(
+            export_spec_name(SCALE.name, 'catalogue'),
+            title='Again',
+            source=export_source_name(SCALE.name),
+            upstream={'results': 'scaled'},
+            settings=export_settings(self.manager, 'scaled', ADA),
+            label=label,
+        )
 
     def run(self, batch: Batch, keys: list[str] | None = None) -> dict[str, str]:
         """Reduce the rows of ``keys``, or all, and wait; the status of each row."""
@@ -632,6 +648,21 @@ def test_removing_a_catalogue_export_with_clear_keeps_its_outputs(
     assert world.client.output(record, 'pid').startswith('pid:')
 
 
+def test_a_second_export_batch_to_the_catalogue_is_refused_naming_the_first(
+    world: World,
+) -> None:
+    first = world.export('catalogue')
+
+    with pytest.raises(ValueError) as refused:
+        world.export('catalogue', export_label='second')
+
+    title = world.manager.headers()[first.label].title
+    assert (
+        str(refused.value) == f'Morning has an export batch to SciCat already: {title}'
+    )
+    assert 'second' not in world.manager.headers()
+
+
 def test_a_newer_result_is_exported_as_a_new_dataset(
     world: World, scicat: FakeClient
 ) -> None:
@@ -657,7 +688,7 @@ def test_a_second_export_batch_of_the_same_batch_does_not_export_it_again(
     first = world.export('catalogue')
     world.run(first)
     pid = world.output(first, '1', 'pid')
-    second = world.export('catalogue', export_label='again')
+    second = world.another('again')
 
     assert world.run(second) == {'1': 'failed', '2': 'failed'}
 
@@ -671,7 +702,7 @@ def test_two_export_batches_running_at_once_export_a_result_once(
     held = _Held(scicat)
     with _world(tmp_path, _catalogue(held)) as world:
         first = world.export('catalogue')
-        second = world.export('catalogue', export_label='again')
+        second = world.another('again')
         (one,) = first.reduce(['1']).values()
         assert held.uploading.wait(10)
         (two,) = second.reduce(['1']).values()
@@ -704,7 +735,7 @@ def test_the_refusal_of_a_result_exported_by_another_version_names_its_dataset(
         ]
 
     with _world(tmp_path, _catalogue(scicat), on_disk=True, bind=bound) as world:
-        again = world.export('catalogue', export_label='again')
+        again = world.another('again')
 
         assert world.run(again, ['1']) == {'1': 'failed', '2': 'ready'}
         assert f'in the catalogue already, as {pid};' in world.failure(again, '1')

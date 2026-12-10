@@ -438,7 +438,7 @@ class Page:
             ],
             follow=self.pages.last_step.shown(self.label),
             files_problem=self.pages.listing.failure,
-            export_methods=self.pages.export_methods(self.label),
+            export_methods=self.pages.export_methods(self.label, listed),
             downloads=[
                 Download(name=w.name, title=w.title, description=w.description)
                 for w in self.pages.downloads(batch.spec)

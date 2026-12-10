@@ -883,6 +883,20 @@ def _with_set(
     )
 
 
+def _set_error(error: str, values: Mapping[str, Any]) -> str:
+    """
+    ``error`` of settings, each part that names a value of ``--set`` after
+    ``--set``::
+
+        _set_error('format: not one of scipp-hdf5', {'format': 'pdf'})
+        # '--set format: not one of scipp-hdf5'
+    """
+    parts = error.split('; ')
+    return '; '.join(
+        f'--set {part}' if part.partition(':')[0] in values else part for part in parts
+    )
+
+
 def _count(number: int, noun: str) -> str:
     """``number`` and ``noun``, plural unless one."""
     return f'{number} {noun}{"" if number == 1 else "s"}'
@@ -960,23 +974,36 @@ def _export_batch(given: _Context) -> pd.DataFrame:
         try:
             settings = checked_settings(spec, template)
         except ValueError as error:
-            raise ValueError(f'--set: {error}') from None
-    batch = create_export(
-        intake,
-        label,
-        args.to,
-        contact=contact,
-        settings=settings,
-        export_label=args.as_label or f'{label}-{args.to}',
-    )
+            raise ValueError(_set_error(str(error), dict(args.set))) from None
+    export_label = args.as_label or f'{label}-{args.to}'
+    if export_label in manager.headers():
+        if label in intake.upstream(export_label).values():
+            raise ValueError(
+                f'{export_label}: the export batch exists; reduce -l '
+                f'{export_label} exports its rows left, --as LABEL makes another'
+            )
+        raise ValueError(
+            f'{export_label}: another batch has the label; --as LABEL gives another'
+        )
+    try:
+        batch = create_export(
+            intake,
+            label,
+            args.to,
+            contact=contact,
+            settings=settings,
+            export_label=export_label,
+        )
+    except ValueError as error:
+        raise ValueError(_set_error(str(error), dict(args.set))) from None
     try:
         return frames.reduce_batch(batch)
-    except (SubmitError, ValueError):
+    except (SubmitError, ValueError) as error:
         # As reduce: a rejected export submits nothing, so the label is free again.
         if not client.records(label=batch.label):
             with suppress(DefinitionWriteError):
                 manager.remove(batch.label)
-        raise
+        raise ValueError(_set_error(error_text(error), dict(args.set))) from None
 
 
 def _available(given: _Context) -> pd.DataFrame:
@@ -1546,6 +1573,18 @@ def _setting(text: str) -> tuple[str, Any]:
         raise argparse.ArgumentTypeError(f'{text}: {error}') from None
 
 
+def _export_setting(text: str) -> tuple[str, Any]:
+    """
+    A NAME=VALUE of --set of export-batch, as :func:`_setting` reads it, except
+    a VALUE that starts with ``{``, which is text, such as ``{name}`` in a
+    dataset name, not a YAML mapping.
+    """
+    name, equals, value = text.partition('=')
+    if name and equals and value.startswith('{'):
+        return name, value
+    return _setting(text)
+
+
 def _export_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'table',
@@ -1589,12 +1628,13 @@ def _export_batch_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         '--set',
-        type=_setting,
+        type=_export_setting,
         action='append',
         default=[],
         metavar='NAME=VALUE',
         help='set the parameter NAME to VALUE, written as in a template, on top '
-        'of the first settings, such as dataset_name or format; repeatable',
+        'of the first settings, such as dataset_name or format; a VALUE that '
+        'starts with { is text, such as dataset_name={name} 2; repeatable',
     )
 
 

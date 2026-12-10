@@ -651,13 +651,21 @@ def create_export(
     :func:`export_title` unless given.
 
     Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
-    spec cannot be exported, ``intake`` lacks its export source, or as
-    :meth:`.intake.Intake.create` raises.
+    spec cannot be exported, ``intake`` lacks its export source, ``method`` is
+    the catalogue and an export batch of ``label`` exports to it already, or
+    as :meth:`.intake.Intake.create` raises.
     """
     manager = intake.manager
     headers = manager.headers()
     header = headers[label]
     spec = manager.batch(label).spec.name
+    if method == 'catalogue':
+        for other, its in manager.exports().items():
+            if its == method and label in intake.upstream(other).values():
+                raise ValueError(
+                    f'{header.title} has an export batch to SciCat already: '
+                    f'{headers[other].title}'
+                )
     return intake.create(
         export_spec_name(spec, method),
         title=(
