@@ -131,7 +131,10 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .within { flex: none; margin: 0 -8px; color: var(--muted); font-size: 16px; }
 /* The chain shrinks, so that the Files menu stays: the titles of the
    batches other than the one shown shorten. */
-.chain { display: flex; flex: 0 1 auto; min-width: 0; }
+.chain { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: clip; overflow-clip-margin: 3px; }
+/* Where the steps cannot shrink further, the chain cuts them off rather than
+   draw them over the folder; an open menu of the chain is drawn whole. */
+.chain:has(.menu-items:not([hidden])) { overflow-x: visible; }
 .chain ol, .chain .level {
   display: flex;
   align-items: center;
