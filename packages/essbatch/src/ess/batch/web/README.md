@@ -219,6 +219,7 @@ The list of batches puts each export batch after its batch read, marked, and sta
 
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
 A row exported to SciCat has status `done` and is never exported again.
+Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
 An output of text, a number, or true or false is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
 For a spec without a view, the tab Result lists the outputs of the row selected, or of the newest, such as the files that an export wrote.
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.

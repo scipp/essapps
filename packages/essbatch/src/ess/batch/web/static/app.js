@@ -1107,9 +1107,18 @@ function showAddRow() {
 
 function startFollowing() {
   const {title, follow} = view.state;
-  const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and its rows not reduced yet are reduced.`;
+  const done = exportMethodOf(view.state) === 'catalogue'
+    ? `its rows not exported yet and the rows that arrive are exported to SciCat. ${NOT_REMOVED}`
+    : 'its rows not reduced yet are reduced.';
+  const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and ${done}`;
   if (confirm(question)) act('follow');
 }
+
+const NOT_REMOVED = 'A dataset cannot be removed from this page.';
+
+// Whether to go on with an action that reduces `n` rows: always, except on an
+// export batch to SciCat, which asks first, since a dataset stays.
+const confirmedUpload = (n) => exportMethodOf(view.state) !== 'catalogue' || confirm(`Export ${count(n)} to SciCat? ${NOT_REMOVED}`);
 
 function stopFollowing() {
   const question = `Stop following? Rows that arrive later are then added to "${view.state.title}" only when it follows again, or with "Add rows from the source".`;
@@ -1609,17 +1618,24 @@ function showTab(name) {
 function reduceSettingsChanged() {
   const n = view.state.action.settings_changed;
   const question = `${view.state.action.verb} the ${count(n)} with changed settings again, with the settings now?`;
-  if (confirm(question)) act('reduce', {which: 'settings changed'});
+  if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
+}
+
+// The number of rows that each entry of the menu of the primary button reduces.
+function toReduce(which) {
+  const {action} = view.state;
+  return {remaining: action.remaining, all: action.again, selected: view.selected.length}[which];
 }
 
 function wire() {
-  $('reduce').onclick = () => act('reduce', {which: 'remaining'});
+  $('reduce').onclick = () => confirmedUpload(view.state.action.remaining) && act('reduce', {which: 'remaining'});
   $('reduce-more').onclick = () => openMenu($('reduce-split'));
   document.querySelectorAll('[data-reduce]').forEach((item) => {
     item.onclick = () => {
       $('reduce-split').querySelector('.menu-items').hidden = true;
-      if (item.dataset.reduce === 'settings changed') reduceSettingsChanged();
-      else act('reduce', {which: item.dataset.reduce, keys: view.selected});
+      const which = item.dataset.reduce;
+      if (which === 'settings changed') reduceSettingsChanged();
+      else if (confirmedUpload(toReduce(which))) act('reduce', {which, keys: view.selected});
     };
   });
   $('cancel').onclick = () => act('cancel');

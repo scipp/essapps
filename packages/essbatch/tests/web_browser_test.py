@@ -3170,6 +3170,53 @@ def test_a_catalogue_export_shows_the_dataset_of_each_row_after_its_status(
     assert all(pid.startswith('pid:') for pid in pids)
 
 
+def test_an_export_to_scicat_asks_first_and_exports_nothing_without_a_yes(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'catalogue')
+    shows(page, 'SciCat export')
+    page.wait_for_selector('#reduce:not([disabled])')
+    remaining = page.inner_text('#n-remaining')
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+
+    page.click('#reduce')
+    page.click('#reduce-more')
+    page.click('[data-reduce=remaining]')
+    page.click('#follow')
+
+    assert (
+        asked[:2]
+        == [
+            f'Export {remaining} rows to SciCat? A dataset cannot be removed from this '
+            'page.'
+        ]
+        * 2
+    )
+    assert asked[2].endswith(
+        'its rows not exported yet and the rows that arrive are exported to SciCat. '
+        'A dataset cannot be removed from this page.'
+    )
+    assert page.inner_text('#reduce .label').startswith('Export ')
+    assert page.pages.intake.manager.client.records(label=page_label(page)) == []
+
+
+def test_a_files_export_asks_nothing_before_it_exports(exporting: Any) -> None:
+    page = exporting
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+
+    exported_by_menu(page, 'files')
+
+    assert asked == []
+
+
+def page_label(page: Any) -> str:
+    """The label of the batch shown, from the URL."""
+    return page.url.rstrip('/').rsplit('/', 1)[-1]
+
+
 def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
     exporting: Any,
 ) -> None:
@@ -3242,7 +3289,7 @@ def test_a_files_export_offers_no_clear_and_its_removal_says_the_files_go(
     page.click('#reduce')
     page.wait_for_selector('#reduce .label:has-text("Nothing left to reduce")')
     exported_by_menu(page, 'files')
-    label = page.url.rstrip('/').rsplit('/', 1)[-1]
+    label = page_label(page)
     asked: list[str] = []
     page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.accept()))
     page.click('[data-tab=batch]')
