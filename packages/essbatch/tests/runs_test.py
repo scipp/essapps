@@ -245,6 +245,37 @@ def test_a_step_names_the_batch_read_and_the_column_that_it_lacks(
     assert list(pairs.table().index) == ['1', '2']
 
 
+def test_a_number_in_a_note_is_read_as_text_and_a_text_of_a_number_as_the_number(
+    measured: Intake,
+) -> None:
+    """A table file gives a note of run numbers as numbers, an edit as text."""
+
+    class Read(BaseModel):
+        name: str | None
+        role: int | None
+
+    runs = measured.manager.batch('runs')
+    keys = list(runs.table().index)
+    numbers = pd.array([70001, None, 7, 8][: len(keys)], dtype='Int64')
+    texts = pd.array(['3', None, '4', '5'][: len(keys)], dtype='string')
+    runs.set_table(runs.table().assign(name=numbers, role=texts))
+    received = []
+
+    def rows(runs: pd.DataFrame) -> pd.DataFrame:
+        received.append(runs)
+        return pd.DataFrame(index=runs.index)
+
+    source = RowSource(rows, fills=SampleFills, reads={'runs': Read})
+
+    Intake(measured.manager, sources={'read': source}).rows_of('read', READS_RUNS)
+
+    (read,) = received
+    assert read['name'].tolist()[:2] == ['70001', pd.NA]
+    assert str(read['name'].dtype) == 'string'
+    assert read['role'].tolist()[:2] == [3, pd.NA]
+    assert str(read['role'].dtype) == 'Int64'
+
+
 def test_a_cell_of_the_batch_read_that_does_not_fit_its_field_is_named(
     measured: Intake,
 ) -> None:

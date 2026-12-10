@@ -175,17 +175,20 @@ as NAME when the batch is made, once per batch that the source reads. The
 description of the source states when a row is complete, such as once the
 I(Q) of the sample run and of its can are done:
 
-    $B reduce iofq.yaml --source measured-runs -l iofq
-    $B rows subtracted --upstream iofq=iofq
+    $B reduce runs.yaml --source runs -l runs
+    $B reduce iofq.yaml --source measured-runs --upstream runs=runs -l iofq
+    $B rows subtracted --upstream runs=runs --upstream iofq=iofq
                                   # the rows that subtracted makes now
-    $B reduce subtract.yaml --source subtracted --upstream iofq=iofq -l subtract
-    $B follow -l iofq --steps 1   # iofq follows
-    $B follow -l subtract         # subtract follows too: each step steps iofq,
-                                  # then subtract, which reads its results
+    $B reduce subtract.yaml --source subtracted --upstream runs=runs \\
+        --upstream iofq=iofq -l subtract
+    $B follow -l runs --steps 1   # runs follows
+    $B follow -l iofq --steps 1   # iofq follows too
+    $B follow -l subtract         # and subtract: each step steps runs, then
+                                  # iofq, then subtract, which reads both
 
-A row keeps the records it was added with. After a new can is named in the
-run table, or an I(Q) is reduced again (show lists it in the column newer),
-take the rows as the source makes them now, and reduce them:
+A row keeps the records it was added with. After a new can is written into
+the batch runs, or an I(Q) is reduced again (show lists it in the column
+newer), take the rows as the source makes them now, and reduce them:
 
     $B available -l subtract --changed
     $B add -l subtract --replace KEY...

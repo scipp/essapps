@@ -37,8 +37,9 @@ Every workspace opened with no batch gets the batch "Runs" first, and it follows
 a row per raw run (:func:`~.batch.per_run`), with the run summary
 (:data:`~.specs.RUN_SUMMARY`), the events of each bank and over the run. Its
 cells role, sample and can are taken from the metadata of the file when the row
-is added. SciCat states no role, so in a workspace of SciCat they are empty until
-a person writes them into the cells of "Runs". An edited cell reaches the rows
+is added. SciCat states no role and no can, and a sample only for some datasets,
+so in a workspace of SciCat a person writes them into the cells of "Runs". An
+edited cell reaches the rows
 that the other batches make later, and no row that they have.
 
 A local workspace also gets a chain of two batches:
@@ -93,7 +94,7 @@ centre. For the runs that arrive later, let the three batches follow::
     $B follow -l iofq --steps 1
     $B follow -l subtracted
 
-A role, a sample or a can is corrected in the batch of the runs::
+A person writes a role, a sample or a can into the batch of the runs::
 
     $B show -l runs -o runs.csv   # edit the column role, sample or can
     $B reduce runs.yaml runs.csv -l runs --remaining

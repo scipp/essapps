@@ -528,6 +528,47 @@ def test_a_note_of_a_batch_made_from_a_table_file_is_edited_as_text(
     assert manager.batch(made['label']).table().at['a', 'comment'] == 'cloudy'
 
 
+def test_a_number_note_without_a_field_is_edited_as_a_number_and_stays_one(
+    http: TestClient, pages: Pages, manager: BatchManager
+) -> None:
+    text = 'key,run,sample,transmission\na,1,run:1,run:1001\n'
+    made = from_table(http, text, settings_from='scan').json()
+    batch = manager.batch(made['label'])
+    batch.set_table(batch.table().assign(tag=pd.array([5], dtype='Int64')))
+    page = opened(pages, made['label'])
+    cell = {'keys': ['a'], 'column': 'tag'}
+
+    rejected = page.post('/api/cells', json={**cell, 'value': 'seven'})
+    shown = note(page, ['a'], 'tag', 7)
+
+    assert rejected.status_code == 422
+    (tag,) = [c for c in shown['notes'] if c['name'] == 'tag']
+    assert tag['editor']['type'] == 'number'
+    column = manager.batch(made['label']).table()['tag']
+    assert (column['a'], str(column.dtype)) == (7, 'Int64')
+
+
+def test_an_edit_of_a_note_without_an_editor_says_how_to_change_it(
+    http: TestClient, pages: Pages, manager: BatchManager
+) -> None:
+    text = 'key,run,sample,transmission\na,1,run:1,run:1001\n'
+    made = from_table(http, text, settings_from='scan').json()
+    batch = manager.batch(made['label'])
+    batch.set_table(batch.table().assign(checked=pd.array([True], dtype='boolean')))
+    page = opened(pages, made['label'])
+
+    rejected = page.post(
+        '/api/cells', json={'keys': ['a'], 'column': 'checked', 'value': 'x'}
+    )
+
+    assert rejected.status_code == 422
+    assert rejected.json() == {
+        'message': 'Checked is not edited in a cell. To change it, load a table file.'
+    }
+    (checked,) = [c for c in state(page)['notes'] if c['name'] == 'checked']
+    assert checked['editor'] is None
+
+
 def test_an_edit_of_a_note_changes_the_status_of_no_row(
     http: TestClient, client: Client, batch: Batch
 ) -> None:

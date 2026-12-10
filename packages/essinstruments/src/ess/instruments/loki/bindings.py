@@ -421,12 +421,14 @@ def _events_by_time(
     """
     The events of ``banks`` by the time of their pulse, in :data:`TIME_BINS`
     bins, or a bin per pulse if there are fewer pulses; None if a bank lacks
-    ``event_index`` or ``event_time_zero``.
+    ``event_index`` or ``event_time_zero``, or has not one of each per pulse.
     """
     pulses, weights = [], []
     for bank, events in banks.items():
         index, zero = events.get('event_index'), events.get('event_time_zero')
         if not (isinstance(index, h5py.Dataset) and isinstance(zero, h5py.Dataset)):
+            return None
+        if index.shape != zero.shape:
             return None
         unit = zero.attrs.get('units', 'ns')
         unit = unit.decode() if isinstance(unit, bytes) else unit

@@ -143,6 +143,7 @@ class Page:
         self._columns: tuple[str, ...] | None = None
         # The revision of the batch that the notes were fit to.
         self._fitted: int | None = None
+        self._note_dtypes: dict[str, str] = {}
         self._note_columns: list[Column] = []
         self._note_fields: dict[str, Field] = {}
         self._note_titles: dict[str, str] = {}
@@ -196,12 +197,13 @@ class Page:
         if batch.revision == self._fitted:
             return
         self._fitted = batch.revision
-        notes = [
-            n
-            for n in batch.table().columns
+        notes = {
+            n: str(dtype)
+            for n, dtype in batch.table().dtypes.items()
             if n not in batch.parameter_columns and n != NAME
-        ]
-        if notes != [c.name for c in self._note_columns]:
+        }
+        if notes != self._note_dtypes:
+            self._note_dtypes = notes
             self._note_columns, self._note_fields = view.notes(
                 notes, self._notes_model(), self.pages.listing
             )

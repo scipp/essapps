@@ -24,7 +24,6 @@ Each command lists its options with `--help`.
 Open `http://localhost:8000/`.
 `FOLDER` is a workspace folder (`ess.apps.folder`); without it, the demos create a temporary folder and print its path.
 `ROOT` is a folder of workspace folders ([the batch guide](../../../../docs/batch.md), "Workspaces of a root folder").
-The LoKI page reads the masks from a record. Reduce the detector and the masks first, with the `essbatch` commands in [the docstring of `ess.instruments.loki.app`](../../../../../essinstruments/src/ess/instruments/loki/app.py). `loki.arrivals` does this itself.
 Both `loki.arrivals` and the fake demo write the runs of the experiment in `ess.batch.demo_experiment`.
 The fake demo makes three batches: "Runs", a row per run, which follows; "I(Q)", of each sample run and can run, whose row source reads "Runs"; and "Subtracted", of each sample run minus its can, whose row source reads "Runs" and "I(Q)".
 `/` shows the batch that follows if only one does, else lists the batches; with `--arrive` all three follow.

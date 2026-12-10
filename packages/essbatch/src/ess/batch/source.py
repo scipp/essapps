@@ -397,7 +397,9 @@ def read_of(
     per row of ``table``, the batch table, by key, and a column per field of
     ``model``, with the dtype of the field (:func:`~.table.dtypes`).
 
-    A field of :func:`columns_read` has the cells of its column of ``table``.
+    A field of :func:`columns_read` has the cells of its column of ``table``,
+    with a number as its text for a text field, and the text of a number as
+    the number for a number field.
     Each other field refers to its output in ``outputs``
     (:func:`outputs_read`) of the record of the row, and is empty for a row
     without a record in ``done``, which holds the ID of the record of each row
@@ -416,7 +418,10 @@ def read_of(
     columns = columns_read(model)
     if lacking := [name for name in columns if name not in table.columns]:
         raise ValueError('; '.join(map(_no_column, lacking)))
-    cells: dict[str, Any] = {name: table[name] for name in columns}
+    types = dtypes(model)
+    cells: dict[str, Any] = {
+        name: _as_field(table[name], types[name]) for name in columns
+    }
     for name in _output_types(model):
         cells[name] = [
             str(OutputRef(record=done[key], output=outputs[name]))
@@ -426,6 +431,34 @@ def read_of(
         ]
     frame = pd.DataFrame(cells, index=table.index, columns=list(model.model_fields))
     return typed(frame, model)
+
+
+def _as_field(column: pd.Series, dtype: str) -> pd.Series:
+    """
+    ``column`` of a batch table for a field of ``dtype``, as :func:`read_of`
+    states.
+
+    A note column has the dtype of its cells (:func:`~.table.typed`), so a
+    table file gives a column of run numbers as numbers and an edit on the
+    page gives text.
+    """
+    numbers = {'Int64': int, 'Float64': float}
+
+    def fitted(cell: Any) -> Any:
+        if isinstance(cell, bool) or (pd.api.types.is_scalar(cell) and pd.isna(cell)):
+            return cell
+        if dtype == 'string' and isinstance(cell, int | float):
+            return str(cell)
+        if dtype in numbers and isinstance(cell, str):
+            try:
+                return numbers[dtype](cell)
+            except ValueError:
+                return cell  # typed() names the cell
+        return cell
+
+    return pd.Series(
+        [fitted(c) for c in column.tolist()], index=column.index, dtype=object
+    )
 
 
 def rows_of(

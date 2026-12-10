@@ -18,7 +18,7 @@ So two `Batch` objects on one label, such as two made in code, share their resul
 ## What survives a failure
 
 A step stores only `seen_keys` on disk, in `source.json`.
-It reads the rest at each step: the files, the batch table, the settings, and the records under the label.
+It reads the rest at each step: the tables that its row source reads, the batch table, the settings, and the records under the label.
 So a step that raises loses nothing, and the next step tries again.
 A step stores `seen_keys` before it reduces, so a row that the step added and a person removes stays away, also if the reduction raises.
 A restarted application reduces no row again that has a result.

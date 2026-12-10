@@ -67,8 +67,9 @@ def events_by_time(outputs: RunSummaryOutputs) -> Curve:
     by_time = outputs.events_by_time
     if by_time is None:
         raise ValueError(
-            'the file of this run states no time of the pulses of a bank: '
-            'event_index or event_time_zero is missing'
+            'the file of this run does not state the time of each pulse of a '
+            'bank: event_index or event_time_zero is missing, or they differ in '
+            'length'
         )
     return Curve(by_time, quantity='Events')
 

@@ -206,7 +206,7 @@ RUNS = RowSource(
     description='The batch of the runs: a row per raw run, in the order '
     'measured, keyed by its run number, or by its file if two files have the '
     'same run. name is the title of the file. role, sample and can are taken '
-    'from the metadata of the file when the row is added; a person corrects '
+    'from the metadata of the file when the row is added; a person edits '
     'them in the batch.',
 )
 """A row per raw run, made by :func:`per_run`."""

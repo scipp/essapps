@@ -17,7 +17,7 @@ tell whether their rows have a newer result.
 resolves the settings once per call, and for a row with a result only the
 cells that differ as given. A resolved cell is cached by column and value until
 the next :meth:`Batch.set_table`: a parameter resolves the same whatever the
-other parameters are. :meth:`Batch.files` uses the same cache.
+other parameters are.
 
 How the value of a parameter for a row is found: guide
 ``packages/essbatch/docs/batch.md``, "The request of a row".

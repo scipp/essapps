@@ -69,26 +69,36 @@ def note(name: str) -> Column:
 
 
 def notes(
-    names: Iterable[str], model: type[BaseModel], listing: Listing
+    dtypes: Mapping[str, str], model: type[BaseModel], listing: Listing
 ) -> tuple[list[Column], dict[str, Field]]:
     """
-    The columns of the notes ``names``, and the field of each that a cell edits.
+    The columns of the notes, and the field of each that a cell edits.
 
     A note of a field of ``model``, the notes of a row source, has the title,
     the description and the editor of that field (:func:`.forms.note_editor`).
-    Any other note is a text, with the title of :func:`note`.
+    Any other note has the title of :func:`note`, and the editor of a text or
+    a number if its column has that dtype.
+
+    Parameters
+    ----------
+    dtypes:
+        The dtype of the column of each note in the batch table, by name.
     """
-    known = Fields(model, listing, fields=[n for n in names if n in model.model_fields])
+    known = Fields(
+        model, listing, fields=[n for n in dtypes if n in model.model_fields]
+    )
+    kinds = {'string': str, 'Int64': int, 'Float64': float}
     columns, edited = [], {}
-    for name in names:
+    for name, dtype in dtypes.items():
+        field: Field | None
         if name in known.fields:
             field, title = known.fields[name], known.titles[name]
             description = model.model_fields[name].description
         else:
             title, description = note(name).title, None
-            field = ScalarField(title, str, UNSET)
-        editor = forms.note_editor(field)
-        if editor is not None:
+            field = ScalarField(title, kinds[dtype], UNSET) if dtype in kinds else None
+        editor = None if field is None else forms.note_editor(field)
+        if field is not None and editor is not None:
             edited[name] = field
         columns.append(
             Column(name=name, title=title, description=description, editor=editor)
@@ -140,11 +150,16 @@ def listed(
 def read(fields: Mapping[str, Field], titles: Mapping[str, str], edit: CellEdit) -> Any:
     """
     The value of ``edit``, read by the field of its column in ``fields``.
-    Raises :class:`Rejected` for a column without a field or a value the field
-    rejects.
+    Raises :class:`Rejected` for a column that ``titles`` lacks, for a column
+    without a field, and for a value the field rejects.
     """
-    if edit.column not in fields:
+    if edit.column not in titles:
         raise Rejected(f'There is no column {edit.column}.')
+    if edit.column not in fields:
+        raise Rejected(
+            f'{titles[edit.column]} is not edited in a cell. '
+            'To change it, load a table file.'
+        )
     try:
         return forms.read(fields[edit.column], edit.value)
     except (KeyError, ValueError) as error:

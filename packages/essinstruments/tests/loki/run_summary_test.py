@@ -142,6 +142,21 @@ def test_a_file_without_the_time_of_each_pulse_has_no_events_over_the_run(
         view.function(outputs)
 
 
+def test_a_bank_without_one_time_per_pulse_has_no_events_over_the_run(
+    tmp_path: Path,
+) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [2, 3], 1: [1, 4]})
+    with h5py.File(run, 'a') as f:
+        events = f['entry/instrument/loki_detector_1/detector_events']
+        del events['event_time_zero']
+        events.create_dataset('event_time_zero', data=[START]).attrs['units'] = 'ns'
+
+    by_bank, by_time = summary(run)
+
+    assert by_bank.values.tolist() == [5.0, 5.0]
+    assert by_time is None
+
+
 @pytest.mark.parametrize(
     'layout',
     [
