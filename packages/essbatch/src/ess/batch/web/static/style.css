@@ -143,6 +143,10 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   padding: 0;
   list-style: none;
 }
+/* Where the steps cannot shrink further, their list cuts off its end rather
+   than draw it over the chips of the export batches. */
+.chain ol { overflow-x: clip; overflow-clip-margin: 3px; }
+.chain ol:has(.menu-items:not([hidden])) { overflow-x: visible; }
 .chain .level { gap: 4px; }
 .chain .step { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
 /* The batch shown shortens its title only once the other steps can shrink

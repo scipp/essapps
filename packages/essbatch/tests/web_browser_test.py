@@ -1855,7 +1855,8 @@ def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
 VISIBLE_ENDS = """() => {
   const clips = (box) => getComputedStyle(box).overflowX === 'clip';
   const chain = document.querySelector('#chain');
-  const edge = clips(chain) ? chain.getBoundingClientRect().right : Infinity;
+  const right = (box) => (clips(box) ? box.getBoundingClientRect().right : Infinity);
+  const edge = Math.min(right(chain), right(chain.querySelector('ol')));
   return [...document.querySelectorAll('#chain ol > li')].map((step) => {
     const shown = ':is(.link, .batch, .caret-button):not(.menu-items *)';
     const drawn = [...step.querySelectorAll(shown)].map(
@@ -1867,7 +1868,7 @@ VISIBLE_ENDS = """() => {
 }"""
 """
 The right edge of what each step of the chain shows, in pixels: a step clips
-what it holds, and the chain clips its steps.
+what it holds, and the list of steps and the chain clip the steps.
 """
 
 
@@ -3785,6 +3786,29 @@ def test_the_chips_of_exports_fold_before_they_cover_the_caret_of_the_batch_show
     assert caret['x'] + caret['width'] <= exports['x']
     assert files['x'] + files['width'] <= 900
     assert items == [('I(Q)', None, 'true'), ('I(Q) 2', None, None)]
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_in_a_window_of_600_px_the_chain_cuts_its_end_before_the_exports(
+    exporting: Any, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['files'])
+    page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+    page.set_viewport_size({'width': 600, 'height': 700})
+    page.wait_for_selector('#chain-shown ~ li', state='attached')
+
+    ends = page.evaluate(VISIBLE_ENDS)
+    exports = page.locator('#exports').bounding_box()
+    caret = page.locator('#chain-shown .caret-button').bounding_box()
+    files = page.locator('#files').bounding_box()
+
+    assert max(ends) <= exports['x']
+    assert caret['x'] + caret['width'] <= exports['x']
+    assert files['x'] + files['width'] <= 600
 
 
 def test_an_export_to_scicat_without_an_owner_opens_at_its_settings(
