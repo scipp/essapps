@@ -383,7 +383,7 @@ function renderChain(state) {
   $('chain').drawn = drawn;
   const step = (...nodes) => h('li', {class: 'step'}, h('span', {class: 'arrow', 'aria-hidden': 'true', text: '→'}), ...nodes);
   const upstream = chain.upstream.map((level) =>
-    step(level.length === 1 ? chainLink(level[0], batches) : h('ul', {class: 'level'}, level.map((linked) => h('li', {}, chainLink(linked, batches))))),
+    step(level.length === 1 ? chainChip(level[0], batches) : h('ul', {class: 'level'}, level.map((linked) => h('li', {}, chainChip(linked, batches))))),
   );
   const downstream = [];
   for (const level of chain.downstream) {
@@ -398,6 +398,9 @@ function renderChain(state) {
   $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
   const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
   shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
+  const beside = $('shown-beside');
+  beside.querySelectorAll(':scope > :not(.batch)').forEach((e) => e.remove());
+  if (chain.shown.placed_with.length) beside.append(...besideMenu(beside, chain.shown, batches, state.title));
 }
 
 // The tooltip of a batch of the chain: its title, workflow and row source.
@@ -424,7 +427,45 @@ function chainLink(linked, batches) {
   );
 }
 
-// Several batches that read the one before them in the chain, as a menu.
+// The link of a batch of the chain, and a caret that opens the menu of the
+// batches placed with it, if there are others.
+function chainChip(linked, batches) {
+  const link = chainLink(linked, batches);
+  if (!linked.placed_with.length) return link;
+  const chip = h('div', {class: 'split beside'}, link);
+  chip.append(...besideMenu(chip, linked, batches, link.querySelector('.batch-title').textContent));
+  return chip;
+}
+
+// The caret and the menu of the batches placed with `linked`, for `chip`,
+// which holds them after the control of the batch titled `title`.
+function besideMenu(chip, linked, batches, title) {
+  const said = `Batches beside ${title}`;
+  const items = h('div', {class: 'menu-items', role: 'menu', hidden: true, onclick: () => (items.hidden = true)}, menuEntries(linked.placed_with, batches, linked.label));
+  const caret = h(
+    'button',
+    {type: 'button', class: 'link caret-button', 'aria-haspopup': 'true', 'aria-label': said, title: said, onclick: () => openMenu(chip)},
+    h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
+  );
+  return [caret, items];
+}
+
+// The entries of a menu of batches placed under one batch: a link to each,
+// the batch `current` marked. Where their workflows differ, each states its
+// own.
+function menuEntries(placed, batches, current = null) {
+  const workflows = new Set(placed.map((linked) => linked.workflow));
+  return placed.map((linked) => {
+    const link = chainLink(linked, batches);
+    link.setAttribute('role', 'menuitem');
+    if (linked.label === current) link.setAttribute('aria-current', 'true');
+    if (workflows.size > 1 && linked.workflow) link.append(h('span', {class: 'workflow', text: linked.workflow}));
+    return link;
+  });
+}
+
+// The batches placed under the batch before them in the chain, if several,
+// as a menu.
 function chainFork(level, batches) {
   const menu = h(
     'div',
@@ -435,23 +476,22 @@ function chainFork(level, batches) {
       `${level.length} batches `,
       h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
     ),
-    h('div', {class: 'menu-items', role: 'menu', hidden: true}, level.map((linked) => {
-      const link = chainLink(linked, batches);
-      link.setAttribute('role', 'menuitem');
-      return link;
-    })),
+    h('div', {class: 'menu-items', role: 'menu', hidden: true}, menuEntries(level, batches)),
   );
   return menu;
 }
 
 // The list of batches and the map, with their counts or why a count failed.
+// The server lists the batches in the order of the list; each row is indented
+// one step for each batch that it is placed under, directly or through others.
 // The rows are rebuilt only when the list changes. A count updates the cells
 // in place, so that the keyboard focus, a text selection and a click are not
 // lost.
 function drawBatches() {
   if (!view.batchData) return;
-  const rowOf = (batch) =>
-    listRow(
+  const above = new Map(view.batchData.rows.map((b) => [b.label, b.placed_under]));
+  const rowOf = (batch) => {
+    const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
       batchUrl(batch.label),
       () => choose(batch.label),
@@ -460,6 +500,12 @@ function drawBatches() {
       h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
+    let depth = 0;
+    for (let label = batch.placed_under; label; label = above.get(label)) depth += 1;
+    row.classList.toggle('under', depth > 0);
+    row.style.setProperty('--depth', depth);
+    return row;
+  };
   for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');

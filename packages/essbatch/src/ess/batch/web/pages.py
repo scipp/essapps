@@ -42,7 +42,13 @@ from ..workflow_map import (
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
-from .chain import levels
+from .chain import (
+    in_list_order,
+    levels,
+    placed_below,
+    placed_together,
+    placed_under,
+)
 from .errors import (
     NotFound,
     Rejected,
@@ -285,17 +291,29 @@ class Pages:
                     page.after_step()
 
     def batches(self) -> Batches:
-        """The batches, as the Batches view of each page lists them."""
+        """
+        The batches, in the order in which the Batches view of each page lists
+        them (:func:`~.chain.in_list_order`).
+        """
         with self.lock:
+            headers = self.intake.manager.headers()
+            made = {label: self._made_from(label) for label in headers}
+            placed = placed_under(
+                {
+                    label: list(m.get('upstream', {}).values())
+                    for label, m in made.items()
+                }
+            )
             rows = [
                 BatchRow(
                     label=label,
-                    title=header.title,
-                    description=header.description,
+                    title=headers[label].title,
+                    description=headers[label].description,
                     follows=label in self.intake.following,
-                    **self._made_from(label),
+                    placed_under=placed[label],
+                    **made[label],
                 )
-                for label, header in self.intake.manager.headers().items()
+                for label in in_list_order(placed)
             ]
             return Batches(application=self.title, rows=rows)
 
@@ -317,33 +335,51 @@ class Pages:
         lists them.
         """
         with self.lock:
+            listed = {b.label: b for b in batches}
             reads = {b.label: list(b.upstream.values()) for b in batches}
-            upstream, downstream = levels(label, reads)
+            placed = {b.label: b.placed_under for b in batches}
+            together = placed_together(placed)
+
+            def linked(name: str) -> Linked:
+                return self._linked(name, listed.get(name))
+
+            def chip(name: str) -> Linked:
+                if name not in listed:
+                    return linked(name)
+                beside = together[placed[name]]
+                if len(beside) == 1:
+                    return linked(name)
+                return linked(name).model_copy(
+                    update={'placed_with': [linked(n) for n in beside]}
+                )
+
             return Chain(
-                upstream=[[self._linked(n) for n in level] for level in upstream],
-                shown=self._linked(label),
-                downstream=[[self._linked(n) for n in level] for level in downstream],
+                upstream=[[chip(n) for n in level] for level in levels(label, reads)],
+                shown=chip(label),
+                downstream=[
+                    [linked(n) for n in level] for level in placed_below(label, placed)
+                ],
             )
 
-    def _linked(self, label: str) -> Linked:
+    def _linked(self, label: str, listed: BatchRow | None) -> Linked:
+        """
+        The batch ``label`` of a chain; ``listed`` is its row in the list,
+        ``None`` for a removed batch.
+        """
         manager = self.intake.manager
-        if label not in manager.headers():
+        if listed is None:
             return Linked(label=label)
         try:
             workflow = manager.batch(label).spec.title
         except (ValueError, OSError):  # the page of the batch shows why
             workflow = ''
         proposal = manager.client.proposal
-        if not self._reads_files(label) or proposal == _NO_PROPOSAL:
+        if not self._reads_files(listed.row_source) or proposal == _NO_PROPOSAL:
             return Linked(label=label, workflow=workflow)
         return Linked(label=label, workflow=workflow, proposal=proposal)
 
-    def _reads_files(self, label: str) -> bool:
-        """Whether the row source of the batch of ``label`` reads the files table."""
-        try:
-            name = self.intake.row_source(label)
-        except ValueError:  # the page of the batch shows why
-            return False
+    def _reads_files(self, name: str | None) -> bool:
+        """Whether the row source ``name`` reads the files table."""
         source = None if name is None else self.intake.sources.get(name)
         return source is not None and any(
             isinstance(read, FilesTable) for read in source.reads.values()
