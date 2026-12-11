@@ -424,7 +424,8 @@ function chainLink(linked, batches) {
   );
 }
 
-// Several batches that read the one before them in the chain, as a menu.
+// The batches placed under the batch before them in the chain, if several,
+// as a menu.
 function chainFork(level, batches) {
   const menu = h(
     'div',
@@ -445,13 +446,16 @@ function chainFork(level, batches) {
 }
 
 // The list of batches and the map, with their counts or why a count failed.
+// The server lists the batches in the order of the list; each row is indented
+// one step for each batch that it is placed under, directly or through others.
 // The rows are rebuilt only when the list changes. A count updates the cells
 // in place, so that the keyboard focus, a text selection and a click are not
 // lost.
 function drawBatches() {
   if (!view.batchData) return;
-  const rowOf = (batch) =>
-    listRow(
+  const above = new Map(view.batchData.rows.map((b) => [b.label, b.placed_under]));
+  const rowOf = (batch) => {
+    const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
       batchUrl(batch.label),
       () => choose(batch.label),
@@ -460,6 +464,12 @@ function drawBatches() {
       h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
+    let depth = 0;
+    for (let label = batch.placed_under; label; label = above.get(label)) depth += 1;
+    row.classList.toggle('under', depth > 0);
+    row.style.setProperty('--depth', depth);
+    return row;
+  };
   for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');

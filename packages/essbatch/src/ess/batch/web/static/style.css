@@ -491,6 +491,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .list tr.item { cursor: pointer; }
 .list tr.item:not([aria-current]):hover { background: #f5f8fc; }
 .list tr.item .text { cursor: text; }
+/* A batch placed under another follows it, indented one step per depth. */
+.list tr.under > td:first-child { padding-left: calc(8px + var(--depth) * 20px); }
+.list tr.under > td:first-child::before { content: "\21B3  "; color: var(--muted); }
 .list tr[aria-current="page"] { background: var(--accent-soft); }
 .list tr[aria-current="page"] a { font-weight: 600; }
 .list .follows { color: var(--done); font-weight: 600; }

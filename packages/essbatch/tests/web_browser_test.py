@@ -1607,6 +1607,31 @@ def test_batches_that_read_the_batch_shown_side_by_side_are_a_menu_of_the_chain(
     assert items == ['Other', 'Shifted']
 
 
+def test_the_list_indents_each_batch_under_the_batch_that_it_is_placed_under(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.click('[data-view=batches]')
+        page.wait_for_selector('#batches tr.item')
+        listed = page.eval_on_selector_all('#batches tr.item', LISTED)
+
+    assert listed == [
+        ['Runs', '8px'],
+        ['Again', '28px'],
+        ['Shifted', '48px'],
+        ['Other', '28px'],
+    ]
+
+
+LISTED = """rows => rows.map((row) => [
+  row.querySelector('a').textContent,
+  getComputedStyle(row.cells[0]).paddingLeft,
+])"""
+"""The title of each row of a list, and the indent of its first cell."""
+
+
 def test_a_removed_batch_that_a_batch_reads_is_named_in_the_chain_without_a_link(
     browser: Any, chain_pages: Pages
 ) -> None:

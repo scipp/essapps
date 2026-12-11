@@ -224,14 +224,17 @@ class Linked(BaseModel):
 
 class Chain(BaseModel):
     """
-    The batch shown, the batches that it reads and the batches that read it,
-    by level. Levels: ``web/README.md``, "The browser".
+    The batch shown, the batches that it reads, by level, and the batches
+    placed under it. Levels: ``web/README.md``, "The browser".
 
     With ``Runs``; ``I(Q)``, which reads ``Runs``; and ``Subtracted``, which
     reads both::
 
         # chain of Subtracted: upstream [[Runs], [I(Q)]], downstream []
         # chain of Runs:       upstream [], downstream [[I(Q)], [Subtracted]]
+
+    A last level of ``downstream`` with several batches holds the batches
+    placed under the one before it.
     """
 
     upstream: list[list[Linked]]
@@ -336,7 +339,9 @@ class BatchRow(BaseModel):
     ``row_source`` is the name of the row source that it was made from,
     ``None`` if it has none or its ``source.json`` cannot be read.
     ``upstream`` holds the label of each batch that the source reads, by its
-    name in :attr:`~ess.batch.RowSource.reads`.
+    name in :attr:`~ess.batch.RowSource.reads`. ``placed_under`` is the label
+    of the batch that this one is placed under, ``None`` if none
+    (``web/README.md``, "The browser").
     """
 
     label: str
@@ -345,12 +350,13 @@ class BatchRow(BaseModel):
     follows: bool
     row_source: str | None = None
     upstream: dict[str, str] = {}
+    placed_under: str | None = None
 
 
 class Batches(BaseModel):
     """
-    The batches of the workspace, with ``application`` as in :class:`State`,
-    for the page without a batch.
+    The batches of the workspace in the order of the list, with
+    ``application`` as in :class:`State`, for the page without a batch.
     """
 
     application: str
