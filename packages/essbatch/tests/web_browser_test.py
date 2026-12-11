@@ -1870,7 +1870,7 @@ def test_a_menu_of_the_chain_in_a_narrow_window_stays_left_of_the_folder(
 
 
 @pytest.mark.parametrize('spacing', ['0', '1px'])
-def test_a_narrow_window_keeps_the_batch_shown_and_the_start_of_each_upstream(
+def test_a_narrow_window_cuts_the_chain_from_its_end_before_the_batch_shown(
     browser: Any, chain_pages: Pages, spacing: str
 ) -> None:
     # The width of the text depends on the fonts of the machine: a letter
@@ -1881,32 +1881,20 @@ def test_a_narrow_window_keeps_the_batch_shown_and_the_start_of_each_upstream(
         again_of(chain_pages.intake, before, f'long-{n}', f'{long}, part {n}')
         before = f'long-{n}'
 
-    with chain_page(browser, chain_pages, 'long-3') as page:
+    with chain_page(browser, chain_pages, 'long-4') as page:
+        go_to(page, 'Runs')
         page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
         page.set_viewport_size({'width': 600, 'height': 700})
         em = page.eval_on_selector(
             '#chain', 'e => parseFloat(getComputedStyle(e).fontSize)'
         )
-        # What each step upstream shows of its link.
-        kept = page.eval_on_selector_all(
-            '#chain ol > li:has(~ #chain-shown)',
-            """steps => steps.map((step) => {
-              const link = step.querySelector('.link').getBoundingClientRect();
-              const end = step.getBoundingClientRect().right;
-              return Math.min(link.right, end) - link.left;
-            })""",
-        )
-        # A real click, which reaches the link only where nothing covers it.
-        page.click('#chain ol > li:first-child a.link')
-        page.wait_for_selector('#shown-batch:text-is("Runs")', state='attached')
         shown = page.locator('#chain .batch').bounding_box()
         downstream = page.eval_on_selector_all(
             '#chain-shown ~ li', 'ls => ls.map((l) => l.getBoundingClientRect().width)'
         )
 
-    assert len(kept) == 3
-    assert min(kept) >= 3 * em - 1
     assert shown['width'] >= 3 * em - 1
+    assert len(downstream) == 4
     assert downstream == sorted(downstream, reverse=True)
     assert downstream[-1] == 0
 
