@@ -217,7 +217,7 @@ The server computes where each batch is placed (`chain.placed_under`), and the l
 
 So the caret of a batch opens the same batches as the menu "2 batches ▾" of the batch above it.
 An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
-It has no caret and is in no menu of a caret, since it is no alternative to the batches beside it; the menu "2 batches ▾" still lists it.
+It has no caret and is in no menu of a caret, since it is no alternative to the batches beside it, nor in the menu "2 batches ▾": the header shows it as a chip after its batch read (below).
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
@@ -231,7 +231,7 @@ A chip shows the title of its batch without the title of the batch read before i
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
 The levels and the fork of the chain leave out export batches; an export batch shows the chain of its batch read, then its own chip, and no **+ Export**.
 More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**, each after a "+". A chip ends its title in an ellipsis and keeps its count.
-The list of batches puts each export batch after its batch read, marked, and states its method.
+In the list of batches, "Rows from" of an export batch states its method, such as "Files export of I(Q)".
 
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
 A row exported to SciCat has status `done` and is never exported again.

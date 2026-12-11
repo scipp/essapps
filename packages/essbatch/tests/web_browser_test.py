@@ -49,6 +49,7 @@ from ess.batch.web import (
     pages_of,
 )
 from ess.batch.web.api import STATIC
+from ess.batch.web.models import NewBatch
 from fastapi import FastAPI
 
 from ess.apps import Client
@@ -3601,6 +3602,65 @@ def test_more_than_three_exports_fold_into_a_menu_of_each_and_of_export(
     ]
     page.click('#exports .exports-menu a:has-text("Files export 3")')
     shows(page, 'Files export 3')
+
+
+def second_iofq(page: Any) -> None:
+    """Make a second batch of I(Q) of "Runs", titled "I(Q) 2"."""
+    labels = {
+        h.title: label for label, h in page.pages.intake.manager.headers().items()
+    }
+    page.pages.create(
+        NewBatch(
+            title='I(Q) 2',
+            source='measured-runs',
+            spec='demo-iofq',
+            upstream={'runs': labels['Runs']},
+        )
+    )
+
+
+def test_the_list_places_an_export_batch_first_under_its_batch_read(
+    exporting: Any,
+) -> None:
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['files'])
+    page.click('[data-view=batches]')
+    page.wait_for_selector('#batches tr.item:has-text("Files export")')
+
+    listed = page.eval_on_selector_all('#batches tr.item', LISTED)
+
+    assert listed == [
+        ['Runs', '8px'],
+        ['I(Q)', '28px'],
+        ['I(Q): Files export', '48px'],
+        ['Subtracted', '48px'],
+        ['I(Q) 2', '28px'],
+    ]
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_the_chips_of_exports_fold_before_they_cover_the_caret_of_the_batch_shown(
+    exporting: Any, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['catalogue', 'files', 'files'])
+    page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+    page.set_viewport_size({'width': 900, 'height': 700})
+    page.wait_for_selector('#exports.folded')
+
+    caret = page.locator('#chain-shown .caret-button').bounding_box()
+    exports = page.locator('#exports').bounding_box()
+    files = page.locator('#files').bounding_box()
+    page.click('#chain-shown .caret-button')
+    items = menu_entries(page, '#chain-shown')
+
+    assert caret['x'] + caret['width'] <= exports['x']
+    assert files['x'] + files['width'] <= 900
+    assert items == [('I(Q)', None, 'true'), ('I(Q) 2', None, None)]
 
 
 def test_an_export_to_scicat_without_an_owner_opens_at_its_settings(
