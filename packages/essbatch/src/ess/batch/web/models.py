@@ -12,9 +12,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, model_validator
 
-from ..definition import ExportOptions
 from ..export import ExportMethod
-from ..workflow_map import BatchChoice, Output, Param
+from ..workflow_map import BatchChoice, Param
 
 
 class Alternative(BaseModel):
@@ -126,16 +125,15 @@ class Row(BaseModel):
     """
     One row of the batch table.
 
-    ``name`` is the row's note ``name``, else its key. ``cells`` holds a cell
-    per other note and per parameter column.
+    ``name`` is the row's ``name`` (:func:`~ess.batch.table.row_names`).
+    ``cells`` holds a cell per other note and per parameter column.
     For a row with status ``settings changed``, ``changed`` lists the settings
-    changed since its result, such as ``'Binning changed'``. ``published`` is
-    the catalogue identifier of its published result. ``publishable`` is true
-    if its result may be published and is not yet
-    (:func:`~ess.batch.state.publishable`). ``newer`` names the records that
-    the row reads whose rows have a newer result
-    (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is
-    true if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
+    changed since its result, such as ``'Binning changed'``. ``newer`` names
+    the records that the row reads whose rows have a newer result
+    (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is true
+    if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
+    ``outputs`` holds the text of each output of :class:`State`
+    ``output_columns`` that its result returned.
     """
 
     key: str
@@ -146,15 +144,16 @@ class Row(BaseModel):
     record: str | None
     result: Literal['current', 'outdated'] | None
     cells: dict[str, Cell]
-    published: str = ''
-    publishable: bool = False
     newer: str = ''
     final: bool = False
+    outputs: dict[str, str] = {}
 
 
 class Action(BaseModel):
     """
     The primary button: its ``label``, and ``blocked``, why it is disabled.
+    ``verb`` is what its label and its menu do: ``'Export'`` for a batch of
+    an export spec.
 
     ``remaining``, ``again`` and ``settings_changed`` count the rows that a
     :class:`Reduce` of ``'remaining'``, ``'all'`` and ``'settings changed'``
@@ -164,6 +163,7 @@ class Action(BaseModel):
     """
 
     label: str
+    verb: Literal['Reduce', 'Export'] = 'Reduce'
     blocked: str | None
     remaining: int
     again: int
@@ -224,6 +224,16 @@ class Linked(BaseModel):
     The proposal of the workspace if the row source of the batch reads the
     files table; ``None`` otherwise, or if the workspace has none.
     """
+    export: ExportMethod | None = None
+    """The export method of an export batch; ``None`` for any other batch."""
+    chip: str = ''
+    """
+    What the chain shows of an export batch after its batch read:
+    ``'SciCat export'`` or ``'Files export'``, or its title where another
+    export batch of that batch read has the same method.
+    """
+    exported: tuple[int, int] | None = None
+    """The rows of an export batch with status ``done``, and all its rows."""
     placed_with: list[Linked] = []
     """
     The batches placed under the batch that this one is placed under, this one
@@ -253,40 +263,26 @@ class Chain(BaseModel):
     upstream: list[list[Linked]]
     shown: Linked
     placed: dict[str, list[Linked]] = {}
+    exports: list[Linked] = []
+    """
+    The export batches of the batch shown. An export batch is in no level:
+    the chain of an export batch ends with it, after its batch read.
+    """
 
 
-class Format(BaseModel):
-    """
-    A format offered in the tab "Export". ``outputs`` are the outputs that its
-    writer reads, ``None`` if it writes the outputs chosen in the export options.
-    """
+class ExportChoice(BaseModel):
+    """An export method that the page offers for the batch shown."""
+
+    method: ExportMethod
+    title: str
+
+
+class Download(BaseModel):
+    """A format in which the page downloads results: its writer's ``name``."""
 
     name: str
     title: str
     description: str
-    outputs: list[str] | None
-
-
-class ExportShown(BaseModel):
-    """
-    The tab "Export". ``catalogue`` is true if the page can publish.
-    ``description_template`` is filled per row and precedes the description of
-    the ``options`` (:meth:`~ess.batch.writing.Writing.description_template`).
-
-    ``problem`` is why the ``options`` write nothing: their format is not
-    among ``formats``, or the batch cannot fill the description template
-    (:meth:`~ess.batch.writing.Writing.unfilled`). ``unpublishable`` is what
-    the options lack to publish
-    (:attr:`~ess.batch.definition.ExportOptions.lacking`).
-    """
-
-    options: ExportOptions
-    description_template: str
-    formats: list[Format]
-    outputs: list[Output]
-    catalogue: bool
-    problem: str
-    unpublishable: str
 
 
 class State(BaseModel):
@@ -295,14 +291,19 @@ class State(BaseModel):
 
     ``start`` changes when the server restarts, ``revision`` with each change.
     ``notes`` are the note columns except ``name``, ``columns`` the
-    parameter columns.
+    parameter columns except the ``name`` of an export spec, and
+    ``output_columns`` the plain outputs
+    (:func:`~ess.batch.export.plain_outputs`) that are no column of the table.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
     ``may_be_columns`` are the parameters without a column whose cell the
-    page can edit. ``views`` are the titles of the views of the results, the
-    first the default. ``notice`` is what the request that returns this state
-    did.
+    page can edit. ``downloads`` are the formats of the menu Files, the
+    default first, none for an export batch (:meth:`~.pages.Pages.downloads`).
+    ``export_methods`` are those of "+ Export", none for a
+    batch whose spec cannot be exported and for an export batch. ``views``
+    are the titles of the views of the results, the first the default.
+    ``notice`` is what the request that returns this state did.
     """
 
     revision: int
@@ -316,6 +317,7 @@ class State(BaseModel):
     folder: str
     notes: list[Column]
     columns: list[Column]
+    output_columns: list[Column] = []
     rows: list[Row]
     counts: dict[str, int]
     action: Action
@@ -326,7 +328,8 @@ class State(BaseModel):
     submit_errors: list[SubmitProblem]
     follow: Following
     files_problem: str | None
-    export: ExportShown
+    export_methods: list[ExportChoice] = []
+    downloads: list[Download] = []
     views: list[str]
     notice: str = ''
 
@@ -450,6 +453,10 @@ class Plot(BaseModel):
     its row, for a view that draws a curve per row. A view that draws one row
     sets ``row`` to the key of that row, and names each curve, or each marker
     of an image, by its label.
+
+    For a spec without a view, ``outputs`` are the title and the text of each
+    output of one row (:func:`~ess.batch.export.plain_outputs` with lists),
+    such as the files that an export wrote.
     """
 
     figures: list[dict[str, Any]]
@@ -457,6 +464,7 @@ class Plot(BaseModel):
     kind: str | None = None
     colors: dict[str, str] = {}
     row: str | None = None
+    outputs: list[tuple[str, str]] = []
 
 
 # Requests
@@ -468,6 +476,15 @@ class Key(BaseModel):
 
 class Keys(BaseModel):
     keys: list[str] = []
+
+
+class ResultsDownload(Keys):
+    """
+    The results of the rows ``keys``, or of all, written by the writer named
+    ``format``, else the default one.
+    """
+
+    format: str | None = None
 
 
 class PlotView(Keys):
@@ -557,6 +574,12 @@ class MakeSetting(BaseModel):
 class HeaderEdit(BaseModel):
     title: str
     description: str = ''
+
+
+class NewExport(BaseModel):
+    """A request for an export batch of the batch shown, by ``method``."""
+
+    method: ExportMethod
 
 
 class Made(BaseModel):

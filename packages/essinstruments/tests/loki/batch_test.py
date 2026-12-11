@@ -17,9 +17,9 @@ from ess.batch import (
     read_of,
     rows_of,
 )
+from ess.batch.export import export_source_name
 from ess.batch.source import can_fill, can_read, outputs_read
 from ess.batch.table import dtypes
-from ess.batch.writing import Writing
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.batch import (
     MEASURED_RUNS,
@@ -294,21 +294,16 @@ def test_subtracted_takes_the_role_and_the_can_from_the_batch_of_the_runs() -> N
     assert subtracted(runs, read).empty
 
 
-def test_a_subtracted_result_is_described_by_the_runs_of_the_sample_and_the_can(
-    tmp_path: Path,
-) -> None:
-    runs = samples([info(1, role='background'), info(4, role='sample', can='1')])
-    rows = subtracted(runs, iofq_read('1', '4'))
-    with local(proposal='p1', files=FolderFiles(tmp_path, []), bind=BINDINGS) as client:
-        manager = BatchManager(client, definitions=FolderDefinitions(tmp_path))
-        batch = manager.create(SUBTRACT.name, title='Subtracted', table=rows)
-        writing = Writing(
-            manager, LOKI.writers, description_templates=LOKI.description_templates
-        )
+def test_an_export_of_subtracted_is_described_by_the_runs_of_sample_and_can() -> None:
+    source = LOKI.export_sources[export_source_name(SUBTRACT.name)]
+    results = pd.DataFrame(
+        {'result': ['r4.subtracted'], 'name': [None], 'can': ['1']},
+        index=pd.Index(['4'], name='key'),
+    )
 
-        _, metadata = writing.by_options(batch.label)
+    rows = source.rows(results=results)
 
-    assert metadata['4'].description == 'Sample 4, can subtracted 1'
+    assert rows.at['4', 'about'] == 'Sample 4, can subtracted 1'
 
 
 def test_runs_fill_the_summary_and_the_bank_histogram() -> None:

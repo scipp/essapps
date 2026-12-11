@@ -54,11 +54,16 @@ from .app import App, imported, imported_app
 from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
 from .export import (
+    EXPORT_METHODS,
     by_writer,
+    create_export,
+    export_method,
+    export_spec_name,
     export_table,
     exports_root,
     is_export_spec,
-    runs_once,
+    not_cleared,
+    plain_outputs,
 )
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
@@ -75,12 +80,9 @@ from .workspaces import (
     read_workspace_header,
     write_workspace_header,
 )
-from .writing import Writing, load_options
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
-
-    from .publish import Publisher
 
 
 _HELP = """Reduce many runs as batches, on a workspace folder.
@@ -92,8 +94,9 @@ template holds the settings that the rows share.
 The options before the command give the folder and the application
 (ess.batch.App): the reductions that the folder runs, the row sources (which
 make rows from the files and from batches) and the file formats of the results
-besides scipp HDF5. publish also needs the catalogue (-c), a function from the
-proposal of the folder to the catalogue, which needs the extra scicat:
+besides scipp HDF5. An export to SciCat also needs the catalogue (-c), a
+function from the proposal of the folder to the catalogue, which needs the
+extra scicat:
 
     B="essbatch -w FOLDER -a package.module:APP"
 
@@ -122,14 +125,12 @@ A first session, in this order. Each command has its own --help:
     $B reduce -l water --set NAME=VALUE --remaining --settings-changed
                                   # change a setting, and reduce the rows again
     $B template -l water -o now.yaml     # the settings of water, as a template
-    $B export-options -l water -o options.yaml
-                                  # how the results of water are written: the
-                                  # format, and the name and owner of each dataset
-    $B export-options -l water options.yaml
-                                  # store the edited export options
     $B export -l water results    # write the results of the rows of water
-    $B -c package.module:CATALOGUE publish -l water KEY...
-                                  # publish the results of KEY... to SciCat
+    $B export-batch -l water --to files
+                                  # make the export batch water-files of water,
+                                  # and export each row to the exports folder
+    $B -c package.module:CATALOGUE export-batch -l water --to catalogue
+                                  # or to SciCat, a dataset per row, once
     $B available -l water         # the rows of the row source that water lacks
     $B add -l water KEY...        # add those rows to water; reduces nothing
     $B available -l water --changed      # the rows of water that the source
@@ -275,9 +276,9 @@ Exit status:
     0    done; after reduce or follow, every row of the batches is done
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
-         file, or a row that cannot be reduced or published
-    3    reduce or follow left a row not done, such as one that failed; or
-         --print-record found no row that is done
+         file, or a row that cannot be reduced or exported
+    3    reduce, export-batch or follow left a row not done, such as one that
+         failed; or --print-record found no row that is done
     130  follow ended at once by a second SIGINT (143: SIGTERM, 129: SIGHUP)
 
 One process works on a folder at a time: a command fails on a folder that
@@ -391,36 +392,6 @@ def _the_catalogue(given: _Context, proposal: str) -> Catalogue | None:
             '(ess.apps.scicat.Catalogue)'
         )
     return catalogue
-
-
-def _writing(given: _Context, catalogue: Catalogue | None) -> Writing:
-    """
-    The :class:`Writing` of the folder, with the writers and description
-    templates of ``-a``. With ``catalogue``, the default owner and contact are
-    the principal investigator of the proposal.
-    """
-    contact = None
-    if catalogue is not None:
-        from ess.apps.scicat import principal_investigator
-
-        contact = principal_investigator(catalogue, given.client.proposal)
-    app = given.app
-    return Writing(
-        given.manager,
-        app.writers,
-        contact,
-        description_templates=app.description_templates,
-    )
-
-
-def _publisher(given: _Context) -> Publisher:
-    """The publisher of the folder, to the catalogue of ``--catalogue``."""
-    from .publish import Publisher
-
-    catalogue = _the_catalogue(given, given.client.proposal)
-    if catalogue is None:
-        raise _UsageError('publish needs -c/--catalogue')
-    return Publisher(_writing(given, catalogue), catalogue)
 
 
 def _existing(text: str) -> Path:
@@ -837,7 +808,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
     else:
         spec = manager.spec_named(template.spec.name)
     if args.table is not None:
-        rows = read_table(args.table, spec.params)
+        rows = read_table(args.table, spec.params, plain_outputs(spec))
     elif batch is not None:
         rows = batch.table()
     elif args.source is None:
@@ -912,6 +883,20 @@ def _with_set(
     )
 
 
+def _set_error(error: str, values: Mapping[str, Any]) -> str:
+    """
+    ``error`` of settings, each part that names a value of ``--set`` after
+    ``--set``::
+
+        _set_error('format: not one of scipp-hdf5', {'format': 'pdf'})
+        # '--set format: not one of scipp-hdf5'
+    """
+    parts = error.split('; ')
+    return '; '.join(
+        f'--set {part}' if part.partition(':')[0] in values else part for part in parts
+    )
+
+
 def _count(number: int, noun: str) -> str:
     """``number`` and ``noun``, plural unless one."""
     return f'{number} {noun}{"" if number == 1 else "s"}'
@@ -934,12 +919,21 @@ def _reduced(result: pd.DataFrame) -> int:
 def _export(given: _Context) -> pd.DataFrame:
     """
     Write the results of the rows of a table as scipp HDF5, or of a batch as
-    it stands by its export options; the table.
+    it stands in the format of ``--format``, else the first of its spec; the
+    table.
     """
     args = given.args
     if args.label is not None:
         table = _show(given)
-        write, _ = _writing(given, None).by_options(args.label)
+        spec = given.manager.batch(args.label).spec
+        offered = given.app.formats(spec.name)
+        chosen = [w for w in offered if args.format in (None, w.name)]
+        if not chosen:
+            raise ValueError(
+                f'--format {args.format}: {spec.name} is written as '
+                f'{", ".join(w.name for w in offered)}'
+            )
+        write = by_writer(given.client, chosen[0])
     else:
         table = read_text(args.table)
         if KEY not in table.columns:
@@ -952,29 +946,70 @@ def _export(given: _Context) -> pd.DataFrame:
     return table
 
 
-def _export_options(given: _Context) -> str:
-    """Store the export options of a file, if given; those of the batch, as YAML."""
-    args = given.args
-    writing = _writing(given, _the_catalogue(given, given.client.proposal))
-    label = _known(writing.manager, args.label)
-    if args.file is not None:
-        writing.set_options(label, load_options(args.file))
-    return writing.options_text(label)
-
-
-def _publish(given: _Context) -> pd.DataFrame:
-    """Publish the rows of the keys given; those rows, as ``show`` writes them."""
-    from .publish import UploadFailed
-
-    args = given.args
-    publisher = _publisher(given)
-    manager = publisher.writing.manager
+def _export_batch(given: _Context) -> pd.DataFrame:
+    """
+    Make an export batch of the batch of the label by ``--to``, with the first
+    settings of :func:`.export.create_export` and ``--set``, and export each
+    row; its batch table with what came of each row, as ``reduce`` writes it.
+    """
+    args, client = given.args, given.client
+    intake = given.intake()
+    manager = intake.manager
     label = _known(manager, args.label)
+    contact = None
+    if args.to == 'catalogue':
+        from ess.apps.scicat import principal_investigator
+
+        catalogue = _the_catalogue(given, client.proposal)
+        if catalogue is None:
+            raise ValueError('export-batch --to catalogue needs -c/--catalogue')
+        contact = principal_investigator(catalogue, client.proposal)
+    read = manager.batch(label).spec
+    if is_export_spec(read):
+        raise ValueError(f'{label}: an export batch; export the batch it reads')
     try:
-        publisher.publish(label, args.keys)
-    except UploadFailed as error:
-        raise _CommandError(f'not published: {error}') from None
-    return _table(manager.batch(label), args.keys)
+        spec = manager.spec_named(export_spec_name(read.name, args.to))
+    except (KeyError, ValueError):
+        raise ValueError(
+            f'{label}: {read.name} has no output of a group type of its own, '
+            'which an export takes'
+        ) from None
+    settings = None
+    if args.set:
+        template = _with_set(Template(spec, params={}), spec, dict(args.set))
+        try:
+            settings = checked_settings(spec, template)
+        except ValueError as error:
+            raise ValueError(_set_error(str(error), dict(args.set))) from None
+    export_label = args.as_label or f'{label}-{args.to}'
+    if export_label in manager.headers():
+        if label in intake.upstream(export_label).values():
+            raise ValueError(
+                f'{export_label}: the export batch exists; reduce -l '
+                f'{export_label} exports its rows left, --as LABEL makes another'
+            )
+        raise ValueError(
+            f'{export_label}: another batch has the label; --as LABEL gives another'
+        )
+    try:
+        batch = create_export(
+            intake,
+            label,
+            args.to,
+            contact=contact,
+            settings=settings,
+            export_label=export_label,
+        )
+    except ValueError as error:
+        raise ValueError(_set_error(str(error), dict(args.set))) from None
+    try:
+        return frames.reduce_batch(batch)
+    except (SubmitError, ValueError) as error:
+        # As reduce: a rejected export submits nothing, so the label is free again.
+        if not client.records(label=batch.label):
+            with suppress(DefinitionWriteError):
+                manager.remove(batch.label)
+        raise ValueError(_set_error(error_text(error), dict(args.set))) from None
 
 
 def _available(given: _Context) -> pd.DataFrame:
@@ -1007,6 +1042,7 @@ def _remove(given: _Context) -> int:
     its records stay.
     """
     label = given.args.label
+    to_files = given.manager.exports().get(label) == 'files'
     try:
         given.manager.remove(label, clear=given.args.clear)
     except KeyError:
@@ -1014,8 +1050,9 @@ def _remove(given: _Context) -> int:
             f'{label}: no batch has the label; batches lists them'
         ) from None
     records = len(given.client.records(label=label))
+    deleted = f' and the files it exported, in exports/{label}' if to_files else ''
     sys.stderr.write(
-        f'removed {label}; '
+        f'removed {label}{deleted}; '
         + (
             f'its {_count(records, "record")} stay in the folder under the label, '
             'so a new batch takes another label\n'
@@ -1031,21 +1068,25 @@ def _clear(given: _Context) -> int:
     args = given.args
     if args.all:
         given.manager.clear()
-        kept = any(runs_once(spec) for spec in given.manager.specs())
-        but = ', except those of exports to the catalogue' if kept else ''
+        left = ', '.join(given.manager.exports())
+        but = (
+            f' except those of the export batches {left}, whose outputs are what '
+            'they exported'
+            if left
+            else ''
+        )
         sys.stderr.write(f'cleared the results of every record of the folder{but}\n')
         return 0
     batch = given.batch(args.label)
+    if (method := export_method(batch.spec)) is not None:
+        sys.stderr.write(
+            f'cleared nothing in {args.label}: {not_cleared(method, args.label)}\n'
+        )
+        return 0
     try:
         batch.clear(args.keys or None)
     except KeyError as error:
         raise ValueError(error.args[0]) from None
-    if batch.once:
-        sys.stderr.write(
-            f'cleared nothing: a row of {args.label} runs once, so its results '
-            'keep their outputs\n'
-        )
-        return 0
     rows = f'rows {" ".join(args.keys)} of ' if args.keys else ''
     sys.stderr.write(
         f'cleared the results of {rows}{args.label}; '
@@ -1538,6 +1579,18 @@ def _setting(text: str) -> tuple[str, Any]:
         raise argparse.ArgumentTypeError(f'{text}: {error}') from None
 
 
+def _export_setting(text: str) -> tuple[str, Any]:
+    """
+    A NAME=VALUE of --set of export-batch, as :func:`_setting` reads it, except
+    a VALUE that starts with ``{``, which is text, such as ``{name}`` in a
+    dataset name, not a YAML mapping.
+    """
+    name, equals, value = text.partition('=')
+    if name and equals and value.startswith('{'):
+        return name, value
+    return _setting(text)
+
+
 def _export_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'table',
@@ -1553,6 +1606,41 @@ def _export_arguments(command: argparse.ArgumentParser) -> None:
         command,
         required=False,
         help='the label of a batch, in place of TABLE: its rows as they stand',
+    )
+    command.add_argument(
+        '--format',
+        metavar='FORMAT',
+        help='with -l, the format to write, one that template lists for the '
+        'export spec to files; the first that -a gives for the spec, or '
+        'scipp-hdf5, if not given. The rows of TABLE are written as scipp-hdf5',
+    )
+
+
+def _export_batch_arguments(command: argparse.ArgumentParser) -> None:
+    _label(command, required=True, help='the label of the batch to export')
+    command.add_argument(
+        '--to',
+        required=True,
+        choices=EXPORT_METHODS,
+        help='files: a folder per row in the exports folder of the workspace; '
+        'catalogue: a dataset per row in SciCat, which needs -c',
+    )
+    command.add_argument(
+        '--as',
+        dest='as_label',
+        metavar='LABEL',
+        help='the label of the export batch; that of -l with -files or '
+        '-catalogue added, if not given',
+    )
+    command.add_argument(
+        '--set',
+        type=_export_setting,
+        action='append',
+        default=[],
+        metavar='NAME=VALUE',
+        help='set the parameter NAME to VALUE, written as in a template, on top '
+        'of the first settings, such as dataset_name or format; a VALUE that '
+        'starts with { is text, such as dataset_name={name} 2; repeatable',
     )
 
 
@@ -1576,27 +1664,6 @@ def _add_arguments(command: argparse.ArgumentParser) -> None:
         action='store_true',
         help='set the cells that the source makes, of rows that the batch has, '
         'as "available --changed" lists them',
-    )
-
-
-def _export_options_arguments(command: argparse.ArgumentParser) -> None:
-    _label(command, required=True, help='the label of the batch')
-    command.add_argument(
-        'file',
-        metavar='FILE',
-        type=_existing,
-        nargs='?',
-        help='export options, YAML, as the command writes them, to store for the batch',
-    )
-
-
-def _publish_arguments(command: argparse.ArgumentParser) -> None:
-    _label(command, required=True, help='the label of the batch')
-    command.add_argument(
-        'keys',
-        metavar='KEY',
-        nargs='+',
-        help='the key of a row whose result to publish: done, or settings changed',
     )
 
 
@@ -1656,9 +1723,11 @@ def _with_app(name: str) -> Callable[[argparse.Namespace], str | None]:
     return lambda args: None if args.app else f'{name} needs -a/--app'
 
 
-def _with_catalogue(name: str) -> Callable[[argparse.Namespace], str | None]:
-    """A check that -c/--catalogue is given to the command ``name``."""
-    return lambda args: None if args.catalogue else f'{name} needs -c/--catalogue'
+def _export_batch_check(args: argparse.Namespace) -> str | None:
+    """A check that -c/--catalogue is given for an export to the catalogue."""
+    if args.to == 'catalogue' and not args.catalogue:
+        return 'export-batch --to catalogue needs -c/--catalogue'
+    return None
 
 
 def _one_of(first: str, second: str) -> Callable[[argparse.Namespace], str | None]:
@@ -1777,7 +1846,8 @@ _COMMANDS = {
     'show': _Command(
         _show,
         description='Write the batch table of LABEL, with the columns '
-        'status, record, failure, published and newer, as reduce writes it. It '
+        'status, record, failure and newer, and a column per output of text '
+        'or a number, as reduce writes it. It '
         'reduces nothing.',
         arguments=_shown_arguments,
     ),
@@ -1788,7 +1858,8 @@ _COMMANDS = {
         'For a batch that exists, TEMPLATE replaces its settings and TABLE its '
         'batch table. Then reduce every row that can be reduced, or with '
         '--remaining the rows not done, and write the batch table with the '
-        'columns status, record, failure, published and newer. An invalid '
+        'columns status, record, failure and newer, and a column per output '
+        'of text or a number. An invalid '
         'TEMPLATE or TABLE changes nothing. If a row then cannot be submitted, '
         'nothing is reduced: a new batch is removed again, and a batch that '
         'exists keeps the TEMPLATE and TABLE given. Earlier records stay in the '
@@ -1797,42 +1868,31 @@ _COMMANDS = {
         check=_reduce_check,
         status=_reduced,
     ),
-    'export-options': _Command(
-        _export_options,
-        description='Store the export options FILE for the batch of LABEL, if '
-        'given. Then write the export options of the batch as YAML, to edit and '
-        'give back: the format that export -l, publish and the page write the '
-        'results in, the outputs for a format of chosen outputs, and the name, '
-        'description, keywords, owner and contact email of the results. The '
-        'description template that -a gives for the spec, shown as a comment, '
-        'is filled per row and comes before the description. Until '
-        'export options are stored, the format is the first writer that -a '
-        'gives for the spec, else scipp HDF5, and with -c the owner and contact '
-        'are the principal investigator of the proposal, as the catalogue lists.',
-        arguments=_export_options_arguments,
-        output='yaml',
-    ),
     'export': _Command(
         _export,
         description='Write the result of each row whose reduction completed '
         '(status done, settings changed or outdated) of the table file '
-        'TABLE, each output as scipp HDF5, or of the batch of LABEL as it stands, by '
-        'its export options, to a folder of its key in DIRECTORY, which it '
-        'replaces whole, with the record as _record.json; and write the rows.',
+        'TABLE, each output as scipp HDF5, or of the batch of LABEL as it '
+        'stands, in the format of --format, to a folder of its key in DIRECTORY, '
+        'which it replaces whole, with the record as _record.json; and write '
+        'the rows. It makes no export batch: export-batch does.',
         arguments=_export_arguments,
         check=_one_of('table', 'label'),
     ),
-    'publish': _Command(
-        _publish,
-        description='Publish the result of the row of each KEY of the batch of '
-        'LABEL to the catalogue as one derived dataset, with the files that '
-        'its export options specify, and write those rows as show does, '
-        'with the catalogue identifier in the column published. A result is '
-        'published once. A new result of the row is a new dataset. If an '
-        'upload fails, the '
-        'rows published before it stay published, and the error names them.',
-        arguments=_publish_arguments,
-        check=_with_catalogue('publish'),
+    'export-batch': _Command(
+        _export_batch,
+        description='Make an export batch of the batch of LABEL: a row per row '
+        'of LABEL that has a result, done or with changed settings. Its first '
+        'settings name each dataset by the title of LABEL and the name of the '
+        'row, and with -c give the principal investigator of the proposal as '
+        'owner and contact; --set changes them. Then export each row, to a '
+        'folder of the exports folder or to SciCat, and write the batch table '
+        'as reduce does, with what the export wrote, such as the folder or the '
+        'identifier of the dataset. A row exported to SciCat is never exported '
+        'again. reduce -l on the export batch exports the rows left.',
+        arguments=_export_batch_arguments,
+        check=_export_batch_check,
+        status=_reduced,
     ),
     'available': _Command(
         _available,
@@ -1897,9 +1957,9 @@ _COMMANDS = {
     ),
     'remove': _Command(
         _remove,
-        description='Remove the batch of LABEL: its batch table, settings, '
-        'export options, what it stores of its row source, and the list of what '
-        'it published (the datasets stay in the catalogue). Its records stay in '
+        description='Remove the batch of LABEL: its batch table, settings and '
+        'what it stores of its row source; for an export batch to files, its '
+        'folder of exports (a dataset stays in the catalogue). Its records stay in '
         'the folder, under the label, so a new batch takes another label. With '
         '--clear, the results of its records are cleared first (see clear).',
         arguments=_remove_arguments,
@@ -1933,9 +1993,9 @@ def _parser() -> argparse.ArgumentParser:
         '-c',
         '--catalogue',
         metavar='MODULE:NAME',
-        help='a function from the proposal to the catalogue to publish to '
-        '(ess.apps.scicat.Catalogue), for publish and files without READ; '
-        'export-options reads the default owner and contact from it',
+        help='a function from the proposal to the catalogue to export to '
+        '(ess.apps.scicat.Catalogue), for export-batch --to catalogue and files '
+        'without READ; export-batch reads the default owner and contact from it',
     )
     parser.add_argument(
         '--json',

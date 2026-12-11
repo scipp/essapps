@@ -33,7 +33,7 @@ Five problems followed:
 - **The export specs are bound wherever a workspace opens**, the catalogue export specs also without a catalogue. Their records then fail and say that there is no catalogue.
 - **Whatever lists the specs and the row sources for a person to choose leaves out the export specs and the export sources**: the form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map`.
 - **The page makes an export batch from the batch shown**, shows the export batches of a batch after it in the header chain, and shows the plain outputs of a result, such as a PID, as columns.
-- **Download stays one click on every batch**, without an export batch: a zip of the rows selected, in a format of the spec.
+- **Download stays one click and makes no export batch.** Every batch except an export batch offers a zip of the rows selected, in a format of the spec.
 - **The export options go**, with the tab "Export", the stored PIDs, and the commands `essbatch export-options` and `publish`.
 - **Exports share the queue of the workspace** with the other batches.
 
@@ -62,6 +62,6 @@ Five problems followed:
 - A person cannot export a result to the catalogue in a second format, nor correct its dataset name after the export.
 - A result reduced again without a change is a new result, and is exported as a second dataset once its row of the export batch is replaced.
 - Removing an export batch leaves its PIDs only in the records. A new export batch of the same results fails on every row, naming the PIDs.
-- On the command line, an export needs a template file and its own owner and contact, once `essbatch publish` goes.
+- On the command line, `essbatch export-batch` makes an export batch and exports its rows. An export to the catalogue needs `-c`; the owner and the contact default to the PI of the proposal, if the catalogue knows it.
 - The launch server binds no catalogue, so its catalogue exports fail.
 - A spec without an output of a group type of its own, such as a summary of a run that is one number, has no export batch. Its results are still downloaded.

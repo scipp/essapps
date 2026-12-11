@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from ess.apps.plotting import Curve, View
 from ess.spec import function_binding
 
-from .toys import CHAINED, FIND, FROM_RUNS, PLAIN
+from .toys import CHAINED, FIND, FROM_RUNS, PLAIN, TEXT
 
 FIND_FIRST = FirstBatch(source='samples', spec=FIND, title='Find')
 PAIRS_FIRST = FirstBatch(source='pairs', spec=PLAIN, title='Pairs')
@@ -139,6 +139,14 @@ VIEW = View(title='Total', function=unused, returns=Curve)
             f'views: {PLAIN.name} has two views titled Total',
         ),
         ({'writers': {'nope': []}}, 'writers: no binding of nope'),
+        (
+            {'writers': {PLAIN.name: [replace(TEXT, outputs=('iofq',))]}},
+            f'^writers: text reads iofq, which {PLAIN.name} does not output$',
+        ),
+        (
+            {'writers': {PLAIN.name: [TEXT, TEXT]}},
+            f'^writers: two writers of {PLAIN.name} have the format text$',
+        ),
         (
             {'description_templates': {'nope': 'A'}},
             'description_templates: no binding of nope',

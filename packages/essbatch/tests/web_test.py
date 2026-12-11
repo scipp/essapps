@@ -41,7 +41,6 @@ from ess.batch.web import Pages, create_app, demo, pages_of
 from ess.batch.web.chain import in_list_order, levels, placed_under
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
-from ess.batch.writing import Writing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
@@ -1278,6 +1277,45 @@ def test_a_table_loaded_replaces_the_rows_the_columns_and_so_the_forms(
     assert thickness(http, ['a'], 3) == {'message': 'There is no column thickness.'}
 
 
+def test_a_table_downloaded_with_its_outputs_loads_back_unchanged(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    before = state(http)
+    content = http.get('/api/table.csv').content
+
+    loaded = http.post('/api/table', params={'name': 'rows.csv'}, content=content)
+
+    assert loaded.status_code == 200, loaded.json()
+    assert 'total' in content.decode().splitlines()[0].split(',')
+    assert without_notes(loaded.json()) == without_notes(before)
+
+
+def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    The rows of a state without the cells of its notes, which a table file
+    reads back as text, and the names of the notes.
+    """
+    notes = [n['name'] for n in shown['notes']]
+    return [
+        {**r, 'cells': {c: v for c, v in r['cells'].items() if c not in notes}}
+        for r in shown['rows']
+    ] + [{'notes': notes}]
+
+
+def test_a_row_whose_outputs_are_cleared_shows_no_output_read_before(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    before = rows(http)['1']['outputs']
+
+    cleared = http.post('/api/clear', json={'keys': ['1']})
+
+    assert cleared.status_code == 200, cleared.json()
+    assert 'total' in before
+    assert rows(http)['1']['outputs'] == {}
+
+
 def test_a_table_the_batch_refuses_is_not_loaded_and_the_rows_stay(
     http: TestClient,
 ) -> None:
@@ -2140,6 +2178,37 @@ def form(fake: FakeFiles, definitions: DefinitionStore) -> Iterator[TestClient]:
         rows = pd.DataFrame(columns=['sample'])
         label = pages.intake.manager.create(FORMS.name, title='Forms', table=rows).label
         yield opened(pages, label)
+
+
+class NamedParams(BaseModel):
+    name: str = ''
+    factor: float = 1.0
+
+
+NAMED = WorkflowSpec(
+    name='named',
+    version=1,
+    title='Named',
+    description='A toy with a parameter name.',
+    params=NamedParams,
+    outputs=BaseModel,
+)
+
+
+def test_a_parameter_name_of_an_ordinary_spec_is_an_editable_column(
+    fake: FakeFiles, definitions: DefinitionStore
+) -> None:
+    bind = [function_binding(NAMED, lambda _: BaseModel())]
+    with local(proposal='p1', files=fake, bind=bind) as client:
+        pages = started(client, definitions)
+        rows = pd.DataFrame({'name': ['alpha']}, index=pd.Index(['1'], name='key'))
+        label = pages.intake.manager.create(NAMED.name, title='N', table=rows).label
+
+        shown = state(opened(pages, label))
+
+    (column,) = [c for c in shown['columns'] if c['name'] == 'name']
+    assert column['editor'] is not None
+    assert [r['name'] for r in shown['rows']] == ['alpha']
 
 
 def settings(form: TestClient, edit: dict[str, Any]) -> dict[str, Any]:
@@ -3543,7 +3612,7 @@ def test_a_batch_made_again_under_a_removed_label_gets_a_new_page(
     assert state(http)['title'] == 'Again'
 
 
-# Output
+# Downloads
 
 
 def with_rows(pages: Pages, label: str, sample: Measure, client: Client) -> TestClient:
@@ -3558,39 +3627,10 @@ def with_rows(pages: Pages, label: str, sample: Measure, client: Client) -> Test
 
 
 @pytest.fixture
-def scicat() -> Any:
-    from scitacean.testing.client import FakeClient
-    from scitacean.testing.transfer import FakeFileTransfer
-
-    return FakeClient.without_login(
-        url='https://scicat.invalid/api/v3', file_transfer=FakeFileTransfer()
-    )
-
-
-@pytest.fixture
-def publishing(
-    intake: Intake, scicat: Any, label: str, sample: Measure, client: Client
-) -> TestClient:
-    """The page of ``label`` with a catalogue, rows 1 and 2 done, 3 incomplete."""
-    from ess.apps.scicat import Catalogue
-
-    catalogue = Catalogue(client=scicat, instrument='loki')
-    return with_rows(Pages(intake, catalogue=catalogue), label, sample, client)
-
-
-@pytest.fixture
 def written(intake: Intake, label: str, sample: Measure, client: Client) -> TestClient:
     """The page of ``label`` with the format ``text``, rows 1 and 2 done."""
     pages = Pages(intake, writers={STAGED.name: [TEXT]})
     return with_rows(pages, label, sample, client)
-
-
-FORM = {
-    'format': 'scipp-hdf5',
-    'outputs': ['total'],
-    'owner': 'Anna',
-    'contact_email': 'anna@example.org',
-}
 
 
 def zipped(http: TestClient, keys: list[str]) -> list[str]:
@@ -3599,83 +3639,20 @@ def zipped(http: TestClient, keys: list[str]) -> list[str]:
     return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
 
 
-def test_without_a_catalogue_the_export_tab_has_the_form_but_no_publishing(
-    http: TestClient,
-) -> None:
-    export = state(http)['export']
-    applied = http.post('/api/export/form', json=FORM).json()
-
-    assert ([f['name'] for f in export['formats']], export['catalogue']) == (
-        ['scipp-hdf5'],
-        False,
-    )
-    assert export['outputs'] == [{'name': 'total', 'title': 'total'}]
-    assert applied['notice'] == 'Applied the export options.'
-    assert state(http)['export']['options']['owner'] == 'Anna'
-    assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
+def zipped_as(http: TestClient, keys: list[str], format: str) -> list[str]:
+    """The names in the zip of the results of the rows ``keys`` in ``format``."""
+    body = {'keys': keys, 'format': format}
+    content = http.post('/api/results.zip', json=body).content
+    return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
 
 
-def test_the_export_tab_shows_the_description_template_of_the_spec(
-    intake: Intake, label: str, sample: Measure, client: Client
-) -> None:
-    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
-    shown = state(with_rows(pages, label, sample, client))['export']
-
-    assert shown['description_template'] == 'Run {key}'
-
-
-def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_writing(
-    intake: Intake, label: str, sample: Measure, client: Client
-) -> None:
-    pages = Pages(intake, description_templates={STAGED.name: 'Can {can}'})
-    http = with_rows(pages, label, sample, client)
-
-    problem = state(http)['export']['problem']
-
-    assert problem.endswith('which is no column of this batch: add a column can.')
-    assert http.post('/api/results.zip', json={'keys': ['1']}).status_code == 422
-
-
-def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
+def test_the_results_download_in_the_format_asked_and_else_in_the_first(
     written: TestClient,
 ) -> None:
-    export = state(written)['export']
+    first = zipped(written, ['1', '3'])
+    as_hdf5 = zipped_as(written, ['1', '3'], 'scipp-hdf5')
 
-    assert export['formats'] == [
-        {
-            'name': w.name,
-            'title': w.title,
-            'description': w.description,
-            'outputs': None if w.outputs is None else list(w.outputs),
-        }
-        for w in (TEXT, SCIPP_HDF5)
-    ]
-    assert export['options']['format'] == 'text'
-
-
-def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
-    intake: Intake, label: str, sample: Measure, client: Client
-) -> None:
-    writing = Writing(intake.manager, {STAGED.name: [TEXT]})
-    writing.set_options(label, writing.options(label))
-    http = with_rows(Pages(intake), label, sample, client)
-    kept = state(http)['export']
-    refused = http.post('/api/results.zip', json={'keys': ['1']})
-
-    http.post('/api/export/form', json=FORM)
-
-    assert kept['options']['format'] == 'text'
-    assert 'no writer of the format text' in kept['problem']
-    assert refused.status_code == 422
-    assert state(http)['export']['problem'] == ''
-
-
-def test_the_results_download_as_the_form_says(written: TestClient) -> None:
-    as_text = zipped(written, ['1', '3'])
-    written.post('/api/export/form', json=FORM)
-    as_hdf5 = zipped(written, ['1', '3'])
-
-    assert as_text == [
+    assert first == [
         'results/1/_record.json',
         'results/1/total.txt',
         'results/results.csv',
@@ -3687,63 +3664,26 @@ def test_the_results_download_as_the_form_says(written: TestClient) -> None:
     ]
 
 
-def test_a_published_row_shows_the_identifier_of_its_dataset(
-    publishing: TestClient, scicat: Any
+def test_the_page_offers_the_downloads_of_the_writers_of_its_spec(
+    written: TestClient,
 ) -> None:
-    assert state(publishing)['export']['catalogue']
-    publishing.post('/api/export/form', json=FORM)
+    downloads = state(written)['downloads']
 
-    done = publishing.post('/api/publish', json={'keys': ['2']}).json()
-
-    [pid] = scicat.datasets
-    assert scicat.get_dataset(pid).name == 'Scan sds'
-    shown = {row['key']: row['published'] for row in done['rows']}
-    assert shown == {'1': '', '2': f'pid:{pid}', '3': ''}
-    assert done['notice'] == f'Published 1 row: pid:{pid}.'
+    assert downloads == [
+        {'name': w.name, 'title': w.title, 'description': w.description}
+        for w in (TEXT, SCIPP_HDF5)
+    ]
 
 
-@pytest.mark.parametrize(
-    ('form', 'message'),
-    [
-        (FORM | {'outputs': ['nope']}, 'Not applied: staged has no output nope'),
-        (FORM | {'name': '{sample}'}, 'Not applied: name: a name may hold {title}'),
-    ],
-)
-def test_a_form_refused_says_why(
-    http: TestClient, form: dict[str, Any], message: str
+def test_a_download_in_a_format_the_page_lacks_is_refused(
+    written: TestClient,
 ) -> None:
-    refused = http.post('/api/export/form', json=form)
+    refused = written.post('/api/results.zip', json={'keys': [], 'format': 'nope'})
 
     assert refused.status_code == 422
-    assert message in refused.json()['message']
-
-
-@pytest.mark.parametrize(
-    ('form', 'keys', 'message'),
-    [
-        (FORM, ['3'], 'Not published: no result to publish, done and not outdated: 3'),
-        (FORM, [], 'Select the rows to publish'),
-        (
-            FORM | {'owner': ''},
-            ['1'],
-            'Not published: the export options name no owner',
-        ),
-    ],
-)
-def test_a_refused_publication_says_why_and_publishes_nothing(
-    publishing: TestClient,
-    scicat: Any,
-    form: dict[str, Any],
-    keys: list[str],
-    message: str,
-) -> None:
-    publishing.post('/api/export/form', json=form)
-
-    refused = publishing.post('/api/publish', json={'keys': keys})
-
-    assert refused.status_code == 422
-    assert message in refused.json()['message']
-    assert scicat.datasets == {}
+    assert refused.json()['message'] == (
+        'Not downloaded: this page writes no format nope.'
+    )
 
 
 # A batch that reads another batch
@@ -3968,6 +3908,10 @@ def again_of(intake: Intake, before: str, label: str) -> None:
     )
 
 
+NO_EXPORT = {'export': None, 'chip': '', 'exported': None}
+"""What the chain states of a batch that is no export batch, beyond its label."""
+
+
 def chain_of(pages: Pages, label: str) -> tuple[list[list[str]], dict[str, list[str]]]:
     """
     The labels of the chain of ``label`` upstream, by level, and the labels
@@ -4028,7 +3972,15 @@ def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
     shown = state(opened(read_again, 'next'))
 
     assert shown['chain']['upstream'] == [
-        [{'label': 'again', 'workflow': '', 'proposal': None, 'placed_with': []}]
+        [
+            {
+                'label': 'again',
+                'workflow': '',
+                'proposal': None,
+                'placed_with': [],
+                **NO_EXPORT,
+            }
+        ]
     ]
     assert 'again' not in [b['label'] for b in shown['batches']]
 
@@ -4051,13 +4003,30 @@ def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
     chain = state(opened(read_again, 'shifted'))['chain']
 
     assert chain['upstream'] == [
-        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1', 'placed_with': []}],
-        [{'label': 'again', 'workflow': 'Find', 'proposal': None, 'placed_with': []}],
+        [
+            {
+                'label': 'runs',
+                'workflow': 'Find',
+                'proposal': 'p1',
+                'placed_with': [],
+                **NO_EXPORT,
+            }
+        ],
+        [
+            {
+                'label': 'again',
+                'workflow': 'Find',
+                'proposal': None,
+                'placed_with': [],
+                **NO_EXPORT,
+            }
+        ],
     ]
     assert chain['shown'] == {
         'label': 'shifted',
         'workflow': 'Plain',
         'proposal': None,
+        **NO_EXPORT,
         'placed_with': [],
     }
 
@@ -4075,7 +4044,13 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
 
     assert polled.json()['chain']['placed'] == {
         'shifted': [
-            {'label': 'later', 'workflow': 'Find', 'proposal': None, 'placed_with': []}
+            {
+                'label': 'later',
+                'workflow': 'Find',
+                'proposal': None,
+                'placed_with': [],
+                **NO_EXPORT,
+            }
         ]
     }
 

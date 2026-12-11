@@ -256,7 +256,7 @@ def test_close_is_refused_while_a_record_is_pending_and_follow_goes_on(
 
     assert closed.status_code == 422
     assert closed.json()['message'] == (
-        'A reduction has not ended. Cancel it, or wait until it ends.'
+        'A reduction or an export has not ended. Cancel it, or wait until it ends.'
     )
     assert page.get('api/state').json()['follow']['on'] is True
     assert not opens(folder)
@@ -335,7 +335,7 @@ def test_remove_is_refused_while_a_record_of_the_workspace_is_pending(
 
     assert removed.status_code == 422
     assert removed.json()['message'] == (
-        'A reduction has not ended. Cancel it, or wait until it ends.'
+        'A reduction or an export has not ended. Cancel it, or wait until it ends.'
     )
     assert workspaces(launcher.root) == ['commissioning']
 

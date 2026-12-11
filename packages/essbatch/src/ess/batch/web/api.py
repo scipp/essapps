@@ -47,11 +47,13 @@ from .models import (
     MakeColumn,
     MakeSetting,
     NewBatch,
+    NewExport,
     Notice,
     Plot,
     PlotView,
     Reduce,
     RemoveBatch,
+    ResultsDownload,
     RowDetail,
     SourceChoice,
     SourceRows,
@@ -327,22 +329,10 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         """Change the title and description of the batch."""
         return page.change(body)
 
-    @batch.post('/api/export/form')
-    def set_export_form(
-        page: PageOfLabel, body: Annotated[dict[str, Any], Body()]
-    ) -> State:
-        """
-        Set the export options of the batch.
-
-        The body is a plain dict, so that :class:`~.page.Page` validates it and
-        an invalid value returns 422 with a message, as for other actions.
-        """
-        return page.set_export_form(body)
-
-    @batch.post('/api/publish')
-    def publish(page: PageOfLabel, body: Keys) -> State:
-        """Publish the results of the rows of ``keys`` to the catalogue."""
-        return page.publish(body.keys)
+    @batch.post('/api/exports')
+    def export(label: str, body: NewExport) -> Made:
+        """Make an export batch of this batch by the method ``method``."""
+        return pages.export(label, body.method)
 
     @batch.post('/api/batch/remove')
     def remove_batch(label: str, body: RemoveBatch | None = None) -> Notice:
@@ -350,9 +340,12 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         return pages.remove(label, clear=body is not None and body.clear)
 
     @batch.post('/api/results.zip', response_class=Response)
-    def results_file(page: PageOfLabel, body: Keys) -> Response:
-        """The results of the done rows among ``keys``, or of all, as a zip."""
-        content = page.results_file(body.keys)
+    def results_file(page: PageOfLabel, body: ResultsDownload) -> Response:
+        """
+        The results of the done rows among ``keys``, or of all, as a zip, in
+        the format ``format``.
+        """
+        content = page.results_file(body.keys, body.format)
         return _download(content, 'results.zip', 'application/zip')
 
     # The routes of the workspace, the same for every label.

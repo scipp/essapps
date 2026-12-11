@@ -906,6 +906,23 @@ def test_a_batch_made_to_follow_follows_next_to_those_that_follow(
     assert _again(client, definitions).following == ('a', 'c')
 
 
+def test_a_batch_made_to_follow_follows_also_if_following_was_read_while_made(
+    two: Intake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = two.manager.create
+
+    def create_then_read(*args: Any, **kwargs: Any) -> Any:
+        made = create(*args, **kwargs)
+        assert two.following == ('a',)  # as a step of Follow reads it meanwhile
+        return made
+
+    monkeypatch.setattr(two.manager, 'create', create_then_read)
+
+    two.create('plain', title='C', source='pairs', label='c', follow=True)
+
+    assert two.following == ('a', 'c')
+
+
 def test_a_refused_batch_made_to_follow_is_removed_and_the_others_follow_on(
     two: Intake, refusing: Refusing, client: Client, definitions: FolderDefinitions
 ) -> None:

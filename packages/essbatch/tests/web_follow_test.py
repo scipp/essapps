@@ -312,7 +312,7 @@ def test_a_row_the_step_could_not_submit_shows_why(
 
     (row,) = page.state().rows
     assert row.status == 'ready'
-    assert row.reason.startswith('Follow could not reduce it: ')
+    assert row.reason.startswith('Follow could not submit it: ')
     assert 'greater than or equal to 1' in row.reason
     assert client.records() == []
     (stopped,) = page.stop_following().rows
@@ -355,7 +355,7 @@ def test_a_done_row_reads_outdated_while_follow_is_refused_the_settings(
 
     shown = {row.name: row for row in page.state().rows}
     assert (shown['water'].status, shown['oil'].status) == ('outdated', 'ready')
-    assert shown['oil'].reason.startswith('Follow could not reduce it: ')
+    assert shown['oil'].reason.startswith('Follow could not submit it: ')
 
 
 def test_a_step_that_raises_is_said_and_the_next_step_runs(
@@ -814,7 +814,7 @@ def test_why_follow_refused_rows_of_one_batch_is_not_said_on_the_next_that_follo
     fake.list = lambda selector: (_ for _ in ()).throw(OSError('half written'))
     pages.tick()
 
-    assert reasons(refused)['water'].startswith('Follow could not reduce it: ')
+    assert reasons(refused)['water'].startswith('Follow could not submit it: ')
     assert reasons(other.state()) == {'water': ''}
 
 

@@ -539,7 +539,7 @@ def test_a_row_that_ran_once_is_not_ready_left_or_with_changed_settings() -> Non
         'settings': ran_once('r1', frozenset({'thickness'})),
     }
 
-    assert found['settings'].status == 'settings changed'
+    assert found['settings'].status == 'done'
     assert all(s.final for s in found.values())
     assert ready(found) == []
     assert left_to_reduce(found) == []
@@ -547,10 +547,10 @@ def test_a_row_that_ran_once_is_not_ready_left_or_with_changed_settings() -> Non
     assert to_reduce(found, 'all') == []
 
 
-def test_a_row_that_ran_once_stays_final_when_another_cell_changes() -> None:
+def test_a_row_that_ran_once_stays_final_and_done_when_another_cell_changes() -> None:
     found = {'a': ran_once('r1', frozenset({'thickness'}), thickness=2.0)}
 
-    assert found['a'].status == 'outdated'
+    assert found['a'].status == 'done'
     assert found['a'].final
     assert left_to_reduce(found) == []
 
