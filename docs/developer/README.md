@@ -95,6 +95,7 @@ The workflow author makes it from one of three things, and each serves some of t
 The binding receives an instance of the params model and returns an instance of the outputs model.
 In the instance, each file is a local path, and each reference is replaced by the data it refers to.
 The binding must not modify its input, and must not return an output that shares memory with it.
+An application whose workflow acts on a record, such as an export of its result, writes a record binding instead (`ess.apps.RecordBinding`): it receives the record and a client, and reads only through the client.
 [bindings.md](../../packages/essspec/docs/bindings.md) shows how to write each.
 
 **Workspace.** The *workspace* of a proposal (an experiment at ESS) runs its requests, and holds its records and output values.
@@ -208,6 +209,7 @@ A clear is refused while the record runs, also after a cancel, or a pending reco
 Work whose outputs nothing would hold is cancelled.
 A cleared record keeps its request and status, so its provenance stays.
 A new record of the same request computes the outputs again.
+An export to the catalogue is the exception, since its workflow uploads a dataset: a second export of a result fails, and the batch layer clears no such record ([ADR 0017](adr/0017-an-export-is-a-batch.md)).
 [`ess.apps.protocol`](../../packages/essapps/src/ess/apps/protocol.py) states the rules.
 
 ```python

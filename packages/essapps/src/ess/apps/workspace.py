@@ -179,6 +179,7 @@ from .log import (
 from .protocol import (
     Entry,
     FileSource,
+    RecordBinding,
     Selection,
     Store,
     WorkspaceProtocol,
@@ -322,7 +323,7 @@ def _every[T, R](items: Sequence[T], check: Callable[[int, T], R]) -> list[R]:
 class _Bound:
     """A bound spec: its binding, request-phase checks, and digest."""
 
-    binding: Binding
+    binding: Binding | RecordBinding
     checks: Checks
     digest: str  # held, since ``WorkflowSpec.digest`` computes it on each access
 
@@ -449,6 +450,7 @@ class Workspace(WorkspaceProtocol):
     ----------
     bind:
         A binding for each spec the workspace runs. Each binding names its spec.
+        A :class:`~.protocol.RecordBinding` receives its record and a client.
     workers:
         The number of threads that run workflows, accumulator steps, and writes.
         Submissions are accepted while every worker is busy. The default is one:
@@ -469,7 +471,8 @@ class Workspace(WorkspaceProtocol):
     Raises
     ------
     ValueError
-        If two bindings have the same spec name and version, or the log holds
+        If two bindings have the same spec name and version, a record binding
+        also serves stages or accumulators, or the log holds
         an event of another proposal, a submission whose spec digest the log
         lacks, or a finish whose environment the log lacks. A refused log is
         closed.
@@ -482,7 +485,7 @@ class Workspace(WorkspaceProtocol):
         *,
         proposal: str,
         files: FileSource,
-        bind: Sequence[Binding],
+        bind: Sequence[Binding | RecordBinding],
         workers: int = 1,
         log: Log | None = None,
         store: Store | None = None,
@@ -496,13 +499,20 @@ class Workspace(WorkspaceProtocol):
         if isinstance(bind, Mapping):
             raise TypeError('bind is a list of bindings, each of which names its spec')
         for binding in bind:
-            if not isinstance(binding, Binding):
+            if not isinstance(binding, Binding | RecordBinding):
                 raise TypeError(
                     f'bind is a list of bindings, such as a PipelineBinding, '
                     f'a DriverBinding, or a function_binding, not {binding!r}'
                 )
             if (spec_id := SpecId.of(binding.spec)) in self._bound:
                 raise ValueError(f'two specs are bound as {spec_id}')
+            if isinstance(binding, RecordBinding) and isinstance(
+                binding, StageBinding | AccumulatorBinding
+            ):
+                raise ValueError(
+                    f'the binding of {spec_id} receives its record, so it serves '
+                    'plain requests only: remove its make_stage or make_accumulator'
+                )
             spec = binding.spec
             self._bound[spec_id] = _Bound(binding, Checks(spec, files), spec.digest)
         self._log = Log() if log is None else log
@@ -894,8 +904,13 @@ class Workspace(WorkspaceProtocol):
 
     def _request_plan_locked(self, record_id: str) -> _Plan:
         """The plan of a record of a plain request."""
-        request = self._views.records[record_id].request
-        return self._plan_locked(request, lambda: self._compute(request))
+        record = self._views.records[record_id]
+        bound = self._bound[record.spec]
+        if isinstance(binding := bound.binding, RecordBinding):
+            return self._plan_locked(
+                record.request, lambda: self._compute_record(bound, binding, record)
+            )
+        return self._plan_locked(record.request, lambda: self._compute(record.request))
 
     def _plan_locked(
         self, request: Request, compute: Callable[[], dict[str, Any]]
@@ -967,6 +982,14 @@ class Workspace(WorkspaceProtocol):
         )
         returned = bound.binding.compute(params)
         return _outputs_of(request.spec, bound.spec.outputs, returned)
+
+    def _compute_record(
+        self, bound: _Bound, binding: RecordBinding, record: Record
+    ) -> dict[str, Any]:
+        """The outputs of a record whose binding receives the record and a client."""
+        client = Client(self, submitter=record.submitter)
+        returned = binding.compute_record(record, client)
+        return _outputs_of(record.spec, bound.spec.outputs, returned)
 
     def _typed(self, spec_id: SpecId, values: Mapping[str, Any]) -> dict[str, Any]:
         """
@@ -1849,7 +1872,7 @@ def local(
     *,
     proposal: str,
     files: FileSource,
-    bind: Sequence[Binding],
+    bind: Sequence[Binding | RecordBinding],
     submitter: str = 'user',
     store: Store | None = None,
     workers: int = 1,

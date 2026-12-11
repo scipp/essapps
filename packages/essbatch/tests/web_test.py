@@ -2637,6 +2637,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'row_source': 'pairs',
             'upstream': {},
             'placed_under': None,
+            'export': None,
         },
         {
             'label': 'scan',
@@ -2646,6 +2647,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'row_source': 'pairs',
             'upstream': {},
             'placed_under': None,
+            'export': None,
         },
     ]
 

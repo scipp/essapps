@@ -13,6 +13,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, model_validator
 
 from ..definition import ExportOptions
+from ..export import ExportMethod
 from ..workflow_map import BatchChoice, Output, Param
 
 
@@ -133,7 +134,8 @@ class Row(BaseModel):
     if its result may be published and is not yet
     (:func:`~ess.batch.state.publishable`). ``newer`` names the records that
     the row reads whose rows have a newer result
-    (:func:`~ess.batch.frames.newer_text`), empty if none.
+    (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is
+    true if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
     """
 
     key: str
@@ -147,15 +149,16 @@ class Row(BaseModel):
     published: str = ''
     publishable: bool = False
     newer: str = ''
+    final: bool = False
 
 
 class Action(BaseModel):
     """
     The primary button: its ``label``, and ``blocked``, why it is disabled.
 
-    ``remaining`` and ``again`` count the rows that a :class:`Reduce` of
-    ``'remaining'`` and of ``'all'`` reduces. For ``'settings changed'``, the
-    count is ``State.counts['settings changed']``. ``progress`` is
+    ``remaining``, ``again`` and ``settings_changed`` count the rows that a
+    :class:`Reduce` of ``'remaining'``, ``'all'`` and ``'settings changed'``
+    reduces: a final row is in none. ``progress`` is
     ``[finished, total]`` of the rows submitted since the earliest one still
     running, ``None`` if none is running.
     """
@@ -164,6 +167,7 @@ class Action(BaseModel):
     blocked: str | None
     remaining: int
     again: int
+    settings_changed: int = 0
     running: int
     progress: tuple[int, int] | None
 
@@ -350,7 +354,8 @@ class BatchRow(BaseModel):
     ``upstream`` holds the label of each batch that the source reads, by its
     name in :attr:`~ess.batch.RowSource.reads`. ``placed_under`` is the label
     of the batch that this one is placed under, ``None`` if none
-    (``web/README.md``, "The browser").
+    (``web/README.md``, "The browser"). ``export`` is the export method of
+    an export batch.
     """
 
     label: str
@@ -360,6 +365,7 @@ class BatchRow(BaseModel):
     row_source: str | None = None
     upstream: dict[str, str] = {}
     placed_under: str | None = None
+    export: ExportMethod | None = None
 
 
 class Batches(BaseModel):

@@ -14,6 +14,7 @@ from .manager import BatchManager
 from .reduction import Batch
 from .source import (
     FilesTable,
+    FromBatch,
     Range,
     RowFunction,
     RowSource,
@@ -52,6 +53,7 @@ __all__ = [
     'FilesTable',
     'FirstBatch',
     'FolderDefinitions',
+    'FromBatch',
     'Header',
     'Intake',
     'Range',

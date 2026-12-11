@@ -22,7 +22,7 @@ from ess.apps import Client
 from ess.apps.files import replace_at_once
 from ess.apps.folder import ArrivingFiles, open_folder
 from ess.apps.log import hold
-from ess.apps.protocol import FileSource
+from ess.apps.protocol import FileSource, RecordBinding
 from ess.spec import Binding
 
 from .definition import FolderDefinitions, Header, check_label
@@ -218,7 +218,7 @@ def _scicat(profile: str) -> Callable[[Path, str], FileSource]:
 def open_workspace(
     folder: Path,
     header: WorkspaceHeader,
-    bind: Sequence[Binding],
+    bind: Sequence[Binding | RecordBinding],
     *,
     allowed: FileSources,
 ) -> tuple[Client, FolderDefinitions]:

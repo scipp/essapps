@@ -500,3 +500,63 @@ def test_a_completed_row_not_compared_is_not_reduced_again_by_either_rule() -> N
 
     assert with_changed_settings(found) == []
     assert left_to_reduce(found) == []
+
+
+# A batch that reduces a row once, as an export to the catalogue.
+
+
+def ran_once(sample: str, changed: frozenset[str], **cells: Any) -> RowState:
+    """
+    The state of a row of a batch that runs once, whose result completed with
+    the sample ``r1``, and whose cells are now ``sample`` and ``cells``.
+    """
+    ref = OutputRef(record='r1', output='iofq')
+    result = Record(
+        id='e1',
+        request=Request(SPEC, params={'sample': ref, 'thickness': 1.0}),
+        proposal='p1',
+        submitter='me',
+        created=datetime(2026, 1, 1, tzinfo=UTC),
+        outputs=(),
+        label='iofq',
+        member='a',
+    )
+    now = OutputRef(record=sample, output='iofq')
+    return row_states(
+        {'a': row(sample=now, **cells)},
+        COLUMNS,
+        {'a': result},
+        {'e1': Status.COMPLETED, 'r1': Status.COMPLETED, 'r2': Status.COMPLETED},
+        changed={'a': changed},
+        overrides={'a': frozenset(['sample', *cells])},
+        once=True,
+    )['a']
+
+
+def test_a_row_that_ran_once_is_not_ready_left_or_with_changed_settings() -> None:
+    found = {
+        'done': ran_once('r1', frozenset()),
+        'settings': ran_once('r1', frozenset({'thickness'})),
+    }
+
+    assert found['settings'].status == 'settings changed'
+    assert all(s.final for s in found.values())
+    assert ready(found) == []
+    assert left_to_reduce(found) == []
+    assert with_changed_settings(found) == []
+    assert to_reduce(found, 'all') == []
+
+
+def test_a_row_that_ran_once_stays_final_when_another_cell_changes() -> None:
+    found = {'a': ran_once('r1', frozenset({'thickness'}), thickness=2.0)}
+
+    assert found['a'].status == 'outdated'
+    assert found['a'].final
+    assert left_to_reduce(found) == []
+
+
+def test_a_row_that_ran_once_and_now_refers_to_a_newer_result_is_not_final() -> None:
+    found = {'a': ran_once('r2', frozenset({'sample'}))}
+
+    assert not found['a'].final
+    assert left_to_reduce(found) == ['a']

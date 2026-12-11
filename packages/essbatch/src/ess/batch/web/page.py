@@ -500,6 +500,7 @@ class Page:
             published=pid,
             publishable=may_publish and not pid,
             newer=frames.newer_text(state, title),
+            final=state.final,
             cells={
                 **{
                     c.name: self._note_cell(c.name, cells[c.name])
@@ -758,6 +759,11 @@ class Page:
         self._table(keys)
         with reject_on_error('Nothing was cleared'):
             self.batch.clear(keys or None)
+        if self.batch.once:
+            return (
+                f'Nothing was cleared: a row of {self.batch.spec.title} runs once, '
+                'so its outputs stay.'
+            )
         cleared = _rows(len(keys)) if keys else 'the batch'
         return f'Cleared the outputs of {cleared}. Reduce computes them again.'
 
