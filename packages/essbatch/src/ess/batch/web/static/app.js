@@ -419,7 +419,11 @@ function renderChain(state) {
   for (let above = state.label; chain.placed[above]; ) {
     const placed = chain.placed[above];
     const next = latest(placed);
-    downstream.push(step(chainChip({...next, placed_with: placed.length > 1 ? placed : []}, batches)));
+    const li = step(chainChip({...next, placed_with: placed.length > 1 ? placed : []}, batches));
+    // Each step shrinks a thousand times faster than the one before it, so
+    // that a narrow window cuts off the end of the chain first.
+    li.style.flexShrink = 1000 ** Math.min(downstream.length + 2, 12);
+    downstream.push(li);
     above = next.label;
   }
   const shown = $('chain-shown');
