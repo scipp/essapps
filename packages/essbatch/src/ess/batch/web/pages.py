@@ -52,7 +52,7 @@ from . import forms, view
 from .chain import (
     in_list_order,
     levels,
-    placed_below,
+    placed_downstream,
     placed_together,
     placed_under,
 )
@@ -345,9 +345,10 @@ class Pages:
         lists them.
 
         The levels leave out the export batches, except ``label``, and so
-        do the batches placed under ``label``. The export batches of
-        ``label`` follow in :attr:`.Chain.exports`. An export batch has no
-        menu of the batches placed with it, and is in none.
+        does :attr:`.Chain.placed`: an export batch is no step downstream.
+        The export batches of ``label`` follow in :attr:`.Chain.exports`. An
+        export batch has no menu of the batches placed with it, and is in
+        none.
         """
         with self.lock:
             reads = {
@@ -370,19 +371,20 @@ class Pages:
             def chip(name: str) -> Linked:
                 if name not in placed:
                     return linked(name)
-                beside = together[placed[name]]
-                if len(beside) == 1:
+                placed_with = together[placed[name]]
+                if len(placed_with) == 1:
                     return linked(name)
                 return linked(name).model_copy(
-                    update={'placed_with': [linked(n) for n in beside]}
+                    update={'placed_with': [linked(n) for n in placed_with]}
                 )
 
             return Chain(
                 upstream=[[chip(n) for n in level] for level in levels(label, reads)],
                 shown=chip(label),
-                downstream=[
-                    [linked(n) for n in level] for level in placed_below(label, placed)
-                ],
+                placed={
+                    above: [linked(n) for n in under]
+                    for above, under in placed_downstream(label, placed).items()
+                },
                 exports=[linked(b.label) for b in exports],
             )
 

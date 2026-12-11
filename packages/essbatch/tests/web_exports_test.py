@@ -212,18 +212,18 @@ def test_an_export_batch_follows_its_batch_read_apart_from_the_levels(
         (files.label, 'Files export'),
         (sent.label, 'SciCat export'),
     ]
-    assert chain_of(pages, sent.label) == ([[label]], [])
+    assert chain_of(pages, sent.label) == ([[label]], {})
     assert chain(pages, sent.label)['shown']['chip'] == 'SciCat export'
     assert chain(pages, sent.label)['exports'] == []
 
 
-def test_the_fork_of_the_chain_counts_no_export_batch(pages: Pages) -> None:
+def test_no_export_batch_is_a_step_of_the_chain_downstream(pages: Pages) -> None:
     label = label_of(pages, 'I(Q)')
     create_export(pages.intake, label, 'files')
 
-    _, downstream = chain_of(pages, label)
+    _, placed = chain_of(pages, label)
 
-    assert downstream == [[label_of(pages, 'Subtracted')]]
+    assert placed == {label: [label_of(pages, 'Subtracted')]}
 
 
 def test_two_files_exports_of_one_batch_are_numbered_and_chips_leave_out_the_read(

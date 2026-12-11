@@ -93,21 +93,25 @@ def in_list_order(placed: Mapping[str, str | None]) -> list[str]:
     return listed
 
 
-def placed_below(label: str, placed: Mapping[str, str | None]) -> list[list[str]]:
+def placed_downstream(
+    label: str, placed: Mapping[str, str | None]
+) -> dict[str, list[str]]:
     """
-    The labels downstream of ``label``, by level, as :class:`~.models.Chain`
-    holds them: the one batch placed under ``label``, the one placed under
-    that, and so on, and last the batches placed under one batch, if several.
+    The labels placed under ``label``, and under each of them in turn, by the
+    label that they are placed under, in the order of ``placed``; a label
+    with none placed under it is no key::
+
+        placed_downstream('runs', {'runs': None, 'iofq': 'runs', 'sub': 'iofq'})
+        # {'runs': ['iofq'], 'iofq': ['sub']}
     """
     together = placed_together(placed)
-    below: list[list[str]] = []
-    under = together.get(label, [])
-    while len(under) == 1:
-        below.append(under)
-        under = together.get(under[0], [])
-    if under:
-        below.append(under)
-    return below
+    downstream: dict[str, list[str]] = {}
+    todo = [label]
+    while todo:
+        if under := together.get(above := todo.pop()):
+            downstream[above] = under
+            todo.extend(under)
+    return downstream
 
 
 def _reached(start: str, next_of: Callable[[str], Iterable[str]]) -> set[str]:

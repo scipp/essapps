@@ -23,11 +23,12 @@ const root = () => new URL(shownLabel() ? '../../' : './', location.href).href;
 const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, root()).href;
 
 // What the page stores in `sessionStorage`, so that a reload, or a return to
-// a batch, shows the same: for the workspace, the view and the tab of the
-// right pane; for each batch, the filter, the selection, the sort, the title
-// of the view of the results chosen ('' for the first), and the scales of the
-// axes a person chose, by view title, such as {Transmission: {y: 'log'}}.
-const WORKSPACE = ['page', 'tab'];
+// a batch, shows the same: for the workspace, the view, the tab of the right
+// pane, and the labels of the batches shown, the latest first; for each
+// batch, the filter, the selection, the sort, the title of the view of the
+// results chosen ('' for the first), and the scales of the axes a person
+// chose, by view title, such as {Transmission: {y: 'log'}}.
+const WORKSPACE = ['page', 'tab', 'recent'];
 const BATCH = ['filter', 'selected', 'sort', 'resultView', 'scales'];
 const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', scales: {}, ...remembered(location.pathname, BATCH)});
 
@@ -35,6 +36,7 @@ const view = {
   state: null,
   page: 'rows',
   tab: 'result',
+  recent: [],
   ...remembered(new URL(root()).pathname, WORKSPACE),
   ...batchView(),
   plotted: null, // what the plot shows, to fetch it again only on a change
@@ -392,11 +394,39 @@ function rowsFrom(batch, batches) {
 // What an export batch is, by its method, where its batch read is named.
 const EXPORTS = {files: 'Files export', catalogue: 'SciCat export'};
 
-// Drawn again only when the chain, a batch or the export methods change, so
-// that a focused link stays.
+// At most this many labels of batches shown are stored, the latest first.
+const RECENT = 50;
+
+// Stores that the batch `label` is shown, and the batches that it is placed
+// under, directly or through others, as shown just before it. Forgets the
+// batches that are no longer among `batches`.
+function shownNow(label, batches) {
+  const above = new Map(batches.map((b) => [b.label, b.placed_under]));
+  const path = [label];
+  for (let at = above.get(label); at; at = above.get(at)) path.push(at);
+  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && above.has(l))].slice(0, RECENT);
+  if (JSON.stringify(recent) === JSON.stringify(view.recent)) return;
+  view.recent = recent;
+  remember();
+}
+
+// The batch of `placed`, batches placed under one batch, that was shown
+// latest; the first if none of them was shown.
+function latest(placed) {
+  const rank = (linked) => {
+    const at = view.recent.indexOf(linked.label);
+    return at < 0 ? Infinity : at;
+  };
+  return placed.reduce((best, linked) => (rank(linked) < rank(best) ? linked : best));
+}
+
+// Drawn again only when the chain, a batch, the batches shown or the export
+// methods change, so that a focused link stays. Downstream, each step is the
+// batch placed under the step before it that was shown latest.
 function renderChain(state) {
   const {chain, batches} = state;
-  const drawn = JSON.stringify([chain, batches, state.export_methods]);
+  shownNow(state.label, batches);
+  const drawn = JSON.stringify([chain, batches, view.recent, state.export_methods]);
   if (drawn === $('chain').drawn) return;
   $('chain').drawn = drawn;
   const step = (...nodes) => h('li', {class: 'step'}, h('span', {class: 'arrow', 'aria-hidden': 'true', text: '→'}), ...nodes);
@@ -404,9 +434,11 @@ function renderChain(state) {
     step(level.length === 1 ? chainChip(level[0], batches) : h('ul', {class: 'level'}, level.map((linked) => h('li', {}, chainChip(linked, batches))))),
   );
   const downstream = [];
-  for (const level of chain.downstream) {
-    downstream.push(step(level.length === 1 ? chainLink(level[0], batches) : chainFork(level, batches)));
-    if (level.length > 1) break;
+  for (let above = state.label; chain.placed[above]; ) {
+    const placed = chain.placed[above];
+    const next = latest(placed);
+    downstream.push(step(chainChip({...next, placed_with: placed.length > 1 ? placed : []}, batches)));
+    above = next.label;
   }
   const shown = $('chain-shown');
   shown.parentElement.querySelectorAll(':scope > li:not(#chain-shown)').forEach((li) => li.remove());
@@ -416,9 +448,9 @@ function renderChain(state) {
   $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
   const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
   shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
-  const beside = $('shown-beside');
-  beside.querySelectorAll(':scope > :not(.batch)').forEach((e) => e.remove());
-  if (chain.shown.placed_with.length) beside.append(...besideMenu(beside, chain.shown, batches, state.title));
+  const placedWith = $('shown-placed-with');
+  placedWith.querySelectorAll(':scope > :not(.batch)').forEach((e) => e.remove());
+  if (chain.shown.placed_with.length) placedWith.append(...placedWithMenu(placedWith, chain.shown, batches, state.title));
   $('exports').drawn = {exports: chain.exports, methods: state.export_methods, batches};
   drawExports();
 }
@@ -536,15 +568,15 @@ function chainLink(linked, batches) {
 function chainChip(linked, batches) {
   const link = chainLink(linked, batches);
   if (!linked.placed_with.length) return link;
-  const chip = h('div', {class: 'split beside'}, link);
-  chip.append(...besideMenu(chip, linked, batches, link.querySelector('.batch-title').textContent));
+  const chip = h('div', {class: 'split placed-with'}, link);
+  chip.append(...placedWithMenu(chip, linked, batches, link.querySelector('.batch-title').textContent));
   return chip;
 }
 
 // The caret and the menu of the batches placed with `linked`, for `chip`,
 // which holds them after the control of the batch titled `title`.
-function besideMenu(chip, linked, batches, title) {
-  const said = `Batches beside ${title}`;
+function placedWithMenu(chip, linked, batches, title) {
+  const said = `Batches placed with ${title}`;
   const items = h('div', {class: 'menu-items', role: 'menu', hidden: true, onclick: () => (items.hidden = true)}, menuEntries(linked.placed_with, batches, linked.label));
   const caret = h(
     'button',
@@ -566,23 +598,6 @@ function menuEntries(placed, batches, current = null) {
     if (workflows.size > 1 && linked.workflow) link.append(h('span', {class: 'workflow', text: linked.workflow}));
     return link;
   });
-}
-
-// The batches placed under the batch before them in the chain, if several,
-// as a menu.
-function chainFork(level, batches) {
-  const menu = h(
-    'div',
-    {class: 'menu fork'},
-    h(
-      'button',
-      {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)},
-      `${level.length} batches `,
-      h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'}),
-    ),
-    h('div', {class: 'menu-items', role: 'menu', hidden: true}, menuEntries(level, batches)),
-  );
-  return menu;
 }
 
 // The list of batches and the map, with their counts or why a count failed.

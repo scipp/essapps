@@ -168,33 +168,28 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain a.link:hover, .chain button.link:hover { border-color: var(--accent); }
 .chain .link .batch-title { font-weight: 400; }
 .chain .removed { border-style: dashed; color: var(--muted); }
-/* A step too narrow for its link cuts it, rather than overlap the next. A
-   fork cuts its button only, so that its menu still opens below; an open
-   menu of a step is drawn whole. */
-.chain .step:not(#chain-shown, :has(> .fork), :has(.menu-items:not([hidden]))) { overflow: clip; overflow-clip-margin: 3px; }
-/* A batch with others placed beside it: its link, then a caret that opens a
+/* A step too narrow for its link cuts it, rather than overlap the next; an
+   open menu of a step is drawn whole. */
+.chain .step:not(#chain-shown, :has(.menu-items:not([hidden]))) { overflow: clip; overflow-clip-margin: 3px; }
+/* A batch with others placed with it: its link, then a caret that opens a
    menu of them. Its title shortens to 3em, and the step that holds it no
    further, so that the caret stays whole. */
-.chain .beside {
+.chain .placed-with {
   display: grid;
   flex: 0 1 auto;
   grid-template-columns: minmax(3em, max-content) auto;
   align-items: center;
   min-width: 0;
 }
-.chain .step:has(.beside) { min-width: min-content; }
-.chain #shown-beside > .batch { min-width: 0; overflow: hidden; }
+.chain .step:has(.placed-with) { min-width: min-content; }
+.chain #shown-placed-with > .batch { min-width: 0; overflow: hidden; }
 /* Its count of rows goes before its title shortens. */
-.chain #shown-beside > .batch > .n { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; }
-.chain .beside:has(> .caret-button) > :first-child { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.chain .beside > .caret-button { flex: none; min-width: 0; margin-left: -1px; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.chain #shown-beside > .caret-button { height: 30px; }
+.chain #shown-placed-with > .batch > .n { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; }
+.chain .placed-with:has(> .caret-button) > :first-child { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chain .placed-with > .caret-button { flex: none; min-width: 0; margin-left: -1px; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.chain #shown-placed-with > .caret-button { height: 30px; }
 .chain .menu-items .link[aria-current] .batch-title { font-weight: 600; }
 .chain .menu-items .workflow { flex: none; margin-left: auto; padding-left: 16px; color: var(--muted); font-size: 12px; }
-.chain .fork { min-width: 0; }
-.chain .fork > .menu-button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.chain .fork .caret { margin-left: 4px; }
-.chain .fork .menu-items { left: 0; right: auto; }
 .chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }
 .chain .menu-items .batch-title { max-width: 48ch; }
 .chain .menu-items .link:hover { background: var(--accent-soft); }
