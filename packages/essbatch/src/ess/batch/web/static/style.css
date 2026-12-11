@@ -184,6 +184,8 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 }
 .chain .step:has(.beside) { min-width: min-content; }
 .chain #shown-beside > .batch { min-width: 0; overflow: hidden; }
+/* Its count of rows goes before its title shortens. */
+.chain #shown-beside > .batch > .n { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; }
 .chain .beside:has(> .caret-button) > :first-child { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .chain .beside > .caret-button { flex: none; min-width: 0; margin-left: -1px; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .chain #shown-beside > .caret-button { height: 30px; }
