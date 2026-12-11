@@ -43,7 +43,7 @@ from . import forms, view
 from .chain import (
     in_list_order,
     levels,
-    placed_below,
+    placed_downstream,
     placed_together,
     placed_under,
 )
@@ -344,19 +344,20 @@ class Pages:
             def chip(name: str) -> Linked:
                 if name not in listed:
                     return linked(name)
-                beside = together[placed[name]]
-                if len(beside) == 1:
+                placed_with = together[placed[name]]
+                if len(placed_with) == 1:
                     return linked(name)
                 return linked(name).model_copy(
-                    update={'placed_with': [linked(n) for n in beside]}
+                    update={'placed_with': [linked(n) for n in placed_with]}
                 )
 
             return Chain(
                 upstream=[[chip(n) for n in level] for level in levels(label, reads)],
                 shown=chip(label),
-                downstream=[
-                    [linked(n) for n in level] for level in placed_below(label, placed)
-                ],
+                placed={
+                    above: [linked(n) for n in under]
+                    for above, under in placed_downstream(label, placed).items()
+                },
             )
 
     def _linked(self, label: str, listed: BatchRow | None) -> Linked:

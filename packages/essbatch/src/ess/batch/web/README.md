@@ -217,10 +217,12 @@ Of two batches that read each other, the first by label is placed under none.
 The server computes where each batch is placed (`chain.placed_under`), and the list of batches and the chain follow it:
 
 - The list holds each batch, then the batches placed under it, indented one step deeper, depth first. Batches placed under the same batch are in the order of their labels.
-- Downstream, the chain holds the batch placed under the batch shown, the one placed under that, and so on. Several batches placed under one batch are a menu, "2 batches ▾", which ends the chain.
-- A batch of the chain upstream, and the batch shown, has a caret if other batches are placed under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
+- Downstream, the chain holds a batch placed under the batch shown, a batch placed under that one, and so on, until a batch has none placed under it. Of several batches placed under one batch, the chain takes the one shown latest in this tab, else the first in the order of the list.
+- A batch of the chain has a caret if other batches are placed with it, that is, under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
 
-So the caret of a batch opens the same batches as the menu "2 batches ▾" of the batch above it.
+So a click on a batch of the chain changes which batch is shown and keeps the chain: from `Runs → I(Q) 2 → Subtracted 2`, a click on Runs keeps the three, and a click on I(Q) 2 returns to the start.
+The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
+The server sends the batches placed under each batch downstream of the batch shown (`Chain.placed`), and the page picks the path, so the chain is right when the page loads.
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.

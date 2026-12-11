@@ -224,29 +224,31 @@ class Linked(BaseModel):
     """
     The batches placed under the batch that this one is placed under, this one
     among them, in the order of the list of batches. Empty if there is no
-    other, within this list, and in :attr:`Chain.downstream`, whose fork is
-    such a list.
+    other, within this list, and in :attr:`Chain.placed`, whose lists are
+    such menus.
     """
 
 
 class Chain(BaseModel):
     """
     The batch shown, the batches that it reads, by level, and the batches
-    placed under it. Levels: ``web/README.md``, "The browser".
+    placed under it and under those in turn. Levels and the path downstream:
+    ``web/README.md``, "The browser".
 
     With ``Runs``; ``I(Q)``, which reads ``Runs``; and ``Subtracted``, which
     reads both::
 
-        # chain of Subtracted: upstream [[Runs], [I(Q)]], downstream []
-        # chain of Runs:       upstream [], downstream [[I(Q)], [Subtracted]]
+        # chain of Subtracted: upstream [[Runs], [I(Q)]], placed {}
+        # chain of Runs:       upstream [], placed {Runs: [I(Q)], I(Q): [Subtracted]}
 
-    A last level of ``downstream`` with several batches holds the batches
-    placed under the one before it.
+    ``placed`` holds, by label, the batches placed under each batch that has
+    any (:func:`~.chain.placed_downstream`). The page picks one of each list
+    as the next step of the chain.
     """
 
     upstream: list[list[Linked]]
     shown: Linked
-    downstream: list[list[Linked]]
+    placed: dict[str, list[Linked]] = {}
 
 
 class Format(BaseModel):
