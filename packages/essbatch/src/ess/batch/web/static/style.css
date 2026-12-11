@@ -148,6 +148,12 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 /* The batch shown shortens its title only once the other steps can shrink
    no further. */
 .chain .step:not(#chain-shown) { flex-shrink: 1000; }
+/* A step upstream keeps 3em of its link, after its arrow, so that it stays
+   to click; a step with a caret keeps more (below). A step downstream
+   shrinks to nothing, from the end of the chain (app.js), before the batch
+   shown. */
+.chain .step:has(~ #chain-shown):not(:has(.placed-with)) { min-width: calc(3em + 1em + 12px); }
+.chain ol > li.step:first-child:not(#chain-shown, :has(.placed-with)) { min-width: 3em; }
 .chain .level > li { display: flex; flex: 0 1 auto; min-width: 0; }
 .chain .arrow { flex: none; margin: 0 6px; color: var(--muted); }
 .chain ol > li:first-child > .arrow { display: none; }
@@ -182,6 +188,7 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   min-width: 0;
 }
 .chain .step:has(.placed-with) { min-width: min-content; }
+.chain #chain-shown ~ .step { min-width: 0; }
 .chain #shown-placed-with > .batch { min-width: 0; overflow: hidden; }
 /* Its count of rows goes before its title shortens. */
 .chain #shown-placed-with > .batch > .n { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; }
