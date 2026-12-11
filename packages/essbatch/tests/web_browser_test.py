@@ -1850,6 +1850,26 @@ def test_a_caret_of_the_chain_stays_whole_while_the_title_before_it_is_cut(
     assert on_top
 
 
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_the_batch_shown_drops_its_count_of_rows_before_its_title_shortens(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    again_of(chain_pages.intake, 'runs', 'long', long)
+
+    with chain_page(browser, chain_pages, 'long') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        cut = page.eval_on_selector('#shown-batch', CUT)
+        count = page.locator('#chain .batch > .n').bounding_box()
+        caret = page.locator('#chain-shown .caret-button').bounding_box()
+        folder = page.locator('#folder').bounding_box()
+
+    assert cut
+    assert count['width'] < 1
+    assert caret['x'] + caret['width'] <= folder['x']
+
+
 CUT = 'title => title.scrollWidth > title.clientWidth'
 """Whether a title is shown cut short."""
 
