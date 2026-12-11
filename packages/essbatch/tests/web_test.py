@@ -4018,7 +4018,7 @@ def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
     shown = state(opened(read_again, 'next'))
 
     assert shown['chain']['upstream'] == [
-        [{'label': 'again', 'workflow': '', 'proposal': None}]
+        [{'label': 'again', 'workflow': '', 'proposal': None, 'placed_with': []}]
     ]
     assert 'again' not in [b['label'] for b in shown['batches']]
 
@@ -4041,13 +4041,14 @@ def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
     chain = state(opened(read_again, 'shifted'))['chain']
 
     assert chain['upstream'] == [
-        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1'}],
-        [{'label': 'again', 'workflow': 'Find', 'proposal': None}],
+        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1', 'placed_with': []}],
+        [{'label': 'again', 'workflow': 'Find', 'proposal': None, 'placed_with': []}],
     ]
     assert chain['shown'] == {
         'label': 'shifted',
         'workflow': 'Plain',
         'proposal': None,
+        'placed_with': [],
     }
 
 
@@ -4063,7 +4064,7 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
     )
 
     assert polled.json()['chain']['downstream'] == [
-        [{'label': 'later', 'workflow': 'Find', 'proposal': None}]
+        [{'label': 'later', 'workflow': 'Find', 'proposal': None, 'placed_with': []}]
     ]
 
 
@@ -4141,6 +4142,26 @@ def test_the_list_of_batches_is_in_list_order_and_states_where_each_is_placed(
         ('shifted', 'again'),
         ('other', 'runs'),
     ]
+
+
+def test_the_menu_of_a_batch_of_the_chain_is_the_fork_of_the_batch_above_it(
+    read_again: Pages,
+) -> None:
+    again_of(read_again.intake, 'runs', 'other')
+
+    fork = state(opened(read_again, 'runs'))['chain']['downstream'][-1]
+    chain = state(opened(read_again, 'shifted'))['chain']
+    upstream = [linked for level in chain['upstream'] for linked in level]
+    shown = state(opened(read_again, 'other'))['chain']['shown']
+
+    labels = [linked['label'] for linked in fork]
+    assert labels == ['again', 'other']
+    assert {
+        linked['label']: [n['label'] for n in linked['placed_with']]
+        for linked in upstream
+    } == {'runs': [], 'again': labels}
+    assert [n['label'] for n in shown['placed_with']] == labels
+    assert fork == shown['placed_with']
 
 
 def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(

@@ -220,6 +220,13 @@ class Linked(BaseModel):
     The proposal of the workspace if the row source of the batch reads the
     files table; ``None`` otherwise, or if the workspace has none.
     """
+    placed_with: list[Linked] = []
+    """
+    The batches placed under the batch that this one is placed under, this one
+    among them, in the order of the list of batches. Empty if there is no
+    other, within this list, and in :attr:`Chain.downstream`, whose fork is
+    such a list.
+    """
 
 
 class Chain(BaseModel):

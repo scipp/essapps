@@ -145,7 +145,9 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 }
 .chain .level { gap: 4px; }
 .chain .step { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
-.chain #chain-shown { flex: none; }
+/* The batch shown shortens its title only once the other steps can shrink
+   no further. */
+.chain .step:not(#chain-shown) { flex-shrink: 1000; }
 .chain .level > li { display: flex; flex: 0 1 auto; min-width: 0; }
 .chain .arrow { flex: none; margin: 0 6px; color: var(--muted); }
 .chain ol > li:first-child > .arrow { display: none; }
@@ -167,8 +169,26 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain .link .batch-title { font-weight: 400; }
 .chain .removed { border-style: dashed; color: var(--muted); }
 /* A step too narrow for its link cuts it, rather than overlap the next. A
-   fork cuts its button only, so that its menu still opens below. */
-.chain .step:not(#chain-shown, :has(> .fork)) { overflow: clip; overflow-clip-margin: 3px; }
+   fork cuts its button only, so that its menu still opens below; an open
+   menu of a step is drawn whole. */
+.chain .step:not(#chain-shown, :has(> .fork), :has(.menu-items:not([hidden]))) { overflow: clip; overflow-clip-margin: 3px; }
+/* A batch with others placed beside it: its link, then a caret that opens a
+   menu of them. Its title shortens to 3em, and the step that holds it no
+   further, so that the caret stays whole. */
+.chain .beside {
+  display: grid;
+  flex: 0 1 auto;
+  grid-template-columns: minmax(3em, max-content) auto;
+  align-items: center;
+  min-width: 0;
+}
+.chain .step:has(.beside) { min-width: min-content; }
+.chain #shown-beside > .batch { min-width: 0; overflow: hidden; }
+.chain .beside:has(> .caret-button) > :first-child { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chain .beside > .caret-button { flex: none; min-width: 0; margin-left: -1px; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.chain #shown-beside > .caret-button { height: 30px; }
+.chain .menu-items .link[aria-current] .batch-title { font-weight: 600; }
+.chain .menu-items .workflow { flex: none; margin-left: auto; padding-left: 16px; color: var(--muted); font-size: 12px; }
 .chain .fork { min-width: 0; }
 .chain .fork > .menu-button { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .chain .fork .caret { margin-left: 4px; }

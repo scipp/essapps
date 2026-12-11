@@ -40,7 +40,13 @@ from ..workflow_map import (
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
-from .chain import in_list_order, levels, placed_below, placed_under
+from .chain import (
+    in_list_order,
+    levels,
+    placed_below,
+    placed_together,
+    placed_under,
+)
 from .errors import (
     NotFound,
     Rejected,
@@ -330,13 +336,24 @@ class Pages:
             listed = {b.label: b for b in batches}
             reads = {b.label: list(b.upstream.values()) for b in batches}
             placed = {b.label: b.placed_under for b in batches}
+            together = placed_together(placed)
 
             def linked(name: str) -> Linked:
                 return self._linked(name, listed.get(name))
 
+            def chip(name: str) -> Linked:
+                if name not in listed:
+                    return linked(name)
+                beside = together[placed[name]]
+                if len(beside) == 1:
+                    return linked(name)
+                return linked(name).model_copy(
+                    update={'placed_with': [linked(n) for n in beside]}
+                )
+
             return Chain(
-                upstream=[[linked(n) for n in level] for level in levels(label, reads)],
-                shown=linked(label),
+                upstream=[[chip(n) for n in level] for level in levels(label, reads)],
+                shown=chip(label),
                 downstream=[
                     [linked(n) for n in level] for level in placed_below(label, placed)
                 ],

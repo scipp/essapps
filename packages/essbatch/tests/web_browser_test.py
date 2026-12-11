@@ -1560,8 +1560,8 @@ def test_the_header_shows_the_batches_read_then_the_batch_shown_then_its_readers
 ) -> None:
     with chain_page(browser, chain_pages, 'again') as page:
         texts = chain_texts(page)
-        current = page.get_attribute('#chain [aria-current]', 'aria-current')
-        shown = page.inner_text('#chain [aria-current] .batch-title')
+        current = page.get_attribute('#chain .batch', 'aria-current')
+        shown = page.inner_text('#chain .batch .batch-title')
         arrows = page.eval_on_selector_all(
             '#chain .arrow:visible', 'arrows => arrows.map((a) => a.ariaHidden)'
         )
@@ -1598,13 +1598,84 @@ def test_batches_that_read_the_batch_shown_side_by_side_are_a_menu_of_the_chain(
         again_of(chain_pages.intake, 'again', 'other', 'Other')
         page.wait_for_selector('#chain .fork')
         page.click('#chain .fork .menu-button')
-        items = page.locator('#chain .fork [role=menuitem]').all_inner_texts()
+        items = menu_entries(page, '#chain .fork')
 
         page.click('#chain .fork [role=menuitem]:has-text("Other")')
 
         page.wait_for_selector('#shown-batch:text-is("Other")')
         assert chain_texts(page) == ['Runs proposal p1', 'Again', 'Other']
-    assert items == ['Other', 'Shifted']
+    assert items == [('Other', 'Find', None), ('Shifted', 'Plain', None)]
+
+
+MENU_ENTRIES = """entries => entries.map((entry) => [
+  entry.querySelector('.batch-title').textContent,
+  entry.querySelector('.workflow')?.textContent ?? null,
+  entry.getAttribute('aria-current'),
+])"""
+
+
+def menu_entries(page: Any, menu: str) -> list[tuple[str, str | None, str | None]]:
+    """The title, the workflow stated and the mark of each entry of ``menu``."""
+    found = page.eval_on_selector_all(f'{menu} [role=menuitem]', MENU_ENTRIES)
+    return [tuple(entry) for entry in found]
+
+
+def test_the_caret_of_the_batch_shown_opens_the_batches_placed_with_it(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('#chain-shown .caret-button')
+        items = menu_entries(page, '#chain-shown')
+
+        page.click('#chain-shown [role=menuitem]:has-text("Other")')
+
+        page.wait_for_selector('#shown-batch:text-is("Other")')
+        assert page.url.endswith('/batches/other/')
+        assert chain_texts(page) == ['Runs proposal p1', 'Other']
+        assert page.is_hidden('#chain-shown .menu-items')
+    assert items == [('Again', None, 'true'), ('Other', None, None)]
+
+
+def test_the_title_of_a_batch_of_the_chain_with_a_caret_is_still_its_link(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.click('#chain .beside a.link:has-text("Again")')
+
+        page.wait_for_selector('#shown-batch:text-is("Again")')
+        assert page.is_hidden('#chain .menu-items')
+        assert page.url.endswith('/batches/again/')
+
+
+def test_a_batch_of_the_chain_with_no_other_placed_with_it_has_no_caret(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        carets = page.locator('#chain .caret-button').count()
+        links = page.locator('#chain ol > li > a.link').count()
+
+    assert (carets, links) == (0, 2)
+
+
+def test_the_title_and_the_caret_are_two_tab_stops_and_escape_closes_the_menu(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.focus('#chain .beside a.link')
+        page.keyboard.press('Tab')
+        caret = page.evaluate('document.activeElement.ariaLabel')
+        page.keyboard.press('Enter')
+        opened = page.is_visible('#chain .beside .menu-items')
+        page.keyboard.press('Escape')
+        closed = page.is_hidden('#chain .beside .menu-items')
+
+    assert (caret, opened, closed) == ('Batches beside Again', True, True)
 
 
 def test_the_list_indents_each_batch_under_the_batch_that_it_is_placed_under(
@@ -1670,7 +1741,7 @@ def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
     with chain_page(browser, chain_pages, 'long-3') as page:
         page.set_viewport_size({'width': 1100, 'height': 700})
         files = page.locator('#files').bounding_box()
-        shown = page.locator('#chain [aria-current]').bounding_box()
+        shown = page.locator('#chain .batch').bounding_box()
         header = page.locator('header.top').bounding_box()
         steps = page.locator('#chain ol > li').count()
         ends = page.evaluate(VISIBLE_ENDS)
@@ -1687,9 +1758,12 @@ VISIBLE_ENDS = """() => {
   const chain = document.querySelector('#chain');
   const edge = clips(chain) ? chain.getBoundingClientRect().right : Infinity;
   return [...document.querySelectorAll('#chain ol > li')].map((step) => {
-    const drawn = step.querySelector('.link, .batch, .fork').getBoundingClientRect();
+    const shown = ':is(.link, .batch, .fork, .caret-button):not(.menu-items *)';
+    const drawn = [...step.querySelectorAll(shown)].map(
+      (e) => e.getBoundingClientRect().right,
+    );
     const box = step.getBoundingClientRect();
-    return Math.min(drawn.right, clips(step) ? box.right : Infinity, edge);
+    return Math.min(Math.max(...drawn), clips(step) ? box.right : Infinity, edge);
   });
 }"""
 """
@@ -1719,6 +1793,38 @@ def test_a_menu_of_the_chain_in_a_narrow_window_stays_left_of_the_folder(
     assert max(ends) <= folder['x']
     assert files['x'] + files['width'] <= 600
     assert on_top
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_a_caret_of_the_chain_stays_whole_while_the_title_before_it_is_cut(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    again_of(chain_pages.intake, 'runs', 'long', long)
+    again_of(chain_pages.intake, 'long', 'end', 'End')
+
+    with chain_page(browser, chain_pages, 'end') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        chip = '.beside:has(> a.link[href$="/long/"])'
+        cut = page.eval_on_selector(f'#chain {chip} .batch-title', CUT)
+        caret = page.locator(f'#chain {chip} .caret-button').bounding_box()
+        step = page.locator(f'#chain ol > li:has({chip})').bounding_box()
+        chain = page.locator('#chain').bounding_box()
+        folder = page.locator('#folder').bounding_box()
+        page.click(f'#chain {chip} .caret-button')
+        on_top = page.evaluate(MENU_ON_TOP.replace('.fork', '.beside'))
+
+    assert cut
+    assert caret['x'] + caret['width'] <= min(step['x'] + step['width'], folder['x'])
+    assert caret['x'] + caret['width'] <= chain['x'] + chain['width']
+    assert on_top
+
+
+CUT = 'title => title.scrollWidth > title.clientWidth'
+"""Whether a title is shown cut short."""
 
 
 MENU_ON_TOP = """() => {
