@@ -221,6 +221,8 @@ The server computes where each batch is placed (`chain.placed_under`), and the l
 - A batch of the chain upstream, and the batch shown, has a caret if other batches are placed under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
 
 So the caret of a batch opens the same batches as the menu "2 batches ▾" of the batch above it.
+An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
+It has no caret and is in no menu of a caret, since it is no alternative to the batches beside it; the menu "2 batches ▾" still lists it.
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.

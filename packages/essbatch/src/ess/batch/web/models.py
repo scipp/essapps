@@ -13,6 +13,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, model_validator
 
 from ..definition import ExportOptions
+from ..export import ExportMethod
 from ..workflow_map import BatchChoice, Output, Param
 
 
@@ -351,7 +352,8 @@ class BatchRow(BaseModel):
     ``upstream`` holds the label of each batch that the source reads, by its
     name in :attr:`~ess.batch.RowSource.reads`. ``placed_under`` is the label
     of the batch that this one is placed under, ``None`` if none
-    (``web/README.md``, "The browser").
+    (``web/README.md``, "The browser"). ``export`` is the export method of
+    an export batch.
     """
 
     label: str
@@ -361,6 +363,7 @@ class BatchRow(BaseModel):
     row_source: str | None = None
     upstream: dict[str, str] = {}
     placed_under: str | None = None
+    export: ExportMethod | None = None
 
 
 class Batches(BaseModel):

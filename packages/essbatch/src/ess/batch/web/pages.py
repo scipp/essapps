@@ -26,7 +26,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
 from ..definition import FolderDefinitions
-from ..export import is_export_spec, runs_once
+from ..export import ExportMethod, export_method, is_export_spec, runs_once
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
@@ -293,11 +293,14 @@ class Pages:
     def batches(self) -> Batches:
         """
         The batches, in the order in which the Batches view of each page lists
-        them (:func:`~.chain.in_list_order`).
+        them (:func:`~.chain.in_list_order`): among those placed under one
+        batch, the export batches first.
         """
         with self.lock:
             headers = self.intake.manager.headers()
-            made = {label: self._made_from(label) for label in headers}
+            exports = {label: self._export_method(label) for label in headers}
+            first = sorted(headers, key=lambda label: exports[label] is None)
+            made = {label: self._made_from(label) for label in first}
             placed = placed_under(
                 {
                     label: list(m.get('upstream', {}).values())
@@ -311,6 +314,7 @@ class Pages:
                     description=headers[label].description,
                     follows=label in self.intake.following,
                     placed_under=placed[label],
+                    export=exports[label],
                     **made[label],
                 )
                 for label in in_list_order(placed)
@@ -333,18 +337,23 @@ class Pages:
         """
         The chain of the batch ``label`` among ``batches``, as :meth:`batches`
         lists them.
+
+        An export batch has no menu of the batches placed with it, and is in
+        none.
         """
         with self.lock:
             listed = {b.label: b for b in batches}
             reads = {b.label: list(b.upstream.values()) for b in batches}
             placed = {b.label: b.placed_under for b in batches}
-            together = placed_together(placed)
+            together = placed_together(
+                {b.label: b.placed_under for b in batches if b.export is None}
+            )
 
             def linked(name: str) -> Linked:
                 return self._linked(name, listed.get(name))
 
             def chip(name: str) -> Linked:
-                if name not in listed:
+                if name not in listed or listed[name].export is not None:
                     return linked(name)
                 beside = together[placed[name]]
                 if len(beside) == 1:
@@ -360,6 +369,13 @@ class Pages:
                     [linked(n) for n in level] for level in placed_below(label, placed)
                 ],
             )
+
+    def _export_method(self, label: str) -> ExportMethod | None:
+        """The export method of the batch ``label``; ``None`` if it is no export."""
+        try:
+            return export_method(self.intake.manager.batch(label).spec)
+        except (ValueError, OSError):  # the page of the batch shows why
+            return None
 
     def _linked(self, label: str, listed: BatchRow | None) -> Linked:
         """
