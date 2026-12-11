@@ -136,7 +136,7 @@ def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     assert cleared['notice'].startswith('Nothing was cleared: a row of')
 
 
-def test_an_export_batch_is_in_the_chain_after_the_batch_it_reads(
+def test_an_export_batch_is_no_step_of_the_chain_downstream_of_its_batch_read(
     pages: Pages,
     catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
 ) -> None:
@@ -147,10 +147,11 @@ def test_an_export_batch_is_in_the_chain_after_the_batch_it_reads(
     files = create_export(pages.intake, label, 'files')
     sent = create_export(pages.intake, label, 'catalogue', contact=contact)
 
-    _, downstream = chain_of(pages, label)
+    _, placed = chain_of(pages, label)
 
-    assert {files.label, sent.label} <= set(downstream[0])
-    assert chain_of(pages, sent.label) == ([[label]], [])
+    assert placed
+    assert not {files.label, sent.label} & {n for u in placed.values() for n in u}
+    assert chain_of(pages, sent.label) == ([[label]], {})
 
 
 def test_an_export_batch_is_listed_under_its_batch_read_before_the_other_batches(
