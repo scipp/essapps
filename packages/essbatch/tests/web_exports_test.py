@@ -349,6 +349,40 @@ def test_the_list_of_batches_states_the_export_method_of_each(pages: Pages) -> N
     assert listed[label] is None
 
 
+def test_an_export_batch_is_listed_under_its_batch_read_before_the_other_batches(
+    pages: Pages,
+) -> None:
+    headers = pages.intake.manager.headers()
+    (label,) = [label for label, h in headers.items() if h.title == 'Runs']
+    files = create_export(pages.intake, label, 'files').label
+
+    rows = state(page_of(pages, 'Runs'))['batches']
+
+    assert [(b['label'], b['placed_under']) for b in rows][:2] == [
+        (label, None),
+        (files, label),
+    ]
+    assert [(b['title'], b['placed_under']) for b in rows][2:] == [
+        ('I(Q)', label),
+        ('Subtracted', rows[2]['label']),
+    ]
+    assert rows[1]['export'] == 'files'
+
+
+def test_an_export_batch_is_in_no_menu_of_the_chain_and_has_none(
+    pages: Pages,
+) -> None:
+    headers = pages.intake.manager.headers()
+    (label,) = [label for label, h in headers.items() if h.title == 'I(Q)']
+    files = create_export(pages.intake, label, 'files')
+    create_export(pages.intake, label, 'files')
+
+    shown = state(opened(pages, files.label))['chain']['shown']
+    subtracted = state(page_of(pages, 'Subtracted'))['chain']['shown']
+
+    assert (shown['placed_with'], subtracted['placed_with']) == ([], [])
+
+
 def test_the_result_cell_of_an_export_batch_shows_the_key_of_the_row_read(
     pages: Pages,
 ) -> None:

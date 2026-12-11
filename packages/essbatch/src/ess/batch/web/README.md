@@ -197,16 +197,32 @@ A picker of results that has none to offer names the workflows whose batches giv
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
 The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown (`State.chain`).
-The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches that read it, by level.
+The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches placed under it (below).
 A batch reads those of `Intake.upstream`.
 It is one level after the last level of the batches of the chain that it reads, so a batch upstream that reads none of them is on the first level.
 A read that would close a cycle does not count.
 The server computes the levels (`chain.levels`); the page draws them.
 An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
 The batches of one level upstream show side by side without an arrow, since neither reads the other.
-A level of several batches downstream is a menu, and ends the chain, since each of them starts a branch of its own.
+
+A batch is *placed under* the batch that it reads on the last level of its own chain, or under the first of them in the order of its reads if several are there.
+A batch that reads no batch, or only removed ones, is placed under none.
+In the demo, "I(Q)" is placed under "Runs", and "Subtracted", which reads both, under "I(Q)".
+Of two batches that read each other, the first by label is placed under none.
+The server computes where each batch is placed (`chain.placed_under`), and the list of batches and the chain follow it:
+
+- The list holds each batch, then the batches placed under it, indented one step deeper, depth first. Batches placed under the same batch are in the order of their labels.
+- Downstream, the chain holds the batch placed under the batch shown, the one placed under that, and so on. Several batches placed under one batch are a menu, "2 batches ▾", which ends the chain.
+- A batch of the chain upstream, and the batch shown, has a caret if other batches are placed under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
+
+So the caret of a batch opens the same batches as the menu "2 batches ▾" of the batch above it.
+An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
+It has no caret and is in no menu of a caret, since it is no alternative to the batches beside it; the menu "2 batches ▾" still lists it.
+A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
+
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
 The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
+A title before a caret shortens to 3em and no further, so that the caret stays whole, and the title of the batch shown shortens last.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
 A click on a batch, in the list, on the map or in the chain, shows its rows.
 After the batch shown, the header has a chip per export batch of it, with the count of its rows done, such as 5/9, and the control **+ Export**.
