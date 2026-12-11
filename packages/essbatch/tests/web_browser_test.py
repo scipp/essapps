@@ -457,6 +457,30 @@ def test_the_headers_of_the_rows_show_whole_and_the_status_takes_a_pill(
     assert status == 144
 
 
+def test_the_headers_of_the_rows_show_whole_in_a_wider_font(
+    browser: Any, url: str
+) -> None:
+    # The width of a title depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = watched(browser)
+    page.add_init_script(
+        "addEventListener('DOMContentLoaded', () => document.head.append("
+        "Object.assign(document.createElement('style'),"
+        " {textContent: '* { letter-spacing: 1.5px !important; }'})))"
+    )
+    page.goto(url)
+    page.wait_for_selector('#rows .tabulator-row')
+
+    cut = page.eval_on_selector_all(
+        '#rows .tabulator-col-title',
+        'titles => titles.filter((t) => t.scrollWidth > t.clientWidth).length',
+    )
+    page.close()
+
+    assert cut == 0
+    assert page.errors == []
+
+
 def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
     add_rows(page, '#add-row')
     page.keyboard.type('blank')

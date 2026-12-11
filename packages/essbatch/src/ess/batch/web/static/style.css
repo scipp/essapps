@@ -443,6 +443,8 @@ main {
   background: #f7f8fa;
 }
 .tabulator .tabulator-header .tabulator-col .tabulator-col-content { padding: 6px 8px; }
+/* Measures the title of a header: the font of `.tabulator-header`. */
+.header-ruler { position: absolute; visibility: hidden; font-weight: 600; white-space: nowrap; }
 .tabulator .tabulator-tableholder { background: var(--panel); }
 .tabulator-row {
   min-height: 30px;
