@@ -40,7 +40,7 @@ flowchart TD
     last_step["LastStep: the outcome of the last step of Follow"]
     page["Page, one per batch: the settings draft, submit errors, revision"]
     intake["Intake: row sources, Follow"]
-    writing["Writing, Publisher: output options, publishing"]
+    writing["Writing, Publisher: export options, publishing"]
     manager["BatchManager"]
     batch["Batch"]
     browser -->|HTTP| api
@@ -64,15 +64,15 @@ Each piece of state has one owner, and only the owner writes it:
 
 | Owner | State | Lost when the server stops |
 |---|---|---|
-| the batch layer | batch tables, settings, headers, the batches that follow, output options, what was published | no: in the definitions |
+| the batch layer | batch tables, settings, headers, the batches that follow, export options, what was published | no: in the definitions |
 | `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
 | `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
-| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the output options | yes |
+| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the export options | yes |
 
-The browser holds the draft of the output options, but the server holds the settings draft.
+The browser holds the draft of the export options, but the server holds the settings draft.
 A partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
-A draft of the output options is lost at a reload or a change of batch.
+A draft of the export options is lost at a reload or a change of batch.
 
 ## How a request reaches the batch layer
 
@@ -161,7 +161,7 @@ sequenceDiagram
 (batch.revision,              # the batch table and the template
  listing.cursor,              # the position in the workspace's records
  listing.revision,            # the files listed, and why they cannot be listed
- manager.revision,            # the headers of the batches
+ manager.revision,            # the headers of the batches, and so the chain of the batch
  intake.following,            # the batches that follow
  last_step.token(label))      # what the page shows of the last step of Follow
 ```
@@ -171,6 +171,7 @@ If anything changed, it lists the files again and increments `Page.revision`.
 No signal reports that a file arrived, so the listing is only refreshed at a poll, an action or a step of Follow.
 `start` is new at each start of the server; a page that sees another `start` reloads.
 
+A batch reads the batches chosen when it was made, and no others later, so its chain changes only with `manager.revision`: a batch made, removed or retitled.
 The page without a batch polls no state; it reloads the list of batches with each count.
 
 ## The browser
@@ -185,6 +186,11 @@ A note whose field holds no text, number, `bool`, enum or `Literal`, such as a f
 A note of no such field, such as one of a table file, is a text.
 A note is not part of a request, so its edit changes the status of no row.
 
+A cell of a parameter column shows only what tells it from the other cells of its column; the header states the rest.
+A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).
+An empty cell shows in grey the value it takes, the setting or the default, by the same rule.
+The full label is the cell's tooltip and the `title` in the tab **Row**, and the editor lists the full labels.
+
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
 A list of the values of an enum or a `Literal` is a box per value, and the boxes ticked are the list, in the order of the values.
 While either list is unset, **None** makes it the empty list.
@@ -195,9 +201,35 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the batch shown, as the button of the Rows view.
+The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown (`State.chain`).
+The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches placed under it (below).
+A batch reads those of `Intake.upstream`.
+It is one level after the last level of the batches of the chain that it reads, so a batch upstream that reads none of them is on the first level.
+A read that would close a cycle does not count.
+The server computes the levels (`chain.levels`); the page draws them.
+An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
+The batches of one level upstream show side by side without an arrow, since neither reads the other.
+
+A batch is *placed under* the batch that it reads on the last level of its own chain, or under the first of them in the order of its reads if several are there.
+A batch that reads no batch, or only removed ones, is placed under none.
+In the demo, "I(Q)" is placed under "Runs", and "Subtracted", which reads both, under "I(Q)".
+Of two batches that read each other, the first by label is placed under none.
+The server computes where each batch is placed (`chain.placed_under`), and the list of batches and the chain follow it:
+
+- The list holds each batch, then the batches placed under it, indented one step deeper, depth first. Batches placed under the same batch are in the order of their labels.
+- Downstream, the chain holds a batch placed under the batch shown, a batch placed under that one, and so on, until a batch has none placed under it. Of several batches placed under one batch, the chain takes the one shown latest in this tab, else the first in the order of the list.
+- A batch of the chain has a caret if other batches are placed with it, that is, under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
+
+So a click on a batch of the chain changes which batch is shown and keeps the chain: from `Runs → I(Q) 2 → Subtracted 2`, a click on Runs keeps the three, and a click on I(Q) 2 returns to the start.
+The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
+The server sends the batches placed under each batch downstream of the batch shown (`Chain.placed`), and the page picks the path, so the chain is right when the page loads.
+A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
+
+A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
+The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
+A title before a caret shortens to 3em and no further, so that the caret stays whole. The batches downstream go from the end of the chain. The batch shown shortens last: first its count of rows goes, then its title shortens.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch, in the list or on the map, shows its rows.
+A click on a batch, in the list, on the map or in the chain, shows its rows.
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
 The form "New batch" offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
 
@@ -242,23 +274,41 @@ WorkflowNode(name='iofq', needs=[
 ```
 
 A giver is `filled` if a row source that can fill the workflow fills the parameter, and reads this output as a whole from a batch of the giver's workflow.
+So givers are what the specs and sources allow, whether or not a batch exists.
+
+A node also holds the batches that the row sources of its batches read (`Intake.upstream`), each once:
+
+```python
+WorkflowNode(name='demo-iofq', ..., reads=[
+    BatchRead(source='measured-runs', batch=BatchChoice(label='...', title='Runs'),
+             spec='demo-run', columns=['run', 'role', 'sample'], outputs=[])])
+```
+
+These follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
+So a workspace without batches has no such arrow.
 The server places each node in a column:
 
 ```python
-# links: a pair (producer, consumer) per edge between two workflows, in the
-# order of ess.spec.edges; a link that would close a cycle with the links
-# before it is left out
+# links: a pair (producer, consumer) per batch read, then per edge of
+# ess.spec.edges, between two workflows; a link that would close a cycle with
+# the links before it is left out
 column[w] = 0                                  # if no link reaches w
 column[w] = max(column[p] + 1 for p -> w)      # otherwise
 column[w] = 1 + max(every column)              # w is joined by no link
 ```
 
-`map.js` derives an arrow per pair of workflows that a giver joins.
+Without the links of the batches read, the workflow of the batch of the runs would be joined by no link, and so last.
+In a column, the workflows whose batches are read come first, so that LoKI's "Run summary" is above "Beam centre".
+
+`map.js` derives an arrow per pair of workflows that a giver or a batch read joins.
 It stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
 An arrow to the next column turns in the gap between them.
 Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
-An arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
+An arrow of a batch read is two green lines ("batch read" in the legend), unless the source reads only outputs and a giver joins the same pair: the batch "Subtracted" reads the I(Q) of "I(Q)", which the blue arrow already shows.
+Any other arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
 An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
+The line "Rows from" of a node states where the rows of its batches come from, each once, as the list of batches does for each batch, as in "subtracted of Runs and a removed batch".
+A node without a batch has no such line; the form "New batch" offers the row sources that fit a workflow.
 
 A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
 A position inside a parameter, such as `samples[].transmission`, is not checked.
@@ -272,10 +322,10 @@ Those that the same workflows give share one line:
 
 A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
 
-The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), and which givers are filled.
-The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs.
+The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), which givers are filled, and which batches are read.
+The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs and the batches read.
 The page fetches the map with each count, so a line goes once a row of a batch has a result.
-The nodes are a list in column order and state in words what each needs and gives, so the drawing is hidden from screen readers.
+The nodes are a list in column order and state in words what each needs, gives and reads, so the drawing is hidden from screen readers.
 The map has a bounded height and scrolls; a person can fold it.
 
 ## Mounting under a prefix

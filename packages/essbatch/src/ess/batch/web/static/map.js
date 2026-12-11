@@ -1,9 +1,9 @@
 // The map of the workflows above the list of batches, as api/map returns it:
 // a node per workflow in the column that the server gives it, and an edge
 // from the right of a producer to the left of a consumer, for each pair of
-// workflows that a giver of a position joins. The nodes are an ordered list in
-// column order, and each states in words what it needs and gives, so the edges
-// are decoration, hidden from screen readers.
+// workflows that a giver of a position or a batch read joins. The nodes are an
+// ordered list in column order, and each states in words what it needs, gives
+// and reads, so the edges are decoration, hidden from screen readers.
 //
 // An edge to the next column turns in the gap between the two. Any other edge
 // runs in a lane of its own: above the nodes if it goes right, below them if
@@ -29,27 +29,41 @@ const fill = (f) => `${f.output}${f.element ? '[]' : ''} → ${f.position}`;
 // the position and whether that is optional.
 const fillsOf = (n) => n.needs.flatMap((need) => need.positions.flatMap((p) => p.givers.map((g) => ({...g, position: p.position, optional: p.optional}))));
 
-// An edge per pair of workflows that a giver joins, with what it fills, by
-// producer and then consumer.
+// An edge per pair of workflows that a giver or a batch read joins, with what
+// it fills and the batches read (`WorkflowNode.reads`), by producer and then
+// consumer.
 function edgesOf(map) {
   const found = new Map();
+  const at = (producer, consumer) => {
+    const key = `${producer}\n${consumer}`;
+    if (!found.has(key)) found.set(key, {producer, consumer, fills: [], reads: []});
+    return found.get(key);
+  };
   for (const n of map.nodes) {
-    for (const f of fillsOf(n).filter((f) => f.spec !== n.name)) {
-      const key = `${f.spec}\n${n.name}`;
-      if (!found.has(key)) found.set(key, {producer: f.spec, consumer: n.name, fills: []});
-      found.get(key).fills.push(f);
-    }
+    for (const f of fillsOf(n).filter((f) => f.spec !== n.name)) at(f.spec, n.name).fills.push(f);
+    for (const r of n.reads.filter((r) => r.spec !== n.name)) at(r.spec, n.name).reads.push(r);
   }
   const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   return [...found.values()].sort((a, b) => order(a.producer, b.producer) || order(a.consumer, b.consumer));
 }
 
+// Whether `e` is drawn as an edge of rows. A source that reads only outputs,
+// which an edge of fills already shows, adds nothing to see.
+const ofRows = (e) => e.reads.length > 0 && (e.fills.length === 0 || e.reads.some((r) => r.columns.length > 0));
+
+// What a batch read gives the source, for the title of an edge.
+const readSaid = (r) => {
+  const what = [...r.columns, ...r.outputs];
+  return `${r.source} reads ${r.batch.title}${what.length > 0 ? `: ${what.join(', ')}` : ''}`;
+};
+
 // Draws `map` into `box`. The nodes are built again only when the map
 // changes, so that the keyboard focus stays. `batch` has `href(label)`,
-// `open(label)`, which shows a batch as the list does, and `pills(label)`, its
-// counts; `create(name)` opens "New batch" for a workflow.
+// `open(label)`, which shows a batch as the list does, `rowsFrom(label)`, the
+// nodes of its column "Rows from" in the list, and `pills(label)`, its counts;
+// `create(name)` opens "New batch" for a workflow.
 export function drawMap(box, map, {batch, create}) {
-  const drawn = JSON.stringify(map);
+  const drawn = JSON.stringify([map, map.nodes.map((n) => n.batches.map((b) => textOf(batch.rowsFrom(b.label))))]);
   if (drawn !== box.drawn) {
     box.drawn = drawn;
     const rows = {};
@@ -97,26 +111,34 @@ function unmetItem(need, named, batch) {
 
 const nodeId = (name) => `map-node-${name}`;
 
+const textOf = (nodes) => nodes.map((node) => (typeof node === 'string' ? node : node.textContent)).join('');
+
+// Where the rows of the batches of `n` come from, each once, as the list of
+// batches shows it for each batch: "subtracted of Runs and a removed batch".
+function rowsFrom(n, batch) {
+  const said = new Map();
+  for (const b of n.batches) {
+    const nodes = batch.rowsFrom(b.label);
+    const text = textOf(nodes);
+    if (text && !said.has(text)) said.set(text, nodes);
+  }
+  return [...said.values()].flatMap((nodes, i) => [i > 0 && '; ', ...nodes]);
+}
+
 function node(n, row, named, batch, create) {
-  const words = (label, items) => items.length > 0 && h('p', {class: 'hint'}, h('span', {class: 'map-label', text: label}), ' ', items.join(', '));
+  const words = (label, items) => items.length > 0 && h('p', {class: 'hint'}, h('span', {class: 'map-label', text: label}), ' ', items);
+  const link = (b) => h('a', {href: batch.href(b.label), text: b.title, onclick: onChoose(() => batch.open(b.label))});
   const own = fillsOf(n).filter((f) => f.spec === n.name);
   const ownSaid = `Its output may fill its own parameter: ${own.map(fill).join(', ')}`;
   return h(
     'li',
     {class: 'map-node', id: nodeId(n.name), 'data-name': n.name, style: `grid-area: ${row} / ${n.column + 1}`},
     h('h3', {}, n.title, own.length > 0 && h('span', {class: 'map-own', role: 'img', title: ownSaid, 'aria-label': ownSaid, text: '↻'})),
-    words('Needs', n.needs.map((p) => p.title)),
+    words('Needs', n.needs.map((p) => p.title).join(', ')),
     h('ul', {class: 'map-unmet'}, n.unmet.map((need) => unmetItem(need, named, batch))),
-    words('Gives', n.gives.map((o) => o.title)),
-    words('Rows from', n.sources),
-    n.batches.length > 0 &&
-      h(
-        'ul',
-        {class: 'map-batches'},
-        n.batches.map((b) =>
-          h('li', {}, h('a', {href: batch.href(b.label), text: b.title, onclick: onChoose(() => batch.open(b.label))}), h('span', {class: 'map-pills', 'data-pills': b.label})),
-        ),
-      ),
+    words('Gives', n.gives.map((o) => o.title).join(', ')),
+    words('Rows from', rowsFrom(n, batch)),
+    n.batches.length > 0 && h('ul', {class: 'map-batches'}, n.batches.map((b) => h('li', {}, link(b), h('span', {class: 'map-pills', 'data-pills': b.label})))),
     h('button', {type: 'button', class: 'quiet small', text: '+ New batch', onclick: () => create(n.name)}),
   );
 }
@@ -161,20 +183,27 @@ function route(graph, map) {
       const turn = TURN + (lanes[where].length - k) * 3;
       points = [[from.right, from.y], [from.right + turn, from.y], [from.right + turn, y], [to.left - turn, y], [to.left - turn, to.y], [to.left, to.y]];
     }
-    const optional = e.fills.every((f) => f.optional); // each position also accepts a value
-    const filled = e.fills.every((f) => f.filled);
-    const kind = ['map-edge', optional && 'optional', filled && 'filled'].filter(Boolean).join(' ');
-    const said = [`${titles[e.producer]} → ${titles[e.consumer]}`, ...e.fills.map(fill)];
+    const rows = ofRows(e);
+    const fills = e.fills.length > 0;
+    const optional = !rows && fills && e.fills.every((f) => f.optional); // each position also accepts a value
+    const filled = !rows && fills && e.fills.every((f) => f.filled);
+    const kind = ['map-edge', rows && 'rows', optional && 'optional', filled && 'filled'].filter(Boolean).join(' ');
+    const said = [`${titles[e.producer]} → ${titles[e.consumer]}`, ...e.fills.map(fill), ...e.reads.map(readSaid)];
+    if (rows) said.push('A batch of the second workflow gets its rows from a batch of the first.');
     if (optional) said.push('Optional: the parameter also accepts a value.');
     if (filled) said.push('A row source fills it in each row.');
     const d = rounded(points);
-    return s('g', {class: kind}, s('title', {}, said.join('\n')), s('path', {d, class: 'hit'}), s('path', {d, 'marker-end': `url(#arrow-${filled ? 'filled' : 'plain'})`}));
+    const marker = `url(#arrow-${rows ? 'rows' : filled ? 'filled' : 'plain'})`;
+    // An edge of rows is two lines: a wide path, a narrow gap along its middle,
+    // and the head on a path of its own, so that the gap does not cut it.
+    const lines = rows ? [s('path', {d}), s('path', {d, class: 'gap'}), s('path', {d, class: 'head', 'marker-end': marker})] : [s('path', {d, 'marker-end': marker})];
+    return s('g', {class: kind}, s('title', {}, said.join('\n')), s('path', {d, class: 'hit'}), ...lines);
   });
-  const arrow = (id) => s('marker', {id, class: id, viewBox: '0 0 8 8', refX: 8, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: 'userSpaceOnUse', orient: 'auto'}, s('path', {d: 'M0,0 L8,4 L0,8 z'}));
+  const arrow = (id, size = 8) => s('marker', {id, class: id, viewBox: '0 0 8 8', refX: 8, refY: 4, markerWidth: size, markerHeight: size, markerUnits: 'userSpaceOnUse', orient: 'auto'}, s('path', {d: 'M0,0 L8,4 L0,8 z'}));
   const svg = graph.querySelector('svg');
   svg.setAttribute('width', graph.scrollWidth);
   svg.setAttribute('height', graph.scrollHeight);
-  svg.replaceChildren(s('defs', {}, arrow('arrow-plain'), arrow('arrow-filled')), ...drawn);
+  svg.replaceChildren(s('defs', {}, arrow('arrow-plain'), arrow('arrow-filled'), arrow('arrow-rows', 11)), ...drawn);
 }
 
 // A path through `points` with rounded corners.

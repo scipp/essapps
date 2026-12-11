@@ -389,6 +389,24 @@ def test_map_says_a_need_is_missing_until_a_row_of_a_batch_that_gives_it_is_done
     assert missing(mapping, capsys) == []
 
 
+def test_map_names_the_batch_that_the_source_of_a_batch_reads(
+    mapping: list[str],
+    folder: Path,
+    cli_template: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert find(mapping, folder) == 0
+    chain = [str(cli_template), '--source', 'found', '--upstream', 'find=find']
+    assert main([*mapping, 'reduce', *chain, '-l', 'chain']) == 0
+    capsys.readouterr()
+
+    assert main([*mapping, 'map']) == 0
+
+    toy = capsys.readouterr().out.split('\n\n')[1]
+    assert toy.startswith('cli-toy: Toy\n')
+    assert toy.endswith('  batches  chain\n  reads    found reads find (cli-find)')
+
+
 def test_map_as_json_is_the_map_of_the_page(mapping: list[str], folder: Path) -> None:
     assert find(mapping, folder) == 0
     out = folder / 'map.json'

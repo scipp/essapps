@@ -13,6 +13,8 @@ import pytest
 from ess.batch import FilesTable, RowSource
 from ess.batch.workflow_map import (
     BatchChoice,
+    BatchRead,
+    MadeFrom,
     WorkflowMap,
     WorkflowNode,
     workflow_map,
@@ -416,3 +418,150 @@ def test_a_need_is_unmet_until_a_batch_of_a_workflow_that_gives_it_has_a_result(
 
     assert unmet(without, 'iofq') == [(['masks'], ['masks', 'create'], ['a', 'b'])]
     assert unmet(met, 'iofq') == []
+
+
+# The batches read. A batch of histogram stands for the batch of the runs: no
+# output of another workflow fills it, so without a batch read it is last.
+
+
+class RunNotes(BaseModel):
+    run: RunFile
+    note: str | None
+
+
+def _of_runs(read: type[BaseModel]) -> RowSource:
+    """A source that fills I(Q) from the columns of a batch, ``read``."""
+    return RowSource(
+        lambda runs: pd.DataFrame(), fills=MaskedRuns, reads={'runs': read}
+    )
+
+
+RUNS = BatchChoice(label='runs', title='Runs')
+MORNING = BatchChoice(label='morning', title='Morning')
+AFTERNOON = BatchChoice(label='afternoon', title='Afternoon')
+OF_RUNS = MadeFrom('of-runs', {'runs': 'runs'})
+
+
+def test_a_batch_whose_source_reads_a_batch_lists_it_at_the_node_of_its_workflow() -> (
+    None
+):
+    mapped = workflow_map(
+        SPECS,
+        {'of-runs': _of_runs(RunNotes)},
+        [(RUNS, HISTOGRAM), (MORNING, IOFQ)],
+        set(),
+        {'morning': OF_RUNS},
+    )
+
+    assert node(mapped, 'iofq').reads == [
+        BatchRead(
+            source='of-runs',
+            batch=RUNS,
+            spec='histogram',
+            columns=['run', 'note'],
+            outputs=[],
+        )
+    ]
+    assert node(mapped, 'histogram').reads == []
+
+
+def test_a_workflow_whose_batch_is_read_is_left_of_the_one_that_reads_it() -> None:
+    batches = [(RUNS, HISTOGRAM), (MORNING, IOFQ)]
+    sources = {'of-runs': _of_runs(RunNotes)}
+
+    unread = workflow_map(SPECS, sources, batches, set())
+    read = workflow_map(SPECS, sources, batches, set(), {'morning': OF_RUNS})
+
+    assert node(unread, 'histogram').column == 5
+    assert node(read, 'histogram').column == 0
+    assert node(read, 'iofq').column == 4
+
+
+def test_in_a_column_the_workflow_whose_batch_is_read_comes_first() -> None:
+    mapped = workflow_map(
+        SPECS,
+        {'of-runs': _of_runs(RunNotes)},
+        [(RUNS, HISTOGRAM), (MORNING, IOFQ)],
+        set(),
+        {'morning': OF_RUNS},
+    )
+
+    first = [n.name for n in mapped.nodes if n.column == 0]
+    assert first == ['histogram', 'detector']
+
+
+def test_a_batch_read_by_several_batches_of_a_workflow_is_listed_once() -> None:
+    mapped = workflow_map(
+        SPECS,
+        {'of-runs': _of_runs(RunNotes)},
+        [(RUNS, HISTOGRAM), (MORNING, IOFQ), (AFTERNOON, IOFQ)],
+        set(),
+        {'morning': OF_RUNS, 'afternoon': OF_RUNS},
+    )
+
+    assert [r.batch for r in node(mapped, 'iofq').reads] == [RUNS]
+
+
+def test_a_batch_read_for_its_outputs_lists_the_outputs_read() -> None:
+    masks = BatchChoice(label='masks', title='Masks')
+
+    mapped = workflow_map(
+        SPECS,
+        {'masked-runs': MASKED_RUNS},
+        [(masks, MASKS), (MORNING, IOFQ)],
+        set(),
+        {'morning': MadeFrom('masked-runs', {'read': 'masks'})},
+    )
+
+    (read,) = node(mapped, 'iofq').reads
+    assert (read.spec, read.columns, read.outputs) == ('masks', [], ['masks'])
+
+
+def test_a_batch_read_that_is_not_among_the_batches_is_left_out() -> None:
+    mapped = workflow_map(
+        SPECS,
+        {'of-runs': _of_runs(RunNotes)},
+        [(MORNING, IOFQ)],
+        set(),
+        {'morning': MadeFrom('of-runs', {'runs': 'removed'})},
+    )
+
+    assert node(mapped, 'iofq').reads == []
+    assert node(mapped, 'histogram').column == 5
+
+
+def test_a_batch_read_by_a_source_not_registered_states_no_columns_or_outputs() -> None:
+    mapped = workflow_map(
+        SPECS,
+        {},
+        [(RUNS, HISTOGRAM), (MORNING, IOFQ)],
+        set(),
+        {'morning': MadeFrom('gone', {'runs': 'runs'})},
+    )
+
+    (read,) = node(mapped, 'iofq').reads
+    assert (read.source, read.columns, read.outputs) == ('gone', [], [])
+
+
+def test_where_a_batch_read_and_an_output_close_a_cycle_the_batch_read_decides() -> (
+    None
+):
+    # The masks of masks fill I(Q), and a batch of masks reads a batch of I(Q).
+    masks = BatchChoice(label='masks', title='Masks')
+
+    class Detectors(BaseModel):
+        detector: Referenced[Detector]
+
+    source = RowSource(
+        lambda iofq: pd.DataFrame(), fills=Detectors, reads={'iofq': Runs}
+    )
+
+    mapped = workflow_map(
+        [MASKS, IOFQ],
+        {'s': source},
+        [(MORNING, IOFQ), (masks, MASKS)],
+        set(),
+        {'masks': MadeFrom('s', {'iofq': 'morning'})},
+    )
+
+    assert {n.name: n.column for n in mapped.nodes} == {'iofq': 0, 'masks': 1}

@@ -12,7 +12,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, model_validator
 
-from ..definition import OutputOptions
+from ..definition import ExportOptions
 from ..workflow_map import BatchChoice, Output, Param
 
 
@@ -90,9 +90,10 @@ class Column(BaseModel):
     ``description`` is that of its parameter or of its field in the notes of
     the row source. ``default`` is the text of the value of an empty cell of
     a parameter column: the batch's setting, else the parameter's default.
-    ``from_source`` is true for a column that the row source fills. There an
-    empty cell means that the row is incomplete, and the page does not offer
-    "Make this a setting".
+    It is shortened as :class:`Cell` ``text`` is; ``default_full_text`` is its
+    full label. ``from_source`` is true for a column that the row source
+    fills. There an empty cell means that the row is incomplete, and the page
+    does not offer "Make this a setting".
     """
 
     name: str
@@ -100,18 +101,22 @@ class Column(BaseModel):
     description: str | None = None
     editor: Editor | None = None
     default: str = ''
+    default_full_text: str = ''
     from_source: bool = False
 
 
 class Cell(BaseModel):
     """
     One cell. ``value`` is where its editor starts, ``text`` is what it shows.
-    ``problem`` is why the row cannot be reduced, if the reason is at this cell.
-    ``outputs`` are the outputs that it refers to, as ``RECORD.OUTPUT``.
+    ``full_text`` is the full label, ``'row 60303 of I(Q): IofQ (11:45)'``
+    where ``text`` is ``'60303'``. ``problem`` is why the row cannot be
+    reduced, if the reason is at this cell. ``outputs`` are the outputs that
+    it refers to, as ``RECORD.OUTPUT``.
     """
 
     value: Any = None
     text: str = ''
+    full_text: str = ''
     problem: str | None = None
     outputs: list[str] = []
 
@@ -204,10 +209,52 @@ class HeaderShown(BaseModel):
     description: str
 
 
+class Linked(BaseModel):
+    """One batch of a :class:`Chain`. A removed batch has only its ``label``."""
+
+    label: str
+    workflow: str = ''
+    """The title of its spec; empty if the batch cannot be loaded."""
+    proposal: str | None = None
+    """
+    The proposal of the workspace if the row source of the batch reads the
+    files table; ``None`` otherwise, or if the workspace has none.
+    """
+    placed_with: list[Linked] = []
+    """
+    The batches placed under the batch that this one is placed under, this one
+    among them, in the order of the list of batches. Empty if there is no
+    other, within this list, and in :attr:`Chain.placed`, whose lists are
+    such menus.
+    """
+
+
+class Chain(BaseModel):
+    """
+    The batch shown, the batches that it reads, by level, and the batches
+    placed under it and under those in turn. Levels and the path downstream:
+    ``web/README.md``, "The browser".
+
+    With ``Runs``; ``I(Q)``, which reads ``Runs``; and ``Subtracted``, which
+    reads both::
+
+        # chain of Subtracted: upstream [[Runs], [I(Q)]], placed {}
+        # chain of Runs:       upstream [], placed {Runs: [I(Q)], I(Q): [Subtracted]}
+
+    ``placed`` holds, by label, the batches placed under each batch that has
+    any (:func:`~.chain.placed_downstream`). The page picks one of each list
+    as the next step of the chain.
+    """
+
+    upstream: list[list[Linked]]
+    shown: Linked
+    placed: dict[str, list[Linked]] = {}
+
+
 class Format(BaseModel):
     """
-    A format offered in the tab "Output". ``outputs`` are the outputs that its
-    writer reads, ``None`` if it writes the outputs chosen in the output options.
+    A format offered in the tab "Export". ``outputs`` are the outputs that its
+    writer reads, ``None`` if it writes the outputs chosen in the export options.
     """
 
     name: str
@@ -216,9 +263,9 @@ class Format(BaseModel):
     outputs: list[str] | None
 
 
-class OutputShown(BaseModel):
+class ExportShown(BaseModel):
     """
-    The tab "Output". ``catalogue`` is true if the page can publish.
+    The tab "Export". ``catalogue`` is true if the page can publish.
     ``description_template`` is filled per row and precedes the description of
     the ``options`` (:meth:`~ess.batch.writing.Writing.description_template`).
 
@@ -226,10 +273,10 @@ class OutputShown(BaseModel):
     among ``formats``, or the batch cannot fill the description template
     (:meth:`~ess.batch.writing.Writing.unfilled`). ``unpublishable`` is what
     the options lack to publish
-    (:attr:`~ess.batch.definition.OutputOptions.lacking`).
+    (:attr:`~ess.batch.definition.ExportOptions.lacking`).
     """
 
-    options: OutputOptions
+    options: ExportOptions
     description_template: str
     formats: list[Format]
     outputs: list[Output]
@@ -257,6 +304,7 @@ class State(BaseModel):
     revision: int
     start: str
     batches: list[BatchRow]
+    chain: Chain
     label: str
     title: str
     header: HeaderShown
@@ -274,7 +322,7 @@ class State(BaseModel):
     submit_errors: list[SubmitProblem]
     follow: Following
     files_problem: str | None
-    output: OutputShown
+    export: ExportShown
     views: list[str]
     notice: str = ''
 
@@ -300,7 +348,9 @@ class BatchRow(BaseModel):
     ``row_source`` is the name of the row source that it was made from,
     ``None`` if it has none or its ``source.json`` cannot be read.
     ``upstream`` holds the label of each batch that the source reads, by its
-    name in :attr:`~ess.batch.RowSource.reads`.
+    name in :attr:`~ess.batch.RowSource.reads`. ``placed_under`` is the label
+    of the batch that this one is placed under, ``None`` if none
+    (``web/README.md``, "The browser").
     """
 
     label: str
@@ -309,12 +359,13 @@ class BatchRow(BaseModel):
     follows: bool
     row_source: str | None = None
     upstream: dict[str, str] = {}
+    placed_under: str | None = None
 
 
 class Batches(BaseModel):
     """
-    The batches of the workspace, with ``application`` as in :class:`State`,
-    for the page without a batch.
+    The batches of the workspace in the order of the list, with
+    ``application`` as in :class:`State`, for the page without a batch.
     """
 
     application: str

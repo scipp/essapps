@@ -38,6 +38,7 @@ from ess.batch.definition import (
     Key,
 )
 from ess.batch.web import Pages, create_app, demo, pages_of
+from ess.batch.web.chain import in_list_order, levels, placed_under
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch
 from ess.batch.writing import Writing
@@ -64,6 +65,7 @@ from .toys import (
     FIND,
     FROM_RUNS,
     PLAIN,
+    READ_AGAIN,
     SOURCES,
     STAGED,
     STAGED_NAMES,
@@ -272,10 +274,18 @@ def test_the_page_lists_the_rows_with_their_names_notes_and_why_one_is_incomplet
     }
     assert [c['name'] for c in state(http)['notes']] == ['run']
     assert shown['1']['cells']['run']['text'] == '1'
-    assert shown['1']['cells']['sample']['text'] == 'run 1'
     assert statuses(http) == {'1': 'ready', '2': 'ready', '3': 'incomplete'}
     assert shown['3']['cells']['transmission']['problem'] == 'Transmission is missing'
     assert state(http)['action']['label'] == 'Reduce 2 remaining'
+
+
+def test_a_cell_of_a_run_shows_its_number_and_has_its_label_for_the_tooltip(
+    http: TestClient,
+) -> None:
+    cell = rows(http)['1']['cells']['sample']
+
+    assert (cell['text'], cell['full_text']) == ('1', 'run 1')
+    assert cell['value'].startswith('run 1')  # the option of the editor
 
 
 def test_a_poll_at_the_same_version_answers_204_but_not_after_a_restart(
@@ -398,7 +408,7 @@ def test_a_file_cell_is_set_by_the_label_of_its_option_and_kept_as_its_name(
     http.post('/api/cells', json=edit)
 
     assert statuses(http)['3'] == 'ready'
-    assert rows(http)['3']['cells']['transmission']['text'] == 'run 1001'
+    assert rows(http)['3']['cells']['transmission']['text'] == '1001'
     table = batch.table()
     assert table.at['3', 'transmission'] == table.at['1', 'transmission']
 
@@ -445,6 +455,7 @@ def test_a_note_cell_is_edited_and_the_table_holds_its_value(
     assert row['cells']['sample'] == {
         'value': 'H2O buffer',
         'text': 'H2O buffer',
+        'full_text': 'H2O buffer',
         'problem': None,
         'outputs': [],
     }
@@ -956,6 +967,26 @@ def test_the_setting_of_a_column_without_a_default_can_be_reset_to_none(
     assert sample['value'] is not None
     assert 'sample' not in manager.batch(label).settings
     assert [r['status'] for r in applied['rows']] == ['incomplete']
+
+
+def test_an_empty_cell_shows_the_setting_of_its_column_as_a_filled_cell_is_shown(
+    manager: BatchManager, pages: Pages, fake: FakeFiles
+) -> None:
+    one, two = (fake.measure(n, float(n), role='sample') for n in (1, 2))
+    setting, filled = (fake.measure(n, 1.0, role='transmission') for n in (1001, 1002))
+    table = pd.DataFrame(
+        {'sample': [str(one), str(two)], 'transmission': [None, str(filled)]},
+        index=pd.Index(['a', 'b']),
+    )
+    settings = {'transmission': setting}
+    label = manager.create(STAGED.name, title='T', table=table, settings=settings).label
+
+    shown = state(opened(pages, label))
+
+    column = column_of(shown, 'transmission')
+    cell = shown['rows'][1]['cells']['transmission']
+    assert (column['default'], cell['text']) == ('1001', '1002')
+    assert column['default_full_text'].startswith('run 1001')
 
 
 def test_a_changed_setting_leaves_the_rows_reduced_reading_settings_changed(
@@ -1817,7 +1848,7 @@ def test_rows_are_added_as_the_source_makes_them(
 
     assert added['notice'] == 'Added 1 row.'
     assert [r['key'] for r in added['rows']] == ['1', '2', '3', '4']
-    assert added['rows'][-1]['cells']['sample']['text'] == 'run 4'
+    assert added['rows'][-1]['cells']['sample']['text'] == '4'
     assert available(http) == {}
 
 
@@ -2605,6 +2636,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'follows': True,
             'row_source': 'pairs',
             'upstream': {},
+            'placed_under': None,
         },
         {
             'label': 'scan',
@@ -2613,6 +2645,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'follows': False,
             'row_source': 'pairs',
             'upstream': {},
+            'placed_under': None,
         },
     ]
 
@@ -3564,27 +3597,27 @@ def zipped(http: TestClient, keys: list[str]) -> list[str]:
     return sorted(zipfile.ZipFile(io.BytesIO(content)).namelist())
 
 
-def test_without_a_catalogue_the_output_tab_has_the_form_but_no_publishing(
+def test_without_a_catalogue_the_export_tab_has_the_form_but_no_publishing(
     http: TestClient,
 ) -> None:
-    output = state(http)['output']
-    applied = http.post('/api/output/form', json=FORM).json()
+    export = state(http)['export']
+    applied = http.post('/api/export/form', json=FORM).json()
 
-    assert ([f['name'] for f in output['formats']], output['catalogue']) == (
+    assert ([f['name'] for f in export['formats']], export['catalogue']) == (
         ['scipp-hdf5'],
         False,
     )
-    assert output['outputs'] == [{'name': 'total', 'title': 'total'}]
-    assert applied['notice'] == 'Applied the output options.'
-    assert state(http)['output']['options']['owner'] == 'Anna'
+    assert export['outputs'] == [{'name': 'total', 'title': 'total'}]
+    assert applied['notice'] == 'Applied the export options.'
+    assert state(http)['export']['options']['owner'] == 'Anna'
     assert http.post('/api/publish', json={'keys': ['1']}).status_code == 422
 
 
-def test_the_output_tab_shows_the_description_template_of_the_spec(
+def test_the_export_tab_shows_the_description_template_of_the_spec(
     intake: Intake, label: str, sample: Measure, client: Client
 ) -> None:
     pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
-    shown = state(with_rows(pages, label, sample, client))['output']
+    shown = state(with_rows(pages, label, sample, client))['export']
 
     assert shown['description_template'] == 'Run {key}'
 
@@ -3595,7 +3628,7 @@ def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_wr
     pages = Pages(intake, description_templates={STAGED.name: 'Can {can}'})
     http = with_rows(pages, label, sample, client)
 
-    problem = state(http)['output']['problem']
+    problem = state(http)['export']['problem']
 
     assert problem.endswith('which is no column of this batch: add a column can.')
     assert http.post('/api/results.zip', json={'keys': ['1']}).status_code == 422
@@ -3604,9 +3637,9 @@ def test_a_description_template_the_batch_cannot_fill_is_a_problem_that_holds_wr
 def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
     written: TestClient,
 ) -> None:
-    output = state(written)['output']
+    export = state(written)['export']
 
-    assert output['formats'] == [
+    assert export['formats'] == [
         {
             'name': w.name,
             'title': w.title,
@@ -3615,7 +3648,7 @@ def test_the_formats_are_those_given_and_scipp_hdf5_the_default_first(
         }
         for w in (TEXT, SCIPP_HDF5)
     ]
-    assert output['options']['format'] == 'text'
+    assert export['options']['format'] == 'text'
 
 
 def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
@@ -3624,20 +3657,20 @@ def test_a_kept_format_the_page_lacks_is_a_problem_until_one_it_has_is_applied(
     writing = Writing(intake.manager, {STAGED.name: [TEXT]})
     writing.set_options(label, writing.options(label))
     http = with_rows(Pages(intake), label, sample, client)
-    kept = state(http)['output']
+    kept = state(http)['export']
     refused = http.post('/api/results.zip', json={'keys': ['1']})
 
-    http.post('/api/output/form', json=FORM)
+    http.post('/api/export/form', json=FORM)
 
     assert kept['options']['format'] == 'text'
     assert 'no writer of the format text' in kept['problem']
     assert refused.status_code == 422
-    assert state(http)['output']['problem'] == ''
+    assert state(http)['export']['problem'] == ''
 
 
 def test_the_results_download_as_the_form_says(written: TestClient) -> None:
     as_text = zipped(written, ['1', '3'])
-    written.post('/api/output/form', json=FORM)
+    written.post('/api/export/form', json=FORM)
     as_hdf5 = zipped(written, ['1', '3'])
 
     assert as_text == [
@@ -3655,8 +3688,8 @@ def test_the_results_download_as_the_form_says(written: TestClient) -> None:
 def test_a_published_row_shows_the_identifier_of_its_dataset(
     publishing: TestClient, scicat: Any
 ) -> None:
-    assert state(publishing)['output']['catalogue']
-    publishing.post('/api/output/form', json=FORM)
+    assert state(publishing)['export']['catalogue']
+    publishing.post('/api/export/form', json=FORM)
 
     done = publishing.post('/api/publish', json={'keys': ['2']}).json()
 
@@ -3677,7 +3710,7 @@ def test_a_published_row_shows_the_identifier_of_its_dataset(
 def test_a_form_refused_says_why(
     http: TestClient, form: dict[str, Any], message: str
 ) -> None:
-    refused = http.post('/api/output/form', json=form)
+    refused = http.post('/api/export/form', json=form)
 
     assert refused.status_code == 422
     assert message in refused.json()['message']
@@ -3691,7 +3724,7 @@ def test_a_form_refused_says_why(
         (
             FORM | {'owner': ''},
             ['1'],
-            'Not published: the output options name no owner',
+            'Not published: the export options name no owner',
         ),
     ],
 )
@@ -3702,7 +3735,7 @@ def test_a_refused_publication_says_why_and_publishes_nothing(
     keys: list[str],
     message: str,
 ) -> None:
-    publishing.post('/api/output/form', json=form)
+    publishing.post('/api/export/form', json=form)
 
     refused = publishing.post('/api/publish', json={'keys': keys})
 
@@ -3805,6 +3838,24 @@ def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
     }
 
 
+def test_the_map_lists_at_a_workflow_the_batches_that_its_batches_read(
+    chain: TestClient,
+) -> None:
+    mapped = chain.get('/api/map').json()
+
+    reads = {n['name']: n['reads'] for n in mapped['nodes']}
+    assert reads[PLAIN.name] == [
+        {
+            'source': 'offset-by',
+            'batch': {'label': 'find', 'title': 'Find'},
+            'spec': FIND.name,
+            'columns': [],
+            'outputs': ['offset'],
+        }
+    ]
+    assert reads[FIND.name] == reads[STAGED.name] == []
+
+
 def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     chained: Pages,
 ) -> None:
@@ -3884,6 +3935,245 @@ def test_the_rows_of_a_source_that_reads_two_batches_are_listed_from_both(
     )
 
 
+@pytest.fixture
+def read_again(manager: BatchManager, sample: Measure) -> Pages:
+    """
+    The pages of an intake of ``READ_AGAIN`` with the batch ``runs`` of a row
+    per run, ``again`` of ``runs``, and ``shifted`` of ``runs`` and ``again``.
+    """
+    sample(1, 'water')
+    intake = Intake(manager, sources=READ_AGAIN)
+    intake.create(FIND.name, title='Runs', source='runs', label='runs')
+    again_of(intake, 'runs', 'again')
+    intake.create(
+        PLAIN.name,
+        title='Shifted',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'again'},
+        label='shifted',
+    )
+    return Pages(intake)
+
+
+def again_of(intake: Intake, before: str, label: str) -> None:
+    """Make the batch ``label`` of the source ``again``, which reads ``before``."""
+    intake.create(
+        FIND.name,
+        title=label.title(),
+        source='again',
+        upstream={'before': before},
+        label=label,
+    )
+
+
+def chain_of(pages: Pages, label: str) -> tuple[list[list[str]], dict[str, list[str]]]:
+    """
+    The labels of the chain of ``label`` upstream, by level, and the labels
+    placed under each batch downstream.
+    """
+    chain = state(opened(pages, label))['chain']
+    assert chain['shown']['label'] == label
+    upstream = [[linked['label'] for linked in level] for level in chain['upstream']]
+    placed = {
+        above: [linked['label'] for linked in under]
+        for above, under in chain['placed'].items()
+    }
+    return upstream, placed
+
+
+def test_the_chain_puts_a_batch_read_after_the_batches_that_it_reads(
+    read_again: Pages,
+) -> None:
+    assert chain_of(read_again, 'shifted') == ([['runs'], ['again']], {})
+
+
+def test_two_batches_that_do_not_read_each_other_share_a_level_of_the_chain(
+    read_again: Pages,
+) -> None:
+    intake = read_again.intake
+    intake.create(FIND.name, title='Find', source='samples', label='find')
+    intake.create(
+        PLAIN.name,
+        title='Beside',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'find'},
+        label='beside',
+    )
+
+    assert chain_of(read_again, 'beside') == ([['find', 'runs']], {})
+
+
+def test_the_chain_holds_the_batches_placed_under_each_batch_downstream(
+    read_again: Pages,
+) -> None:
+    before = chain_of(read_again, 'runs')
+    again_of(read_again.intake, 'runs', 'other')
+    again_of(read_again.intake, 'other', 'next')
+
+    assert before == ([], {'runs': ['again'], 'again': ['shifted']})
+    assert chain_of(read_again, 'runs') == (
+        [],
+        {'runs': ['again', 'other'], 'again': ['shifted'], 'other': ['next']},
+    )
+
+
+def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
+    read_again: Pages,
+) -> None:
+    again_of(read_again.intake, 'again', 'next')
+    read_again.remove('again')
+
+    shown = state(opened(read_again, 'next'))
+
+    assert shown['chain']['upstream'] == [
+        [{'label': 'again', 'workflow': '', 'proposal': None, 'placed_with': []}]
+    ]
+    assert 'again' not in [b['label'] for b in shown['batches']]
+
+
+def test_a_batch_made_without_a_source_reads_none_and_a_source_may_read_it(
+    read_again: Pages,
+) -> None:
+    manager = read_again.intake.manager
+    table = manager.batch('runs').table()[['sample']]
+    manager.create(FIND.name, title='By hand', table=table, label='hand')
+    again_of(read_again.intake, 'hand', 'after')
+
+    assert chain_of(read_again, 'hand') == ([], {'hand': ['after']})
+    assert chain_of(read_again, 'after') == ([['hand']], {})
+
+
+def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
+    read_again: Pages,
+) -> None:
+    chain = state(opened(read_again, 'shifted'))['chain']
+
+    assert chain['upstream'] == [
+        [{'label': 'runs', 'workflow': 'Find', 'proposal': 'p1', 'placed_with': []}],
+        [{'label': 'again', 'workflow': 'Find', 'proposal': None, 'placed_with': []}],
+    ]
+    assert chain['shown'] == {
+        'label': 'shifted',
+        'workflow': 'Plain',
+        'proposal': None,
+        'placed_with': [],
+    }
+
+
+def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
+    read_again: Pages,
+) -> None:
+    page = opened(read_again, 'shifted')
+    now = state(page)
+    again_of(read_again.intake, 'shifted', 'later')
+
+    polled = page.get(
+        '/api/state', params={'after': now['revision'], 'start': now['start']}
+    )
+
+    assert polled.json()['chain']['placed'] == {
+        'shifted': [
+            {'label': 'later', 'workflow': 'Find', 'proposal': None, 'placed_with': []}
+        ]
+    }
+
+
+def test_the_demo_chain_of_subtracted_is_runs_then_iofq_without_a_proposal(
+    tmp_path: Path,
+) -> None:
+    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+
+    with client:
+        app = demo_app(client, definitions, header)
+        chain = state(batch_page(app, 'Subtracted'))['chain']
+        titles = {labelled(app, t): t for t in ('Runs', 'I(Q)')}
+
+    assert [[titles[b['label']] for b in level] for level in chain['upstream']] == [
+        ['Runs'],
+        ['I(Q)'],
+    ]
+    assert chain['upstream'][0][0]['proposal'] is None
+
+
+def test_a_cycle_of_reads_ends_the_chain_where_it_closes() -> None:
+    assert levels('a', {'a': ['b'], 'b': ['a']}) == [['b']]
+
+
+# The batch that a batch is placed under
+
+
+def test_a_batch_is_placed_under_the_batch_it_reads_that_is_furthest_down() -> None:
+    reads = {'runs': [], 'iofq': ['runs'], 'sub': ['runs', 'iofq']}
+
+    assert placed_under(reads) == {'runs': None, 'iofq': 'runs', 'sub': 'iofq'}
+    assert placed_under(reads | {'sub': ['iofq', 'runs']})['sub'] == 'iofq'
+
+
+def test_of_two_batches_read_on_one_level_a_batch_is_placed_under_the_first() -> None:
+    reads = {'runs': [], 'cans': [], 'sub': ['cans', 'runs']}
+
+    assert placed_under(reads)['sub'] == 'cans'
+
+
+def test_a_batch_whose_batch_read_was_removed_is_placed_under_none() -> None:
+    assert placed_under({'sub': ['gone']}) == {'sub': None}
+    assert placed_under({'runs': [], 'sub': ['gone', 'runs']})['sub'] == 'runs'
+
+
+def test_of_two_batches_that_read_each_other_the_first_is_placed_under_none() -> None:
+    placed = placed_under({'a': ['b'], 'b': ['a']})
+
+    assert placed == {'a': None, 'b': 'a'}
+    assert in_list_order(placed) == ['a', 'b']
+
+
+def test_the_list_holds_each_batch_then_those_placed_under_it_depth_first() -> None:
+    placed = {
+        'runs': None,
+        'cans': None,
+        'iofq': 'runs',
+        'sub': 'iofq',
+        'iofq-2': 'runs',
+    }
+
+    assert in_list_order(placed) == ['runs', 'iofq', 'sub', 'iofq-2', 'cans']
+
+
+def test_the_list_of_batches_is_in_list_order_and_states_where_each_is_placed(
+    read_again: Pages,
+) -> None:
+    again_of(read_again.intake, 'runs', 'other')
+
+    rows = state(opened(read_again, 'runs'))['batches']
+
+    assert [(b['label'], b['placed_under']) for b in rows] == [
+        ('runs', None),
+        ('again', 'runs'),
+        ('shifted', 'again'),
+        ('other', 'runs'),
+    ]
+
+
+def test_the_menu_of_a_batch_of_the_chain_holds_the_batches_placed_with_it(
+    read_again: Pages,
+) -> None:
+    again_of(read_again.intake, 'runs', 'other')
+
+    under = state(opened(read_again, 'runs'))['chain']['placed']['runs']
+    chain = state(opened(read_again, 'shifted'))['chain']
+    upstream = [linked for level in chain['upstream'] for linked in level]
+    shown = state(opened(read_again, 'other'))['chain']['shown']
+
+    labels = [linked['label'] for linked in under]
+    assert labels == ['again', 'other']
+    assert {
+        linked['label']: [n['label'] for n in linked['placed_with']]
+        for linked in upstream
+    } == {'runs': [], 'again': labels}
+    assert [n['label'] for n in shown['placed_with']] == labels
+    assert under == shown['placed_with']
+
+
 def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(
     chained: Pages, chain: TestClient
 ) -> None:
@@ -3911,7 +4201,7 @@ def test_a_source_json_that_cannot_be_read_leaves_the_list_of_batches(
     assert listed['Chain']['upstream'] == {'find': 'find'}
 
 
-def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(
+def test_a_cell_of_an_output_shows_its_row_and_its_full_text_has_the_new_batch_title(
     chained: Pages, chain: TestClient
 ) -> None:
     record = chained.intake.manager.batch('find').state()['1'].record
@@ -3920,9 +4210,11 @@ def test_a_cell_that_refers_to_an_output_names_its_row_and_the_batch_title_now(
 
     opened(chained, 'find').post('/api/batch', json={'title': 'Offsets'})
 
-    assert before['text'].startswith('row 1 of Find: Offset (')
+    assert before['text'] == 'row 1 of Find'
+    assert before['full_text'].startswith('row 1 of Find: Offset (')
     assert before['outputs'] == [f'{record.id}.offset']
-    assert rows(chain)['2']['cells']['offset']['text'].startswith('row 1 of Offsets')
+    after = rows(chain)['2']['cells']['offset']
+    assert after['full_text'].startswith('row 1 of Offsets')
 
 
 def test_a_choice_from_a_result_names_its_row_and_batch_and_sets_the_setting(

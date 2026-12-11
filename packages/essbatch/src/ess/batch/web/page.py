@@ -42,7 +42,7 @@ import uuid
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pandas as pd
 from pydantic import BaseModel
@@ -53,13 +53,21 @@ from ess.apps.plotting import evaluate
 from ess.apps.records import Status
 
 from .. import definition, frames, plots
-from ..definition import OutputOptions
+from ..definition import ExportOptions
 from ..export import export_table
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
 from ..state import RowState, publishable, to_reduce
-from ..table import KEY, NAME, cell_of, read_table, row_names, write_table
+from ..table import (
+    KEY,
+    NAME,
+    as_request,
+    cell_of,
+    read_table,
+    row_names,
+    write_table,
+)
 from ..templates import checked_settings, load_template, settings_text
 from . import forms, view
 from .draft import Draft
@@ -89,6 +97,16 @@ if TYPE_CHECKING:
 _ENDED = (Status.FAILED, Status.CANCELLED)
 _DRAWN = 12
 """How many results the plot shows when no row is selected."""
+
+
+class _Texts(NamedTuple):
+    """What a cell shows, and its full label for the tooltip."""
+
+    text: str
+    full_text: str
+
+
+_NO_TEXT = _Texts('', '')
 
 
 def _rows(n: int) -> str:
@@ -309,11 +327,24 @@ class Page:
         )
         may = set(publishable(states))
         batches = self.pages.titles()
+        # An empty cell is shown empty, not as the setting or default that the
+        # request uses.
+        given = {
+            key: {c: v for c, v in requested[key].items() if c in states[key].overrides}
+            for key in requested
+        }
+        # A default of None shows as an empty cell, not as "none".
+        defaults = as_request(
+            batch.spec.params,
+            {c: cell_of(v) for c, v in batch.empty().items() if v is not None},
+        )
+        shown, shown_defaults = self._shown(given, defaults)
         rows = [
             self._row(
                 key,
                 cells,
-                requested[key],
+                given[key],
+                shown[key],
                 named[key],
                 states[key],
                 unsubmitted.get(key, ''),
@@ -338,12 +369,13 @@ class Page:
             for e in (*unusable, *self._submit_errors)
             if not e.request_key and e.loc not in asked
         )
-        empty = batch.empty()
         header = self.pages.intake.manager.headers()[self.label]
+        listed = self.pages.batches().rows
         return State(
             revision=self.revision,
             start=self.start,
-            batches=self.pages.batches().rows,
+            batches=listed,
+            chain=self.pages.chain(self.label, listed),
             label=self.label,
             title=header.title,
             header=HeaderShown(
@@ -361,8 +393,8 @@ class Page:
                     description=batch.spec.params.model_fields[c].description,
                     editor=forms.editor(self._cells.fields[c]),
                     from_source=c in batch.source_columns,
-                    # as a cell that holds it shows it
-                    default=self._cell_text(c, cell_of(empty[c])) if c in empty else '',
+                    default=shown_defaults.get(c, _NO_TEXT).text,
+                    default_full_text=shown_defaults.get(c, _NO_TEXT).full_text,
                 )
                 for c in columns
             ],
@@ -385,7 +417,7 @@ class Page:
             ],
             follow=self.pages.last_step.shown(self.label),
             files_problem=self.pages.listing.failure,
-            output=view.output(
+            export=view.export(
                 self.pages.writing,
                 self.label,
                 table.columns,
@@ -409,11 +441,40 @@ class Page:
         listing = self.pages.listing
         return view.cell_text(listing, self.batch.spec.params, name, cell)
 
+    def _shown(
+        self, given: Mapping[str, Mapping[str, Any]], defaults: Mapping[str, Any]
+    ) -> tuple[dict[str, dict[str, _Texts]], dict[str, _Texts]]:
+        """
+        The texts of each cell of ``given``, by row and column, and of the
+        value of an empty cell of each column of ``defaults``.
+        """
+        listing = self.pages.listing
+        fields = self.batch.spec.params.model_fields
+        shown: dict[str, dict[str, _Texts]] = {key: {} for key in given}
+        shown_defaults: dict[str, _Texts] = {}
+        for c in self.batch.parameter_columns:
+            keys = [key for key, cells in given.items() if c in cells]
+            values = [given[k][c] for k in keys]
+            if c in defaults:
+                values.append(defaults[c])
+            texts = [
+                _Texts(text, listing.text(value))
+                for value, text in zip(
+                    values, listing.column_texts(values, fields[c]), strict=True
+                )
+            ]
+            if c in defaults:
+                shown_defaults[c] = texts.pop()
+            for key, text in zip(keys, texts, strict=True):
+                shown[key][c] = text
+        return shown, shown_defaults
+
     def _row(
         self,
         key: str,
         cells: Mapping[str, Any],
-        requested: Mapping[str, Any],
+        given: Mapping[str, Any],
+        shown: Mapping[str, _Texts],
         name: str,
         state: RowState,
         unsubmitted: str,
@@ -427,9 +488,6 @@ class Page:
         record = state.record
         failure = '' if record is None else failures.get(record.id, '')
         reason, changed = view.reason(state, problems, unsubmitted, failure, titles)
-        # An empty cell is shown empty, not as the setting or default that the
-        # request uses.
-        given = {c: requested[c] for c in requested if c in state.overrides}
         pid = '' if record is None else published.get(record.id, '')
         return Row(
             key=key,
@@ -450,7 +508,8 @@ class Page:
                 **{
                     c: Cell(
                         value=forms.cell(self._cells.fields[c], given.get(c, UNSET)),
-                        text=view.text(self.pages.listing, given.get(c, UNSET)),
+                        text=shown.get(c, _NO_TEXT).text,
+                        full_text=shown.get(c, _NO_TEXT).full_text,
                         problem=problems.get(c),
                         outputs=view.outputs(given.get(c, UNSET)),
                     )
@@ -464,7 +523,8 @@ class Page:
         field = self._note_fields.get(name)
         value = None if field is None else forms.note_cell(field, cell)
         shown = cell if value is None else value
-        return Cell(value=value, text='' if shown is None else str(shown))
+        text = '' if shown is None else str(shown)
+        return Cell(value=value, text=text, full_text=text)
 
     def _placed(self, error: FieldError, keys: Iterable[str]) -> bool:
         """Whether a cell of a row of ``keys``, or a setting, can show ``error``."""
@@ -817,24 +877,24 @@ class Page:
             ) from None
         return 'Saved.'
 
-    # The output
+    # The export
 
     @_action
-    def set_output_form(self, fields: Mapping[str, Any]) -> str:
+    def set_export_form(self, fields: Mapping[str, Any]) -> str:
         """
-        Set the output options of the batch from the fields of the tab
-        "Output" (:meth:`~..writing.Writing.set_options`).
+        Set the export options of the batch from the fields of the tab
+        "Export" (:meth:`~..writing.Writing.set_options`).
         """
         with reject_on_error('Not applied'):
             self.pages.writing.set_options(
-                self.label, OutputOptions.model_validate(fields)
+                self.label, ExportOptions.model_validate(fields)
             )
-        return 'Applied the output options.'
+        return 'Applied the export options.'
 
     @_action
     def publish(self, keys: Sequence[str]) -> str:
         """
-        Publish the result of each row of ``keys`` with the output options
+        Publish the result of each row of ``keys`` with the export options
         (:meth:`~..publish.Publisher.publish`).
 
         If the publisher rejects the request, nothing is published. If an
@@ -1012,7 +1072,7 @@ class Page:
     def results_file(self, keys: Sequence[str]) -> bytes:
         """
         A zip of the results of the done rows among ``keys``, or of all rows,
-        written with the output options (:meth:`~..writing.Writing.by_options`),
+        written with the export options (:meth:`~..writing.Writing.by_options`),
         with the rows as ``results.csv``.
         """
         batch = self.batch

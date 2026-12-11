@@ -426,6 +426,23 @@ The sources of ADR 0016: ``runs`` makes a batch of :data:`FIND` with a row per
 run, ``paired`` reads columns of that batch, and ``shifted`` reads them and an
 output of a second batch of :data:`FIND`, such as one of ``samples``.
 """
+
+
+class SampleRead(BaseModel):
+    sample: RunFile
+
+
+def again(before: pd.DataFrame) -> pd.DataFrame:
+    """A row per row of ``before``, with its sample."""
+    return before[['sample']]
+
+
+AGAIN = RowSource(again, fills=SampleFills, reads={'before': SampleRead})
+READ_AGAIN = {**FROM_RUNS, 'again': AGAIN}
+"""
+The sources of :data:`FROM_RUNS`, and ``again``, which reads any batch with a
+column ``sample``: batches of ``again`` read each other in a chain of any length.
+"""
 STAGED_NAMES = frozenset({STAGED.name})
 """The specs whose batches run through a stage."""
 

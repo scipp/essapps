@@ -4,11 +4,15 @@
 The map of the workflows of a workspace, :func:`workflow_map`, as pydantic
 models. The page receives them as JSON, and ``essbatch map`` writes them.
 
-The map holds, per parameter of each workflow, the outputs that may fill it.
-Each workflow is placed in a column. The page (``web/static/map.js``) derives
-from the parameters an arrow per pair of workflows and draws it between the
-nodes as they are laid out. An arrow whose consumer is not right of its
-producer closes a cycle.
+The map holds, per parameter of each workflow, the outputs that may fill it,
+and per workflow the batches that the row sources of its batches read. The
+first relation follows from the specs; the second from the batches made, so
+it is empty until a batch is made from a source that reads one. Each workflow
+is placed in a column. The page (``web/static/map.js``) derives from both an
+arrow per pair of workflows and draws it between the nodes as they are laid
+out. An arrow whose consumer is not right of its producer closes a cycle.
+
+Guide: ``ess/batch/web/README.md``, "The map of the workflows".
 """
 
 from __future__ import annotations
@@ -16,16 +20,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pydantic import BaseModel
 
 from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import Edge, field_references
 
-from .source import RowSource, can_fill, can_read, outputs_read
+from .source import RowSource, can_fill, can_read, columns_read, outputs_read
 
 if TYPE_CHECKING:
+    from .intake import Intake
     from .manager import BatchManager
 
 
@@ -108,12 +113,36 @@ class Unmet(BaseModel):
     batches: list[BatchChoice]
 
 
+class BatchRead(BaseModel):
+    """
+    A batch that ``source``, the row source of a batch of the node, reads.
+
+    ``spec`` is the workflow of the batch read. ``columns`` and ``outputs``
+    are what ``source`` reads of it (:attr:`~ess.batch.source.RowSource.reads`);
+    both are empty if the source is not registered.
+    """
+
+    source: str
+    batch: BatchChoice
+    spec: str
+    columns: list[str]
+    outputs: list[str]
+
+
+class MadeFrom(NamedTuple):
+    """The row source of a batch, and the label of each batch it reads, by name."""
+
+    source: str
+    upstream: Mapping[str, str]
+
+
 class WorkflowNode(BaseModel):
     """
     A workflow of the map, by spec name, in its ``column``, counted from 0.
 
     ``needs`` are the parameters that hold a reference or a file, ``gives``
-    the outputs. ``sources`` are the row sources that fit it.
+    the outputs. ``sources`` are the row sources that fit it, ``reads`` the
+    batches that the row sources of its batches read, each once.
     """
 
     name: str
@@ -124,10 +153,14 @@ class WorkflowNode(BaseModel):
     gives: list[Output]
     sources: list[str]
     batches: list[BatchChoice]
+    reads: list[BatchRead]
 
 
 class WorkflowMap(BaseModel):
-    """The workflows, by column, with the outputs that may fill their parameters."""
+    """
+    The workflows, by column, with the outputs that may fill their parameters.
+    In a column, the workflows whose batches are read come first.
+    """
 
     nodes: list[WorkflowNode]
 
@@ -137,6 +170,7 @@ def workflow_map(
     sources: Mapping[str, RowSource],
     batches: Iterable[tuple[BatchChoice, WorkflowSpec[Any, Any]]],
     with_results: AbstractSet[str],
+    made_from: Mapping[str, MadeFrom] | None = None,
 ) -> WorkflowMap:
     """
     The map of ``specs``, one node per spec, with the row sources that fit
@@ -150,16 +184,32 @@ def workflow_map(
     required parameter is :attr:`WorkflowNode.unmet` unless a batch of a
     workflow that gives it is among them.
 
+    ``made_from`` holds, by label, how a batch made from a row source was made.
+    A batch read that is not among ``batches`` is left out of
+    :attr:`WorkflowNode.reads`.
+
     Raises ``ValueError`` if two specs have the same name.
     """
     if len({s.name for s in specs}) < len(specs):
         raise ValueError('two specs of the same name')
+    batches = list(batches)
     found = edges(specs)
     name = {_key(s): s.name for s in specs}
+    reads = _reads(sources, batches, made_from or {})
+    # The links of the rows come first: where an output closes a cycle with
+    # them, the batches that exist decide the columns.
     links = dict.fromkeys(
-        (name[e.producer], name[e.consumer]) for e in found if e.producer != e.consumer
+        [
+            *((r.spec, n) for n, read in reads.items() for r in read if r.spec != n),
+            *(
+                (name[e.producer], name[e.consumer])
+                for e in found
+                if e.producer != e.consumer
+            ),
+        ]
     )
-    column = _columns(list(name.values()), list(links))
+    names = list(name.values())
+    column = _columns(names, [link for link in links if set(link) <= set(names)])
     needed = _needs(specs, sources, found, column)
     held: dict[str, list[BatchChoice]] = {n: [] for n in needed}
     for b, of in batches:
@@ -195,10 +245,48 @@ def workflow_map(
             ],
             sources=[n for n, source in sources.items() if can_fill(source, spec)],
             batches=held[spec.name],
+            reads=reads.get(spec.name, []),
         )
         for spec in specs
     ]
-    return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column))
+    read = {r.spec for node in nodes for r in node.reads}
+    return WorkflowMap(
+        nodes=sorted(nodes, key=lambda node: (node.column, node.name not in read))
+    )
+
+
+def _reads(
+    sources: Mapping[str, RowSource],
+    batches: Sequence[tuple[BatchChoice, WorkflowSpec[Any, Any]]],
+    made_from: Mapping[str, MadeFrom],
+) -> dict[str, list[BatchRead]]:
+    """:attr:`WorkflowNode.reads` of each workflow of ``batches``, by spec name."""
+    of = {b.label: (b, spec) for b, spec in batches}
+    reads: dict[str, list[BatchRead]] = {}
+    for label, made in made_from.items():
+        if label not in of:
+            continue
+        models = s.batches_read if (s := sources.get(made.source)) else {}
+        for read_as, read_label in made.upstream.items():
+            if read_label not in of:
+                continue
+            batch, spec = of[read_label]
+            columns, outputs = [], []
+            if (model := models.get(read_as)) is not None:
+                columns = list(columns_read(model))
+                with suppress(ValueError):
+                    outputs = list(outputs_read(model, spec).values())
+            read = BatchRead(
+                source=made.source,
+                batch=batch,
+                spec=spec.name,
+                columns=columns,
+                outputs=outputs,
+            )
+            node = reads.setdefault(of[label][1].name, [])
+            if read not in node:
+                node.append(read)
+    return reads
 
 
 def _needs(
@@ -270,25 +358,31 @@ def _key(spec: WorkflowSpec[Any, Any]) -> str:
     return f'{spec.name}/v{spec.version}'
 
 
-def workspace_map(
-    manager: BatchManager, sources: Mapping[str, RowSource]
-) -> WorkflowMap:
+def workspace_map(intake: Intake) -> WorkflowMap:
     """
-    The map of the specs that ``manager`` binds, a node per name in the
-    version that a new batch gets, with ``sources`` and the batches of each
-    (:func:`workflow_map`). A batch that cannot be loaded is left out.
+    The map of the specs that the manager of ``intake`` binds, a node per name
+    in the version that a new batch gets, with the row sources of ``intake``
+    and the batches of each (:func:`workflow_map`). A batch that cannot be
+    loaded is left out; one whose ``source.json`` cannot be read reads none.
     """
+    manager = intake.manager
     read, _ = manager.read_each(
         lambda batch: (
             batch.spec,
             any(s.result_readable for s in batch.state(compare=False).values()),
         )
     )
+    made_from: dict[str, MadeFrom] = {}
+    for label in read:
+        with suppress(ValueError):
+            if (source := intake.row_source(label)) is not None:
+                made_from[label] = MadeFrom(source, intake.upstream(label))
     return workflow_map(
         manager.specs(),
-        sources,
+        intake.sources,
         _choices(manager, {label: spec for label, (spec, _) in read.items()}),
         {label for label, (_, readable) in read.items() if readable},
+        made_from,
     )
 
 
