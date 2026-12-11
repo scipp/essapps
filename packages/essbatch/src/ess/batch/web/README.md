@@ -229,7 +229,7 @@ A batch that reads the batch shown is not always in its chain downstream: a batc
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
 The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
-A title upstream shortens to 3em and no further, so that it stays to click, and so does a title before a caret, so that the caret stays whole. The batches downstream go from the end of the chain. The batch shown shortens last: first its count of rows goes, then its title shortens.
+A title before a caret shortens to 3em and no further, so that the caret stays whole. The batches downstream go from the end of the chain. The batch shown shortens last: first its count of rows goes, then its title shortens.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
 A click on a batch, in the list, on the map or in the chain, shows its rows.
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
