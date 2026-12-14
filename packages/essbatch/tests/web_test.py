@@ -38,9 +38,9 @@ from ess.batch.definition import (
     Key,
 )
 from ess.batch.web import Pages, create_app, demo, pages_of
-from ess.batch.web.chain import in_list_order, levels, placed_under
+from ess.batch.web.chain import in_list_order, placed_under
 from ess.batch.web.errors import NotFound, Rejected
-from ess.batch.web.models import NewBatch
+from ess.batch.web.models import NewBatch, Placeholder
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
@@ -2703,6 +2703,9 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'title': 'Other',
             'description': 'The second series',
             'follows': True,
+            'spec': STAGED.name,
+            'workflow': 'Staged',
+            'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
             'placed_under': None,
@@ -2713,6 +2716,9 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'title': 'Scan',
             'description': '',
             'follows': False,
+            'spec': STAGED.name,
+            'workflow': 'Staged',
+            'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
             'placed_under': None,
@@ -3371,7 +3377,7 @@ def test_a_batch_whose_rows_cannot_be_read_answers_422_and_the_list_stays(
     assert shown.status_code == 422
     assert shown.json()['message'].startswith(f'Cannot show {label}: ')
     listed = opened(pages, label).get('/api/batches').json()['rows']
-    assert [b['title'] for b in listed] == ['Odd']
+    assert [(b['title'], b['spec'], b['workflow']) for b in listed] == [('Odd', '', '')]
 
 
 def test_a_batch_shows_while_the_files_cannot_be_listed(
@@ -3897,10 +3903,12 @@ def read_again(manager: BatchManager, sample: Measure) -> Pages:
     return Pages(intake)
 
 
-def again_of(intake: Intake, before: str, label: str) -> None:
+def again_of(
+    intake: Intake, before: str, label: str, spec: WorkflowSpec[Any, Any] = FIND
+) -> None:
     """Make the batch ``label`` of the source ``again``, which reads ``before``."""
     intake.create(
-        FIND.name,
+        spec.name,
         title=label.title(),
         source='again',
         upstream={'before': before},
@@ -3908,81 +3916,17 @@ def again_of(intake: Intake, before: str, label: str) -> None:
     )
 
 
-NO_EXPORT = {'export': None, 'chip': '', 'exported': None}
-"""What the chain states of a batch that is no export batch, beyond its label."""
-
-
-def chain_of(pages: Pages, label: str) -> tuple[list[list[str]], dict[str, list[str]]]:
-    """
-    The labels of the chain of ``label`` upstream, by level, and the labels
-    placed under each batch downstream.
-    """
-    chain = state(opened(pages, label))['chain']
-    assert chain['shown']['label'] == label
-    upstream = [[linked['label'] for linked in level] for level in chain['upstream']]
-    placed = {
-        above: [linked['label'] for linked in under]
-        for above, under in chain['placed'].items()
-    }
-    return upstream, placed
-
-
-def test_the_chain_puts_a_batch_read_after_the_batches_that_it_reads(
-    read_again: Pages,
-) -> None:
-    assert chain_of(read_again, 'shifted') == ([['runs'], ['again']], {})
-
-
-def test_two_batches_that_do_not_read_each_other_share_a_level_of_the_chain(
-    read_again: Pages,
-) -> None:
-    intake = read_again.intake
-    intake.create(FIND.name, title='Find', source='samples', label='find')
-    intake.create(
-        PLAIN.name,
-        title='Beside',
-        source='shifted',
-        upstream={'runs': 'runs', 'find': 'find'},
-        label='beside',
-    )
-
-    assert chain_of(read_again, 'beside') == ([['find', 'runs']], {})
-
-
-def test_the_chain_holds_the_batches_placed_under_each_batch_downstream(
-    read_again: Pages,
-) -> None:
-    before = chain_of(read_again, 'runs')
-    again_of(read_again.intake, 'runs', 'other')
-    again_of(read_again.intake, 'other', 'next')
-
-    assert before == ([], {'runs': ['again'], 'again': ['shifted']})
-    assert chain_of(read_again, 'runs') == (
-        [],
-        {'runs': ['again', 'other'], 'again': ['shifted'], 'other': ['next']},
-    )
-
-
-def test_a_batch_read_that_was_removed_stays_in_the_chain_without_a_batch(
+def test_a_batch_whose_batch_read_was_removed_still_states_its_label(
     read_again: Pages,
 ) -> None:
     again_of(read_again.intake, 'again', 'next')
     read_again.remove('again')
 
-    shown = state(opened(read_again, 'next'))
+    listed = {b.label: b for b in read_again.batches().rows}
 
-    assert shown['chain']['upstream'] == [
-        [
-            {
-                'label': 'again',
-                'workflow': '',
-                'proposal': None,
-                'placed_with': [],
-                **NO_EXPORT,
-            }
-        ]
-    ]
-    assert 'again' not in [b['label'] for b in shown['batches']]
+    assert listed['next'].upstream == {'before': 'again'}
+    assert listed['next'].placed_under is None
+    assert 'again' not in listed
 
 
 def test_a_batch_made_without_a_source_reads_none_and_a_source_may_read_it(
@@ -3993,42 +3937,25 @@ def test_a_batch_made_without_a_source_reads_none_and_a_source_may_read_it(
     manager.create(FIND.name, title='By hand', table=table, label='hand')
     again_of(read_again.intake, 'hand', 'after')
 
-    assert chain_of(read_again, 'hand') == ([], {'hand': ['after']})
-    assert chain_of(read_again, 'after') == ([['hand']], {})
+    listed = {b.label: b for b in read_again.batches().rows}
+
+    assert (listed['hand'].upstream, listed['hand'].placed_under) == ({}, None)
+    assert (listed['after'].upstream, listed['after'].placed_under) == (
+        {'before': 'hand'},
+        'hand',
+    )
 
 
-def test_the_chain_states_each_workflow_and_the_proposal_of_the_files_read(
+def test_the_list_states_each_workflow_and_the_proposal_of_the_files_read(
     read_again: Pages,
 ) -> None:
-    chain = state(opened(read_again, 'shifted'))['chain']
+    listed = state(opened(read_again, 'shifted'))['batches']
 
-    assert chain['upstream'] == [
-        [
-            {
-                'label': 'runs',
-                'workflow': 'Find',
-                'proposal': 'p1',
-                'placed_with': [],
-                **NO_EXPORT,
-            }
-        ],
-        [
-            {
-                'label': 'again',
-                'workflow': 'Find',
-                'proposal': None,
-                'placed_with': [],
-                **NO_EXPORT,
-            }
-        ],
+    assert [(b['label'], b['spec'], b['workflow'], b['proposal']) for b in listed] == [
+        ('runs', FIND.name, 'Find', 'p1'),
+        ('again', FIND.name, 'Find', None),
+        ('shifted', PLAIN.name, 'Plain', None),
     ]
-    assert chain['shown'] == {
-        'label': 'shifted',
-        'workflow': 'Plain',
-        'proposal': None,
-        **NO_EXPORT,
-        'placed_with': [],
-    }
 
 
 def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
@@ -4042,38 +3969,201 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
         '/api/state', params={'after': now['revision'], 'start': now['start']}
     )
 
-    assert polled.json()['chain']['placed'] == {
-        'shifted': [
-            {
-                'label': 'later',
-                'workflow': 'Find',
-                'proposal': None,
-                'placed_with': [],
-                **NO_EXPORT,
-            }
-        ]
-    }
+    (later,) = [b for b in polled.json()['batches'] if b['label'] == 'later']
+    assert (later['upstream'], later['placed_under']) == (
+        {'before': 'shifted'},
+        'shifted',
+    )
 
 
-def test_the_demo_chain_of_subtracted_is_runs_then_iofq_without_a_proposal(
-    tmp_path: Path,
+# The header network
+
+
+def test_the_network_has_the_columns_of_the_map_with_specs_without_batches(
+    read_again: Pages,
 ) -> None:
-    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+    columns = state(opened(read_again, 'shifted'))['network']['columns']
 
+    assert columns == {
+        STAGED.name: 1,
+        PLAIN.name: 1,
+        FIND.name: 0,
+        'series': 2,
+        'repeated': 2,
+    }
+    assert columns == {node.name: node.column for node in read_again.map().nodes}
+
+
+def test_where_a_batch_read_closes_a_cycle_with_the_specs_the_batch_read_decides(
+    read_again: Pages, client: Client
+) -> None:
+    manager = read_again.intake.manager
+    manager.create(PLAIN.name, title='By hand', table=toys.rows(client), label='hand')
+    again_of(read_again.intake, 'hand', 'after')
+
+    columns = state(opened(read_again, 'after'))['network']['columns']
+
+    assert (columns[PLAIN.name], columns[FIND.name], columns[STAGED.name]) == (0, 1, 2)
+    assert columns == {node.name: node.column for node in read_again.map().nodes}
+
+
+def test_where_batch_reads_close_a_cycle_the_network_has_the_columns_of_the_map(
+    read_again: Pages,
+) -> None:
+    # Plain reads Find, Staged reads Plain, and Plain reads Staged.
+    again_of(read_again.intake, 'runs', 'x1', PLAIN)
+    again_of(read_again.intake, 'x1', 'x2', STAGED)
+    again_of(read_again.intake, 'x2', 'x3', PLAIN)
+
+    columns = state(opened(read_again, 'x3'))['network']['columns']
+
+    assert (columns[FIND.name], columns[STAGED.name], columns[PLAIN.name]) == (0, 1, 2)
+    assert columns == {node.name: node.column for node in read_again.map().nodes}
+
+
+def test_without_export_specs_the_network_has_no_export_column(
+    read_again: Pages,
+) -> None:
+    assert state(opened(read_again, 'shifted'))['network']['export_column'] is None
+
+
+@pytest.fixture
+def demo_subtracted(tmp_path: Path) -> dict[str, Any]:
+    """The state of the page of Subtracted of the demo."""
+    client, definitions, header = demo.open_demo(tmp_path, samples=2)
     with client:
         app = demo_app(client, definitions, header)
-        chain = state(batch_page(app, 'Subtracted'))['chain']
-        titles = {labelled(app, t): t for t in ('Runs', 'I(Q)')}
+        return state(batch_page(app, 'Subtracted'))
 
-    assert [[titles[b['label']] for b in level] for level in chain['upstream']] == [
-        ['Runs'],
-        ['I(Q)'],
+
+def test_the_demo_network_puts_the_exports_in_the_column_after_all_others(
+    demo_subtracted: dict[str, Any],
+) -> None:
+    network = demo_subtracted['network']
+    columns = network['columns']
+    exports = {n: c for n, c in columns.items() if n.startswith('export-')}
+    assert {n: c for n, c in columns.items() if n not in exports} == {
+        'demo-run': 0,
+        'demo-iofq': 1,
+        'demo-subtract': 2,
+    }
+    assert exports
+    assert set(exports.values()) == {network['export_column']} == {3}
+
+
+def test_the_demo_batches_state_no_proposal(demo_subtracted: dict[str, Any]) -> None:
+    assert [b['proposal'] for b in demo_subtracted['batches']] == [None, None, None]
+
+
+# The summaries and the placeholders of the counts
+
+
+def test_a_batch_has_a_summary_only_where_its_spec_has_one(
+    intake: Intake, label: str, batch: Batch, client: Client
+) -> None:
+    batch.set_table(toys.rows(client))
+    intake.manager.create(PLAIN.name, title='Other', label='other')
+    pages = Pages(intake, summaries={STAGED.name: lambda t: f'{len(t)} rows'})
+
+    assert pages.counts().summaries == {label: f'{len(batch.table())} rows'}
+    assert Pages(intake).counts().summaries == {}
+
+
+def test_an_error_of_a_summary_is_raised_and_not_taken_for_a_batch_that_failed(
+    intake: Intake, label: str
+) -> None:
+    def broken(table: pd.DataFrame) -> str:
+        raise ValueError('a bug')
+
+    pages = Pages(intake, summaries={STAGED.name: broken})
+
+    with pytest.raises(ValueError, match='a bug'):
+        pages.counts()
+
+
+def placeholder(
+    spec: WorkflowSpec[Any, Any],
+    source: str,
+    after: str | None = None,
+    read: str | None = None,
+) -> Placeholder:
+    return Placeholder(
+        spec=spec.name, workflow=spec.title, after=after, source=source, read=read
+    )
+
+
+def test_a_workflow_without_a_batch_has_a_placeholder_of_a_source_that_reads_none(
+    manager: BatchManager,
+) -> None:
+    chained = Pages(Intake(manager, sources=CHAINED))
+    read_again = Pages(Intake(manager, sources=READ_AGAIN))
+
+    assert chained.counts().placeholders == [
+        placeholder(STAGED, 'pairs'),
+        placeholder(PLAIN, 'pairs'),
+        placeholder(FIND, 'samples'),
     ]
-    assert chain['upstream'][0][0]['proposal'] is None
+    assert read_again.counts().placeholders == [
+        placeholder(STAGED, 'runs'),
+        placeholder(PLAIN, 'runs'),
+        placeholder(FIND, 'runs'),
+    ]
 
 
-def test_a_cycle_of_reads_ends_the_chain_where_it_closes() -> None:
-    assert levels('a', {'a': ['b'], 'b': ['a']}) == [['b']]
+def test_a_workflow_without_a_batch_has_no_placeholder_of_a_source_that_reads_one(
+    manager: BatchManager,
+) -> None:
+    sources = {'offset-by': toys.OFFSET_BY, 'pairs': toys.PAIRS}
+
+    placeholders = Pages(Intake(manager, sources=sources)).counts().placeholders
+
+    assert placeholders == [placeholder(STAGED, 'pairs'), placeholder(PLAIN, 'pairs')]
+
+
+def test_a_batch_that_cannot_be_counted_counts_as_no_batch_for_the_placeholders(
+    chained: Pages, client: Client, definitions: FolderDefinitions
+) -> None:
+    definitions.save(TABLE.key('find'), {'nonsense': 1})
+    manager = BatchManager(client, definitions=definitions)
+
+    counted = Pages(Intake(manager, sources=CHAINED)).counts()
+
+    assert list(counted.failed) == ['find']
+    assert counted.placeholders == [
+        placeholder(STAGED, 'pairs'),
+        placeholder(PLAIN, 'pairs'),
+        placeholder(FIND, 'samples'),
+    ]
+
+
+def test_a_placeholder_follows_each_batch_that_a_source_of_a_workflow_can_read(
+    chained: Pages,
+) -> None:
+    assert chained.counts().placeholders == [
+        placeholder(STAGED, 'offset-by', after='find', read='find'),
+        placeholder(PLAIN, 'offset-by', after='find', read='find'),
+    ]
+
+
+def test_a_placeholder_goes_once_a_batch_of_its_workflow_reads_its_batch(
+    chained: Pages, chain: TestClient
+) -> None:
+    assert chained.counts().placeholders == [
+        placeholder(STAGED, 'offset-by', after='find', read='find'),
+    ]
+
+
+def test_a_batch_has_one_placeholder_per_workflow_of_the_first_source_and_read(
+    read_again: Pages,
+) -> None:
+    for label in ('again', 'shifted'):
+        read_again.remove(label)
+
+    assert read_again.counts().placeholders == [
+        placeholder(STAGED, 'paired', after='runs', read='runs'),
+        placeholder(PLAIN, 'paired', after='runs', read='runs'),
+        placeholder(FIND, 'again', after='runs', read='before'),
+    ]
 
 
 # The batch that a batch is placed under
@@ -4129,26 +4219,6 @@ def test_the_list_of_batches_is_in_list_order_and_states_where_each_is_placed(
         ('shifted', 'again'),
         ('other', 'runs'),
     ]
-
-
-def test_the_menu_of_a_batch_of_the_chain_holds_the_batches_placed_with_it(
-    read_again: Pages,
-) -> None:
-    again_of(read_again.intake, 'runs', 'other')
-
-    under = state(opened(read_again, 'runs'))['chain']['placed']['runs']
-    chain = state(opened(read_again, 'shifted'))['chain']
-    upstream = [linked for level in chain['upstream'] for linked in level]
-    shown = state(opened(read_again, 'other'))['chain']['shown']
-
-    labels = [linked['label'] for linked in under]
-    assert labels == ['again', 'other']
-    assert {
-        linked['label']: [n['label'] for n in linked['placed_with']]
-        for linked in upstream
-    } == {'runs': [], 'again': labels}
-    assert [n['label'] for n in shown['placed_with']] == labels
-    assert under == shown['placed_with']
 
 
 def test_the_list_of_batches_states_the_batch_that_the_source_of_each_reads(

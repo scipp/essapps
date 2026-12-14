@@ -384,7 +384,7 @@ class Page:
             revision=self.revision,
             start=self.start,
             batches=listed,
-            chain=self.pages.chain(self.label, listed),
+            network=self.pages.network(listed),
             label=self.label,
             title=header.title,
             header=HeaderShown(
@@ -393,7 +393,7 @@ class Page:
                 description=header.description,
             ),
             application=self.pages.title,
-            folder=self.pages.folder,
+            workspace=self.pages.workspace,
             notes=self._note_columns,
             columns=[
                 Column(

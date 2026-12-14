@@ -17,7 +17,7 @@ Guide: ``ess/batch/web/README.md``, "The map of the workflows".
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -195,22 +195,14 @@ def workflow_map(
         raise ValueError('two specs of the same name')
     batches = list(batches)
     found = edges(specs)
-    name = {_key(s): s.name for s in specs}
-    reads = _reads(sources, batches, made_from or {})
-    # The links of the rows come first: where an output closes a cycle with
-    # them, the batches that exist decide the columns.
-    links = dict.fromkeys(
-        [
-            *((r.spec, n) for n, read in reads.items() for r in read if r.spec != n),
-            *(
-                (name[e.producer], name[e.consumer])
-                for e in found
-                if e.producer != e.consumer
-            ),
-        ]
+    made_from = made_from or {}
+    reads = _reads(sources, batches, made_from)
+    column = workflow_columns(
+        [s.name for s in specs],
+        {b.label: spec.name for b, spec in batches},
+        {label: made.upstream for label, made in made_from.items()},
+        _links(specs, found),
     )
-    names = list(name.values())
-    column = _columns(names, [link for link in links if set(link) <= set(names)])
     needed = _needs(specs, sources, found, column)
     held: dict[str, list[BatchChoice]] = {n: [] for n in needed}
     for b, of in batches:
@@ -354,6 +346,22 @@ def _outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> set[str]:
     return found
 
 
+def spec_links(specs: Sequence[WorkflowSpec[Any, Any]]) -> list[tuple[str, str]]:
+    """
+    The links between ``specs`` (:func:`ess.spec.edges`), as spec names of
+    producer and consumer, which :func:`workflow_columns` accepts.
+    """
+    return _links(specs, edges(specs))
+
+
+def _links(
+    specs: Sequence[WorkflowSpec[Any, Any]], found: Iterable[Edge]
+) -> list[tuple[str, str]]:
+    """:func:`spec_links` from ``found``, the edges of ``specs``."""
+    name = {_key(s): s.name for s in specs}
+    return [(name[e.producer], name[e.consumer]) for e in found]
+
+
 def _key(spec: WorkflowSpec[Any, Any]) -> str:
     """``spec`` as :func:`ess.spec.edges` names it: ``'iofq/v1'``."""
     return f'{spec.name}/v{spec.version}'
@@ -384,7 +392,7 @@ def workspace_map(intake: Intake) -> WorkflowMap:
         [s for s in manager.specs() if not is_export_spec(s)],
         intake.sources,
         _choices(manager, {label: spec for label, (spec, _) in read.items()}),
-        {label for label, (_, readable) in read.items() if readable},
+        {label for label, (_, has_results) in read.items() if has_results},
         made_from,
     )
 
@@ -394,8 +402,8 @@ def batch_choices(
 ) -> dict[str, dict[str, list[BatchChoice]]]:
     """
     The batches of ``manager`` that each of ``sources`` can read
-    (:func:`~.source.can_read`), by the name of the source, then by the name
-    of each batch that it reads (:attr:`~.source.RowSource.batches_read`)::
+    (:func:`readable`), by the name of the source, then by the name of the
+    read (:attr:`~.source.RowSource.batches_read`)::
 
         batch_choices(manager, {'pairs': PAIRS, 'subtracted': SUBTRACTED})
         # {'pairs': {},
@@ -411,9 +419,30 @@ def batch_choices(
     return {
         name: {
             read_as: [
-                BatchChoice(label=label, title=headers[label].title)
-                for label, (spec, columns) in read.items()
-                if can_read(model, spec, columns)
+                BatchChoice(label=label, title=headers[label].title) for label in labels
+            ]
+            for read_as, labels in reads.items()
+        }
+        for name, reads in readable(sources, read).items()
+    }
+
+
+def readable(
+    sources: Mapping[str, RowSource],
+    batches: Mapping[str, tuple[WorkflowSpec[Any, Any], Collection[str]]],
+) -> dict[str, dict[str, list[str]]]:
+    """
+    The labels of the ``batches`` that each of ``sources`` can read
+    (:func:`~.source.can_read`), by the name of the source, then by the name
+    of the read (:attr:`~.source.RowSource.batches_read`). ``batches`` holds
+    the spec and the columns of the batch table of each batch, by label.
+    """
+    return {
+        name: {
+            read_as: [
+                label
+                for label, (spec, held) in batches.items()
+                if can_read(model, spec, held)
             ]
             for read_as, model in source.batches_read.items()
         }
@@ -431,14 +460,49 @@ def _choices(
     ]
 
 
-def _columns(names: Sequence[str], links: Sequence[tuple[str, str]]) -> dict[str, int]:
+def workflow_columns(
+    names: Sequence[str],
+    spec_of: Mapping[str, str],
+    upstream: Mapping[str, Mapping[str, str]],
+    spec_links: Iterable[tuple[str, str]],
+) -> dict[str, int]:
+    """
+    The column of each spec of ``names`` on the map of the workflows.
+
+    ``spec_of`` holds the spec name of each batch and ``upstream`` the batches
+    that each batch reads, by label. A batch read links the spec of the batch
+    read to the spec of the batch that reads it. ``spec_links`` are the
+    :func:`spec_links` of the specs. The batch reads come first: where a spec
+    link closes a cycle with them, the batches that exist decide the columns.
+    """
+    # Grouped by the spec of the batch that reads, in the order of its first
+    # batch that reads one. The order decides which link closes a cycle.
+    reads: dict[str, list[tuple[str, str]]] = {}
+    for label in sorted(upstream):
+        if (consumer := spec_of.get(label)) is None:
+            continue
+        for read in upstream[label].values():
+            if read in spec_of:
+                reads.setdefault(consumer, []).append((spec_of[read], consumer))
+    links = [link for group in reads.values() for link in group]
+    return _columns(names, [*links, *spec_links])
+
+
+def _columns(names: Sequence[str], links: Iterable[tuple[str, str]]) -> dict[str, int]:
     """
     The column of each of ``names``, joined by ``links`` from producer to
     consumer: the longest path to it from a name that no link reaches.
 
-    A link that would close a cycle with the links before it is left out of
-    the paths. The names of no link get the column after all others.
+    A link from a name to itself, or with a name not among ``names``, is
+    left out. So is a link that would close a cycle with the links before
+    it. The names of no link get the column after all others.
     """
+    known = set(names)
+    links = [
+        link
+        for link in dict.fromkeys(links)
+        if link[0] != link[1] and set(link) <= known
+    ]
     after: dict[str, list[str]] = {n: [] for n in names}
 
     def reaches(start: str, goal: str) -> bool:

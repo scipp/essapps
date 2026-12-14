@@ -193,6 +193,20 @@ def _text(value: object) -> str | None:
     return None if value is None or pd.isna(value) or value == '' else str(value)
 
 
+def run_range(table: pd.DataFrame) -> str:
+    """
+    Returns the first and the last run of ``table``, a batch table keyed by run
+    number, such as ``'runs 60301\N{EN DASH}60327'``. A key that is no run
+    number, such as a file where two files have the same run, is left out.
+    """
+    runs = sorted(int(key) for key in table.index if key.isdigit())
+    if not runs:
+        return 'no runs'
+    return (
+        f'run {runs[0]}' if len(runs) == 1 else f'runs {runs[0]}\N{EN DASH}{runs[-1]}'
+    )
+
+
 def _measured(key: str) -> tuple[int, str]:
     """Orders keys by run number, keys that are no run number last."""
     return (int(key), '') if key.isdigit() else (sys.maxsize, key)

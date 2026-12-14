@@ -37,6 +37,8 @@ from .intake import Intake
 from .source import RowSource, columns_read, outputs_read, unreadable
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ess.apps.scicat import Catalogue
 
 
@@ -72,12 +74,12 @@ class App:
     has no row source in ``sources``, the ``reads`` of a first batch do not
     name, for each batch that its source reads, one first batch made before
     it that the source can read (:func:`~.source.unreadable`), a spec named in
-    ``first``, ``staged``, ``views``, ``writers`` or ``description_templates``
-    is not bound in ``bindings``, a spec in ``views`` has no view or two
-    views of one title, a writer reads an output that its spec lacks or two
-    writers of a spec have one format, a description template holds a
-    placeholder that is not a name or is a column of an export batch, or a
-    source has the name of an export source.
+    ``first``, ``staged``, ``views``, ``writers``, ``description_templates``
+    or ``summaries`` is not bound in ``bindings``, a spec in ``views`` has no
+    view or two views of one title, a writer reads an output that its spec
+    lacks or two writers of a spec have one format, a description template
+    holds a placeholder that is not a name or is a column of an export batch,
+    or a source has the name of an export source.
 
     The batch layer derives an export spec per export method for each spec
     bound that can be exported, and its export row source
@@ -112,6 +114,16 @@ class App:
     The description template of the results of a spec, by spec name: the
     ``about`` of each row of an export batch (:func:`~.export.export_source`).
     """
+    summaries: Mapping[str, Callable[[pd.DataFrame], str]] = field(default_factory=dict)
+    """
+    By spec name: returns the one-line summary of a batch from its batch
+    table, such as ``'runs 60301\N{EN DASH}60327'``. The header of the page
+    shows it.
+
+    Each open page asks for the counts of the batches about every 2 s, and
+    each time the function runs for every batch of its spec, so keep it
+    cheap. An exception fails that request (``GET api/batches/counts``).
+    """
 
     def __post_init__(self) -> None:
         bound = {binding.spec.name for binding in self.bindings}
@@ -121,6 +133,7 @@ class App:
             'views': list(self.views),
             'writers': list(self.writers),
             'description_templates': list(self.description_templates),
+            'summaries': list(self.summaries),
         }
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):

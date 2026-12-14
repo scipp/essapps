@@ -1,4 +1,4 @@
-// The element helper `h`, the calls of the API, and the toast.
+// The element helpers `h` and `s`, the calls of the API, and the toast.
 
 // h('button', {class: 'primary', onclick: f}, 'Reduce') returns a button.
 // A prop that starts with "on" adds an event handler. `class` and `text` set
@@ -14,6 +14,14 @@ export function h(tag, props = {}, ...children) {
     else if (value !== false && value != null) el.setAttribute(name, value);
   }
   el.append(...children.flat(Infinity).filter((c) => c != null && c !== false));
+  return el;
+}
+
+// s('path', {d: 'M0,0 L8,4'}) returns an SVG element with these attributes.
+export function s(tag, attributes = {}, ...children) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+  el.append(...children);
   return el;
 }
 

@@ -5,18 +5,20 @@
 import functools
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
+import pandas as pd
 import pytest
+from ess.batch import Intake, RowSource
 from ess.batch.export import create_export, exports_root, is_export_spec
 from ess.batch.web import Pages, demo, pages_of
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 from scitacean import ScicatCommError
 
 from ess.apps import Client
 from ess.apps.scicat import principal_investigator
 
-from .web_test import chain_of, opened, state, statuses
+from .web_test import opened, state, statuses
 
 
 @pytest.fixture
@@ -191,71 +193,18 @@ def label_of(pages: Pages, title: str) -> str:
     return label
 
 
-def chain(pages: Pages, label: str) -> dict[str, Any]:
-    return state(opened(pages, label))['chain']
-
-
-def test_an_export_batch_follows_its_batch_read_apart_from_the_levels(
-    pages: Pages,
-    catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
-) -> None:
-    label = label_of(pages, 'Runs')
-    levels = chain_of(pages, label)
-    contact = principal_investigator(catalogue('local'), 'local')
-    files = create_export(pages.intake, label, 'files')
-    sent = create_export(pages.intake, label, 'catalogue', contact=contact)
-
-    shown = chain(pages, label)
-
-    assert chain_of(pages, label) == levels
-    assert [(e['label'], e['chip']) for e in shown['exports']] == [
-        (files.label, 'Files export'),
-        (sent.label, 'SciCat export'),
-    ]
-    assert chain_of(pages, sent.label) == ([[label]], {})
-    assert chain(pages, sent.label)['shown']['chip'] == 'SciCat export'
-    assert chain(pages, sent.label)['exports'] == []
-
-
-def test_no_export_batch_is_a_step_of_the_chain_downstream(pages: Pages) -> None:
-    label = label_of(pages, 'I(Q)')
-    create_export(pages.intake, label, 'files')
-
-    _, placed = chain_of(pages, label)
-
-    assert placed == {label: [label_of(pages, 'Subtracted')]}
-
-
-def test_two_files_exports_of_one_batch_are_numbered_and_chips_leave_out_the_read(
-    pages: Pages,
-) -> None:
+def test_two_files_exports_of_one_batch_are_numbered(pages: Pages) -> None:
     label = label_of(pages, 'Runs')
     first = opened(pages, label).post('/api/exports', json={'method': 'files'})
     second = opened(pages, label).post('/api/exports', json={'method': 'files'})
 
     titles = pages.intake.manager.headers()
-    chips = [e['chip'] for e in chain(pages, label)['exports']]
 
     assert first.status_code == second.status_code == 200
     assert titles[second.json()['label']].title == 'Runs: Files export 2'
-    assert chips == ['Files export', 'Files export 2']
-    assert chain(pages, second.json()['label'])['shown']['chip'] == 'Files export 2'
 
 
-def test_a_renamed_export_batch_shows_its_whole_title_on_its_chip(
-    pages: Pages,
-) -> None:
-    label = label_of(pages, 'Runs')
-    made = create_export(pages.intake, label, 'files')
-    pages.intake.manager.change(made.label, title='Published set')
-
-    (chip,) = [e['chip'] for e in chain(pages, label)['exports']]
-
-    assert chip == 'Published set'
-    assert chain(pages, made.label)['shown']['chip'] == 'Published set'
-
-
-def test_the_chip_of_an_export_batch_counts_its_rows_exported(
+def test_an_export_batch_is_counted_by_status_and_has_no_summary(
     pages: Pages,
 ) -> None:
     label = label_of(pages, 'Runs')
@@ -264,9 +213,39 @@ def test_the_chip_of_an_export_batch_counts_its_rows_exported(
     keys = list(batch.table().index)
     client.wait(list(batch.reduce(keys[:1]).values()))
 
-    (chip,) = chain(pages, label)['exports']
+    counted = pages.counts()
 
-    assert chip['exported'] == [1, len(keys)]
+    assert counted.rows[batch.label] == {'done': 1, 'ready': len(keys) - 1}
+    assert set(counted.summaries) == {label, label_of(pages, 'I(Q)')}
+
+
+class ReadsAny(BaseModel):
+    """What a source reads of a batch, whatever its columns."""
+
+    name: str | None = None
+
+
+def never_called(before: pd.DataFrame) -> pd.DataFrame:
+    raise AssertionError('no row is made')
+
+
+def test_neither_an_export_spec_nor_an_export_batch_has_a_placeholder(
+    pages: Pages,
+) -> None:
+    label = label_of(pages, 'Runs')
+    create_export(pages.intake, label, 'files')
+    reads_any = RowSource(never_called, fills=demo.RunFills, reads={'before': ReadsAny})
+    sources = {**pages.intake.sources, 'any': reads_any}
+
+    intake = Intake(pages.intake.manager, sources=sources)
+    placeholders = Pages(intake).counts().placeholders
+
+    assert not any(
+        is_export_spec(pages.intake.manager.spec_named(p.spec)) for p in placeholders
+    )
+    assert {p.after for p in placeholders} == {
+        label_of(pages, title) for title in ('Runs', 'I(Q)', 'Subtracted')
+    }
 
 
 def test_export_offers_files_and_scicat_where_a_catalogue_is_bound(
@@ -367,20 +346,6 @@ def test_an_export_batch_is_listed_under_its_batch_read_before_the_other_batches
         ('Subtracted', rows[2]['label']),
     ]
     assert rows[1]['export'] == 'files'
-
-
-def test_an_export_batch_is_in_no_menu_of_the_chain_and_has_none(
-    pages: Pages,
-) -> None:
-    headers = pages.intake.manager.headers()
-    (label,) = [label for label, h in headers.items() if h.title == 'I(Q)']
-    files = create_export(pages.intake, label, 'files')
-    create_export(pages.intake, label, 'files')
-
-    shown = state(opened(pages, files.label))['chain']['shown']
-    subtracted = state(page_of(pages, 'Subtracted'))['chain']['shown']
-
-    assert (shown['placed_with'], subtracted['placed_with']) == ([], [])
 
 
 def test_the_result_cell_of_an_export_batch_shows_the_key_of_the_row_read(
