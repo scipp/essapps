@@ -2,7 +2,7 @@
 // selected.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
-import {renderForm, summary} from './form.js';
+import {settingsForm, summary} from './form.js';
 import {headerFields, headerOf} from './list.js';
 import {REDUCED_AGAIN, batchUrl, count, exportMethodOf, readsOf, remember, root, selectedRows, verbed, view} from './view.js';
 import {act, changeCount, pageUrl, queued, request} from './server.js';
@@ -12,8 +12,11 @@ import {rowsFrom} from './batches.js';
 // `wirePane`).
 let show;
 
+let drawSettings; // draws the settings form (`settingsForm`), set by `wirePane`
+
 function wirePane(page) {
   ({show} = page);
+  drawSettings = settingsForm($('settings'), (edit) => act('settings', edit));
   $('settings-apply').onclick = () => act('settings/apply');
   $('settings-discard').onclick = () => act('settings/discard');
   $('reduce-settings-changed').onclick = reduceSettingsChanged;
@@ -50,7 +53,7 @@ function renderPane(state, first) {
   }
   renderSettings(state);
   renderBatch(state);
-  renderOutputsOf(state);
+  renderExportHints(state);
   renderSelected();
 }
 
@@ -106,7 +109,7 @@ function renderSettings(state) {
           title: 'Each row may then give its own value in its cell. A row whose cell is empty, also one added later, takes this setting.',
           onclick: () => act('settings/column', {name: node.path[0]}),
         });
-  renderForm($('settings'), state.settings, (edit) => act('settings', edit), offer);
+  drawSettings(state.settings, offer);
 }
 
 // The tab "Batch". The inputs are filled again only at a change of the batch
@@ -134,7 +137,7 @@ function drawFixed(dl, f) {
 
 // What the tab "Batch" says of the outputs of the batch shown: an export
 // batch offers no "Clear outputs", since its outputs are what it exported.
-function renderOutputsOf(state) {
+function renderExportHints(state) {
   const method = exportMethodOf(state);
   $('clear-batch').hidden = Boolean(method);
   $('remove-clear-choice').hidden = Boolean(method);

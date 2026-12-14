@@ -1,6 +1,6 @@
 // The Rows view: the toolbar, the chips, the grid of rows and its footer,
 // their dialogs, and the Files menu.
-import {$, h, openMenu, query, redraw, toast} from './dom.js';
+import {$, closeMenus, h, openMenu, query, redraw, toast} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
@@ -20,7 +20,7 @@ function wireRows(page) {
   $('reduce-more').onclick = () => openMenu($('reduce-split'));
   document.querySelectorAll('[data-reduce]').forEach((item) => {
     item.onclick = () => {
-      $('reduce-split').querySelector('.menu-items').hidden = true;
+      closeMenus();
       const which = item.dataset.reduce;
       if (which === 'settings changed') reduceSettingsChanged();
       else if (confirmedUpload(toReduce(which))) act('reduce', {which, keys: view.selected});
@@ -38,7 +38,7 @@ function wireRows(page) {
 
   const addMenu = $('add-menu');
   addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
-  addMenu.querySelector('.menu-items').addEventListener('click', () => (addMenu.querySelector('.menu-items').hidden = true));
+  addMenu.querySelector('.menu-items').addEventListener('click', closeMenus);
   const addForm = $('add-form');
   $('add-row').onclick = () => {
     addForm.hidden = false;
@@ -70,7 +70,7 @@ function wireRows(page) {
   };
   files.querySelectorAll('[data-file]').forEach((item) => {
     item.onclick = () => {
-      files.querySelector('.menu-items').hidden = true;
+      closeMenus();
       actions[item.dataset.file]();
     };
   });
@@ -384,7 +384,7 @@ function drawResultFiles(el, {formats, said, none}) {
           title: format.description,
           disabled: none,
           onclick: () => {
-            $('files').querySelector('.menu-items').hidden = true;
+            closeMenus();
             downloadResults(resultRows(), format.name);
           },
         },

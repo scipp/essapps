@@ -158,9 +158,9 @@ const arrowHead = (id) => s('marker', {id, viewBox: '0 0 8 8', refX: 7, refY: 4,
 // Draws the nodes of `net`, as `layout` returns it, into `box`. A node keeps
 // its button from one drawing to the next, so that both clicks of a double
 // click reach the same button. `text(node)` returns {title, failed, count, detail,
-// bad, tooltip} of a node; `click(node, event)` and `open(node)` handle a
-// click and a double click. What lies outside the rows of the chain has the
-// class `beyond`.
+// bad, tooltip} of a node; `click(node, event)` and `open(node)` of the latest
+// drawing handle a click and a double click. What lies outside the rows of the
+// chain has the class `beyond`.
 export function drawNetwork(box, net, {text, click, open}) {
   const width = (net.size.columns - 1) * COLUMN + NODE.width;
   const height = expandedHeight(net);
@@ -169,9 +169,15 @@ export function drawNetwork(box, net, {text, click, open}) {
   drawing.style.height = `${height}px`;
   const kept = new Map([...drawing.querySelectorAll('.net-node')].map((b) => [b.dataset.key, b]));
   const beyond = (n) => n.row >= net.rows;
+  const byKey = new Map(net.nodes.map((n) => [n.key, n]));
+  const onNode = (handle) => (event) => {
+    const node = byKey.get(event.target.closest('.net-node')?.dataset.key);
+    if (node) handle(node, event);
+  };
+  drawing.onclick = onNode(click);
+  drawing.ondblclick = onNode(open);
 
   const arrows = s('svg', {width, height, 'aria-hidden': 'true'}, s('defs', {}, arrowHead('net-arrow'), arrowHead('net-arrow-chain')));
-  const byKey = new Map(net.nodes.map((n) => [n.key, n]));
   for (const e of net.edges) {
     const [from, to] = [byKey.get(e.from), byKey.get(e.to)];
     const classes = [e.chain && 'chain', e.dashed && 'dashed', (beyond(from) || beyond(to) || e.under) && 'beyond'].filter(Boolean);
@@ -179,8 +185,7 @@ export function drawNetwork(box, net, {text, click, open}) {
   }
 
   const buttons = net.nodes.map((n) => {
-    const button = kept.get(n.key) ?? h('button', {type: 'button', 'data-key': n.key, onclick: (event) => click(button.node, event), ondblclick: () => open(button.node)});
-    button.node = n;
+    const button = kept.get(n.key) ?? h('button', {type: 'button', 'data-key': n.key});
     const {x, y} = at(n);
     button.style.width = `${NODE.width}px`;
     button.style.height = `${NODE.height}px`;

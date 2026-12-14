@@ -5,7 +5,7 @@
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, totalOf, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, countsOf, placedPath, readsOf, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -84,7 +84,6 @@ function newBatchOf({spec, source, read, after}) {
 function drawBatches() {
   if (!view.batchData) return;
   const {rows} = view.batchData;
-  const above = new Map(rows.map((b) => [b.label, b.placed_under]));
   const rowOf = (batch) => {
     const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
@@ -95,8 +94,7 @@ function drawBatches() {
       h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, rows))),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
-    let depth = 0;
-    for (let label = batch.placed_under; label; label = above.get(label)) depth += 1;
+    const depth = placedPath(batch.label, rows).length - 1;
     row.classList.toggle('under', depth > 0);
     row.style.setProperty('--depth', depth);
     return row;
@@ -295,10 +293,10 @@ function drawFollowChoice() {
   const others = (view.batchData?.rows ?? []).filter((batch) => batch.follows).map((batch) => batch.title);
   const ticked = $('new-batch').elements.follow.checked;
   const n = ticked && sourceRows ? sourceRows.rows.filter((row) => row.mark === 'taken').length : 0;
-  const none = ticked && rangeChosen().later;
+  const later = ticked && rangeChosen().later;
   $('new-follow-other').textContent = [
     n ? `${count(n)} taken ${n === 1 ? 'is' : 'are'} reduced at once.` : '',
-    none ? 'The batch gets only the rows that arrive later.' : '',
+    later ? 'The batch gets only the rows that arrive later.' : '',
     others.length ? `${others.join(', ')} ${others.length === 1 ? 'follows' : 'follow'}${ticked ? ' too' : ''}.` : '',
   ].join(' ').trim();
 }

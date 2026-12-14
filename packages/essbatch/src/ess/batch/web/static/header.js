@@ -1,9 +1,9 @@
 // The header: the link to the workspaces, the application, the texts and
 // clicks of the network (drawn by network.js), the panel of the node
 // selected, and "+ Export"; and the title of the browser tab.
-import {$, get, h, openMenu, redraw} from './dom.js';
+import {$, closeMenus, get, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {batchUrl, countsOf, readsOf, remember, root, shownLabel, totalOf, view} from './view.js';
+import {batchUrl, countsOf, placedPath, readsOf, remember, root, totalOf, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
 import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
@@ -52,10 +52,9 @@ function renderHeader(state, first) {
 // under, directly or through others, as shown just before it. Forgets the
 // batches that are no longer among `batches`.
 function shownNow(label, batches) {
-  const above = new Map(batches.map((b) => [b.label, b.placed_under]));
-  const path = [label];
-  for (let at = above.get(label); at; at = above.get(at)) path.push(at);
-  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && above.has(l))].slice(0, RECENT);
+  const path = placedPath(label, batches);
+  const listed = new Set(batches.map((b) => b.label));
+  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && listed.has(l))].slice(0, RECENT);
   if (JSON.stringify(recent) === JSON.stringify(view.recent)) return;
   view.recent = recent;
   remember();
@@ -152,7 +151,7 @@ function clickNode(node, event) {
 // the batch shown it leaves the network expanded, also where its first click
 // collapsed it.
 function openNode(node) {
-  if (node.key === shownLabel()) return collapsedByClick && expand(true);
+  if (node.key === view.state.label) return collapsedByClick && expand(true);
   if (view.expanded && node.batch) choose(node.key);
 }
 
@@ -267,7 +266,7 @@ function exportMenu(methods) {
 // Makes the export batch of the batch shown by `method`, and shows it: in
 // the tab Settings if its settings are rejected, such as without an owner.
 async function makeExport(method) {
-  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  closeMenus();
   expand(false);
   const page = pageUrl();
   const made = await queued(() => request('exports', {body: {method}, page}));

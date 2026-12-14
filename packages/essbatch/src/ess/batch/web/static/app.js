@@ -10,7 +10,7 @@
 // the list of batches, Back or Forward, happens in place (see `show`). The
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
-import {$, h, toast} from './dom.js';
+import {$, closeMenus, h, toast} from './dom.js';
 import {batchUrl, batchView, remember, shownLabel, verbed, view} from './view.js';
 import {closeNewBatch, drawBatches, drawFormUnmet, openNewBatch, showBatches, wireBatches} from './batches.js';
 import {expand, linkHome, renderHeader, renderNetwork, revealShown, showNames, wireHeader} from './header.js';
@@ -152,7 +152,7 @@ async function show(url, page, how) {
   setPage(location.href);
   Object.assign(view, batchView(), {state: null});
   dismissed = '';
-  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  closeMenus();
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   closeAdd();
   closeNewBatch();
@@ -213,16 +213,12 @@ function wire() {
   document.querySelectorAll('[data-view]').forEach((button) => (button.onclick = () => showPage(button.dataset.view)));
 
   document.addEventListener('click', (event) => {
-    if (!event.target.closest('.menu, .split')) {
-      document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
-    }
+    if (!event.target.closest('.menu, .split')) closeMenus();
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     // Escape closes an open menu, else the expanded network.
-    const menus = [...document.querySelectorAll('.menu-items:not([hidden])')];
-    menus.forEach((m) => (m.hidden = true));
-    if (!menus.length && view.expanded) expand(false);
+    if (!closeMenus() && view.expanded) expand(false);
   });
   // A press outside the header collapses the expanded network.
   document.addEventListener('pointerdown', (event) => {

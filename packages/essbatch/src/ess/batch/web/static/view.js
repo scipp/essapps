@@ -91,6 +91,15 @@ function readsOf(batch, batches) {
   };
 }
 
+// The labels of the batch `label` and of the batches it is placed under,
+// directly or through others, the nearest first.
+function placedPath(label, batches) {
+  const above = new Map(batches.map((b) => [b.label, b.placed_under]));
+  const path = [label];
+  for (let at = above.get(label); at; at = above.get(at)) path.push(at);
+  return path;
+}
+
 // The export method of the batch shown; none if it is no export batch.
 const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
 
@@ -100,4 +109,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, placedPath, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
