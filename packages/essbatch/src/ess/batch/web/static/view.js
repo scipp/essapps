@@ -31,7 +31,6 @@ const view = {
   plotted: null, // what the plot shows, to fetch it again only on a change
   zoom: 1, // a new value forgets the zoom of the plot; Plotly ignores 0
   legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
-  detail: '', // what the row tab shows, to draw it again only on a change
   dismissed: '', // the submit errors whose message was closed
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted

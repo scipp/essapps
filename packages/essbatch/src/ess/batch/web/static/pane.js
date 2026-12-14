@@ -361,64 +361,82 @@ function renderLegend() {
 
 // One row
 
+// The tab Row: the row selected, if one is, with its record.
 async function loadRow() {
-  const pane = $('tab-row');
   const row = view.selected.length === 1 && view.state.rows.find((r) => r.key === view.selected[0]);
   if (!row) {
-    view.detail = '';
-    const text = view.selected.length > 1
+    const empty = view.selected.length > 1
       ? 'Select only one row to see its details.'
       : `Select a row to see what it was ${verbed()} with, or why it failed.`;
-    pane.replaceChildren(h('div', {class: 'empty', text}));
+    redraw($('tab-row'), {empty}, drawRow);
     return;
   }
   const only = () => view.selected.length === 1 && view.selected[0] === row.key;
   const detail = await request(`row?${query({key: row.key})}`, {kind: 'row', fresh: only});
-  if (detail) renderRow(detail);
+  const shown = detail && rowOf(detail);
+  if (shown) redraw($('tab-row'), shown, drawRow);
 }
 
-function renderRow(detail) {
-  const row = view.state.rows.find((r) => r.key === detail.key);
-  if (!row) return;
-  const json = JSON.stringify([detail, row, view.state.columns]);
-  if (json === view.detail) return;
-  view.detail = json;
-  const tried = row.status === 'failed' || row.status === 'cancelled';
-  const reasonClass = {failed: 'bad', cancelled: 'bad', incomplete: 'warn', outdated: 'info', 'settings changed': 'settings-changed'}[row.status];
-  const useSettings = () => replaceChanges() && act('row/use-settings', {key: row.key}).then((done) => done && showTab('settings'));
-  const settingsNames = Object.fromEntries([...view.state.columns.map((c) => [c.name, c.title]), ...view.state.settings.map((n) => [n.path[0], n.label])]);
-  const parts = [
-    h('div', {class: 'row-head'}, h('h2', {text: row.name}), h('span', {class: `pill ${statusClass(row.status)}`, text: row.status})),
-    h(
-      'dl',
-      {class: 'summary'},
-      view.state.columns.map((c) => {
-        const {text, full_text, outputs} = row.cells[c.name];
-        const title = full_text || c.default_full_text || null;
-        return [h('dt', {text: c.title}), h('dd', {text: text || c.default || '—', title}, outputs.length > 0 && h('small', {class: 'outputs', text: outputs.join(', ')}))];
-      }),
-    ),
-    row.reason && h('div', {class: `reason ${reasonClass ?? ''}`, text: row.reason}),
-    row.newer && h('div', {class: 'reason newer', text: `${capitalized(row.newer)}.`}),
-    detail.reduced_with
-      ? h(
-          'section',
-          {class: 'reduced-with'},
-          h('h3', {text: `${tried ? 'Tried' : capitalized(verbed())} on ${when(detail.created)} with`}),
-          detail.differs.length > 0 &&
-            h('p', {class: 'hint differs', text: `Differs from what the row takes now in ${detail.differs.map((n) => settingsNames[n] ?? n).join(', ')}.`}),
-          summary(detail.reduced_with, detail.differs),
-          detail.differs.length > 0 &&
-            h('button', {type: 'button', text: 'Put these settings in the form', onclick: useSettings}),
-        )
-      : !row.record && h('p', {class: 'hint', text: `Not ${verbed()} yet.`}),
-  ];
-  const pane = $('tab-row');
-  const focused = pane.contains(document.activeElement) && document.activeElement.textContent;
-  pane.replaceChildren(...parts.filter(Boolean));
-  // The buttons are rebuilt; the focus returns to the one with the same text.
-  if (focused) [...pane.querySelectorAll('button')].find((b) => b.textContent === focused)?.focus();
+// What the tab Row shows of the row of `detail`, as `api/row` returns it:
+// the row as the state has it, and its record. Null if the row is gone.
+function rowOf(detail) {
+  const {state} = view;
+  const row = state.rows.find((r) => r.key === detail.key);
+  if (!row) return null;
+  const titles = Object.fromEntries([...state.columns.map((c) => [c.name, c.title]), ...state.settings.map((n) => [n.path[0], n.label])]);
+  return {
+    key: row.key,
+    name: row.name,
+    status: row.status,
+    cells: state.columns.map((c) => {
+      const {text, full_text: full, outputs} = row.cells[c.name];
+      return {title: c.title, text: text || c.default || '—', full: full || c.default_full_text || null, outputs};
+    }),
+    reason: row.reason,
+    newer: row.newer,
+    record: Boolean(row.record),
+    verbed: verbed(),
+    reduced: detail.reduced_with && {
+      at: when(detail.created),
+      with: detail.reduced_with,
+      differs: detail.differs,
+      titles: detail.differs.map((n) => titles[n] ?? n),
+    },
+  };
 }
+
+function drawRow(pane, r) {
+  if (r.empty) return pane.replaceChildren(h('div', {class: 'empty', text: r.empty}));
+  const tried = r.status === 'failed' || r.status === 'cancelled';
+  const reasonClass = {failed: 'bad', cancelled: 'bad', incomplete: 'warn', outdated: 'info', 'settings changed': 'settings-changed'}[r.status];
+  const differs = r.reduced?.titles.length > 0;
+  pane.replaceChildren(
+    ...[
+      h('div', {class: 'row-head'}, h('h2', {text: r.name}), h('span', {class: `pill ${statusClass(r.status)}`, text: r.status})),
+      h(
+        'dl',
+        {class: 'summary'},
+        r.cells.map((c) => [h('dt', {text: c.title}), h('dd', {text: c.text, title: c.full}, c.outputs.length > 0 && h('small', {class: 'outputs', text: c.outputs.join(', ')}))]),
+      ),
+      r.reason && h('div', {class: `reason ${reasonClass ?? ''}`, text: r.reason}),
+      r.newer && h('div', {class: 'reason newer', text: `${capitalized(r.newer)}.`}),
+      r.reduced
+        ? h(
+            'section',
+            {class: 'reduced-with'},
+            h('h3', {text: `${tried ? 'Tried' : capitalized(r.verbed)} on ${r.reduced.at} with`}),
+            differs && h('p', {class: 'hint differs', text: `Differs from what the row takes now in ${r.reduced.titles.join(', ')}.`}),
+            summary(r.reduced.with, r.reduced.differs),
+            differs && h('button', {type: 'button', 'data-key': 'use-settings', text: 'Put these settings in the form', onclick: () => useSettings(r.key)}),
+          )
+        : !r.record && h('p', {class: 'hint', text: `Not ${r.verbed} yet.`}),
+    ].filter(Boolean),
+  );
+}
+
+// Puts the settings that the record of the row `key` was made with in the
+// settings form.
+const useSettings = (key) => replaceChanges() && act('row/use-settings', {key}).then((done) => done && showTab('settings'));
 
 // A time as 2026-11-10 13:11, in the time zone of the browser.
 function when(iso) {

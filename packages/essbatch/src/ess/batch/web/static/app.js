@@ -170,7 +170,7 @@ async function show(url, page, how) {
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
   setPage(location.href);
-  Object.assign(view, batchView(), {state: null, node: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, detail: '', dismissed: ''});
+  Object.assign(view, batchView(), {state: null, node: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, dismissed: ''});
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   closeAdd();

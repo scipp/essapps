@@ -1393,6 +1393,24 @@ def test_a_button_of_the_row_tab_keeps_the_focus_when_the_row_changes(
     )
 
 
+def test_the_row_tab_states_the_status_and_the_record_that_a_poll_brings(
+    page: Any, url: str, client: Client
+) -> None:
+    page.click('[data-tab=row]')
+    select(page, 'water')
+    page.wait_for_selector('#tab-row .hint:text-is("Not reduced yet.")')
+
+    reduce_rows(page, url, client, '1')
+    page.wait_for_selector('#tab-row h3:has-text("Reduced on")')
+    change = {'path': ['binning', 'bins'], 'op': 'set', 'value': 5}
+    assert page.request.post(f'{url}api/settings', data=change).ok
+    assert page.request.post(f'{url}api/settings/apply').ok
+
+    page.wait_for_selector('#tab-row .differs')
+    assert page.inner_text('#tab-row .row-head .pill') == 'settings changed'
+    assert page.inner_text('#tab-row .differs').endswith(' in Binning.')
+
+
 # The list of batches
 
 
