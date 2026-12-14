@@ -1,7 +1,6 @@
-// The Batches view: the list of batches, their number on the button of the
-// view, and the form "New batch"; and what the page says of a batch in
-// several regions: where its rows come from, its unmet needs, its counts as
-// pills.
+// The Batches view: the list of batches and their number on its button, and
+// the form "New batch"; and what the page says of a batch in several regions:
+// where its rows come from, its unmet needs, its counts as pills.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
@@ -64,10 +63,6 @@ function rowsFrom(from, linked = true) {
   });
   return [from.source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
-
-// Opens the form "New batch" for `placeholder`, with its source and the batch
-// it reads, as an entry of the history of its own (see `openNewBatch`).
-const newBatchOf = ({spec, source, read, after}) => openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
 
 // The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
@@ -458,4 +453,4 @@ function clearAll() {
   });
 }
 
-export {wireBatches, showBatches, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, newBatchOf, rowsFrom, unmetLines, pills};
+export {wireBatches, showBatches, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, rowsFrom, unmetLines, pills};

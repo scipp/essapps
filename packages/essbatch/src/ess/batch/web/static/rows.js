@@ -5,7 +5,7 @@ import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js'
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
 import {act, download, request} from './server.js';
-import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderSelected, replaceChanges, showTab} from './pane.js';
+import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderPane, replaceChanges, showTab} from './pane.js';
 
 let rows; // the Grid of the rows
 let columnsShown = ''; // the notes and the columns that the grid shows, as JSON
@@ -87,8 +87,8 @@ function wireRows(page) {
 
 const hasGrid = () => rows !== undefined;
 
-// Draws the Rows view for `state`, after the state `old`; null if `state` is
-// the first state of a batch.
+// Draws the Rows view for `state`; `old` is the state before, null at the
+// first state of a batch.
 function renderRows(state, old) {
   if (!rows) build(state);
   renderAction(state.action);
@@ -175,7 +175,7 @@ function build(state) {
       view.selected = keys;
       remember();
       renderSelection();
-      renderSelected();
+      renderPane(view.state);
     },
     sorted: (sort) => {
       view.sort = sort;

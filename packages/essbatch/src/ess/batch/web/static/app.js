@@ -258,8 +258,7 @@ async function showWorkspace(why = '') {
   if (!listed.rows.length) openNewBatch();
 }
 
-// The list of batches `listed`, from a state or from api/batches, and the
-// names it states.
+// The list of batches, from a state or api/batches, and the names it states.
 function showListed(listed) {
   showBatches(listed);
   showNames(listed);

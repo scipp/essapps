@@ -6,14 +6,14 @@ import {h} from './dom.js';
 // The value that each text or number input drew or sent last.
 const drawnValue = new WeakMap();
 
-// Returns `show(nodes, action)`, which draws the form of `nodes` into
-// `container`, replacing the form shown, and returns the focus to the input of
-// the same path. The new form waits while the focused input holds a typed
-// value not yet sent, so that the caret stays and no half-typed value is
-// sent. It also waits while an edit is in flight, since the response to that
-// edit is newer. A waiting form is drawn once neither holds; it is never
-// dropped. `edit` returns a promise that settles once its response is drawn.
-// `action(node)` returns an element for the heading of a parameter, or null.
+// Returns `show(nodes, action)`, which replaces the form in `container` by the
+// form of `nodes` and returns the focus to the input of the same path. The new
+// form waits while the focused input holds a typed value not yet sent, so that
+// the caret stays and no half-typed value is sent. It also waits while an edit
+// is in flight, since the response to that edit is newer. A waiting form is
+// drawn once neither holds; it is never dropped. `edit` returns a promise that
+// settles once its response is drawn. `action(node)` returns an element for
+// the heading of a parameter, or null.
 export function settingsForm(container, edit) {
   let given = null; // the nodes last given, as JSON
   let sending = 0; // the edits in flight

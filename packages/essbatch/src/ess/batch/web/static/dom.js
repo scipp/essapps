@@ -93,7 +93,7 @@ export function toast(text) {
   toastTimer = setTimeout(() => (box.hidden = true), 3500);
 }
 
-// Closes every open menu. Returns whether one was open.
+// Closes every open menu; returns whether one was open.
 function closeMenus() {
   const open = [...document.querySelectorAll('.menu-items:not([hidden])')];
   open.forEach((m) => (m.hidden = true));

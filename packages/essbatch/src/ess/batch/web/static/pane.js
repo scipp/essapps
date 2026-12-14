@@ -12,11 +12,10 @@ import {rowsFrom} from './batches.js';
 // `wirePane`).
 let show;
 
-let drawSettings; // draws the settings form (`settingsForm`), set by `wirePane`
+const drawSettings = settingsForm($('settings'), (edit) => act('settings', edit));
 
 function wirePane(page) {
   ({show} = page);
-  drawSettings = settingsForm($('settings'), (edit) => act('settings', edit));
   $('settings-apply').onclick = () => act('settings/apply');
   $('settings-discard').onclick = () => act('settings/discard');
   $('reduce-settings-changed').onclick = reduceSettingsChanged;
@@ -44,9 +43,9 @@ function wirePane(page) {
   });
 }
 
-// Draws the right pane for `state`. The `first` state of a batch drops the
-// legend and the problem of the tab Batch of the batch before.
-function renderPane(state, first) {
+// Draws the right pane for `state`, also at a change of the selection. The
+// `first` state of a batch drops what the pane holds of the batch before.
+function renderPane(state, first = false) {
   if (first) {
     legend = {colors: {}, row: null};
     $('batch-problem').textContent = '';
@@ -54,11 +53,6 @@ function renderPane(state, first) {
   renderSettings(state);
   renderBatch(state);
   renderExportHints(state);
-  renderSelected();
-}
-
-// The tabs Result and Row, which show the rows selected.
-function renderSelected() {
   renderPlot();
   if (view.tab === 'row') loadRow();
 }
@@ -496,4 +490,4 @@ function reduceSettingsChanged() {
   if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
 }
 
-export {wirePane, renderPane, renderSelected, showTab, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};
+export {wirePane, renderPane, showTab, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};

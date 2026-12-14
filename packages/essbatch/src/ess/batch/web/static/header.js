@@ -5,7 +5,7 @@ import {$, closeMenus, get, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
 import {batchUrl, countsOf, placedPath, readsOf, remember, root, totalOf, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
-import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
+import {openNewBatch, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -26,8 +26,7 @@ async function linkHome() {
 }
 
 // The application in the header, and the workspace and the application in the
-// browser tab, as the list of batches `listed` states them; both blank while
-// no list has arrived (null).
+// browser tab, as the list of batches `listed` states them; blank if null.
 function showNames(listed) {
   const {application = '', workspace = ''} = listed ?? {};
   if (application || !listed) $('title').textContent = application;
@@ -53,8 +52,7 @@ function renderHeader(state, first) {
 // batches that are no longer among `batches`.
 function shownNow(label, batches) {
   const path = placedPath(label, batches);
-  const listed = new Set(batches.map((b) => b.label));
-  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && listed.has(l))].slice(0, RECENT);
+  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && batches.some((b) => b.label === l))].slice(0, RECENT);
   if (JSON.stringify(recent) === JSON.stringify(view.recent)) return;
   view.recent = recent;
   remember();
@@ -237,7 +235,8 @@ function drawActions(el, a) {
 // count.
 function newBatch(spec, after) {
   expand(false);
-  newBatchOf(view.counts.placeholders.find((p) => p.spec === spec && p.after === after));
+  const {source, read} = view.counts.placeholders.find((p) => p.spec === spec && p.after === after);
+  openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
 }
 
 function drawPanel(node) {
