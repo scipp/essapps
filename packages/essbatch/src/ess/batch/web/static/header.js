@@ -232,11 +232,12 @@ function drawActions(el, a) {
 
 // "New batch…" of the placeholder of `spec` after `after`, as the latest
 // count states it: the server may choose another source or read with each
-// count.
-function newBatch(spec, after) {
-  expand(false);
+// count. The network stays open until the form shows or the sources failed
+// to load, so that the click has a visible effect at once.
+async function newBatch(spec, after) {
   const {source, read} = view.counts.placeholders.find((p) => p.spec === spec && p.after === after);
-  openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
+  await openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
+  expand(false);
 }
 
 function drawPanel(node) {

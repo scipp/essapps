@@ -190,6 +190,7 @@ Each module starts with its rule; a module imports only modules below it in this
 The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
 To change the batch or the view shown, or to show a message, a region calls the page object `{choose, show, showPage, say}`, which `app.js` hands to its `wire*` function once.
 Each piece of state of the page has one owner, the module that writes it.
+The exception is what is stored per batch (the tab, the filter, the selection, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
 It is a variable of that module, unless another module reads it or it is stored per browser tab; then it is a field of `view` in `view.js`.
 `render` in `app.js` tells each region whether a state is the first of a batch, and the region then drops what it holds of the batch before.
 
