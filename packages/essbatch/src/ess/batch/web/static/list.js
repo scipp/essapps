@@ -1,7 +1,7 @@
 // Rows of a list drawn as a table: a batch, a workspace, or a row of a row
 // source; the fields Title and Description. A page adds its own columns.
 
-import {h} from './dom.js';
+import {h, redraw} from './dom.js';
 
 // The handler of a click on a row of a list, or on a link that behaves as its
 // title. A click on the title with a modifier key is left to the browser,
@@ -21,7 +21,7 @@ export function onChoose(open) {
 }
 
 // The row of `item`, {name, title, description}, whose title links to `href`,
-// followed by `cells`.
+// followed by `cells`. The name is the focus key of the title.
 export function listRow(item, href, open, ...cells) {
   return h(
     'tr',
@@ -29,7 +29,7 @@ export function listRow(item, href, open, ...cells) {
     h(
       'td',
       {},
-      h('a', {href, text: item.title}),
+      h('a', {href, 'data-key': item.name, text: item.title}),
       ' ', // so that a double click selects the name alone
       h('small', {class: 'text', text: item.name}),
       item.description && h('div', {class: 'hint text description', text: item.description}),
@@ -39,17 +39,14 @@ export function listRow(item, href, open, ...cells) {
 }
 
 // Fills the body of `table` with `row(item)` for each of `items`, or with the
-// hint `empty`. Only when the items changed, so that the keyboard focus, a text
-// selection and a click are not lost. Returns the rows.
+// hint `empty`, through `redraw`: `row` shows nothing but `items`. Returns the
+// rows.
 export function fillList(table, items, row, empty) {
   const body = table.tBodies[0];
-  const listed = JSON.stringify(items);
-  if (listed !== body.listed) {
-    body.listed = listed;
-    const columns = table.tHead.rows[0].cells.length;
-    const none = h('tr', {}, h('td', {class: 'hint', colspan: columns, text: empty}));
-    body.replaceChildren(...(items.length ? items.map(row) : [none]));
-  }
+  redraw(body, items, (tbody, listed) => {
+    const none = h('tr', {}, h('td', {class: 'hint', colspan: table.tHead.rows[0].cells.length, text: empty}));
+    tbody.replaceChildren(...(listed.length ? listed.map(row) : [none]));
+  });
   return body.querySelectorAll('tr.item');
 }
 

@@ -2536,6 +2536,35 @@ def test_the_focus_on_a_title_in_the_list_stays_while_it_counts(
     shows(page, 'Other')
 
 
+def test_the_focus_on_a_title_in_the_list_stays_when_a_batch_is_made_elsewhere(
+    second: str, page: Any, intake: Intake
+) -> None:
+    page.click('[data-view=batches]')
+    page.focus('#batches a:text-is("Other")')
+
+    toys.from_pairs(intake, STAGED.name, title='Third', label='third')
+
+    page.wait_for_selector('#batches a:text-is("Third")')
+    assert page.evaluate('document.activeElement.textContent') == 'Other'
+
+
+def test_the_list_states_the_title_and_the_counts_that_a_poll_brings(
+    page: Any, batch: Batch, sample: Measure, client: Client, manager: BatchManager
+) -> None:
+    page.click('[data-view=batches]')
+    listed = page.locator('#batches tr[aria-current=page]')
+    listed.locator('.pill:text-is("3 ready")').wait_for()
+
+    manager.change('scan', title='Morning', description='Changed')
+    sample(4, 'r4')
+    batch.set_table(toys.rows(client))
+
+    listed.locator('.pill:text-is("4 ready")').wait_for()
+    assert listed.locator('td.n').inner_text() == '4 rows'
+    assert listed.locator('a').inner_text() == 'Morning'
+    assert listed.locator('.description').inner_text() == 'Changed'
+
+
 def test_selecting_the_text_of_a_batch_in_the_list_does_not_show_it(
     second: str, page: Any
 ) -> None:

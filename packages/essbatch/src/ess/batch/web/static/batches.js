@@ -86,12 +86,12 @@ function newBatchOf({spec, source, read, after}) {
 // The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
 // one step for each batch that it is placed under, directly or through others.
-// The rows are rebuilt only when the list changes. A count updates the cells
-// in place, so that the keyboard focus, a text selection and a click are not
-// lost.
+// A count draws only the two cells of the counts of each row, so that it does
+// not take the keyboard focus, a text selection or a click on a title.
 function drawBatches() {
   if (!view.batchData) return;
-  const above = new Map(view.batchData.rows.map((b) => [b.label, b.placed_under]));
+  const {rows} = view.batchData;
+  const above = new Map(rows.map((b) => [b.label, b.placed_under]));
   const rowOf = (batch) => {
     const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
@@ -99,7 +99,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
-      h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, view.batchData.rows))),
+      h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, rows))),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
     let depth = 0;
@@ -108,19 +108,17 @@ function drawBatches() {
     row.style.setProperty('--depth', depth);
     return row;
   };
-  for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
+  for (const row of fillList($('batches'), rows, rowOf, 'No batch yet.')) {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');
     else row.removeAttribute('aria-current');
     const n = countsOf(label);
-    const failed = view.counts?.failed[label];
-    const counted = JSON.stringify([n, failed]);
-    if (counted === row.counted) continue;
-    row.counted = counted;
     const [, number, status] = row.cells;
-    number.textContent = n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '';
-    status.className = failed ? 'bad' : '';
-    status.replaceChildren(failed ?? '', ...pills(n ?? {}));
+    redraw(number, n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '', (td, text) => (td.textContent = text));
+    redraw(status, {failed: view.counts?.failed[label] ?? null, n}, (td, {failed, n}) => {
+      td.className = failed ? 'bad' : '';
+      td.replaceChildren(failed ?? '', ...pills(n ?? {}));
+    });
   }
 }
 
