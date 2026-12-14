@@ -2066,6 +2066,43 @@ def test_a_focused_link_of_the_panel_keeps_the_focus_when_the_facts_change(
         assert page.evaluate('document.activeElement.textContent') == 'Runs'
 
 
+def test_the_panel_states_what_the_latest_state_and_count_state(
+    browser: Any, chain_pages: Pages
+) -> None:
+    need = {'params': ['Masks'], 'givers': [], 'batches': []}
+    answer = {
+        'rows': {'shifted': {'done': 5}},
+        'failed': {},
+        'summaries': {'shifted': 'runs 1 to 5'},
+        'placeholders': [],
+        'unmet': {PLAIN.name: [need]},
+    }
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        pill(page, 'Shifted').click()
+        page.wait_for_selector('#network-panel h2:text-is("Shifted")')
+
+        page.route('**/api/batches/counts', lambda r: r.fulfill(json=answer))
+        chain_pages.intake.manager.change('runs', title='Morning')
+        chain_pages.intake.manager.change('shifted', title='Moved', description='Later')
+
+        page.wait_for_selector('#network-panel .pill:text-is("5 done")')
+        page.wait_for_selector('#network-panel .description:text-is("Later")')
+        facts = page.inner_text('#network-panel .panel-info').split('\n')
+    assert facts == [
+        'Moved',
+        'Plain',
+        'Rows from',
+        'shifted of Morning and Again',
+        'Summary',
+        'runs 1 to 5',
+        '5 done',
+        'Masks: no workflow here gives it.',
+        '',
+        'Later',
+    ]
+
+
 def test_escape_collapses_the_network_and_the_focus_goes_to_the_batch_shown(
     browser: Any, chain_pages: Pages
 ) -> None:

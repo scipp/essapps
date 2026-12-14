@@ -156,8 +156,8 @@ function path(a, b, under) {
 const arrowHead = (id) => s('marker', {id, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: 'auto'}, s('path', {d: 'M0,0 L8,4 L0,8 z'}));
 
 // Draws the nodes of `net`, as `layout` returns it, into `box`. A node keeps
-// its button from one drawing to the next, so that a double click and the
-// keyboard focus stay. `text(node)` returns {title, failed, count, detail,
+// its button from one drawing to the next, so that both clicks of a double
+// click reach the same button. `text(node)` returns {title, failed, count, detail,
 // bad, tooltip} of a node; `click(node, event)` and `open(node)` handle a
 // click and a double click. What lies outside the rows of the chain has the
 // class `beyond`.
@@ -204,11 +204,7 @@ export function drawNetwork(box, net, {text, click, open}) {
     return button;
   });
   const labels = net.columns.map((titles, i) => h('span', {class: 'net-column beyond', 'aria-hidden': 'true', style: `left: ${i * COLUMN + 4}px; top: ${TOP + net.size.rows * ROW + 6}px; max-width: ${COLUMN - 8}px`, text: titles.join(' · ')}));
-  // Taking the focused button out of the document drops the focus, even if
-  // the same call puts the button back.
-  const focused = document.activeElement;
   drawing.replaceChildren(arrows, ...buttons, ...labels);
-  if (focused !== document.activeElement && drawing.contains(focused)) focused.focus({preventScroll: true});
 }
 
 // Marks the nodes in `box` for the batch `shown`, the node `selected`,

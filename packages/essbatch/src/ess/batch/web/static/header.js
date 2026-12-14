@@ -1,6 +1,6 @@
 // The header: the texts and clicks of the network (drawn by network.js), the
 // panel of the node selected, and "+ Export".
-import {$, h, openMenu} from './dom.js';
+import {$, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
 import {batchUrl, countsOf, readsOf, remember, shownLabel, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
@@ -32,10 +32,10 @@ function shownNow(label, batches) {
   remember();
 }
 
-// The network in the header (network.js), drawn again only when what it
-// shows changes. Collapsed, the header shows the rows of the chain; expanded,
-// it drops down over the page with every row and the panel of the node
-// selected. A change of the batch shown scrolls its pill into view.
+// The network in the header (network.js). Collapsed, the header shows the
+// rows of the chain; expanded, it drops down over the page with every row and
+// the panel of the node selected. A change of the batch shown scrolls its pill
+// into view.
 function renderNetwork() {
   const {state} = view;
   if (!state) return;
@@ -49,13 +49,9 @@ function renderNetwork() {
     exportable: state.export_methods.length > 0,
   });
   if (!net.nodes.some((n) => n.key === view.node)) view.node = state.label;
-  const texts = new Map(net.nodes.map((n) => [n.key, nodeText(n)]));
+  const texts = Object.fromEntries(net.nodes.map((n) => [n.key, nodeText(n)]));
   const box = $('network');
-  const drawn = JSON.stringify([net, [...texts]]);
-  if (drawn !== box.drawn) {
-    box.drawn = drawn;
-    drawNetwork(box, net, {text: (n) => texts.get(n.key), click: clickNode, open: openNode});
-  }
+  redraw(box, {net, texts}, (el, drawn) => drawNetwork(el, drawn.net, {text: (n) => drawn.texts[n.key], click: clickNode, open: openNode}));
   markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded, opens: view.page === 'rows'});
   if (box.revealed !== state.label) {
     box.revealed = state.label;
@@ -149,65 +145,86 @@ function expand(open) {
   if (focus?.closest('#network-panel, .net-node.beyond')) $('network').querySelector('.net-node.shown')?.focus();
 }
 
-// The panel of `node` beside the expanded network: for a batch, what the list
-// states of it, its counts, the unmet needs of its workflow, Show rows, and
-// "+ Export" if it is the batch shown; for a placeholder, what it would read,
-// the unmet needs of its workflow, and the button that makes it.
+// What the panel beside the expanded network shows of `node`: for a batch,
+// what the list states of it, its counts, the unmet needs of its workflow,
+// Show rows, and "+ Export" if it is the batch shown; for a placeholder, what
+// it would read, the unmet needs of its workflow, and the button that makes
+// it. The counts are in the facts and not in the actions, so that an open
+// menu "+ Export" stays open while rows run.
+function panelOf({key, batch, placeholder}) {
+  const {state, counts} = view;
+  if (batch) {
+    const shown = batch.label === state.label;
+    return {
+      facts: {
+        title: batch.title,
+        workflow: batch.workflow,
+        from: readsOf(batch, state.batches),
+        proposal: batch.proposal,
+        summary: counts?.summaries[batch.label] ?? null,
+        counts: countsOf(batch.label) ?? {},
+        unmet: counts?.unmet[batch.spec] ?? [],
+        description: batch.description,
+      },
+      actions: {show: batch.label, here: shown && view.page === 'rows', exports: shown ? state.export_methods : []},
+    };
+  }
+  const after = state.batches.find((b) => b.label === placeholder.after);
+  return {
+    facts: {
+      title: `+ ${placeholder.workflow}`,
+      workflow: 'not made yet',
+      of: key === EXPORT ? after.title : null,
+      source: key === EXPORT ? null : [placeholder.source, after?.title ?? null],
+      unmet: counts?.unmet[placeholder.spec] ?? [],
+    },
+    actions: key === EXPORT ? {exports: state.export_methods} : {make: [placeholder.spec, placeholder.after]},
+  };
+}
+
+function drawFacts(el, f) {
+  const fact = (name, ...value) => h('div', {class: 'fact'}, h('span', {class: 'fact-name', text: name}), h('span', {}, ...value));
+  el.replaceChildren(
+    ...[
+      h('div', {class: 'panel-head'}, h('h2', {text: f.title}), h('span', {class: 'workflow', text: f.workflow})),
+      f.from && fact('Rows from', ...rowsFrom(f.from)),
+      f.of && fact('Of', f.of),
+      f.source && fact('Rows from', f.source[0], f.source[1] ? ` of ${f.source[1]}` : ''),
+      f.proposal && fact('Proposal', f.proposal),
+      f.summary && fact('Summary', f.summary),
+      f.counts && h('div', {class: 'panel-counts'}, pills(f.counts)),
+      h('ul', {class: 'unmet'}, unmetLines(f.unmet)),
+      f.description && h('p', {class: 'hint description', text: f.description}),
+    ].filter(Boolean),
+  );
+}
+
+function drawActions(el, a) {
+  el.replaceChildren(
+    ...[
+      a.show && h('button', {type: 'button', class: 'primary', 'data-key': 'show', disabled: a.here, text: a.here ? 'Shown' : 'Show rows', onclick: () => choose(a.show)}),
+      a.make && h('button', {type: 'button', class: 'primary', 'data-key': 'new', text: 'New batch…', onclick: () => newBatch(...a.make)}),
+      ...exportMenu(a.exports ?? []),
+    ].filter(Boolean),
+  );
+}
+
+// "New batch…" of the placeholder of `spec` after `after`, as the latest
+// count states it: the server may choose another source or read with each
+// count.
+function newBatch(spec, after) {
+  expand(false);
+  newBatchOf(view.counts.placeholders.find((p) => p.spec === spec && p.after === after));
+}
+
 function drawPanel(node) {
   const panel = $('network-panel');
   panel.hidden = !view.expanded;
   if (!view.expanded) return;
-  const {state} = view;
-  const {batch, placeholder} = node;
-  const after = placeholder && state.batches.find((b) => b.label === placeholder.after);
-  const fact = (name, ...value) => h('div', {class: 'fact'}, h('span', {class: 'fact-name', text: name}), h('span', {}, ...value));
-  let info;
-  let actions;
-  if (batch) {
-    const n = countsOf(batch.label);
-    const from = rowsFrom(readsOf(batch, state.batches));
-    const summary = view.counts?.summaries[batch.label];
-    info = [
-      h('div', {class: 'panel-head'}, h('h2', {text: batch.title}), h('span', {class: 'workflow', text: batch.workflow})),
-      from.length > 0 && fact('Rows from', ...from),
-      batch.proposal && fact('Proposal', batch.proposal),
-      summary && fact('Summary', summary),
-      h('div', {class: 'panel-counts'}, pills(n ?? {})),
-      h('ul', {class: 'unmet'}, unmetLines(view.counts?.unmet[batch.spec] ?? [])),
-      batch.description && h('p', {class: 'hint description', text: batch.description}),
-    ];
-    const here = batch.label === state.label && view.page === 'rows';
-    actions = [
-      h('button', {type: 'button', class: 'primary', disabled: here, text: here ? 'Shown' : 'Show rows', onclick: () => choose(batch.label)}),
-      ...(batch.label === state.label ? exportMenu(state.export_methods) : []),
-    ];
-  } else {
-    info = [
-      h('div', {class: 'panel-head'}, h('h2', {text: `+ ${placeholder.workflow}`}), h('span', {class: 'workflow', text: 'not made yet'})),
-      node.key === EXPORT ? fact('Of', after.title) : fact('Rows from', placeholder.source, after ? ` of ${after.title}` : ''),
-      h('ul', {class: 'unmet'}, unmetLines(view.counts?.unmet[placeholder.spec] ?? [])),
-    ];
-    // The server may choose another source or read with each count, so the
-    // button reads the placeholder when clicked.
-    const now = () => view.counts.placeholders.find((p) => p.spec === placeholder.spec && p.after === placeholder.after);
-    actions = node.key === EXPORT ? exportMenu(state.export_methods) : [h('button', {type: 'button', class: 'primary', text: 'New batch…', onclick: () => { expand(false); newBatchOf(now()); }})];
-  }
-  // The facts and the buttons are each drawn again only on a change of their
-  // own, so that the focus on a button and an open menu stay. A focus on a
-  // link of the facts goes to the same link of the facts drawn again.
   if (!panel.firstElementChild) panel.replaceChildren(h('div', {class: 'panel-info'}), h('div', {class: 'panel-actions'}));
-  const [said, buttons] = panel.children;
-  const facts = h('div', {class: 'panel-info'}, info);
-  if (facts.outerHTML !== said.outerHTML) {
-    const focused = [...said.querySelectorAll('a')].indexOf(document.activeElement);
-    said.replaceWith(facts);
-    if (focused >= 0) facts.querySelectorAll('a')[focused]?.focus({preventScroll: true});
-  }
-  const acts = JSON.stringify([node.key, view.page, state.label, state.export_methods]);
-  if (acts !== panel.drawn) {
-    panel.drawn = acts;
-    buttons.replaceChildren(...actions);
-  }
+  const {facts, actions} = panelOf(node);
+  redraw(panel.children[0], facts, drawFacts);
+  redraw(panel.children[1], actions, drawActions);
 }
 
 // "+ Export ▾": a menu of the export methods offered, none if there is none.
@@ -217,7 +234,7 @@ function exportMenu(methods) {
   const menu = h(
     'div',
     {class: 'menu export-menu'},
-    h('button', {type: 'button', class: 'menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)}, '+ Export ', h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'})),
+    h('button', {type: 'button', class: 'menu-button', 'data-key': 'export', 'aria-haspopup': 'true', onclick: () => openMenu(menu)}, '+ Export ', h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'})),
     h('div', {class: 'menu-items', role: 'menu', hidden: true}, entries),
   );
   return [menu];
