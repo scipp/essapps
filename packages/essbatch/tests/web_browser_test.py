@@ -328,6 +328,17 @@ def test_the_selection_and_the_plot_stay_put_while_rows_run(
     page.wait_for_selector('.chip.st-done')
 
 
+def test_removing_the_row_whose_checkbox_has_the_focus_raises_no_error(
+    page: Any, batch: Batch
+) -> None:
+    select(page, 'oil')
+
+    batch.set_table(batch.table().drop(index=['3']))
+
+    page.locator('#rows .tabulator-row', has_text='oil').wait_for(state='detached')
+    assert page.errors == []
+
+
 def add_rows(page: Any, item: str) -> None:
     """Click ``item`` of the menu "Add rows" of the footer of the rows."""
     page.click('#add-menu .menu-button')
