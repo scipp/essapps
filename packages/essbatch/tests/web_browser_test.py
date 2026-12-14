@@ -3232,6 +3232,25 @@ def test_new_batch_of_a_placeholder_opens_the_form_with_its_workflow_source_and_
     assert page.is_visible('#view-batches')
 
 
+def test_new_batch_of_a_placeholder_adds_no_entry_to_the_history_if_the_sources_fail(
+    chained: Any,
+) -> None:
+    page = chained
+    expand(page)
+    pill(page, '+ Plain').click()
+    entries = page.evaluate('history.length')
+    page.route('**/api/sources', lambda route: route.fulfill(status=500))
+
+    page.click('#network-panel button:text-is("New batch…")')
+
+    page.wait_for_selector('#message:has-text("The server answered 500.")')
+    assert page.evaluate('history.length') == entries
+    assert page.is_visible('#view-rows')
+    assert page.is_hidden('#new-batch')
+    assert len(page.errors) == 1
+    page.errors.clear()
+
+
 def test_new_batch_of_a_placeholder_chooses_the_batch_that_the_placeholder_reads(
     chained: Any, manager: BatchManager
 ) -> None:
@@ -3272,7 +3291,7 @@ def test_new_batch_of_a_placeholder_opens_with_the_source_that_it_states_now(
 
     page.wait_for_selector('#new-batch:not([hidden])')
     assert page.inner_text('#new-source option:checked') == 'from pairs'
-    page.unroute('**/api/batches/counts')
+    page.unroute_all(behavior='wait')  # a count may be on its way
 
 
 def test_a_placeholder_states_below_its_workflow_the_batch_that_it_would_read(

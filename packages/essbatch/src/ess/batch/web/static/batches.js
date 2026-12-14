@@ -66,15 +66,8 @@ function rowsFrom(from, linked = true) {
 }
 
 // Opens the form "New batch" for `placeholder`, with its source and the batch
-// it reads, in the Batches view, as an entry of the history of its own: Back
-// and Cancel return to the view before.
-let newBatchEntry = false; // whether the form has an entry of the history of its own
-function newBatchOf({spec, source, read, after}) {
-  history.pushState(null, '', location.href);
-  showPage('batches');
-  openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}});
-  newBatchEntry = true;
-}
+// it reads, as an entry of the history of its own (see `openNewBatch`).
+const newBatchOf = ({spec, source, read, after}) => openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
 
 // The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
@@ -150,13 +143,22 @@ let choices = []; // what a new batch can be made with, as last loaded
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
 let sourcePicked = false; // whether a person chose the source: a change of workflow then keeps it
+let newBatchEntry = false; // whether the form has an entry of the history of its own
 const FILE = 'file'; // the value of the choice "from a table file"
 
 // `preset` may name the `source` and, by read, the `upstream` batch to choose.
-async function openNewBatch(spec = null, preset = {}) {
+// With `entry`, the form shows in the Batches view as an entry of the history
+// of its own, once the sources are loaded: Back and Cancel return to the view
+// before.
+async function openNewBatch(spec = null, preset = {}, entry = false) {
   const form = $('new-batch');
   const loaded = await request('sources', {kind: 'sources'});
   if (!loaded) return;
+  if (entry) {
+    history.pushState(null, '', location.href);
+    showPage('batches');
+  }
+  newBatchEntry = entry;
   choices = loaded;
   none = choices.findIndex((c) => c.name === null);
   sourcePicked = false;
