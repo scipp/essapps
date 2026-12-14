@@ -555,19 +555,35 @@ def test_an_option_clicked_in_an_empty_run_cell_is_written(
 # Plots
 
 
-def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) -> None:
+ZOOMED = f'JSON.stringify({PLOT}?.layout.xaxis.range) === "[0.2,0.8]"'
+"""Whether the first plot shows the zoom of ``zoom``, in JavaScript."""
+
+
+def zoom(page: Any) -> None:
+    page.evaluate(f"Plotly.relayout({PLOT}, {{'xaxis.range': [0.2, 0.8]}})")
+
+
+def test_the_zoom_stays_with_a_new_selection_and_goes_with_the_view_scale_or_batch(
+    second: str, page: Any, client: Client
+) -> None:
     page.click('#reduce')
     client.wait(client.records())
     page.wait_for_selector('#plot .main-svg')
-    page.evaluate(f"Plotly.relayout({PLOT}, {{'xaxis.range': [0.2, 0.8]}})")
+    zoom(page)
 
-    page.locator('#rows .tabulator-row', has_text='sds').locator('input').click()
+    select(page, 'sds')
 
     page.wait_for_function(f'{PLOT}?.data?.length === 1')
-    assert page.evaluate(f'{PLOT}.layout.xaxis.range') == [
-        0.2,
-        0.8,
-    ]
+    assert page.evaluate(ZOOMED)
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f'!({ZOOMED})')
+    zoom(page)
+    page.click('[data-axis="y"]')
+    page.wait_for_function(f'!({ZOOMED})')
+    zoom(page)
+    to_batch(page, 'Other')
+    page.go_back()
+    page.wait_for_function(f'{PLOT}?.data && !({ZOOMED})')
 
 
 def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reload(
@@ -2005,6 +2021,24 @@ def test_a_double_click_on_a_batch_of_the_expanded_network_collapses_it_and_show
         assert page.is_visible('#network:not(.expanded)')
 
 
+def test_back_while_the_network_is_expanded_selects_the_batch_it_shows(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        pill(page, 'Shifted').dblclick()
+        shows(page, 'Shifted')
+        expand(page)
+        pill(page, 'Runs').click()
+        page.wait_for_selector('#network-panel h2:text-is("Runs")')
+
+        page.go_back()
+
+        shows(page, 'Again')
+        assert page.is_visible('#network.expanded')
+        assert page.inner_text('#network-panel h2') == 'Again'
+
+
 def test_a_double_click_on_the_batch_shown_leaves_the_network_expanded_and_the_history(
     browser: Any, chain_pages: Pages
 ) -> None:
@@ -2498,10 +2532,14 @@ def test_nothing_of_the_batch_before_stays_after_a_change(
     page.keyboard.press('Control+a')
     page.keyboard.type('9')
     sent.clear()
+    hold(page, 'api/plot')
 
     page.go_back()
 
     shows(page, 'Scan')
+    held(page, 1)
+    assert page.locator('#legend li').count() == 0
+    release(page, 0)
     rows_view(page)
     page.wait_for_selector('#plot[hidden]', state='attached')  # in the tab Result
     assert page.evaluate(PILLS) == ['ready'] * 3
@@ -2522,6 +2560,10 @@ def test_a_change_closes_the_menus_dialogs_and_forms_of_the_batch_before(
 ) -> None:
     to_batch(page, 'Other')
     page.click('[data-tab=batch]')
+    page.fill('#batch-title', ' ')
+    page.click('#batch-form [type=submit]')
+    page.wait_for_selector('#batch-problem:has-text("a title that is not empty")')
+    page.errors.clear()
     page.fill('#batch-title', 'Typed')
     add_rows(page, '#add-row')
     page.keyboard.type('typed')
@@ -2529,6 +2571,7 @@ def test_a_change_closes_the_menus_dialogs_and_forms_of_the_batch_before(
     page.go_back()
     shows(page, 'Scan')
     assert page.input_value('#batch-title') == 'Scan'
+    assert page.inner_text('#batch-problem') == ''
     assert page.is_hidden('#add-form')
     assert page.is_hidden('#files .menu-items')
     page.go_forward()

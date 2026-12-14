@@ -1,13 +1,14 @@
 // The Rows view: the toolbar, the chips, the grid of rows and its footer,
 // their dialogs, and the Files menu.
-import {$, h, openMenu, query, redraw} from './dom.js';
+import {$, h, openMenu, query, redraw, toast} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
 import {act, download, request} from './server.js';
-import {NOT_REMOVED, clearOutputs, confirmedUpload, loadRow, reduceSettingsChanged, renderPlot, replaceChanges, showTab} from './pane.js';
+import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderSelected, replaceChanges, showTab} from './pane.js';
 
 let rows; // the Grid of the rows
+let columnsShown = ''; // the notes and the columns that the grid shows, as JSON
 
 // The function of the page object of app.js that this module calls (see
 // `wireRows`).
@@ -86,8 +87,25 @@ function wireRows(page) {
 
 const hasGrid = () => rows !== undefined;
 
-function updateRows(list, start) {
-  rows.update(list, start);
+// Draws the Rows view for `state`, after the state `old`; null if `state` is
+// the first state of a batch.
+function renderRows(state, old) {
+  if (!rows) build(state);
+  renderAction(state.action, state.action.settings_changed);
+  renderChips(state.counts);
+  if (old?.action.running && !state.action.running) {
+    const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
+    toast(`${VERBING[state.action.verb]} ended: ${ended.join(', ')}.`);
+  }
+  showColumns(state);
+  // The first state of a batch replaces the rows of the batch before.
+  rows.update(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
+  renderFollow(state.follow);
+  $('files-problem').hidden = !state.files_problem;
+  $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
+  // The button that may end the problem shows its label beside it.
+  $('relist').querySelector('.label').hidden = !state.files_problem;
+  renderSelection();
 }
 
 function redrawGrid() {
@@ -134,9 +152,9 @@ function showColumns(state) {
       columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source]),
     ),
   );
-  if (shown === view.columns) return;
-  const first = view.columns === '';
-  view.columns = shown;
+  if (shown === columnsShown) return;
+  const first = columnsShown === '';
+  columnsShown = shown;
   if (first) return;
   const {columns, edits} = gridColumns(state);
   rows.setColumns(columns, edits);
@@ -153,7 +171,7 @@ function build(state) {
       view.selected = keys;
       remember();
       renderSelection();
-      if (view.tab === 'row') loadRow();
+      renderSelected();
     },
     sorted: (sort) => {
       view.sort = sort;
@@ -341,7 +359,6 @@ function renderSelection() {
   $('n-selected').textContent = n;
   document.querySelector('[data-reduce="selected"]').disabled = n === 0 || Boolean(view.state.action.blocked);
   renderResultFiles();
-  renderPlot();
 }
 
 // The entries "Download results as ..." of the menu Files, one per format:
@@ -390,4 +407,4 @@ function toReduce(which) {
   return {remaining: action.remaining, all: action.again, selected: view.selected.length}[which];
 }
 
-export {wireRows, hasGrid, build, showColumns, updateRows, redrawGrid, renderAction, renderChips, renderFollow, renderSelection, closeAdd};
+export {wireRows, hasGrid, renderRows, redrawGrid, closeAdd};

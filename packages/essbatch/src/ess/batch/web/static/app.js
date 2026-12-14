@@ -11,11 +11,11 @@
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
 import {$, h, get, toast} from './dom.js';
-import {VERBING, batchUrl, batchView, remember, root, shownLabel, verbed, view} from './view.js';
+import {batchUrl, batchView, remember, root, shownLabel, verbed, view} from './view.js';
 import {closeNewBatch, drawBatches, drawFormUnmet, openNewBatch, showBatches, showNames, wireBatches} from './batches.js';
-import {expand, renderNetwork, revealShown, shownNow, wireHeader} from './header.js';
-import {loadRow, renderBatch, renderOutputsOf, renderSettings, wirePane} from './pane.js';
-import {build, closeAdd, hasGrid, redrawGrid, renderAction, renderChips, renderFollow, renderSelection, showColumns, updateRows, wireRows} from './rows.js';
+import {expand, renderHeader, renderNetwork, revealShown, wireHeader} from './header.js';
+import {renderPane, wirePane} from './pane.js';
+import {closeAdd, hasGrid, redrawGrid, renderRows, wireRows} from './rows.js';
 import {Offline, Unshown, changeBatch, changeCount, connect, pageUrl, refresh, request, setPage} from './server.js';
 
 // Polls the state every second, with a banner while the server does not
@@ -54,6 +54,7 @@ async function poll(at = changeCount()) {
 // Messages
 
 let shownMessage = '';
+let dismissed = ''; // the submit errors whose message was closed
 function showMessage(title, items = [], key = '') {
   $('message').querySelector('.message-text').replaceChildren(
     h('div', {}, h('strong', {text: title}), items.length > 0 && h('ul', {}, items.map((text) => h('li', {text})))),
@@ -74,40 +75,19 @@ function render(state) {
   if (old && state.start !== old.start) return location.reload();
   if (old && state.revision < old.revision) return;
   view.state = state;
-  const built = !hasGrid();
-  if (built) build(state);
-  if (!old) {
-    // Show the view chosen, also after the page showed no batch while the
-    // server did not respond.
-    if (built || document.body.classList.contains('no-batch')) {
-      showPage(view.page);
-    }
+  const first = !old;
+  if (first) {
+    // Show the view chosen at the first state of the page, and after the page
+    // showed no batch while the server did not respond.
+    if (!hasGrid() || document.body.classList.contains('no-batch')) showPage(view.page);
     document.body.classList.remove('no-batch');
     document.body.inert = false;
   }
-  shownNow(state.label, state.batches);
-  renderNetwork();
-  renderAction(state.action, state.action.settings_changed);
-  renderChips(state.counts);
-  if (old?.action.running && !state.action.running) {
-    const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
-    toast(`${VERBING[state.action.verb]} ended: ${ended.join(', ')}.`);
-  }
-  showColumns(state);
-  // The first state of a batch replaces the rows of the batch before.
-  updateRows(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
+  renderHeader(state, first);
+  renderRows(state, old);
   showBatches({application: state.application, workspace: state.workspace, rows: state.batches});
   renderSubmitErrors(state.submit_errors);
-  renderFollow(state.follow);
-  $('files-problem').hidden = !state.files_problem;
-  $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
-  // The button that may end the problem shows its label beside it.
-  $('relist').querySelector('.label').hidden = !state.files_problem;
-  renderSettings(state);
-  renderBatch(state);
-  renderOutputsOf(state);
-  renderSelection();
-  if (view.tab === 'row') loadRow();
+  renderPane(state, first);
 }
 
 // Counts the rows of each batch, for the network, the list and the unmet
@@ -171,14 +151,14 @@ async function show(url, page, how) {
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
   setPage(location.href);
-  Object.assign(view, batchView(), {state: null, node: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, dismissed: ''});
+  Object.assign(view, batchView(), {state: null});
+  dismissed = '';
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   closeAdd();
   closeNewBatch();
   hideMessage();
   $('toast').hidden = true;
-  $('batch-problem').textContent = '';
   showPage(page ?? view.page);
   drawBatches();
   if (shownLabel()) await poll(at);
@@ -194,7 +174,7 @@ function renderSubmitErrors(errors) {
     if (shownMessage) hideMessage();
     return;
   }
-  if (key === view.dismissed || key === shownMessage) return;
+  if (key === dismissed || key === shownMessage) return;
   showMessage(`Nothing was ${verbed()}.`, errors.map((e) => e.text), key);
 }
 
@@ -227,7 +207,7 @@ function wire() {
   wireHeader(page);
   wireRows(page);
   document.querySelector('#message .close').onclick = () => {
-    view.dismissed = shownMessage;
+    dismissed = shownMessage;
     hideMessage();
   };
 

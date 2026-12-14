@@ -24,7 +24,6 @@ function wirePane(page) {
   document.querySelectorAll('[data-tab]').forEach((button) => (button.onclick = () => showTab(button.dataset.tab)));
   $('plot-view').onchange = (event) => {
     view.resultView = event.target.value;
-    view.zoom += 1;
     remember();
     renderPlot();
   };
@@ -36,11 +35,29 @@ function wirePane(page) {
       const scale = button.getAttribute('aria-pressed') === 'true' ? 'linear' : 'log';
       (view.scales[shown] ??= {})[button.dataset.axis] = scale;
       button.setAttribute('aria-pressed', String(scale === 'log'));
-      view.zoom += 1;
       remember();
       renderPlot();
     };
   });
+}
+
+// Draws the right pane for `state`. The `first` state of a batch drops the
+// legend and the problem of the tab Batch of the batch before.
+function renderPane(state, first) {
+  if (first) {
+    legend = {colors: {}, row: null};
+    $('batch-problem').textContent = '';
+  }
+  renderSettings(state);
+  renderBatch(state);
+  renderOutputsOf(state);
+  renderSelected();
+}
+
+// The tabs Result and Row, which show the rows selected.
+function renderSelected() {
+  renderPlot();
+  if (view.tab === 'row') loadRow();
 }
 
 const NOT_REMOVED = 'A dataset cannot be removed from this page.';
@@ -180,6 +197,9 @@ function renderDraft(bar, changed, said) {
 
 // The result
 
+let plotted = null; // what the plots show, as JSON, to fetch them again only on a change
+let legend = {colors: {}, row: null}; // the colours of the curves drawn, as `api/plot` answers
+
 const PLOT_LAYOUT = {
   margin: {l: 64, r: 12, t: 8, b: 44},
   paper_bgcolor: 'rgba(0,0,0,0)',
@@ -258,10 +278,12 @@ async function renderPlot() {
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
   const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.name]);
   const shown = shownView();
-  const what = JSON.stringify([view.selected, drawn, view.scales[shown], view.zoom, shown]);
+  // The zoom of the plots stays until the batch, the view or a scale changes.
+  const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
+  const what = JSON.stringify([view.selected, drawn, revision]);
   renderLegend();
-  if (what === view.plotted) return;
-  view.plotted = what;
+  if (what === plotted) return;
+  plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
   const {figures, note, kind, colors, row, outputs} = answer;
@@ -269,7 +291,7 @@ async function renderPlot() {
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
   // The outputs of a row name it in the title, not in a legend.
-  view.legend = {colors, row: outputs.length ? null : row};
+  legend = {colors, row: outputs.length ? null : row};
   renderLegend();
   const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
@@ -299,7 +321,7 @@ async function renderPlot() {
     ...figure.layout,
     ...PLOT_LAYOUT,
     showlegend: false,
-    uirevision: view.zoom,
+    uirevision: revision,
     xaxis: axis(figure.layout.xaxis, scale(figure, 'x')),
     yaxis: axis(figure.layout.yaxis, scale(figure, 'y')),
   }));
@@ -325,7 +347,7 @@ function renderOutputs(outputs) {
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
-  const {colors, row: one} = view.legend;
+  const {colors, row: one} = legend;
   const shown = one !== null
     ? view.state.rows.filter((row) => row.key === one)
     : view.selected.length
@@ -466,4 +488,4 @@ function reduceSettingsChanged() {
   if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
 }
 
-export {wirePane, showTab, renderSettings, renderBatch, renderOutputsOf, renderPlot, loadRow, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};
+export {wirePane, renderPane, renderSelected, showTab, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};

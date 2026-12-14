@@ -19,6 +19,17 @@ function wireHeader(page) {
 // At most this many labels of batches shown are stored, the latest first.
 const RECENT = 50;
 
+let selectedNode = null; // the key of the node selected in the network
+
+// Draws the header for `state`. The `first` state of a batch selects the
+// batch shown and scrolls its pill into view.
+function renderHeader(state, first) {
+  if (first) selectedNode = state.label;
+  shownNow(state.label, state.batches);
+  renderNetwork();
+  if (first) revealShown();
+}
+
 // Stores that the batch `label` is shown, and the batches that it is placed
 // under, directly or through others, as shown just before it. Forgets the
 // batches that are no longer among `batches`.
@@ -34,8 +45,7 @@ function shownNow(label, batches) {
 
 // The network in the header (network.js). Collapsed, the header shows the
 // rows of the chain; expanded, it drops down over the page with every row and
-// the panel of the node selected. A change of the batch shown scrolls its pill
-// into view.
+// the panel of the node selected.
 function renderNetwork() {
   const {state} = view;
   if (!state) return;
@@ -48,19 +58,15 @@ function renderNetwork() {
     recent: view.recent,
     exportable: state.export_methods.length > 0,
   });
-  if (!net.nodes.some((n) => n.key === view.node)) view.node = state.label;
+  if (!net.nodes.some((n) => n.key === selectedNode)) selectedNode = state.label;
   const texts = Object.fromEntries(net.nodes.map((n) => [n.key, nodeText(n)]));
   const box = $('network');
   redraw(box, {net, texts}, (el, drawn) => drawNetwork(el, drawn.net, {text: (n) => drawn.texts[n.key], click: clickNode, open: openNode}));
-  markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded, opens: view.page === 'rows'});
-  if (box.revealed !== state.label) {
-    box.revealed = state.label;
-    revealShown();
-  }
+  markNetwork(box, {shown: state.label, selected: selectedNode, expanded: view.expanded, opens: view.page === 'rows'});
   document.body.style.setProperty('--header', `${collapsedHeight(net)}px`);
   document.querySelector('header.top').style.height = view.expanded ? `${expandedHeight(net)}px` : '';
   if (!view.expanded) box.scrollTop = 0; // the rows of the chain, also after a scroll down while expanded
-  drawPanel(net.nodes.find((n) => n.key === view.node));
+  drawPanel(net.nodes.find((n) => n.key === selectedNode));
 }
 
 // Scrolls the network sideways, if needed, so that the pill of the batch
@@ -117,10 +123,10 @@ let collapsedByClick = false; // whether the last click on a node collapsed the 
 function clickNode(node, event) {
   if (event.detail > 1) return; // the second click of a double click: see `openNode`
   const shown = node.key === view.state.label;
-  collapsedByClick = view.expanded && shown && view.node === node.key;
+  collapsedByClick = view.expanded && shown && selectedNode === node.key;
   if (collapsedByClick) return expand(false);
   if (!view.expanded && node.batch && (!shown || view.page === 'batches')) return choose(node.key);
-  view.node = node.key;
+  selectedNode = node.key;
   expand(true);
 }
 
@@ -251,4 +257,4 @@ async function makeExport(method) {
   if ((await show(batchUrl(made.label), 'rows', 'pushState')) && view.state.settings_problem) showTab('settings');
 }
 
-export {wireHeader, shownNow, renderNetwork, expand, revealShown};
+export {wireHeader, renderHeader, renderNetwork, expand, revealShown};
