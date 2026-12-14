@@ -2,176 +2,26 @@
 // settings and the results. The page draws the state the server sends and
 // posts what a person does. Each action returns the state after it, and a
 // poll every second shows results as they arrive. The page stores only view
-// choices (see `remember`). The document loads once: a change of batch, by
+// choices (see `remember` in view.js). The document loads once: a change of batch, by
 // the list of batches, Back or Forward, happens in place (see `show`). The
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
-import {h, get, post, query, save, toast} from './dom.js';
+import {$, h, get, openMenu, query, toast} from './dom.js';
 import {Grid, capitalized, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {fillList, headerFields, headerOf, listRow, onChoose} from './list.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
+import {CHIPS, EXPORTS, REDUCED_AGAIN, VERBING, batchUrl, batchView, count, exportMethodOf, remember, root, selectedRows, shownLabel, verbed, view} from './view.js';
+import {Offline, Unshown, act, changeBatch, changeCount, connect, download, pageUrl, queued, refresh, request, setPage} from './server.js';
 
-const $ = (id) => document.getElementById(id);
-
-// The label of the batch whose page is shown; undefined at the root.
-function shownLabel() {
-  const found = location.pathname.match(/\/batches\/([^/]+)\/$/);
-  return found ? decodeURIComponent(found[1]) : undefined;
-}
-const root = () => new URL(shownLabel() ? '../../' : './', location.href).href;
-const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, root()).href;
-
-// What the page stores in `sessionStorage`, so that a reload, or a return to
-// a batch, shows the same: for the workspace, the view, the tab of the right
-// pane, the labels of the batches shown, the latest first, and whether the
-// network in the header is expanded; for each
-// batch, the filter, the selection, the sort, the title of the view of the
-// results chosen ('' for the first), and the scales of the axes a person
-// chose, by view title, such as {Transmission: {y: 'log'}}.
-const WORKSPACE = ['page', 'tab', 'recent', 'expanded'];
-const BATCH = ['filter', 'selected', 'sort', 'resultView', 'scales'];
-const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', scales: {}, ...remembered(location.pathname, BATCH)});
-
-const view = {
-  state: null,
-  page: 'rows',
-  tab: 'result',
-  recent: [],
-  expanded: false,
-  ...remembered(new URL(root()).pathname, WORKSPACE),
-  ...batchView(),
-  plotted: null, // what the plot shows, to fetch it again only on a change
-  zoom: 1, // a new value forgets the zoom of the plot; Plotly ignores 0
-  legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
-  detail: '', // what the row tab shows, to draw it again only on a change
-  dismissed: '', // the submit errors whose message was closed
-  batchData: null, // the list of batches last shown
-  counts: null, // the counts of the rows of each batch, once counted
-  node: null, // the key of the node selected in the network
-  columns: '', // the notes and the columns that the grid of the rows shows
-};
 let rows; // the Grid of the rows
-
-function remembered(path, names) {
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(`batch-view ${path}`)) ?? {};
-    return Object.fromEntries(names.filter((name) => name in kept).map((name) => [name, kept[name]]));
-  } catch {
-    return {};
-  }
-}
-
-function remember() {
-  const pick = (names) => JSON.stringify(Object.fromEntries(names.map((name) => [name, view[name]])));
-  try {
-    sessionStorage.setItem(`batch-view ${new URL(root()).pathname}`, pick(WORKSPACE));
-    if (shownLabel()) sessionStorage.setItem(`batch-view ${location.pathname}`, pick(BATCH));
-  } catch {
-    // Without storage, the view resets at a reload; nothing else fails.
-  }
-}
-
-const count = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
-
-// Talking to the server
-
-// The page shown, whose API the requests go to, and the count of changes of
-// batch (see `show`). A state that arrives after a change belongs to the
-// batch before and is not drawn.
-let here = location.href;
-let changes = 0;
-
-// Runs `task` after the actions sent before it, so that the server receives
-// them in the order a person did them, such as an edit at the blur of an
-// input and the click on Apply that moved the focus.
-let queue = Promise.resolve();
-function queued(task) {
-  const done = queue.then(task);
-  queue = done.catch(() => {});
-  return done;
-}
-
-// Requests `url` of the page at `page`, a POST if `body` is given. Returns the
-// parsed body, or null after `say` showed what went wrong. The response is
-// also dropped, with no message, if a newer request of its `kind` was sent
-// meanwhile or the batch changed (see `show`), or if `fresh()` returns false.
-const sent = {};
-async function request(url, {body, kind, fresh = () => true, say = showMessage, page = here} = {}) {
-  const asked = kind && (sent[kind] = (sent[kind] ?? 0) + 1);
-  let response;
-  try {
-    response = body === undefined ? await get(url, page) : await post(url, body, page);
-  } catch {
-    say('The server does not answer, so this was not done. Try again when it is back.');
-    return null;
-  }
-  if ((kind && sent[kind] !== asked) || !fresh()) return null;
-  if (response.ok) return response.body;
-  say(response.body?.message ?? `The server answered ${response.status}.`);
-  return null;
-}
-
-// Posts an action to the batch shown now, even if the page shows another
-// batch when the queue reaches it. Draws the state returned, or has `say`
-// show what went wrong. Returns whether it was done, or null if the page
-// shows another batch since.
-function act(url, body = {}, say = showMessage) {
-  const [page, at, title] = [here, changes, view.state?.title];
-  // An error that arrives after a change of batch belongs to the batch
-  // before: the page's message shows it, with the title of that batch.
-  const said = (text) => (at === changes ? say(text) : showMessage(`${title}: ${text}`));
-  return queued(() => perform(url, body, said, page, at));
-}
-
-async function perform(url, body, say, page, at) {
-  const state = await request(url, {body, say, page});
-  if (at !== changes) return null;
-  if (!state) {
-    await refresh().catch(() => {});
-    return false;
-  }
-  hideMessage();
-  render(state);
-  if (state.notice) toast(state.notice);
-  return true;
-}
-
-// Saves a file of the batch shown. The request waits in the queue, so that
-// the file includes the actions sent before, such as an edit at the blur
-// that the click caused.
-async function download(url, name, body) {
-  const page = here;
-  const file = await queued(() => request(url, {body, page}));
-  if (file) save(file, name);
-}
-
-class Offline extends Error {}
-class Unshown extends Error {}
-
-// Fetches and draws the state of the batch shown. A state that arrives after
-// a change of batch is dropped.
-async function refresh() {
-  const at = changes;
-  const after = view.state ? {after: view.state.revision, start: view.state.start} : {};
-  const response = await get(`state?${query(after)}`, here).catch(() => null);
-  if (at !== changes) return;
-  if (!response) throw new Offline('The server does not answer.');
-  if (response.status === 204) return;
-  if (!response.ok) {
-    const message = response.body?.message ?? `The server answered ${response.status}.`;
-    // 404: the batch was removed, such as on another page.
-    throw view.state && response.status !== 404 ? new Offline(message) : new Unshown(message);
-  }
-  render(response.body);
-}
 
 // Polls the state every second, with a banner while the server does not
 // respond. If the server rejects the first state, or the batch is gone, the
 // page shows why, and the batches. A change of batch starts a
 // poll of its own and ends this one, so that one poll runs at a time.
-async function poll(at = changes) {
-  if (at !== changes) return;
+async function poll(at = changeCount()) {
+  if (at !== changeCount()) return;
   let again = true;
   try {
     await refresh();
@@ -398,9 +248,6 @@ function rowsFrom(batch, batches, linked = true) {
   });
   return [source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
-
-// What an export batch is, by its method, where its batch read is named.
-const EXPORTS = {files: 'Files export', catalogue: 'SciCat export'};
 
 // At most this many labels of batches shown are stored, the latest first.
 const RECENT = 50;
@@ -631,9 +478,9 @@ function exportMenu(methods) {
 async function makeExport(method) {
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   expand(false);
-  const page = here;
+  const page = pageUrl();
   const made = await queued(() => request('exports', {body: {method}, page}));
-  if (!made || page !== here) return;
+  if (!made || page !== pageUrl()) return;
   if ((await show(batchUrl(made.label), 'rows', 'pushState')) && view.state.settings_problem) showTab('settings');
 }
 
@@ -726,22 +573,21 @@ function choose(label) {
 // including a typed value that the blur sends, and a requested file is still
 // saved. Nothing of the batch before stays: the selection, the filter and the
 // sort are those stored for the batch; forms, menus, dialogs and messages
-// close; a response that would draw the batch before is dropped (`changes`,
-// and `sent` for each `kind`). The page ignores clicks (`inert`) until the
+// close; a response that would draw the batch before is dropped
+// (`changeBatch` in server.js). The page ignores clicks (`inert`) until the
 // first state is drawn. Resolves once the first state is drawn, to whether
 // the page shows it: false after a later change of batch, or without a batch.
 async function show(url, page, how) {
   document.activeElement?.blur();
-  const at = ++changes;
-  for (const kind in sent) sent[kind] += 1;
+  const at = changeBatch();
   document.body.inert = true;
   if (how) history[how](null, '', url);
   if (!shownLabel()) {
     const home = await fetch(location.href).catch(() => null);
-    if (at !== changes) return false;
+    if (at !== changeCount()) return false;
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
-  here = location.href;
+  setPage(location.href);
   Object.assign(view, batchView(), {state: null, node: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, detail: '', dismissed: ''});
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
@@ -755,7 +601,7 @@ async function show(url, page, how) {
   drawBatches();
   if (shownLabel()) await poll(at);
   else showWorkspace();
-  return at === changes && view.state !== null;
+  return at === changeCount() && view.state !== null;
 }
 
 // The form "New batch". api/sources lists what a batch can be made from, by
@@ -1084,7 +930,7 @@ async function makeBatch(event) {
           follow: way() === 'source' && elements.follow.checked,
         },
       ];
-  const page = here;
+  const page = pageUrl();
   const made = await queued(() => request(url, {body, say, page}));
   // The form's own entry of the history gives way to the new batch, so that
   // Back returns to the rows left.
@@ -1147,13 +993,6 @@ async function makeSetting(column) {
   dialog.showModal();
 }
 
-// The verb of the primary button, as a running action shows it.
-const VERBING = {Reduce: 'Reducing', Export: 'Exporting'};
-
-// The verb of the primary button of the batch shown as the page says that a
-// row went through it: "reduced" or "exported".
-const verbed = () => ({Reduce: 'reduced', Export: 'exported'})[view.state.action.verb];
-
 // The reduce button, its menu, and the badges of the Settings tab.
 function renderAction(action, settingsChanged) {
   const button = $('reduce');
@@ -1183,8 +1022,6 @@ function renderAction(action, settingsChanged) {
   $('settings-changed-badge').textContent = settingsChanged;
   $('settings-changed-badge').title = `${count(settingsChanged)} with changed settings`;
 }
-
-const CHIPS = ['all', 'ready', 'running', 'done', 'settings changed', 'outdated', 'failed', 'incomplete', 'cancelled', 'cleared'];
 
 // The chip of each status is made once and updated in place, so that a chip
 // with the keyboard focus does not lose it.
@@ -1361,9 +1198,6 @@ function renderOutputsOf(state) {
   $('remove-hint').textContent = method ? REMOVED[method] : 'The results of the batch stay in the workspace, unless you clear them too.';
 }
 
-// The export method of the batch shown; none if it is no export batch.
-const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
-
 // Why the outputs of an export batch are not cleared, by its method.
 const KEPT = {
   files: 'they are the files it exported; removing the batch deletes them',
@@ -1398,14 +1232,12 @@ async function removeBatch() {
   if (!confirm(question)) return;
   const read = method && Object.values(state.batches.find((b) => b.label === state.label).upstream)[0];
   const next = read && state.batches.some((b) => b.label === read) ? batchUrl(read) : root();
-  const [page, at] = [here, changes];
+  const [page, at] = [pageUrl(), changeCount()];
   const done = await queued(() => request('batch/remove', {body: {clear}, page}));
-  if (!done || at !== changes) return;
+  if (!done || at !== changeCount()) return;
   await show(next, null, 'replaceState');
   toast(done.notice);
 }
-
-const REDUCED_AGAIN = 'The records stay, and a reduction of the same rows computes the outputs again. Rows of other batches that read these outputs must then be pointed to the new results.';
 
 // Clears the outputs of the rows `keys`, or of the whole batch if none.
 function clearOutputs(keys) {
@@ -1427,10 +1259,6 @@ function clearAll() {
 
 function replaceChanges() {
   return !view.state.settings_unapplied || confirm('The settings form holds changes that are not applied. Replace them?');
-}
-
-function selectedRows() {
-  return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
 function renderSelection() {
@@ -1743,13 +1571,6 @@ function closeAdd() {
   showAddRow();
 }
 
-function openMenu(menu) {
-  const items = menu.querySelector('.menu-items');
-  const open = items.hidden;
-  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
-  items.hidden = !open;
-}
-
 // Shows the view `page`. A `chosen` view becomes `view.page` and is stored,
 // also in the entry of the history, for Back and Forward. The Batches view is
 // of the workspace and uses the full width; the right pane and the Files menu
@@ -1939,7 +1760,7 @@ function wire() {
   });
   window.addEventListener('popstate', (event) => {
     const page = event.state?.page;
-    if (location.href !== here || !view.state) show(location.href, page);
+    if (location.href !== pageUrl() || !view.state) show(location.href, page);
     else if (page) {
       closeNewBatch();
       showPage(page);
@@ -1972,6 +1793,15 @@ async function linkHome() {
   $('home').hidden = false;
 }
 
+connect({
+  render,
+  acted: (state) => {
+    hideMessage();
+    render(state);
+    if (state.notice) toast(state.notice);
+  },
+  say: showMessage,
+});
 wire();
 linkHome();
 countBatches();
