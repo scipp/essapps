@@ -41,6 +41,7 @@ from ess.batch.web import Pages, create_app, demo, pages_of
 from ess.batch.web.chain import in_list_order, placed_under
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch, Placeholder
+from ess.batch.workflow_map import workspace_map
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
@@ -2834,6 +2835,27 @@ def test_a_batch_that_cannot_be_counted_has_its_reason(
     assert 'table.json: not a table' in counted.failed['b']
 
 
+def test_the_counts_give_the_unmet_needs_of_each_workflow_by_title(
+    tmp_path: Path,
+) -> None:
+    client, definitions, header = demo.open_demo(tmp_path)
+
+    with client:
+        app = demo_app(client, definitions, header)
+        counted = TestClient(app).get('/api/batches/counts').json()
+        iofq = labelled(app, 'I(Q)')
+
+    assert counted['unmet'] == {
+        'demo-subtract': [
+            {
+                'params': ['Sample I(Q)', 'Can I(Q)'],
+                'givers': ['I(Q) demo'],
+                'batches': [{'label': iofq, 'title': 'I(Q)'}],
+            }
+        ]
+    }
+
+
 # Making a batch
 
 STAGED_PARAMS = [
@@ -3753,57 +3775,6 @@ def test_a_source_that_reads_a_batch_is_offered_with_the_batches_it_can_read(
     assert offered()['upstream'] == {'find': [{'label': 'find', 'title': 'Find'}]}
 
 
-def test_the_map_joins_the_workflows_whose_outputs_fill_parameters_of_others(
-    manager: BatchManager,
-) -> None:
-    pages = Pages(Intake(manager, sources=CHAINED))
-    pages.intake.create(FIND.name, title='Find', source='samples', label='find')
-
-    mapped = TestClient(create_app(pages)).get('/api/map').json()
-
-    nodes = {n['name']: (n['column'], n['batches']) for n in mapped['nodes']}
-    assert nodes[FIND.name] == (0, [{'label': 'find', 'title': 'Find'}])
-    assert nodes[STAGED.name][0] == nodes[PLAIN.name][0] == 1
-    needs = {n['name']: {p['name']: p for p in n['needs']} for n in mapped['nodes']}
-    assert needs[PLAIN.name] == needs[STAGED.name]
-    assert needs[PLAIN.name]['offset'] == {
-        'name': 'offset',
-        'title': 'Offset',
-        'positions': [
-            {
-                'position': 'offset',
-                'optional': True,
-                'givers': [
-                    {
-                        'spec': FIND.name,
-                        'output': 'offset',
-                        'element': False,
-                        'filled': True,
-                    }
-                ],
-            }
-        ],
-    }
-
-
-def test_the_map_lists_at_a_workflow_the_batches_that_its_batches_read(
-    chain: TestClient,
-) -> None:
-    mapped = chain.get('/api/map').json()
-
-    reads = {n['name']: n['reads'] for n in mapped['nodes']}
-    assert reads[PLAIN.name] == [
-        {
-            'source': 'offset-by',
-            'batch': {'label': 'find', 'title': 'Find'},
-            'spec': FIND.name,
-            'columns': [],
-            'outputs': ['offset'],
-        }
-    ]
-    assert reads[FIND.name] == reads[STAGED.name] == []
-
-
 def test_a_batch_that_reads_another_takes_the_rows_made_from_its_results(
     chained: Pages,
 ) -> None:
@@ -3991,7 +3962,7 @@ def test_the_network_has_the_columns_of_the_map_with_specs_without_batches(
         'series': 2,
         'repeated': 2,
     }
-    assert columns == {node.name: node.column for node in read_again.map().nodes}
+    assert columns == {n.name: n.column for n in workspace_map(read_again.intake).nodes}
 
 
 def test_where_a_batch_read_closes_a_cycle_with_the_specs_the_batch_read_decides(
@@ -4004,7 +3975,7 @@ def test_where_a_batch_read_closes_a_cycle_with_the_specs_the_batch_read_decides
     columns = state(opened(read_again, 'after'))['network']['columns']
 
     assert (columns[PLAIN.name], columns[FIND.name], columns[STAGED.name]) == (0, 1, 2)
-    assert columns == {node.name: node.column for node in read_again.map().nodes}
+    assert columns == {n.name: n.column for n in workspace_map(read_again.intake).nodes}
 
 
 def test_where_batch_reads_close_a_cycle_the_network_has_the_columns_of_the_map(
@@ -4018,7 +3989,7 @@ def test_where_batch_reads_close_a_cycle_the_network_has_the_columns_of_the_map(
     columns = state(opened(read_again, 'x3'))['network']['columns']
 
     assert (columns[FIND.name], columns[STAGED.name], columns[PLAIN.name]) == (0, 1, 2)
-    assert columns == {node.name: node.column for node in read_again.map().nodes}
+    assert columns == {n.name: n.column for n in workspace_map(read_again.intake).nodes}
 
 
 def test_without_export_specs_the_network_has_no_export_column(

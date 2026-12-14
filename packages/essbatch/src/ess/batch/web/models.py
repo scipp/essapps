@@ -429,18 +429,32 @@ class Placeholder(BaseModel):
     read: str | None
 
 
+class UnmetNeed(BaseModel):
+    """
+    Required parameters of a workflow that no batch can give yet
+    (:class:`~ess.batch.workflow_map.Unmet`), with titles in place of names:
+    those of the parameters, and of the workflows that give them.
+    """
+
+    params: list[str]
+    givers: list[str]
+    batches: list[BatchChoice]
+
+
 class BatchCounts(BaseModel):
     """
     By batch label: ``rows`` counts the rows by status, ``failed`` is why a
     batch could not be counted, and ``summaries`` holds the summary line of
     each batch whose spec has one (:attr:`~ess.batch.App.summaries`).
-    ``placeholders`` are the batches that the page offers to make.
+    ``placeholders`` are the batches that the page offers to make. ``unmet``
+    holds the unmet needs of each spec that has one, by spec name.
     """
 
     rows: dict[str, dict[str, int]]
     failed: dict[str, str]
     summaries: dict[str, str]
     placeholders: list[Placeholder]
+    unmet: dict[str, list[UnmetNeed]]
 
 
 class Plot(BaseModel):

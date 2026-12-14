@@ -141,9 +141,7 @@ sequenceDiagram
     end
     loop 2 s after each answer, while the browser tab is visible
         page->>server: GET api/batches/counts
-        server-->>page: the rows of each batch by status, or why they cannot be counted; summaries; placeholders
-        page->>server: GET api/map, in the Batches view only
-        server-->>page: the workflows, their batches, unmet needs, and the edges
+        server-->>page: the rows of each batch by status, or why they cannot be counted; summaries; placeholders; unmet needs
     end
     Note over page: a change of batch: pushState(batches/other/), the state dropped
     page->>server: GET batches/other/api/state, at once
@@ -171,7 +169,7 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 ## The browser
 
-`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `network.js` (the network of the header), `dom.js` (the element helper, the calls of the API and the toast).
+`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `network.js` (the network of the header), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
 The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
@@ -200,8 +198,23 @@ The header holds the link to the launch page, the application, the view of the w
 The browser tab shows the title of the workspace (`State.workspace`) and the application, such as `Beamtime 42 · LoKI`, or the application alone in a workspace without a title.
 The Batches view has the title of the workspace as its heading.
 
-The network draws each batch that can be loaded as a pill in the column of its workflow, as the map of the workflows places them (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
+The network draws each batch that can be loaded as a pill in the column of its workflow (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
 A column without a pill takes no room.
+The server computes the columns of the workflows (`ess.batch.workflow_map.workflow_columns`), as `essbatch map` does:
+
+```python
+# links: a pair (producer, consumer) per batch read, then per edge of
+# ess.spec.edges, between two workflows; a link that would close a cycle with
+# the links before it is left out
+column[w] = 0                                  # if no link reaches w
+column[w] = max(column[p] + 1 for p -> w)      # otherwise
+column[w] = 1 + max(every column)              # w is joined by no link
+```
+
+A batch read links the workflow of the batch read to the workflow of the batch that reads it.
+These links follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
+Without them, the workflow of the batch of the runs would be joined by no link, and so last.
+
 An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`).
 Within one column it goes from the bottom of one pill to the top of the other.
 Within one row of pills it passes under the row if a pill between the two would hide it.
@@ -234,9 +247,11 @@ The header is then at most the height of the window less 32 px, and the network 
 
 Escape collapses the network, or first closes an open menu.
 The panel of a batch states its title, workflow, "Rows from" as the list does, proposal, summary, the counts by status as the list shows them, and description.
-**Show rows** collapses the network and shows the rows of the batch; it is disabled as "Shown" for the batch shown in the Rows view.
+**Show rows** shows the rows of the batch; it is disabled as "Shown" for the batch shown in the Rows view.
+Show rows, a link to a batch in the panel, and a double click on a batch each collapse the network and show the rows of that batch.
 The panel of the batch shown also has **+ Export** if it offers a method.
 The panel of a placeholder states the row source and the batch that it would read.
+The panel of a batch or of a placeholder also states the unmet needs of its workflow (below).
 **New batch…** opens the form "New batch" of the Batches view with the workflow, the source and the batch read chosen, in a new entry of the history: Cancel and Back return to the view before.
 **Make** replaces that entry with the new batch, so Back from the new batch also returns to the view before.
 The panel of "+ Export" has **+ Export**.
@@ -262,7 +277,7 @@ A batch that reads the batch shown is not always in its chain downstream: a batc
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch in the list or on the map shows its rows.
+A click on a batch in the list shows its rows.
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
 In the list of batches, "Rows from" of an export batch states its method, such as "Files export of I(Q)".
@@ -275,7 +290,25 @@ For a spec without a view, the tab Result lists the outputs of the row selected,
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
 
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
-The form "New batch" offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
+
+The form "New batch" asks for the workflow first, and offers the row sources that fit the workflow chosen.
+`api/sources` lists the workflows by row source; the choice without a row source lists every workflow.
+Under the workflow chosen, the form states its unmet needs.
+A batch made without a title has the title of its workflow: the page sends it, since the batch layer rejects an empty title.
+The form offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
+
+An *unmet need* of a workflow is a parameter that it requires, that only a result fills, and that no batch can give yet (`WorkflowNode.unmet`).
+A position inside a parameter, such as `samples[].transmission`, is not checked.
+Parameters that the same workflows give share one line:
+
+| Case | The line |
+|---|---|
+| no workflow gives it | "Masks: no workflow here gives it." |
+| no batch of a workflow that gives it | "Masks: needs a batch of Pixel masks or Create mask." |
+| no row of these batches has a result | "Masks: no row of Masks has a result yet." |
+
+A batch in such a line links to its page.
+The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), and sends them with each count (`BatchCounts.unmet`), so a line goes once a row of a batch has a result.
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
@@ -297,81 +330,6 @@ An action is sent to the batch that was shown when the person made it, also if a
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
 The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and whether the network is expanded (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
-
-## The map of the workflows
-
-The Batches view shows a map of the workflows above the list of batches.
-A node is a spec bound, by name, with its batches and their counts, and a button "+ New batch" that opens the form "New batch" for that workflow.
-The form asks for the workflow first, and offers the row sources that fit the workflow chosen.
-`api/sources` lists the workflows by row source; the choice without a row source lists every workflow.
-A batch made without a title has the title of its workflow: the page sends it, since the batch layer rejects an empty title.
-`ess.batch.workflow_map` computes the map from the specs, the row sources and the batches.
-It holds, per parameter of each workflow, the positions in it that accept a reference and the outputs that may fill each (`ess.spec.edges`):
-
-```python
-WorkflowNode(name='iofq', needs=[
-    Need(name='run', title='Run', positions=[]),  # files only
-    Need(name='masks', title='Masks', positions=[
-        Position(position='masks', optional=False, givers=[
-            Giver(spec='masks', output='masks', element=False, filled=False),
-            Giver(spec='create', output='masks', element=False, filled=False)])]),
-    ...])
-```
-
-A giver is `filled` if a row source that can fill the workflow fills the parameter, and reads this output as a whole from a batch of the giver's workflow.
-So givers are what the specs and sources allow, whether or not a batch exists.
-
-A node also holds the batches that the row sources of its batches read (`Intake.upstream`), each once:
-
-```python
-WorkflowNode(name='demo-iofq', ..., reads=[
-    BatchRead(source='measured-runs', batch=BatchChoice(label='...', title='Runs'),
-             spec='demo-run', columns=['run', 'role', 'sample'], outputs=[])])
-```
-
-These follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
-So a workspace without batches has no such arrow.
-The server places each node in a column:
-
-```python
-# links: a pair (producer, consumer) per batch read, then per edge of
-# ess.spec.edges, between two workflows; a link that would close a cycle with
-# the links before it is left out
-column[w] = 0                                  # if no link reaches w
-column[w] = max(column[p] + 1 for p -> w)      # otherwise
-column[w] = 1 + max(every column)              # w is joined by no link
-```
-
-Without the links of the batches read, the workflow of the batch of the runs would be joined by no link, and so last.
-In a column, the workflows whose batches are read come first, so that LoKI's "Run summary" is above "Beam centre".
-
-`map.js` derives an arrow per pair of workflows that a giver or a batch read joins.
-It stacks the nodes of a column and draws each arrow from the right of the producer to the left of the consumer, as laid out in the browser.
-An arrow to the next column turns in the gap between them.
-Any other arrow runs in a lane of its own, above the nodes, or below them if it goes back and so closes a cycle.
-An arrow of a batch read is two green lines ("batch read" in the legend), unless the source reads only outputs and a giver joins the same pair: the batch "Subtracted" reads the I(Q) of "I(Q)", which the blue arrow already shows.
-Any other arrow is dashed if each position it fills also accepts a value or `None`, and blue if each of its givers is `filled`.
-An output that may fill a parameter of its own workflow is a mark on its node, not an arrow.
-The line "Rows from" of a node states where the rows of its batches come from, each once, as the list of batches does for each batch, as in "subtracted of Runs and a removed batch".
-A node without a batch has no such line; the form "New batch" offers the row sources that fit a workflow.
-
-A node also states each parameter that it requires and that only a result fills, while no batch can give one (`WorkflowNode.unmet`).
-A position inside a parameter, such as `samples[].transmission`, is not checked.
-Those that the same workflows give share one line:
-
-| Case | The node shows |
-|---|---|
-| no workflow gives it | "Masks: no workflow here gives it." |
-| no batch of a workflow that gives it | "Masks: needs a batch of Pixel masks or Create mask." |
-| no row of these batches has a result | "Masks: no row of Masks has a result yet." |
-
-A workflow in such a line links to its node, which a click scrolls to and marks for a moment; a batch links to its page.
-
-The server decides which needs are unmet, from the state of each batch (`RowState.result_readable`), which givers are filled, and which batches are read.
-The page picks the line from whether `givers` and `batches` are empty, and derives the arrows and their style from the needs and the batches read.
-The page fetches the map with each count, so a line goes once a row of a batch has a result.
-The nodes are a list in column order and state in words what each needs, gives and reads, so the drawing is hidden from screen readers.
-The map has a bounded height and scrolls; a person can fold it.
 
 ## Mounting under a prefix
 

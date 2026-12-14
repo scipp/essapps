@@ -2,17 +2,18 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 The map of the workflows of a workspace, :func:`workflow_map`, as pydantic
-models. The page receives them as JSON, and ``essbatch map`` writes them.
+models. ``essbatch map`` writes them; the batch page shows the unmet needs
+of each workflow (:attr:`WorkflowNode.unmet`) and places its network in the
+columns of :func:`workflow_columns`.
 
 The map holds, per parameter of each workflow, the outputs that may fill it,
 and per workflow the batches that the row sources of its batches read. The
 first relation follows from the specs; the second from the batches made, so
 it is empty until a batch is made from a source that reads one. Each workflow
-is placed in a column. The page (``web/static/map.js``) derives from both an
-arrow per pair of workflows and draws it between the nodes as they are laid
-out. An arrow whose consumer is not right of its producer closes a cycle.
+is placed in a column.
 
-Guide: ``ess/batch/web/README.md``, "The map of the workflows".
+Guide to the columns and the unmet needs: ``ess/batch/web/README.md``, "The
+browser".
 """
 
 from __future__ import annotations
@@ -367,7 +368,10 @@ def _key(spec: WorkflowSpec[Any, Any]) -> str:
     return f'{spec.name}/v{spec.version}'
 
 
-def workspace_map(intake: Intake) -> WorkflowMap:
+def workspace_map(
+    intake: Intake,
+    read: Mapping[str, tuple[WorkflowSpec[Any, Any], bool]] | None = None,
+) -> WorkflowMap:
     """
     The map of the specs that the manager of ``intake`` binds, a node per name
     in the version that a new batch gets, with the row sources of ``intake``
@@ -375,14 +379,20 @@ def workspace_map(intake: Intake) -> WorkflowMap:
     loaded is left out; one whose ``source.json`` cannot be read reads none.
     The export specs (:func:`~.export.is_export_spec`) and their batches are
     left out.
+
+    ``read`` holds, by label, the spec of each batch that can be loaded and
+    whether a row of it has a result that a reference may read
+    (:attr:`~ess.batch.state.RowState.result_readable`). By default it is read
+    from the manager.
     """
     manager = intake.manager
-    read, _ = manager.read_each(
-        lambda batch: (
-            batch.spec,
-            any(s.result_readable for s in batch.state(compare=False).values()),
+    if read is None:
+        read, _ = manager.read_each(
+            lambda batch: (
+                batch.spec,
+                any(s.result_readable for s in batch.state(compare=False).values()),
+            )
         )
-    )
     made_from: dict[str, MadeFrom] = {}
     for label in read:
         with suppress(ValueError):

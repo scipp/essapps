@@ -60,13 +60,16 @@ def reduce(http: TestClient, client: Client) -> None:
     client.wait(client.records())
 
 
-def test_the_new_batch_form_and_the_map_offer_no_export(pages: Pages) -> None:
+def test_the_new_batch_form_and_the_unmet_needs_leave_out_the_export_specs(
+    pages: Pages,
+) -> None:
     choices = pages.sources()
     specs = {s.name for c in choices for s in c.specs}
-    nodes = {n.name for n in pages.map().nodes}
+    unmet = set(pages.counts().unmet)
 
     assert not any(c.name and c.name.startswith('export-') for c in choices)
-    assert specs == nodes == {'demo-run', 'demo-iofq', 'demo-subtract'}
+    assert specs == {'demo-run', 'demo-iofq', 'demo-subtract'}
+    assert unmet == {'demo-subtract'}
     assert all(
         is_export_spec(s) is s.name.startswith('export-')
         for s in pages.intake.manager.specs()

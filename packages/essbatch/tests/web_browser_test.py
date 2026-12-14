@@ -1330,7 +1330,7 @@ def test_a_button_of_the_row_tab_keeps_the_focus_when_the_row_changes(
 # The list of batches
 
 
-def test_the_rows_are_counted_every_two_seconds_and_the_map_loads_in_the_batches_view(
+def test_the_rows_are_counted_every_two_seconds_in_each_view(
     page: Any, batch: Batch, client: Client
 ) -> None:
     batch.set_table(batch.table().drop(index=['3']))
@@ -1341,7 +1341,6 @@ def test_the_rows_are_counted_every_two_seconds_and_the_map_loads_in_the_batches
 
     page.wait_for_selector('#batches .pill.st-done:text-is("1 done")', timeout=5000)
     rows_view(page)
-    assert asked(page, '/api/map', seconds=2.5) == 0
     assert asked(page, '/api/batches/counts', seconds=2.5) == 1
 
 
@@ -1369,6 +1368,7 @@ def test_a_batch_that_could_not_be_counted_shows_why_in_its_row(page: Any) -> No
         'failed': {'scan': 'half written'},
         'summaries': {},
         'placeholders': [],
+        'unmet': {},
     }
     page.route('**/api/batches/counts', lambda r: r.fulfill(json=counted))
 
@@ -1393,7 +1393,13 @@ def test_a_count_that_fails_outside_the_batches_view_shows_no_message(
 
 def counted(page: Any, rows: dict[str, dict[str, int]], **summaries: str) -> None:
     """Answer each count of ``page`` with ``rows`` and ``summaries`` by label."""
-    answer = {'rows': rows, 'failed': {}, 'summaries': summaries, 'placeholders': []}
+    answer = {
+        'rows': rows,
+        'failed': {},
+        'summaries': summaries,
+        'placeholders': [],
+        'unmet': {},
+    }
     page.route('**/api/batches/counts', lambda r: r.fulfill(json=answer))
 
 
@@ -2135,7 +2141,7 @@ def test_without_export_specs_no_column_is_titled_exports(
     assert titles[-1] == 'SERIES'
 
 
-def test_a_column_of_the_map_without_a_pill_takes_no_room_in_the_network(
+def test_a_column_without_a_pill_takes_no_room_in_the_network(
     browser: Any, chain_pages: Pages
 ) -> None:
     with chain_page(browser, chain_pages, 'again') as page:
@@ -2219,22 +2225,6 @@ def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
         " return drawn && p.clientWidth > 200"
         " && drawn.clientWidth === p.clientWidth; })()"
     )
-
-
-def test_the_legend_of_the_map_shows_while_the_map_is_open(page: Any) -> None:
-    page.click('[data-view=batches]')
-    assert page.locator('.map-legend li').all_inner_texts() == [
-        'batch read',
-        'may fill a parameter',
-        'or a value',
-        'filled in each row',
-    ]
-    assert page.is_visible('.map-legend')
-
-    page.click('.map-box summary')
-
-    assert page.inner_text('.map-box summary') == 'Workflows'
-    assert page.is_hidden('.map-legend')
 
 
 def test_a_click_on_a_title_with_a_modifier_key_opens_the_batch_in_a_new_tab(
@@ -3290,7 +3280,7 @@ def test_the_root_without_a_batch_shows_the_batches_and_makes_one(
     assert no_batch.url.endswith(f'/batches/{label}/')
 
 
-# The map of the workflows
+# The demo's workspace: batches that read batches, and unmet needs
 
 
 @pytest.fixture
@@ -3303,21 +3293,36 @@ def demo_page(browser: Any, tmp_path: Path) -> Iterator[Any]:
             page = watched(browser)
             page.goto(url)
             page.click('[data-view=batches]')
-            page.wait_for_selector('#map .map-node')
+            page.wait_for_selector('#batches tbody tr')
             yield page
             page.close()
     assert page.errors == []
 
 
-def node(page: Any, title: str) -> Any:
-    """The node of the map of the workflow ``title``."""
-    return page.locator('#map .map-node', has=page.locator(f'h3:text-is("{title}")'))
+def href(page: Any, title: str) -> str:
+    """The URL of the page of the batch ``title``, as the list of batches links it."""
+    return page.locator(f'#batches td:first-child a:text-is("{title}")').get_attribute(
+        'href'
+    )
 
 
 def new_batch_of(page: Any, title: str) -> None:
-    """Open the form "New batch" by the button of the node of ``title``."""
-    node(page, title).locator('button:text-is("+ New batch")').click()
+    """Open the form "New batch" of the Batches view for the workflow ``title``."""
+    page.click('#new-batch-open')
     page.wait_for_selector('#new-batch:not([hidden])')
+    page.select_option('#new-spec', label=title)
+
+
+def test_the_batches_view_holds_the_toolbar_and_the_list_of_batches(
+    demo_page: Any,
+) -> None:
+    shown = demo_page.eval_on_selector_all(
+        '#view-batches > *',
+        'parts => parts.filter((p) => !p.hidden).map((p) => p.className)',
+    )
+
+    assert shown == ['toolbar', 'list']
+    assert demo_page.inner_text('#view-batches .toolbar h2') == 'Demo'
 
 
 def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> None:
@@ -3332,6 +3337,16 @@ def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> Non
 
     shows(demo_page, 'I(Q)')
     assert 'Rows from\nmeasured-runs of Runs' in demo_page.inner_text('#batch-fixed')
+
+
+def test_the_list_states_a_batch_read_that_was_removed(demo_page: Any) -> None:
+    assert demo_page.request.post(f'{href(demo_page, "I(Q)")}api/batch/remove').ok
+
+    listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
+    said = listed.locator('.rows-from')
+    said.filter(has_text='a removed batch').wait_for()
+
+    assert said.inner_text() == 'subtracted of Runs and a removed batch'
 
 
 def test_a_click_on_a_note_cell_offers_the_values_of_its_field_and_writes_one(
@@ -3370,134 +3385,6 @@ def test_a_batch_whose_source_reads_no_batch_is_listed_with_its_source(
     assert page.errors == []
 
 
-def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
-    demo_page: Any,
-) -> None:
-    nodes = demo_page.locator('#map .map-node h3')
-
-    assert nodes.all_inner_texts() == ['Run summary', 'I(Q) demo', 'Subtract the can']
-    iofq, subtract = node(demo_page, 'I(Q) demo'), node(demo_page, 'Subtract the can')
-    assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
-    assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
-    assert demo_page.locator('#map svg g.map-edge.filled').count() == 1
-
-
-def left_of(page: Any, title: str) -> float:
-    """The left edge of the node of ``title``, in pixels."""
-    return node(page, title).bounding_box()['x']
-
-
-def test_the_runs_are_the_first_node_with_an_arrow_of_rows_to_each_that_reads_them(
-    demo_page: Any,
-) -> None:
-    rows = demo_page.locator('#map svg g.map-edge.rows title')
-    rows.first.wait_for(state='attached')
-
-    said = [t.split('\n')[0] for t in rows.all_text_contents()]
-    assert said == ['Run summary → I(Q) demo', 'Run summary → Subtract the can']
-    runs = left_of(demo_page, 'Run summary')
-    assert (
-        runs < left_of(demo_page, 'I(Q) demo') < left_of(demo_page, 'Subtract the can')
-    )
-
-
-def test_a_batch_read_only_for_its_outputs_adds_no_arrow_of_rows_to_the_filled_one(
-    demo_page: Any,
-) -> None:
-    filled = demo_page.locator('#map svg g.map-edge.filled title')
-
-    assert filled.text_content().split('\n') == [
-        'I(Q) demo → Subtract the can',
-        'iofq → sample',
-        'iofq → background',
-        'subtracted reads I(Q): iofq',
-        'A row source fills it in each row.',
-    ]
-    assert demo_page.locator('#map svg g.map-edge').count() == 3
-
-
-def test_a_node_states_in_words_the_batches_that_its_rows_come_from(
-    demo_page: Any,
-) -> None:
-    subtract = node(demo_page, 'Subtract the can')
-    said = subtract.locator('p', has_text='Rows from')
-
-    assert said.inner_text() == 'Rows from subtracted of Runs and I(Q)'
-    assert (
-        'Rows from measured-runs of Runs' in node(demo_page, 'I(Q) demo').inner_text()
-    )
-    said.locator('a:text-is("Runs")').click()
-    shows(demo_page, 'Runs')
-
-
-def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
-    demo_page: Any,
-) -> None:
-    unmet = node(demo_page, 'Subtract the can').locator('.map-unmet li')
-    unmet.first.wait_for()
-    said = unmet.all_inner_texts()
-    iofq = unmet.first.locator('a').get_attribute('href')
-
-    reduce = demo_page.request.post(f'{iofq}api/reduce', data={})
-    unmet.first.wait_for(state='detached')
-
-    assert reduce.ok
-    assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
-    assert node(demo_page, 'I(Q) demo').locator('.map-unmet li').count() == 0
-
-
-def test_a_node_states_a_removed_batch_read_as_the_list_of_batches_does(
-    demo_page: Any,
-) -> None:
-    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
-    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
-
-    said = node(demo_page, 'Subtract the can').locator('p', has_text='Rows from')
-    said.filter(has_text='a removed batch').wait_for()
-
-    listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
-    assert said.inner_text() == f'Rows from {listed.locator(".rows-from").inner_text()}'
-    assert said.inner_text() == 'Rows from subtracted of Runs and a removed batch'
-
-
-def test_a_node_without_a_batch_states_no_row_source(page: Any) -> None:
-    page.click('[data-view=batches]')
-    page.wait_for_selector('#map .map-node')
-
-    assert node(page, 'Plain').count() == 1
-    assert node(page, 'Plain').locator('p', has_text='Rows from').count() == 0
-
-
-def test_a_need_of_no_batch_links_to_the_node_of_the_workflow_that_gives_it(
-    demo_page: Any,
-) -> None:
-    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
-    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
-    unmet = node(demo_page, 'Subtract the can').locator('.map-unmet li')
-    unmet.filter(has_text='needs a batch').wait_for()
-
-    unmet.locator('a').click()
-
-    assert unmet.all_inner_texts() == [
-        'Sample I(Q), Can I(Q): needs a batch of I(Q) demo.'
-    ]
-    demo_page.wait_for_selector('#map .map-node.flash h3:text-is("I(Q) demo")')
-    assert '#' not in demo_page.url
-
-
-def test_new_batch_on_a_node_opens_the_form_for_its_workflow_and_sources(
-    demo_page: Any,
-) -> None:
-    new_batch_of(demo_page, 'Subtract the can')
-
-    assert demo_page.inner_text('#new-spec option:checked') == 'Subtract the can'
-    assert demo_page.locator('#new-source option').all_inner_texts() == [
-        'from subtracted',
-        'from a table file',
-        'none: no rows',
-    ]
-
-
 def test_the_form_offers_a_batch_for_each_that_the_source_reads(
     demo_page: Any,
 ) -> None:
@@ -3514,10 +3401,9 @@ def test_the_form_offers_a_batch_for_each_that_the_source_reads(
 def test_the_form_says_which_batch_to_make_first_when_there_is_none(
     demo_page: Any,
 ) -> None:
-    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
-    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
+    assert demo_page.request.post(f'{href(demo_page, "I(Q)")}api/batch/remove').ok
     demo_page.reload()
-    demo_page.wait_for_selector('#map .map-node')
+    demo_page.wait_for_selector('#batches tbody tr')
 
     new_batch_of(demo_page, 'Subtract the can')
 
@@ -3541,6 +3427,125 @@ def test_without_a_source_the_required_references_are_columns_of_the_batch(
     demo_page.wait_for_selector(f'{SHOWN}:has-text("By hand")')
     shown = demo_page.request.get(f'{demo_page.url}api/state').json()
     assert [c['name'] for c in shown['columns']] == ['sample', 'background']
+
+
+def test_the_form_states_the_unmet_needs_of_the_workflow_chosen_until_a_row_is_done(
+    demo_page: Any,
+) -> None:
+    unmet = demo_page.locator('#new-unmet li')
+    new_batch_of(demo_page, 'I(Q) demo')
+    none = unmet.count()
+    demo_page.select_option('#new-spec', label='Subtract the can')
+    said = unmet.all_inner_texts()
+    link = unmet.locator('a').get_attribute('href')
+
+    reduce = demo_page.request.post(f'{href(demo_page, "I(Q)")}api/reduce', data={})
+    unmet.first.wait_for(state='detached')
+
+    assert reduce.ok
+    assert none == 0
+    assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
+    assert link == href(demo_page, 'I(Q)')
+
+
+def test_the_panel_of_a_batch_and_of_a_placeholder_states_the_unmet_needs(
+    demo_page: Any,
+) -> None:
+    # A second batch of the runs, which no batch of Subtract the can reads.
+    second = {'spec': 'demo-run', 'title': 'Runs 2', 'source': 'runs'}
+    assert demo_page.request.post(
+        f'{href(demo_page, "Runs")}api/batches', data=second
+    ).ok
+    unmet = '#network-panel .unmet li'
+    to_batch(demo_page, 'Subtracted')
+    expand(demo_page)
+    of_batch = demo_page.locator(unmet).all_inner_texts()
+
+    pill(demo_page, '+ Subtract the can').click()
+
+    demo_page.wait_for_selector('#network-panel h2:text-is("+ Subtract the can")')
+    assert of_batch == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
+    assert demo_page.locator(unmet).all_inner_texts() == of_batch
+
+
+def test_a_link_in_an_unmet_need_of_the_panel_collapses_the_network_and_shows_it(
+    demo_page: Any,
+) -> None:
+    to_batch(demo_page, 'Subtracted')
+    expand(demo_page)
+    demo_page.evaluate(KEEP)
+
+    demo_page.click('#network-panel .unmet a:text-is("I(Q)")')
+
+    shows(demo_page, 'I(Q)')
+    assert demo_page.is_visible('#network:not(.expanded)')
+    assert demo_page.url == href(demo_page, 'I(Q)')
+    assert demo_page.evaluate(KEPT)
+
+
+def test_a_link_in_an_unmet_need_of_the_form_shows_the_batch_in_place(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+    demo_page.evaluate(KEEP)
+
+    demo_page.click('#new-unmet a:text-is("I(Q)")')
+
+    shows(demo_page, 'I(Q)')
+    assert demo_page.is_visible('#view-rows')
+    assert demo_page.url == href(demo_page, 'I(Q)')
+    assert demo_page.evaluate(KEPT)
+
+
+def test_a_focused_link_in_an_unmet_need_of_the_form_keeps_the_focus_while_it_counts(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+    demo_page.focus('#new-unmet a')
+
+    with demo_page.expect_response('**/api/batches/counts'):
+        pass
+    demo_page.wait_for_timeout(100)
+
+    assert demo_page.evaluate('document.activeElement.closest("#new-unmet") !== null')
+
+
+def test_an_unmet_need_states_why_no_batch_gives_it(demo_page: Any) -> None:
+    needs = [
+        {'params': ['Masks'], 'givers': [], 'batches': []},
+        {
+            'params': ['Sample I(Q)', 'Can I(Q)'],
+            'givers': ['I(Q) demo', 'Create'],
+            'batches': [],
+        },
+        {
+            'params': ['Centre'],
+            'givers': ['Centre'],
+            'batches': [
+                {'label': 'a', 'title': 'Morning'},
+                {'label': 'b', 'title': 'Noon'},
+            ],
+        },
+    ]
+
+    def unmet(route: Any) -> None:
+        response = route.fetch()
+        route.fulfill(
+            response=response,
+            json={**response.json(), 'unmet': {'demo-subtract': needs}},
+        )
+
+    demo_page.route('**/api/batches/counts', unmet)
+    new_batch_of(demo_page, 'Subtract the can')
+    lines = demo_page.locator('#new-unmet li')
+    lines.nth(2).wait_for()
+
+    assert lines.all_inner_texts() == [
+        'Masks: no workflow here gives it.',
+        'Sample I(Q), Can I(Q): needs a batch of I(Q) demo or Create.',
+        'Centre: no row of Morning or Noon has a result yet.',
+    ]
+    assert lines.locator('a').all_inner_texts() == ['Morning', 'Noon']
 
 
 def test_a_batch_that_cannot_be_shown_says_why_and_shows_the_list(

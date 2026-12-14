@@ -100,7 +100,7 @@
         </div>
         <!-- The fields Title and Description of both forms: headerFields of list.js. They come last in this form. -->
         <form class="new-batch header-form" id="new-batch" hidden>
-          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select></div>
+          <div class="field"><label for="new-spec">Workflow</label><select id="new-spec" name="spec"></select><ul class="unmet" id="new-unmet"></ul></div>
           <div class="field"><label for="new-source">Rows</label><select id="new-source" name="source"></select><small id="new-rows"></small></div>
           <div id="new-reads"></div>
           <div class="field" id="new-range">
@@ -125,16 +125,6 @@
             <button type="button" class="quiet" data-cancel>Cancel</button>
           </div>
         </form>
-        <details class="map-box" open>
-          <summary>Workflows</summary>
-          <ul class="map-legend" aria-label="Arrows of the map">
-            <li title="Double and green: a batch of the second workflow gets its rows from a batch of the first."><svg class="map-edge rows" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/><path class="gap" d="M0 4H28"/></svg>batch read</li>
-            <li title="An arrow: an output of one may fill a parameter of the other."><svg class="map-edge" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>may fill a parameter</li>
-            <li title="Dashed: the parameter also accepts a value."><svg class="map-edge optional" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>or a value</li>
-            <li title="Blue: a row source fills it in each row."><svg class="map-edge filled" viewBox="0 0 28 8" aria-hidden="true"><path d="M0 4H28"/></svg>filled in each row</li>
-          </ul>
-          <div class="map" id="map"></div>
-        </details>
         <div class="list">
           <table id="batches">
             <thead><tr><th>Batch</th><th>Rows</th><th>Status</th><th>Rows from</th><th>Follow</th></tr></thead>

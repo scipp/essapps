@@ -944,10 +944,10 @@ The toggles **log x** and **log y** show the scales of the curves drawn, and a p
 An output is read when the function first uses it, so a view reads only the outputs it draws.
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.
 The app of `ess.apps.panel` offers the same views, `App(client, views=LOKI.views)`, for the record of the output selected, and draws them with plopp (`ess.apps.panel.figures`).
-The page draws the specs bound as a map of workflows ([`web/README.md`](../src/ess/batch/web/README.md), "The map of the workflows"), with an arrow where an output of one may fill a parameter of another.
-It also draws an arrow from a workflow to another once a batch of the other is made from a source that reads a batch of the first. So the workflow of the batch of the runs is drawn left of the workflows whose batches read it. Before those batches are made, the map has no such arrow.
-A node states each reference that its workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
-It shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
+The network in the header of the page draws each batch in the column of its workflow ([`web/README.md`](../src/ess/batch/web/README.md), "The browser").
+Except in a cycle, a workflow is right of the workflows whose outputs may fill its parameters, and right of the workflows of the batches that the sources of its batches read. So the workflow of the batch of the runs is left of the workflows whose batches read it.
+The form "New batch" and the panel of the network state each reference that a workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
+The page shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.
 
 ## Exports
 
@@ -1014,7 +1014,7 @@ Cancel does not stop an upload that has started: the dataset exists, the row is 
 Every place where the workspace is opened binds the export specs: `App.bind(exports=..., catalogue=...)` returns the bindings of the application and of its export specs.
 The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
 `ess.batch.export.runs_once` tells the batch, the manager and the page which specs export once; the `Intake` registers `App.row_sources`, the row sources and the export sources.
-The form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
+The form "New batch", the unmet needs on the page, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
 On the command line, `essbatch export-batch -l afternoon --to catalogue` makes the export batch `afternoon-catalogue` with the first settings of `create_export`, and exports each row; `--set NAME=VALUE` changes a setting, `--as LABEL` names the batch, and `--to catalogue` needs `-c`.
 Run again, it refuses, since the export batch exists: `reduce -l afternoon-catalogue` exports its rows left.
 `essbatch reduce -l afternoon-catalogue` then exports the rows left, such as a failed upload.
