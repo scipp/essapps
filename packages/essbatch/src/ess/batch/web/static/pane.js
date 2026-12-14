@@ -4,7 +4,7 @@ import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {headerFields, headerOf} from './list.js';
-import {REDUCED_AGAIN, batchUrl, count, exportMethodOf, remember, root, selectedRows, verbed, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, exportMethodOf, readsOf, remember, root, selectedRows, verbed, view} from './view.js';
 import {act, changeCount, pageUrl, queued, request} from './server.js';
 import {rowsFrom} from './batches.js';
 
@@ -91,7 +91,7 @@ function renderSettings(state) {
 // so that a typed value stays while the page polls.
 function renderBatch(state) {
   const {header, label} = state;
-  const from = rowsFrom(state.batches.find((b) => b.label === label), state.batches);
+  const from = rowsFrom(readsOf(state.batches.find((b) => b.label === label), state.batches));
   const fixed = {
     Workflow: [header.workflow],
     'Rows from': from,

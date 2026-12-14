@@ -2,7 +2,7 @@
 // panel of the node selected, and "+ Export".
 import {$, h, openMenu} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {batchUrl, countsOf, remember, shownLabel, view} from './view.js';
+import {batchUrl, countsOf, readsOf, remember, shownLabel, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
 import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
@@ -108,7 +108,7 @@ function shortTitle(batch, batches) {
 
 // The tooltip of a pill: the title, workflow, row source and proposal.
 function tooltipOf(batch, batches) {
-  const from = rowsFrom(batch, batches, false).join('');
+  const from = rowsFrom(readsOf(batch, batches), false).join('');
   const lines = [batch.title, batch.workflow && `Workflow: ${batch.workflow}`, from && `Rows from: ${from}`, batch.proposal && `Proposal: ${batch.proposal}`];
   return lines.filter(Boolean).join('\n');
 }
@@ -165,7 +165,7 @@ function drawPanel(node) {
   let actions;
   if (batch) {
     const n = countsOf(batch.label);
-    const from = rowsFrom(batch, state.batches);
+    const from = rowsFrom(readsOf(batch, state.batches));
     const summary = view.counts?.summaries[batch.label];
     info = [
       h('div', {class: 'panel-head'}, h('h2', {text: batch.title}), h('span', {class: 'workflow', text: batch.workflow})),

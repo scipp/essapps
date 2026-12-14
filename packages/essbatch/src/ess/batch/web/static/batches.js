@@ -4,7 +4,7 @@
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {EXPORTS, REDUCED_AGAIN, batchUrl, count, countsOf, shownLabel, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -55,23 +55,21 @@ function showNames({application, workspace}) {
   document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
-// Where the rows of `batch` come from, as nodes: the name of its row source
-// and a link to each batch of `batches` that the source reads, or with
+// Where the rows of a batch come from, `from` as `readsOf` returns it, as
+// nodes: the name of its row source and a link to each batch read, or with
 // `linked` false its title. None for a batch made without a row source.
-function rowsFrom(batch, batches, linked = true) {
-  if (!batch?.row_source) return [];
-  const source = batch.export ? EXPORTS[batch.export] : batch.row_source;
-  const read = Object.values(batch.upstream).map((label) => {
-    const upstream = batches.find((b) => b.label === label);
+function rowsFrom(from, linked = true) {
+  if (!from) return [];
+  const read = from.reads.map((upstream) => {
     if (!upstream) return 'a removed batch';
     if (!linked) return upstream.title;
     const open = (event) => {
       event.stopPropagation(); // a click on the row would show the batch of the row
       onChoose(() => choose(upstream.label))(event);
     };
-    return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
+    return h('a', {href: batchUrl(upstream.label), 'data-key': upstream.label, text: upstream.title, onclick: open});
   });
-  return [source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+  return [from.source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
 // Opens the form "New batch" for `placeholder`, with its source and the batch
@@ -101,7 +99,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
-      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
+      h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, view.batchData.rows))),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
     let depth = 0;
