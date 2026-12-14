@@ -174,7 +174,7 @@ function drawPanel(node) {
       batch.proposal && fact('Proposal', batch.proposal),
       summary && fact('Summary', summary),
       h('div', {class: 'panel-counts'}, pills(n ?? {})),
-      h('ul', {class: 'unmet'}, unmetLines(batch.spec)),
+      h('ul', {class: 'unmet'}, unmetLines(view.counts?.unmet[batch.spec] ?? [])),
       batch.description && h('p', {class: 'hint description', text: batch.description}),
     ];
     const here = batch.label === state.label && view.page === 'rows';
@@ -186,7 +186,7 @@ function drawPanel(node) {
     info = [
       h('div', {class: 'panel-head'}, h('h2', {text: `+ ${placeholder.workflow}`}), h('span', {class: 'workflow', text: 'not made yet'})),
       node.key === EXPORT ? fact('Of', after.title) : fact('Rows from', placeholder.source, after ? ` of ${after.title}` : ''),
-      h('ul', {class: 'unmet'}, unmetLines(placeholder.spec)),
+      h('ul', {class: 'unmet'}, unmetLines(view.counts?.unmet[placeholder.spec] ?? [])),
     ];
     // The server may choose another source or read with each count, so the
     // button reads the placeholder when clicked.

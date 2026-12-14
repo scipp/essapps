@@ -1,7 +1,7 @@
 // The Batches view: the list of batches and the form "New batch"; and what
 // the page says of a batch in several regions: where its rows come from, its
 // unmet needs, its counts as pills.
-import {$, h, query, toast} from './dom.js';
+import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
 import {CHIPS, EXPORTS, REDUCED_AGAIN, batchUrl, count, shownLabel, view} from './view.js';
@@ -128,13 +128,13 @@ function drawBatches() {
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
-// The unmet needs of the workflow `spec` (`BatchCounts.unmet`), a list item
-// each, such as "Masks: needs a batch of Pixel masks or Create mask." A batch
-// named links to its page.
-function unmetLines(spec) {
-  const link = (b) => h('a', {href: batchUrl(b.label), text: b.title, onclick: onChoose(() => choose(b.label))});
+// The unmet needs of a workflow (`BatchCounts.unmet`), a list item each, such
+// as "Masks: needs a batch of Pixel masks or Create mask." A batch named links
+// to its page.
+function unmetLines(needs) {
+  const link = (b) => h('a', {href: batchUrl(b.label), 'data-key': b.label, text: b.title, onclick: onChoose(() => choose(b.label))});
   const either = (items) => items.map((item, i) => [i > 0 && ' or ', item]);
-  return (view.counts?.unmet[spec] ?? []).map((need) => {
+  return needs.map((need) => {
     const said =
       need.givers.length === 0
         ? 'no workflow here gives it.'
@@ -145,13 +145,9 @@ function unmetLines(spec) {
   });
 }
 
-// The unmet needs of the workflow chosen in "New batch", under its select;
-// drawn again only on a change, so that the focus on a link stays.
-function drawFormUnmet() {
-  const box = $('new-unmet');
-  const drawn = h('ul', {class: 'unmet', id: 'new-unmet'}, unmetLines($('new-batch').elements.spec.value));
-  if (drawn.outerHTML !== box.outerHTML) box.replaceWith(drawn);
-}
+// The unmet needs of the workflow chosen in "New batch", under its select.
+const drawFormUnmet = () =>
+  redraw($('new-unmet'), view.counts?.unmet[$('new-batch').elements.spec.value] ?? [], (ul, needs) => ul.replaceChildren(...unmetLines(needs)));
 
 // The form "New batch". api/sources lists what a batch can be made from, by
 // row source; the form asks for the workflow first, and offers the sources
