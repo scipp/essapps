@@ -590,6 +590,19 @@ def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
     assert page.input_value('#plot-view') == 'By label'
 
 
+def test_the_choice_of_the_view_offers_the_views_of_the_batch_shown(
+    page: Any, manager: BatchManager
+) -> None:
+    manager.create(PLAIN.name, title='Plain', label='plain')
+    options = page.locator('#plot-view option')
+    staged = options.all_inner_texts()
+
+    to_batch(page, 'Plain')
+
+    assert staged == ['Total', 'By label', 'Image', 'Banks']
+    assert options.count() == 0
+
+
 def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page: Any, client: Client
 ) -> None:

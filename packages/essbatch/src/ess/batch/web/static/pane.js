@@ -1,6 +1,6 @@
 // The right pane: its four tabs, each about the batch shown or the rows
 // selected.
-import {$, h, query, toast} from './dom.js';
+import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {headerFields, headerOf} from './list.js';
@@ -213,10 +213,7 @@ function renderViewChoice() {
   const choice = $('plot-view');
   const views = view.state.views;
   choice.hidden = views.length < 2;
-  if (choice.dataset.views !== JSON.stringify(views)) {
-    choice.replaceChildren(...views.map((title) => h('option', {value: title, text: title})));
-    choice.dataset.views = JSON.stringify(views);
-  }
+  redraw(choice, views, (select, titles) => select.replaceChildren(...titles.map((title) => h('option', {value: title, text: title}))));
   choice.value = shownView() ?? '';
 }
 
