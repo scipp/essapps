@@ -34,8 +34,8 @@ from .models import (
     Action,
     CellEdit,
     Column,
+    ExportShown,
     Format,
-    OutputShown,
     SourceRow,
     SourceRows,
     SubmitProblem,
@@ -365,11 +365,11 @@ def _progress(states: Mapping[str, RowState]) -> tuple[int, int] | None:
     return sum(s.record_status is not Status.PENDING for s in started), len(started)
 
 
-def output(
+def export(
     writing: Writing, label: str, columns: Collection[str], catalogue: bool
-) -> OutputShown:
+) -> ExportShown:
     """
-    The tab "Output" of ``label``, a batch with ``columns``; ``catalogue`` is
+    The tab "Export" of ``label``, a batch with ``columns``; ``catalogue`` is
     true if the page can publish.
     """
     options = writing.options(label)
@@ -386,7 +386,7 @@ def output(
     if not any(f.name == options.format for f in formats):
         problems.append(
             f'This application has no writer of the format {options.format} '
-            'that the output options name: pick a format and apply.'
+            'that the export options name: pick a format and apply.'
         )
     if unfilled := writing.unfilled(label, columns):
         problems.append(
@@ -395,7 +395,7 @@ def output(
         )
     lacking = ', no '.join(options.lacking)
     outputs = writing.manager.batch(label).spec.outputs.model_fields
-    return OutputShown(
+    return ExportShown(
         options=options,
         description_template=writing.description_template(label),
         formats=formats,
@@ -403,7 +403,7 @@ def output(
         catalogue=catalogue,
         problem=' '.join(problems),
         unpublishable=(
-            f'The output options name no {lacking}: fill it in and apply it.'
+            f'The export options name no {lacking}: fill it in and apply it.'
             if lacking
             else ''
         ),

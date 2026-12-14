@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The commands of ``essbatch`` that write results by the output options of a batch:
-output-options, export -l, and publish to a fake SciCat.
+The commands of ``essbatch`` that write results by the export options of a batch:
+export-options, export -l, and publish to a fake SciCat.
 """
 
 import json
@@ -62,21 +62,21 @@ def publishing(command: list[str], reduced_once: Path, scicat: FakeClient) -> li
 
 @pytest.fixture
 def options(command: list[str], reduced_once: Path) -> Path:
-    """The output options of x, kept, with an owner and a contact."""
+    """The export options of x, kept, with an owner and a contact."""
     path = reduced_once / 'options.yaml'
-    assert main([*command, 'output-options', '-l', 'x', '-o', str(path)]) == 0
+    assert main([*command, 'export-options', '-l', 'x', '-o', str(path)]) == 0
     fields = yaml.safe_load(path.read_text())
     path.write_text(
         yaml.safe_dump(fields | {'owner': 'Anna', 'contact_email': 'anna@example.org'})
     )
-    assert main([*command, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*command, 'export-options', '-l', 'x', str(path)]) == 0
     return path
 
 
-def test_output_options_says_the_formats_and_outputs_and_no_owner_without_a_catalogue(
+def test_export_options_says_the_formats_and_outputs_and_no_owner_without_a_catalogue(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main([*command, 'output-options', '-l', 'x']) == 0
+    assert main([*command, 'export-options', '-l', 'x']) == 0
 
     text = capsys.readouterr().out
     assert '# format: one of scipp-hdf5' in text
@@ -87,45 +87,45 @@ def test_output_options_says_the_formats_and_outputs_and_no_owner_without_a_cata
     assert fields['owner'] == ''
 
 
-def test_output_options_with_a_catalogue_defaults_to_the_principal_investigator(
+def test_export_options_with_a_catalogue_defaults_to_the_principal_investigator(
     publishing: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main([*publishing, 'output-options', '-l', 'x']) == 0
+    assert main([*publishing, 'export-options', '-l', 'x']) == 0
 
     fields = yaml.safe_load(capsys.readouterr().out)
     assert fields['owner'] == 'Ada Lovelace'
     assert fields['contact_email'] == 'ada@example.org'
 
 
-def test_output_options_keeps_the_options_of_a_file_and_says_them(
+def test_export_options_keeps_the_options_of_a_file_and_says_them(
     command: list[str], options: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     capsys.readouterr()
 
-    assert main([*command, 'output-options', '-l', 'x']) == 0
+    assert main([*command, 'export-options', '-l', 'x']) == 0
 
     assert yaml.safe_load(capsys.readouterr().out) == yaml.safe_load(
         options.read_text()
     )
 
 
-def test_output_options_shows_the_description_template_of_the_app_as_a_comment(
+def test_export_options_shows_the_description_template_of_the_app_as_a_comment(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     described = with_app(reduced_once, 'DESCRIBED')
 
-    assert main([*described, 'output-options', '-l', 'x']) == 0
+    assert main([*described, 'export-options', '-l', 'x']) == 0
 
     assert '#   Row {key} of {sample}\n' in capsys.readouterr().out
 
 
-def test_an_options_file_without_output_options_is_refused(
+def test_an_options_file_without_export_options_is_refused(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = reduced_once / 'options.yaml'
     path.write_text('format: scipp-hdf5\ncolour: blue\n')
 
-    assert main([*command, 'output-options', '-l', 'x', str(path)]) == 2
+    assert main([*command, 'export-options', '-l', 'x', str(path)]) == 2
 
     assert f'{path}:' in capsys.readouterr().err
 
@@ -152,9 +152,9 @@ def test_export_of_a_label_again_after_a_format_change_leaves_only_the_new_files
     writing = with_app(reduced_once, 'WRITING')
     path = reduced_once / 'options.yaml'
     assert main([*writing, 'export', '-l', 'x', str(out)]) == 0
-    assert main([*writing, 'output-options', '-l', 'x', '-o', str(path)]) == 0
+    assert main([*writing, 'export-options', '-l', 'x', '-o', str(path)]) == 0
     path.write_text(path.read_text().replace('format: text', 'format: scipp-hdf5'))
-    assert main([*writing, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*writing, 'export-options', '-l', 'x', str(path)]) == 0
 
     assert main([*writing, 'export', '-l', 'x', str(out)]) == 0
 
@@ -175,13 +175,13 @@ def test_export_of_a_label_does_not_contact_the_catalogue(
     assert (out / 'row-0' / 'total.h5').is_file()
 
 
-def test_kept_output_options_of_a_format_that_the_app_lacks_are_refused_naming_it(
+def test_kept_export_options_of_a_format_that_the_app_lacks_are_refused_naming_it(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     writing = with_app(reduced_once, 'WRITING')
     path = reduced_once / 'options.yaml'
-    assert main([*writing, 'output-options', '-l', 'x', '-o', str(path)]) == 0
-    assert main([*writing, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*writing, 'export-options', '-l', 'x', '-o', str(path)]) == 0
+    assert main([*writing, 'export-options', '-l', 'x', str(path)]) == 0
 
     assert main([*command, 'export', '-l', 'x', str(reduced_once / 'out')]) == 2
 
@@ -211,7 +211,7 @@ def test_publish_fills_the_description_template_of_the_app_before_the_options_on
     described = [*with_app(reduced_once, 'DESCRIBED'), *catalogue]
     path = reduced_once / 'options.yaml'
     path.write_text(path.read_text().replace("description: ''", 'description: Mine'))
-    assert main([*described, 'output-options', '-l', 'x', str(path)]) == 0
+    assert main([*described, 'export-options', '-l', 'x', str(path)]) == 0
 
     assert main([*described, 'publish', '-l', 'x', 'row-0']) == 0
 

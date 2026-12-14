@@ -116,11 +116,11 @@ A first session, in this order. Each command has its own --help:
     $B reduce -l water --set NAME=VALUE --remaining --settings-changed
                                   # change a setting, and reduce the rows again
     $B template -l water -o now.yaml     # the settings of water, as a template
-    $B output-options -l water -o options.yaml
+    $B export-options -l water -o options.yaml
                                   # how the results of water are written: the
                                   # format, and the name and owner of each dataset
-    $B output-options -l water options.yaml
-                                  # store the edited output options
+    $B export-options -l water options.yaml
+                                  # store the edited export options
     $B export -l water results    # write the results of the rows of water
     $B -c package.module:CATALOGUE publish -l water KEY...
                                   # publish the results of KEY... to SciCat
@@ -281,8 +281,8 @@ another process holds, such as a page or a follow. Messages go to stderr.
 
 
 _MAP_HELP = """Write the map of the specs of the folder: a block per spec bound, after
-the specs whose outputs it reads (except in a loop), with what fills its
-parameters, what it gives, and what the folder lacks to reduce it:
+the specs whose outputs or batches it reads (except in a loop), with what
+fills its parameters, what it gives, and what the folder lacks to reduce it:
 
     loki-subtract: Subtract background
       needs    sample: iofq of loki-iofq
@@ -290,6 +290,8 @@ parameters, what it gives, and what the folder lacks to reduce it:
       gives    iofq
       sources  subtracted
       batches  subtracted
+      reads    subtracted reads runs (loki-run-summary)
+               subtracted reads iofq (loki-iofq)
       missing  sample: no row of iofq has a result yet
 
 needs    the parameters that hold a reference to a result or a file. A
@@ -300,6 +302,8 @@ needs    the parameters that hold a reference to a result or a file. A
 gives    the outputs.
 sources  the row sources that make rows for it (see sources).
 batches  the labels of its batches.
+reads    the batches that the row sources of its batches read, as SOURCE
+         reads LABEL (SPEC).
 missing  required parameters that no result in the folder can fill yet,
          with why: no spec here gives it, there is no batch of a spec that
          gives it, or no row of such a batch has a result.
@@ -593,11 +597,11 @@ def _map(given: _Context) -> str:
     The map of the workflows: as text, as DOT with ``--dot``, or as JSON. A
     batch that cannot be read is reported on stderr, except with ``--dot``.
     """
-    manager = given.manager
+    intake = given.intake()
     if given.args.dot:
-        return dot(manager.specs()) + '\n'
-    _report_failed(manager.read_each(lambda batch: batch.spec)[1])
-    mapped = workspace_map(manager, given.app.sources)
+        return dot(intake.manager.specs()) + '\n'
+    _report_failed(intake.manager.read_each(lambda batch: batch.spec)[1])
+    mapped = workspace_map(intake)
     if given.args.json:
         return mapped.model_dump_json(indent=2) + '\n'
     return _map_text(mapped)
@@ -621,6 +625,9 @@ def _map_text(mapped: WorkflowMap) -> str:
             'gives': [', '.join(o.name for o in node.gives)],
             'sources': [', '.join(node.sources)],
             'batches': [', '.join(b.label for b in node.batches)],
+            'reads': [
+                f'{r.source} reads {r.batch.label} ({r.spec})' for r in node.reads
+            ],
             'missing': [_missing(unmet) for unmet in node.unmet],
         }
         block = [f'{node.name}: {node.title}']
@@ -910,7 +917,7 @@ def _reduced(result: pd.DataFrame) -> int:
 def _export(given: _Context) -> pd.DataFrame:
     """
     Write the results of the rows of a table as scipp HDF5, or of a batch as
-    it stands by its output options; the table.
+    it stands by its export options; the table.
     """
     args = given.args
     if args.label is not None:
@@ -928,8 +935,8 @@ def _export(given: _Context) -> pd.DataFrame:
     return table
 
 
-def _output_options(given: _Context) -> str:
-    """Store the output options of a file, if given; those of the batch, as YAML."""
+def _export_options(given: _Context) -> str:
+    """Store the export options of a file, if given; those of the batch, as YAML."""
     args = given.args
     writing = _writing(given, _the_catalogue(given, given.client.proposal))
     label = _known(writing.manager, args.label)
@@ -1546,14 +1553,14 @@ def _add_arguments(command: argparse.ArgumentParser) -> None:
     )
 
 
-def _output_options_arguments(command: argparse.ArgumentParser) -> None:
+def _export_options_arguments(command: argparse.ArgumentParser) -> None:
     _label(command, required=True, help='the label of the batch')
     command.add_argument(
         'file',
         metavar='FILE',
         type=_existing,
         nargs='?',
-        help='output options, YAML, as the command writes them, to store for the batch',
+        help='export options, YAML, as the command writes them, to store for the batch',
     )
 
 
@@ -1764,19 +1771,19 @@ _COMMANDS = {
         check=_reduce_check,
         status=_reduced,
     ),
-    'output-options': _Command(
-        _output_options,
-        description='Store the output options FILE for the batch of LABEL, if '
-        'given. Then write the output options of the batch as YAML, to edit and '
+    'export-options': _Command(
+        _export_options,
+        description='Store the export options FILE for the batch of LABEL, if '
+        'given. Then write the export options of the batch as YAML, to edit and '
         'give back: the format that export -l, publish and the page write the '
         'results in, the outputs for a format of chosen outputs, and the name, '
         'description, keywords, owner and contact email of the results. The '
         'description template that -a gives for the spec, shown as a comment, '
         'is filled per row and comes before the description. Until '
-        'output options are stored, the format is the first writer that -a '
+        'export options are stored, the format is the first writer that -a '
         'gives for the spec, else scipp HDF5, and with -c the owner and contact '
         'are the principal investigator of the proposal, as the catalogue lists.',
-        arguments=_output_options_arguments,
+        arguments=_export_options_arguments,
         output='yaml',
     ),
     'export': _Command(
@@ -1784,7 +1791,7 @@ _COMMANDS = {
         description='Write the result of each row whose reduction completed '
         '(status done, settings changed or outdated) of the table file '
         'TABLE, each output as scipp HDF5, or of the batch of LABEL as it stands, by '
-        'its output options, to a folder of its key in DIRECTORY, which it '
+        'its export options, to a folder of its key in DIRECTORY, which it '
         'replaces whole, with the record as _record.json; and write the rows.',
         arguments=_export_arguments,
         check=_one_of('table', 'label'),
@@ -1793,7 +1800,7 @@ _COMMANDS = {
         _publish,
         description='Publish the result of the row of each KEY of the batch of '
         'LABEL to the catalogue as one derived dataset, with the files that '
-        'its output options specify, and write those rows as show does, '
+        'its export options specify, and write those rows as show does, '
         'with the catalogue identifier in the column published. A result is '
         'published once. A new result of the row is a new dataset. If an '
         'upload fails, the '
@@ -1865,7 +1872,7 @@ _COMMANDS = {
     'remove': _Command(
         _remove,
         description='Remove the batch of LABEL: its batch table, settings, '
-        'output options, what it stores of its row source, and the list of what '
+        'export options, what it stores of its row source, and the list of what '
         'it published (the datasets stay in the catalogue). Its records stay in '
         'the folder, under the label, so a new batch takes another label. With '
         '--clear, the results of its records are cleared first (see clear).',
@@ -1902,7 +1909,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar='MODULE:NAME',
         help='a function from the proposal to the catalogue to publish to '
         '(ess.apps.scicat.Catalogue), for publish and files without READ; '
-        'output-options reads the default owner and contact from it',
+        'export-options reads the default owner and contact from it',
     )
     parser.add_argument(
         '--json',

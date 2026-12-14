@@ -296,7 +296,7 @@ def placeholders(text: str) -> list[str]:
     return [field for field, _, _ in parsed]
 
 
-class OutputOptions(BaseModel, frozen=True):
+class ExportOptions(BaseModel, frozen=True):
     """
     How the results of a batch are written (:mod:`.writing`).
 
@@ -418,10 +418,11 @@ SETTINGS = Entry('settings', template_data, template_of)
 TABLE = Entry('table', data_of, table_of)
 """Read as stored; :meth:`.manager.BatchManager.batch` types it for the spec."""
 SOURCE = Entry('source', _source_data, partial(_checked, TypeAdapter(SourceEntry)))
-OUTPUT_OPTIONS = _adapted('output_options', OutputOptions)
+# Folders of format 2 hold this file as output_options.json.
+EXPORT_OPTIONS = _adapted('output_options', ExportOptions)
 PUBLISH = _adapted('publish', Publishing)
 
-LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, OUTPUT_OPTIONS, PUBLISH)
+LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, EXPORT_OPTIONS, PUBLISH)
 """Every entry of a label, the header first."""
 
 

@@ -4,7 +4,7 @@
 
 import pytest
 from ess.batch import Batch, BatchManager, FolderDefinitions
-from ess.batch.definition import OutputOptions, published
+from ess.batch.definition import ExportOptions, published
 from ess.batch.publish import Publisher, UploadFailed
 from ess.batch.writing import Writing
 from scitacean import model
@@ -18,7 +18,7 @@ from ess.apps.writers import Person
 
 from . import toys
 
-FORM = OutputOptions(
+FORM = ExportOptions(
     format='scipp-hdf5',
     outputs=('total',),
     owner='Anna',
@@ -104,7 +104,7 @@ def test_a_result_is_published_once(
     assert len(scicat.datasets) == 1
 
 
-def test_output_options_without_owner_or_contact_are_refused_before_any_upload(
+def test_export_options_without_owner_or_contact_are_refused_before_any_upload(
     publisher: Publisher, batch: Batch, scicat: FakeClient
 ) -> None:
     publisher.writing.set_options(

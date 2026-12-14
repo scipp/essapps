@@ -49,7 +49,7 @@ A local workspace also gets a chain of two batches:
 - "Subtracted": a row per sample run whose I(Q) is done in "I(Q)", minus the I(Q)
   of the can that its cell can in "Runs" holds (:func:`~.batch.subtracted`).
 
-The tab "Output" writes I(Q) as NXcanSAS (:mod:`.writers`), and any output as
+The tab "Export" writes I(Q) as NXcanSAS (:mod:`.writers`), and any output as
 scipp HDF5. The description of a result of "Subtracted" starts with
 ``Sample 70004, can subtracted 70001``: the run of the sample and the run of its
 can.

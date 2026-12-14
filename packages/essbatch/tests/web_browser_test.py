@@ -56,7 +56,18 @@ from ess.apps.testing import FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 
 from . import toys
-from .toys import CHAINED, FIND, SOURCES, STAGED, TEXT, Gate, Measure, Refusing
+from .toys import (
+    CHAINED,
+    FIND,
+    PLAIN,
+    READ_AGAIN,
+    SOURCES,
+    STAGED,
+    TEXT,
+    Gate,
+    Measure,
+    Refusing,
+)
 
 
 def unavailable(reason: str) -> NoReturn:
@@ -325,7 +336,7 @@ def test_the_tabs_of_the_right_pane_are_in_the_order_of_the_work(page: Any) -> N
         '.tabs [data-tab]', 'tabs => tabs.map((tab) => tab.dataset.tab)'
     )
 
-    assert tabs == ['settings', 'result', 'row', 'output', 'batch']
+    assert tabs == ['settings', 'result', 'row', 'export', 'batch']
     assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
 
 
@@ -461,7 +472,7 @@ def test_typing_in_a_run_cell_replaces_what_it_shows(page: Any, batch: Batch) ->
     page.keyboard.type('1002')
     page.keyboard.press('Enter')
 
-    cell(page, 'water', 'transmission').filter(has_text='run 1002').wait_for()
+    cell(page, 'water', 'transmission').filter(has_text='1002').wait_for()
     table = batch.table()
     assert table.at['1', 'transmission'] == table.at['2', 'transmission']
 
@@ -498,7 +509,7 @@ def test_an_option_clicked_in_an_empty_run_cell_is_written(
     cell(page, 'blank', 'transmission').click()
     page.locator('.choices [role=option]', has_text='run 1002').click()
 
-    cell(page, 'blank', 'transmission').filter(has_text='run 1002').wait_for()
+    cell(page, 'blank', 'transmission').filter(has_text='1002').wait_for()
     table = batch.table()
     assert table.at['blank', 'transmission'] == table.at['2', 'transmission']
 
@@ -1480,10 +1491,473 @@ def test_a_long_title_of_the_batch_is_cut_in_the_header_and_whole_in_its_tooltip
 
     page.click('#batch-form [type=submit]')
 
-    page.wait_for_selector(f'[data-view=rows][title="{long}"]')
+    page.wait_for_selector(f'#shown-batch:text-is("{long}")')
+    tooltip = page.get_attribute('[data-view=rows]', 'title')
+    assert tooltip.splitlines()[0] == long
     cut = page.locator('#shown-batch')
     assert cut.evaluate('e => e.scrollWidth > e.clientWidth')
     assert cut.evaluate('e => getComputedStyle(e).textOverflow') == 'ellipsis'
+
+
+@pytest.fixture
+def chain_pages(manager: BatchManager, sample: Measure) -> Pages:
+    """
+    The pages of an intake of ``READ_AGAIN`` with the batches Runs (``runs``)
+    of a row per run, Again (``again``) of Runs, and Shifted (``shifted``) of
+    Runs and Again.
+    """
+    sample(1, 'water')
+    intake = Intake(manager, sources=READ_AGAIN)
+    intake.create(FIND.name, title='Runs', source='runs', label='runs')
+    again_of(intake, 'runs', 'again', 'Again')
+    intake.create(
+        PLAIN.name,
+        title='Shifted',
+        source='shifted',
+        upstream={'runs': 'runs', 'find': 'again'},
+        label='shifted',
+    )
+    return Pages(intake, interval=0.2)
+
+
+def again_of(intake: Intake, before: str, label: str, title: str) -> None:
+    """Make the batch ``label`` of the source ``again``, which reads ``before``."""
+    intake.create(
+        FIND.name, title=title, source='again', upstream={'before': before}, label=label
+    )
+
+
+@contextmanager
+def chain_page(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
+    """The page of the batch ``label`` of ``pages``."""
+    with serve(create_app(pages)) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/{label}/')
+        page.wait_for_selector('#chain a.link')
+        yield page
+        page.close()
+    assert page.errors == []
+
+
+CHAIN_TEXTS = """steps => steps.map((step) => {
+  const read = step.cloneNode(true);
+  const skipped = read.querySelectorAll('[aria-hidden=true], .n, .menu-items');
+  skipped.forEach((e) => e.remove());
+  return read.textContent.replace(/\\s+/g, ' ').trim();
+})"""
+"""
+The text of each step of the chain in the header, without what a screen reader
+skips, the count of rows and a closed menu.
+"""
+
+
+def chain_texts(page: Any) -> list[str]:
+    return page.eval_on_selector_all('#chain ol > li', CHAIN_TEXTS)
+
+
+def test_the_header_shows_the_batches_read_then_the_batch_shown_then_its_readers(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        texts = chain_texts(page)
+        current = page.get_attribute('#chain .batch', 'aria-current')
+        shown = page.inner_text('#chain .batch .batch-title')
+        arrows = page.eval_on_selector_all(
+            '#chain .arrow:visible', 'arrows => arrows.map((a) => a.ariaHidden)'
+        )
+        tooltip = page.get_attribute('#chain a.link:has-text("Runs")', 'title')
+        named = page.get_by_role('link', name='Runs proposal p1', exact=True).count()
+
+    assert texts == ['Runs proposal p1', 'Again', 'Shifted']
+    assert (current, shown) == ('page', 'Again')
+    assert arrows == ['true', 'true']
+    assert named == 1
+    assert tooltip == 'Runs\nWorkflow: Find\nRows from: runs'
+
+
+def test_a_click_on_a_batch_of_the_chain_shows_it_and_back_returns(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('#chain a.link:has-text("Shifted")')
+        page.wait_for_selector('#shown-batch:text-is("Shifted")')
+        shifted = (page.url, chain_texts(page))
+
+        page.go_back()
+
+        page.wait_for_selector('#shown-batch:text-is("Again")')
+        assert page.url.endswith('/batches/again/')
+    assert shifted[0].endswith('/batches/shifted/')
+    assert shifted[1] == ['Runs proposal p1', 'Again', 'Shifted']
+
+
+def test_a_step_downstream_with_others_placed_with_it_has_a_caret_of_them(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'again', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'again') as page:
+        before = chain_texts(page)
+        page.click('#chain-shown ~ li .caret-button')
+        items = menu_entries(page, '#chain-shown ~ li')
+
+        page.click('#chain-shown ~ li [role=menuitem]:has-text("Shifted")')
+
+        page.wait_for_selector('#shown-batch:text-is("Shifted")')
+        assert chain_texts(page) == ['Runs proposal p1', 'Again', 'Shifted']
+    assert before == ['Runs proposal p1', 'Again', 'Other']
+    assert items == [('Other', 'Find', 'true'), ('Shifted', 'Plain', None)]
+
+
+@pytest.fixture
+def placed_pages(chain_pages: Pages) -> Pages:
+    """
+    ``chain_pages`` with Other (``other``) of Runs, Other A and Other B of
+    Other, and Deep A and Deep B of Other B.
+    """
+    intake = chain_pages.intake
+    again_of(intake, 'runs', 'other', 'Other')
+    again_of(intake, 'other', 'o-a', 'Other A')
+    again_of(intake, 'other', 'o-b', 'Other B')
+    again_of(intake, 'o-b', 'o-b-a', 'Deep A')
+    again_of(intake, 'o-b', 'o-b-b', 'Deep B')
+    return chain_pages
+
+
+def go_to(page: Any, title: str) -> None:
+    """Click the link of ``title`` in the chain and wait until it is shown."""
+    page.click(
+        f'#chain a.link:not([role=menuitem]):has(.batch-title:text-is("{title}"))'
+    )
+    page.wait_for_selector(f'#shown-batch:text-is("{title}")')
+
+
+@pytest.mark.parametrize(
+    ('start', 'path'),
+    [
+        ('o-b', ['Runs proposal p1', 'Other', 'Other B', 'Deep A']),
+        ('o-b-b', ['Runs proposal p1', 'Other', 'Other B', 'Deep B']),
+    ],
+)
+def test_going_up_the_chain_and_back_changes_only_which_batch_is_shown(
+    browser: Any, placed_pages: Pages, start: str, path: list[str]
+) -> None:
+    with chain_page(browser, placed_pages, start) as page:
+        first = (chain_texts(page), page.inner_text('#shown-batch'))
+        shown = []
+        for title in ['Runs', 'Other', first[1]]:
+            go_to(page, title)
+            shown.append((chain_texts(page), page.inner_text('#shown-batch')))
+
+    assert first[0] == path
+    assert shown == [(path, 'Runs'), (path, 'Other'), first]
+
+
+def test_downstream_the_chain_takes_the_batch_shown_latest_else_the_first(
+    browser: Any, placed_pages: Pages
+) -> None:
+    with chain_page(browser, placed_pages, 'runs') as page:
+        before = chain_texts(page)
+        page.click('#chain-shown ~ li .caret-button')
+        page.click('#chain-shown ~ li [role=menuitem]:has-text("Other")')
+        page.wait_for_selector('#shown-batch:text-is("Other")')
+        go_to(page, 'Runs')
+        after = chain_texts(page)
+        placed_pages.remove('o-a')
+        placed_pages.remove('other')
+        page.wait_for_selector('#chain-shown ~ li .batch-title:text-is("Again")')
+        recent = page.evaluate(RECENT)
+
+    assert before == ['Runs proposal p1', 'Again', 'Shifted']
+    assert after == ['Runs proposal p1', 'Other', 'Other A']
+    assert 'other' not in recent
+
+
+RECENT = """() => Object.values(sessionStorage)
+  .map((stored) => JSON.parse(stored).recent)
+  .find(Boolean)"""
+"""The labels of the batches shown, as the page stores them for the workspace."""
+
+
+MENU_ENTRIES = """entries => entries.map((entry) => [
+  entry.querySelector('.batch-title').textContent,
+  entry.querySelector('.workflow')?.textContent ?? null,
+  entry.getAttribute('aria-current'),
+])"""
+
+
+def menu_entries(page: Any, menu: str) -> list[tuple[str, str | None, str | None]]:
+    """The title, the workflow stated and the mark of each entry of ``menu``."""
+    found = page.eval_on_selector_all(f'{menu} [role=menuitem]', MENU_ENTRIES)
+    return [tuple(entry) for entry in found]
+
+
+def test_the_caret_of_the_batch_shown_opens_the_batches_placed_with_it(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('#chain-shown .caret-button')
+        items = menu_entries(page, '#chain-shown')
+
+        page.click('#chain-shown [role=menuitem]:has-text("Other")')
+
+        page.wait_for_selector('#shown-batch:text-is("Other")')
+        assert page.url.endswith('/batches/other/')
+        assert chain_texts(page) == ['Runs proposal p1', 'Other']
+        assert page.is_hidden('#chain-shown .menu-items')
+    assert items == [('Again', None, 'true'), ('Other', None, None)]
+
+
+def test_the_title_of_a_batch_of_the_chain_with_a_caret_is_still_its_link(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.click('#chain .placed-with a.link:has-text("Again")')
+
+        page.wait_for_selector('#shown-batch:text-is("Again")')
+        assert page.is_hidden('#chain .menu-items')
+        assert page.url.endswith('/batches/again/')
+
+
+def test_a_batch_of_the_chain_with_no_other_placed_with_it_has_no_caret(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        carets = page.locator('#chain .caret-button').count()
+        links = page.locator('#chain ol > li > a.link').count()
+
+    assert (carets, links) == (0, 2)
+
+
+def test_the_title_and_the_caret_are_two_tab_stops_and_escape_closes_the_menu(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.focus('#chain .placed-with a.link')
+        page.keyboard.press('Tab')
+        caret = page.evaluate('document.activeElement.ariaLabel')
+        page.keyboard.press('Enter')
+        opened = page.is_visible('#chain .placed-with .menu-items')
+        page.keyboard.press('Escape')
+        closed = page.is_hidden('#chain .placed-with .menu-items')
+
+    assert (caret, opened, closed) == ('Batches placed with Again', True, True)
+
+
+def test_the_list_indents_each_batch_under_the_batch_that_it_is_placed_under(
+    browser: Any, chain_pages: Pages
+) -> None:
+    again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.click('[data-view=batches]')
+        page.wait_for_selector('#batches tr.item')
+        listed = page.eval_on_selector_all('#batches tr.item', LISTED)
+
+    assert listed == [
+        ['Runs', '8px'],
+        ['Again', '28px'],
+        ['Shifted', '48px'],
+        ['Other', '28px'],
+    ]
+
+
+LISTED = """rows => rows.map((row) => [
+  row.querySelector('a').textContent,
+  getComputedStyle(row.cells[0]).paddingLeft,
+])"""
+"""The title of each row of a list, and the indent of its first cell."""
+
+
+def test_a_removed_batch_that_a_batch_reads_is_named_in_the_chain_without_a_link(
+    browser: Any, chain_pages: Pages
+) -> None:
+    chain_pages.remove('runs')
+
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        removed = page.locator('#chain .removed')
+        named = (removed.inner_text(), removed.evaluate('e => e.tagName'))
+
+    assert named == ('a removed batch', 'SPAN')
+
+
+def test_the_batches_view_keeps_the_chain_of_the_batch_shown_whose_links_return(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('[data-view=batches]')
+        kept = chain_texts(page)
+
+        page.click('#chain a.link:has-text("Runs")')
+
+        page.wait_for_selector('#shown-batch:text-is("Runs")')
+        assert page.is_visible('#view-rows')
+    assert kept == ['Runs proposal p1', 'Again', 'Shifted']
+
+
+def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
+    browser: Any, chain_pages: Pages
+) -> None:
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    before = 'runs'
+    for n in range(1, 5):
+        again_of(chain_pages.intake, before, f'long-{n}', f'{long}, part {n}')
+        before = f'long-{n}'
+
+    with chain_page(browser, chain_pages, 'long-3') as page:
+        page.set_viewport_size({'width': 1100, 'height': 700})
+        files = page.locator('#files').bounding_box()
+        shown = page.locator('#chain .batch').bounding_box()
+        header = page.locator('header.top').bounding_box()
+        steps = page.locator('#chain ol > li').count()
+        ends = page.evaluate(VISIBLE_ENDS)
+
+    assert steps == 5
+    assert files['x'] + files['width'] <= 1100
+    assert shown['x'] + shown['width'] <= files['x']
+    assert max(ends) <= files['x']
+    assert header['height'] == 48
+
+
+VISIBLE_ENDS = """() => {
+  const clips = (box) => getComputedStyle(box).overflowX === 'clip';
+  const chain = document.querySelector('#chain');
+  const edge = clips(chain) ? chain.getBoundingClientRect().right : Infinity;
+  return [...document.querySelectorAll('#chain ol > li')].map((step) => {
+    const shown = ':is(.link, .batch, .caret-button):not(.menu-items *)';
+    const drawn = [...step.querySelectorAll(shown)].map(
+      (e) => e.getBoundingClientRect().right,
+    );
+    const box = step.getBoundingClientRect();
+    return Math.min(Math.max(...drawn), clips(step) ? box.right : Infinity, edge);
+  });
+}"""
+"""
+The right edge of what each step of the chain shows, in pixels: a step clips
+what it holds, and the chain clips its steps.
+"""
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_a_menu_of_the_chain_in_a_narrow_window_stays_left_of_the_folder(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    again_of(chain_pages.intake, 'again', 'other', 'Other')
+
+    with chain_page(browser, chain_pages, 'runs') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        page.wait_for_selector('#chain-shown ~ li .caret-button', state='attached')
+        folder = page.locator('#folder').bounding_box()
+        files = page.locator('#files').bounding_box()
+        ends = page.evaluate(VISIBLE_ENDS)
+        page.evaluate(
+            "document.querySelector('#chain-shown ~ li .caret-button').click()"
+        )
+        on_top = page.evaluate(MENU_ON_TOP)
+
+    assert max(ends) <= folder['x']
+    assert files['x'] + files['width'] <= 600
+    assert on_top
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_a_narrow_window_cuts_the_chain_from_its_end_before_the_batch_shown(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    before = 'runs'
+    for n in range(1, 5):
+        again_of(chain_pages.intake, before, f'long-{n}', f'{long}, part {n}')
+        before = f'long-{n}'
+
+    with chain_page(browser, chain_pages, 'long-4') as page:
+        go_to(page, 'Runs')
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        em = page.eval_on_selector(
+            '#chain', 'e => parseFloat(getComputedStyle(e).fontSize)'
+        )
+        shown = page.locator('#chain .batch').bounding_box()
+        downstream = page.eval_on_selector_all(
+            '#chain-shown ~ li', 'ls => ls.map((l) => l.getBoundingClientRect().width)'
+        )
+
+    assert shown['width'] >= 3 * em - 1
+    assert len(downstream) == 4
+    assert downstream == sorted(downstream, reverse=True)
+    assert downstream[-1] == 0
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_a_caret_of_the_chain_stays_whole_while_the_title_before_it_is_cut(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    again_of(chain_pages.intake, 'runs', 'long', long)
+    again_of(chain_pages.intake, 'long', 'end', 'End')
+
+    with chain_page(browser, chain_pages, 'end') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        chip = '.placed-with:has(> a.link[href$="/long/"])'
+        cut = page.eval_on_selector(f'#chain {chip} .batch-title', CUT)
+        caret = page.locator(f'#chain {chip} .caret-button').bounding_box()
+        step = page.locator(f'#chain ol > li:has({chip})').bounding_box()
+        chain = page.locator('#chain').bounding_box()
+        folder = page.locator('#folder').bounding_box()
+        page.click(f'#chain {chip} .caret-button')
+        on_top = page.evaluate(MENU_ON_TOP)
+
+    assert cut
+    assert caret['x'] + caret['width'] <= min(step['x'] + step['width'], folder['x'])
+    assert caret['x'] + caret['width'] <= chain['x'] + chain['width']
+    assert on_top
+
+
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_the_batch_shown_drops_its_count_of_rows_before_its_title_shortens(
+    browser: Any, chain_pages: Pages, spacing: str
+) -> None:
+    long = 'Runs of the morning shift after the realignment of the sample changer'
+    again_of(chain_pages.intake, 'runs', 'long', long)
+
+    with chain_page(browser, chain_pages, 'long') as page:
+        page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+        page.set_viewport_size({'width': 600, 'height': 700})
+        cut = page.eval_on_selector('#shown-batch', CUT)
+        count = page.locator('#chain .batch > .n').bounding_box()
+        caret = page.locator('#chain-shown .caret-button').bounding_box()
+        folder = page.locator('#folder').bounding_box()
+
+    assert cut
+    assert count['width'] < 1
+    assert caret['x'] + caret['width'] <= folder['x']
+
+
+CUT = 'title => title.scrollWidth > title.clientWidth'
+"""Whether a title is shown cut short."""
+
+
+MENU_ON_TOP = """() => {
+  const menu = document.querySelector('#chain .menu-items:not([hidden])');
+  const box = menu.getBoundingClientRect();
+  const first = document.elementFromPoint(box.left + 4, box.top + 4);
+  return box.width > 60 && menu.contains(first);
+}"""
+"""Whether the open menu of the chain is drawn, and not clipped by the chain."""
 
 
 def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
@@ -1507,6 +1981,7 @@ def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
 def test_the_legend_of_the_map_shows_while_the_map_is_open(page: Any) -> None:
     page.click('[data-view=batches]')
     assert page.locator('.map-legend li').all_inner_texts() == [
+        'batch read',
         'may fill a parameter',
         'or a value',
         'filled in each row',
@@ -1573,6 +2048,23 @@ def test_each_batch_keeps_its_filter_selection_and_sort_and_the_page_its_tab(
     assert page.evaluate(PILLS) == ['ready'] * 3
     names = page.locator('#rows .tabulator-row [tabulator-field=name]')
     assert names.all_inner_texts() == ['oil', 'sds', 'water']
+
+
+def test_a_tab_stored_under_a_name_that_no_tab_has_shows_the_result(
+    page: Any,
+) -> None:
+    page.click('[data-tab=settings]')
+    page.evaluate("""() => {
+      const key = Object.keys(sessionStorage).find(
+        (k) => sessionStorage.getItem(k).includes('"tab"'));
+      sessionStorage.setItem(key, JSON.stringify({page: 'rows', tab: 'output'}));
+    }""")
+
+    page.reload()
+
+    page.wait_for_selector('#rows .tabulator-row')
+    assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
+    assert page.is_visible('#tab-result')
 
 
 def test_nothing_of_the_batch_before_stays_after_a_change(
@@ -2229,10 +2721,51 @@ def test_a_batch_that_reads_another_is_made_on_the_form_and_names_the_rows_read(
 ) -> None:
     make_chain(chained)
 
-    offset = cell(chained, 'sds', 'offset')
-    assert offset.inner_text().startswith('row 1 of Find: Offset (')
+    assert cell(chained, 'sds', 'offset').inner_text() == 'row 1 of Find'
     (label,) = (k for k, h in manager.headers().items() if h.title == 'Chain')
     assert list(manager.batch(label).table().index) == ['2']
+
+
+def test_the_tooltip_of_a_cell_of_an_output_has_its_label(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+    record = manager.batch('find').state()['1'].record
+    assert record is not None
+
+    cell(chained, 'sds', 'offset').hover()
+
+    chained.wait_for_selector('.tabulator-tooltip')
+    label, outputs = chained.inner_text('.tabulator-tooltip').split('\n')
+    assert label.startswith('row 1 of Find: Offset (')
+    assert outputs == f'{record.id}.offset'
+
+
+def test_the_row_tab_shows_a_cell_of_an_output_as_the_grid_with_its_label_as_title(
+    chained: Any,
+) -> None:
+    make_chain(chained)
+    select(chained, 'sds')
+    chained.click('[data-tab=row]')
+
+    shown = chained.locator('#tab-row dt:text-is("Offset") + dd')
+    shown.wait_for()
+
+    assert shown.inner_text().split('\n')[0] == 'row 1 of Find'
+    assert (shown.get_attribute('title') or '').startswith('row 1 of Find: Offset (')
+
+
+def test_an_output_of_a_row_with_a_newer_result_shows_the_time_of_its_record(
+    chained: Any, manager: BatchManager
+) -> None:
+    make_chain(chained)
+    record = manager.batch('find').state()['1'].record
+    assert record is not None
+
+    reduce_again(manager, 'find', '1')
+
+    old = f'row 1 of Find ({record.created.astimezone():%H:%M})'
+    cell(chained, 'sds', 'offset').locator(f'.text:text-is("{old}")').wait_for()
 
 
 def test_a_row_whose_record_read_has_a_newer_result_is_marked(
@@ -2298,6 +2831,38 @@ def test_a_column_made_a_setting_and_a_column_again_keeps_its_cell_editors(
     )
 
 
+def test_an_empty_cell_shows_the_run_number_of_the_setting_and_edits_from_its_label(
+    browser: Any, manager: BatchManager, fake: FakeFiles
+) -> None:
+    one, two = (fake.measure(n, float(n), role='sample') for n in (1, 2))
+    setting, filled = (fake.measure(n, 1.0, role='transmission') for n in (1001, 1002))
+    table = pd.DataFrame(
+        {
+            'name': ['water', 'sds'],
+            'sample': [str(one), str(two)],
+            'transmission': [None, str(filled)],
+        },
+        index=pd.Index(['1', '2']),
+    )
+    settings = {'transmission': setting}
+    made = manager.create(STAGED.name, title='T', table=table, settings=settings)
+    with serve(create_app(Pages(Intake(manager, sources=SOURCES)))) as root:
+        page = watched(browser)
+        page.goto(f'{root}batches/{made.label}/')
+        page.wait_for_selector('#rows .tabulator-row')
+
+        empty = cell(page, 'water', 'transmission')
+        shown = (empty.inner_text(), cell(page, 'sds', 'transmission').inner_text())
+        empty.click()
+        start = editor(page).input_value()
+        editor(page).press('Escape')
+        page.close()
+
+    assert shown == ('1001', '1002')
+    assert start.startswith('run 1001')
+    assert page.errors == []
+
+
 def test_a_column_that_the_source_fills_has_no_setting_and_another_goes_to_default(
     page: Any, batch: Batch
 ) -> None:
@@ -2338,6 +2903,7 @@ def test_the_root_without_a_batch_shows_the_batches_and_makes_one(
 ) -> None:
     assert no_batch.is_hidden('[data-view=rows]')
     assert no_batch.is_hidden('.right')
+    assert no_batch.is_hidden('#chain')
 
     fill_new_batch(no_batch, 'First')
     no_batch.click('#new-batch [type=submit]')
@@ -2432,11 +2998,59 @@ def test_the_map_shows_each_workflow_with_its_batches_and_an_edge_between(
 ) -> None:
     nodes = demo_page.locator('#map .map-node h3')
 
-    assert nodes.all_inner_texts() == ['I(Q) demo', 'Subtract the can', 'Run summary']
+    assert nodes.all_inner_texts() == ['Run summary', 'I(Q) demo', 'Subtract the can']
     iofq, subtract = node(demo_page, 'I(Q) demo'), node(demo_page, 'Subtract the can')
     assert iofq.locator('.map-batches a').inner_text() == 'I(Q)'
     assert 'Needs Sample I(Q), Can I(Q)' in subtract.inner_text()
     assert demo_page.locator('#map svg g.map-edge.filled').count() == 1
+
+
+def left_of(page: Any, title: str) -> float:
+    """The left edge of the node of ``title``, in pixels."""
+    return node(page, title).bounding_box()['x']
+
+
+def test_the_runs_are_the_first_node_with_an_arrow_of_rows_to_each_that_reads_them(
+    demo_page: Any,
+) -> None:
+    rows = demo_page.locator('#map svg g.map-edge.rows title')
+    rows.first.wait_for(state='attached')
+
+    said = [t.split('\n')[0] for t in rows.all_text_contents()]
+    assert said == ['Run summary → I(Q) demo', 'Run summary → Subtract the can']
+    runs = left_of(demo_page, 'Run summary')
+    assert (
+        runs < left_of(demo_page, 'I(Q) demo') < left_of(demo_page, 'Subtract the can')
+    )
+
+
+def test_a_batch_read_only_for_its_outputs_adds_no_arrow_of_rows_to_the_filled_one(
+    demo_page: Any,
+) -> None:
+    filled = demo_page.locator('#map svg g.map-edge.filled title')
+
+    assert filled.text_content().split('\n') == [
+        'I(Q) demo → Subtract the can',
+        'iofq → sample',
+        'iofq → background',
+        'subtracted reads I(Q): iofq',
+        'A row source fills it in each row.',
+    ]
+    assert demo_page.locator('#map svg g.map-edge').count() == 3
+
+
+def test_a_node_states_in_words_the_batches_that_its_rows_come_from(
+    demo_page: Any,
+) -> None:
+    subtract = node(demo_page, 'Subtract the can')
+    said = subtract.locator('p', has_text='Rows from')
+
+    assert said.inner_text() == 'Rows from subtracted of Runs and I(Q)'
+    assert (
+        'Rows from measured-runs of Runs' in node(demo_page, 'I(Q) demo').inner_text()
+    )
+    said.locator('a:text-is("Runs")').click()
+    shows(demo_page, 'Runs')
 
 
 def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
@@ -2453,6 +3067,28 @@ def test_a_need_that_no_result_gives_shows_on_the_map_until_a_row_is_done(
     assert reduce.ok
     assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
     assert node(demo_page, 'I(Q) demo').locator('.map-unmet li').count() == 0
+
+
+def test_a_node_states_a_removed_batch_read_as_the_list_of_batches_does(
+    demo_page: Any,
+) -> None:
+    iofq = node(demo_page, 'I(Q) demo').locator('.map-batches a').get_attribute('href')
+    assert demo_page.request.post(f'{iofq}api/batch/remove').ok
+
+    said = node(demo_page, 'Subtract the can').locator('p', has_text='Rows from')
+    said.filter(has_text='a removed batch').wait_for()
+
+    listed = demo_page.locator('#batches tbody tr', has_text='Subtracted')
+    assert said.inner_text() == f'Rows from {listed.locator(".rows-from").inner_text()}'
+    assert said.inner_text() == 'Rows from subtracted of Runs and a removed batch'
+
+
+def test_a_node_without_a_batch_states_no_row_source(page: Any) -> None:
+    page.click('[data-view=batches]')
+    page.wait_for_selector('#map .map-node')
+
+    assert node(page, 'Plain').count() == 1
+    assert node(page, 'Plain').locator('p', has_text='Rows from').count() == 0
 
 
 def test_a_need_of_no_batch_links_to_the_node_of_the_workflow_that_gives_it(
@@ -2706,85 +3342,85 @@ def test_another_page_of_a_removed_batch_shows_why_and_the_list(
 
 
 @contextmanager
-def output_tab(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
-    """The page of ``label`` of ``pages``, at the tab "Output"."""
+def export_tab(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
+    """The page of ``label`` of ``pages``, at the tab "Export"."""
     with serve(create_app(pages)) as root:
         page = watched(browser)
         page.goto(f'{root}batches/{label}/')
         page.wait_for_selector('#rows .tabulator-row')
-        page.click('[data-tab=output]')
+        page.click('[data-tab=export]')
         yield page
         page.close()
         assert page.errors == []
 
 
 @pytest.fixture
-def output(
+def export(
     browser: Any, intake: Intake, url: str, batch: Batch, client: Client
 ) -> Iterator[Any]:
     """
     The page of ``url`` with the format ``text`` and no catalogue, rows 1 and
-    2 reduced, at the tab "Output".
+    2 reduced, at the tab "Export".
     """
     client.wait(list(batch.reduce(['1', '2']).values()))
     pages = Pages(intake, writers={STAGED.name: [TEXT]})
-    with output_tab(browser, pages, batch.label) as page:
+    with export_tab(browser, pages, batch.label) as page:
         yield page
 
 
 def test_outputs_hide_for_a_format_of_its_own_and_publishing_without_a_catalogue(
-    output: Any,
+    export: Any,
 ) -> None:
-    page = output
-    fixed = page.is_hidden('#output-outputs-field')
+    page = export
+    fixed = page.is_hidden('#export-outputs-field')
 
-    page.select_option('#output-format', 'scipp-hdf5')
+    page.select_option('#export-format', 'scipp-hdf5')
 
-    page.wait_for_selector('#output-outputs-field', state='visible')
+    page.wait_for_selector('#export-outputs-field', state='visible')
     assert fixed
     assert page.is_hidden('#publishing')
     assert page.locator('#rows [tabulator-field=published]').count() == 0
 
 
 def test_the_format_select_shows_titles_and_the_description_of_the_format_picked(
-    output: Any,
+    export: Any,
 ) -> None:
-    page = output
-    titles = page.locator('#output-format option').all_inner_texts()
-    first = page.inner_text('#output-format-description')
+    page = export
+    titles = page.locator('#export-format option').all_inner_texts()
+    first = page.inner_text('#export-format-description')
 
-    page.select_option('#output-format', 'scipp-hdf5')
+    page.select_option('#export-format', 'scipp-hdf5')
 
     assert titles == [TEXT.title, SCIPP_HDF5.title]
     assert first == TEXT.description
-    assert page.inner_text('#output-format-description') == SCIPP_HDF5.description
+    assert page.inner_text('#export-format-description') == SCIPP_HDF5.description
 
 
 def test_the_description_template_shows_read_only_and_only_if_the_app_gives_one(
-    browser: Any, intake: Intake, url: str, batch: Batch, output: Any
+    browser: Any, intake: Intake, url: str, batch: Batch, export: Any
 ) -> None:
-    hidden = output.is_hidden('#output-template-field')
+    hidden = export.is_hidden('#export-template-field')
     pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
 
-    with output_tab(browser, pages, batch.label) as page:
-        shown = page.input_value('#output-template')
-        editable = page.is_editable('#output-template')
+    with export_tab(browser, pages, batch.label) as page:
+        shown = page.input_value('#export-template')
+        editable = page.is_editable('#export-template')
 
     assert hidden
     assert shown == 'Run {key}'
     assert not editable
 
 
-def test_a_download_of_results_waits_for_the_output_form_and_writes_by_it(
-    output: Any,
+def test_a_download_of_results_waits_for_the_export_form_and_writes_by_it(
+    export: Any,
 ) -> None:
-    page = output
-    page.select_option('#output-format', 'scipp-hdf5')
-    page.wait_for_selector('#output-draft.changed')
+    page = export
+    page.select_option('#export-format', 'scipp-hdf5')
+    page.wait_for_selector('#export-draft.changed')
     held = page.is_disabled('[data-file="results-all"]')
 
-    page.click('#output-draft button.primary')
-    page.wait_for_selector('#output-draft:not(.changed)')
+    page.click('#export-draft button.primary')
+    page.wait_for_selector('#export-draft:not(.changed)')
     with page.expect_download() as saved:
         page.click('[data-file="results-all"]')
 
@@ -2798,11 +3434,11 @@ def test_a_download_of_results_waits_for_the_output_form_and_writes_by_it(
     ]
 
 
-def test_the_tab_output_offers_the_downloads_of_results_and_the_files_menu_none(
-    output: Any,
+def test_the_tab_export_offers_the_downloads_of_results_and_the_files_menu_none(
+    export: Any,
 ) -> None:
-    page = output
-    offered = page.locator('#tab-output [data-file^="results-"]:visible').count()
+    page = export
+    offered = page.locator('#tab-export [data-file^="results-"]:visible').count()
     in_menu = page.locator('#files [data-file^="results-"]').count()
     counted = page.inner_text('#n-results-all')
 
@@ -2812,15 +3448,15 @@ def test_the_tab_output_offers_the_downloads_of_results_and_the_files_menu_none(
 
 
 def test_the_downloads_of_results_say_why_only_while_they_are_held(
-    output: Any,
+    export: Any,
 ) -> None:
-    page = output
+    page = export
     idle = page.is_hidden('#download-hint')
 
-    page.select_option('#output-format', 'scipp-hdf5')
+    page.select_option('#export-format', 'scipp-hdf5')
     page.wait_for_selector('#download-hint:visible')
     said = page.inner_text('#download-hint')
-    page.click('#output-discard')
+    page.click('#export-discard')
     page.wait_for_selector('#download-hint', state='hidden')
 
     assert idle
@@ -2833,13 +3469,13 @@ def test_a_kept_format_the_page_lacks_says_why_until_a_format_is_applied(
     writing = Writing(intake.manager, {STAGED.name: [TEXT]})
     writing.set_options(batch.label, writing.options(batch.label))
     client.wait(list(batch.reduce(['1', '2']).values()))
-    with output_tab(browser, Pages(intake), batch.label) as page:
-        said = page.inner_text('#output-draft .settings-bar-state')
+    with export_tab(browser, Pages(intake), batch.label) as page:
+        said = page.inner_text('#export-draft .settings-bar-state')
         held = page.is_disabled('[data-file="results-all"]')
-        unchanged = page.locator('#output-draft.changed').count() == 0
+        unchanged = page.locator('#export-draft.changed').count() == 0
 
-        page.select_option('#output-format', 'scipp-hdf5')
-        page.click('#output-draft button.primary')
+        page.select_option('#export-format', 'scipp-hdf5')
+        page.click('#export-draft button.primary')
         page.wait_for_selector('[data-file="results-all"]:enabled', state='attached')
 
     assert 'no writer of the format text' in said
@@ -2862,30 +3498,30 @@ def publishing(
     )
     catalogue = Catalogue(client=scicat, instrument='loki')
     client.wait(list(batch.reduce(['1', '2']).values()))
-    with output_tab(browser, Pages(intake, catalogue=catalogue), batch.label) as page:
+    with export_tab(browser, Pages(intake, catalogue=catalogue), batch.label) as page:
         yield page
 
 
-def test_the_output_form_is_in_force_after_apply_and_holds_publishing_back_till_then(
+def test_the_export_form_is_in_force_after_apply_and_holds_publishing_back_till_then(
     publishing: Any,
 ) -> None:
     page = publishing
     select(page, 'water')
     page.wait_for_selector('#publish:disabled')
     unfilled = page.inner_text('#publish-hint')
-    page.check('#output-outputs input[value=total]')
-    page.fill('#output-owner', 'Anna')
-    page.fill('#output-email', 'anna@example.org')
-    page.wait_for_selector('#output-draft.changed')
+    page.check('#export-outputs input[value=total]')
+    page.fill('#export-owner', 'Anna')
+    page.fill('#export-email', 'anna@example.org')
+    page.wait_for_selector('#export-draft.changed')
     held = page.is_disabled('#publish')
 
-    page.click('#output-draft button.primary')
-    page.wait_for_selector('#output-draft:not(.changed)')
-    page.fill('#output-owner', 'Bob')
-    page.wait_for_selector('#output-draft.changed')
-    page.click('#output-discard')
-    page.wait_for_selector('#output-draft:not(.changed)')
-    owner = page.input_value('#output-owner')
+    page.click('#export-draft button.primary')
+    page.wait_for_selector('#export-draft:not(.changed)')
+    page.fill('#export-owner', 'Bob')
+    page.wait_for_selector('#export-draft.changed')
+    page.click('#export-discard')
+    page.wait_for_selector('#export-draft:not(.changed)')
+    owner = page.input_value('#export-owner')
     page.once('dialog', lambda dialog: dialog.accept())
     page.click('#publish')
     published = page.locator('#rows .tabulator-row', has_text='water').locator(
@@ -2893,18 +3529,18 @@ def test_the_output_form_is_in_force_after_apply_and_holds_publishing_back_till_
     )
     published.filter(has_text='pid:').wait_for()
 
-    assert unfilled.startswith('The output options name no owner, no contact email')
+    assert unfilled.startswith('The export options name no owner, no contact email')
     assert held
     assert owner == 'Anna'
 
 
 def test_publish_is_disabled_while_a_publication_runs(publishing: Any) -> None:
     page = publishing
-    page.check('#output-outputs input[value=total]')
-    page.fill('#output-owner', 'Anna')
-    page.fill('#output-email', 'anna@example.org')
-    page.click('#output-draft button.primary')
-    page.wait_for_selector('#output-draft:not(.changed)')
+    page.check('#export-outputs input[value=total]')
+    page.fill('#export-owner', 'Anna')
+    page.fill('#export-email', 'anna@example.org')
+    page.click('#export-draft button.primary')
+    page.wait_for_selector('#export-draft:not(.changed)')
     select(page, 'water')
     kept = stop(page, 'publish')
     page.once('dialog', lambda dialog: dialog.accept())
@@ -3056,6 +3692,20 @@ def test_the_batch_page_of_a_workspace_links_back_to_the_launch_page(
 
     launch.wait_for_url(launch.root)
     launch.wait_for_selector('#workspaces tr.item')
+
+
+def test_the_link_back_to_the_launch_page_stays_on_one_line_in_a_narrow_window(
+    launch: Any, launcher: Launcher
+) -> None:
+    create_workspace(launcher.root, 'commissioning', CATALOGUED)
+    launch.set_viewport_size({'width': 600, 'height': 700})
+    launch.goto(f'{launch.root}workspaces/commissioning/')
+    launch.wait_for_selector('#home:not([hidden])')
+
+    home = launch.locator('#home')
+    size = home.evaluate('a => parseFloat(getComputedStyle(a).fontSize)')
+
+    assert home.bounding_box()['height'] < 2 * size
 
 
 def test_the_form_hides_the_file_source_if_one_is_allowed(

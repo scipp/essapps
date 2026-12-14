@@ -111,15 +111,16 @@ header.top {
   display: flex;
   align-items: center;
   gap: 16px;
+  min-width: 0; /* so that its items shrink rather than widen the page */
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 header.top h1 { font-size: 15px; white-space: nowrap; }
-.home { color: var(--accent-dark); text-decoration: none; }
+.home { flex: none; color: var(--accent-dark); text-decoration: none; white-space: nowrap; }
 .home::before { content: "\2190  "; }
-/* The views of the workspace, joined, then the batch shown, apart. */
-.views { display: flex; align-items: center; gap: 0; min-width: 0; }
+/* The views of the workspace, then the chain of the batch shown. */
+.views { display: flex; flex: none; align-items: center; gap: 0; }
 .views button {
   flex: none;
   height: 30px;
@@ -127,19 +128,88 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   margin-left: -1px;
 }
 .views [data-view="batches"] { border-radius: var(--radius); }
-.views .within { margin: 0 8px; color: var(--muted); font-size: 16px; }
-.views .batch {
+.within { flex: none; margin: 0 -8px; color: var(--muted); font-size: 16px; }
+/* The chain shrinks, so that the Files menu stays: the titles of the
+   batches other than the one shown shorten. */
+.chain { display: flex; flex: 0 1 auto; min-width: 0; overflow-x: clip; overflow-clip-margin: 3px; }
+/* Where the steps cannot shrink further, the chain cuts them off rather than
+   draw them over the folder; an open menu of the chain is drawn whole. */
+.chain:has(.menu-items:not([hidden])) { overflow-x: visible; }
+.chain ol, .chain .level {
   display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chain .level { gap: 4px; }
+.chain .step { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
+/* The batch shown shortens its title only once the other steps can shrink
+   no further. */
+.chain .step:not(#chain-shown) { flex-shrink: 1000; }
+/* A step downstream shrinks to nothing, from the end of the chain (app.js),
+   before the batch shown. */
+.chain .level > li { display: flex; flex: 0 1 auto; min-width: 0; }
+.chain .arrow { flex: none; margin: 0 6px; color: var(--muted); }
+.chain ol > li:first-child > .arrow { display: none; }
+.chain .link {
+  display: flex;
+  align-items: center;
+  min-width: 3em;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: none;
+  color: var(--accent-dark);
+  font-weight: 400;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.chain a.link:hover, .chain button.link:hover { border-color: var(--accent); }
+.chain .link .batch-title { font-weight: 400; }
+.chain .removed { border-style: dashed; color: var(--muted); }
+/* A step too narrow for its link cuts it, rather than overlap the next; an
+   open menu of a step is drawn whole. */
+.chain .step:not(#chain-shown, :has(.menu-items:not([hidden]))) { overflow: clip; overflow-clip-margin: 3px; }
+/* A batch with others placed with it: its link, then a caret that opens a
+   menu of them. Its title shortens to 3em, and the step that holds it no
+   further, so that the caret stays whole. */
+.chain .placed-with {
+  display: grid;
   flex: 0 1 auto;
+  grid-template-columns: minmax(3em, max-content) auto;
+  align-items: center;
+  min-width: 0;
+}
+.chain .step:has(.placed-with) { min-width: min-content; }
+.chain #chain-shown ~ .step { min-width: 0; }
+.chain #shown-placed-with > .batch { min-width: 0; overflow: hidden; }
+/* Its count of rows goes before its title shortens. */
+.chain #shown-placed-with > .batch > .n { flex-shrink: 1000; min-width: 0; overflow: hidden; white-space: nowrap; }
+.chain .placed-with:has(> .caret-button) > :first-child { min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chain .placed-with > .caret-button { flex: none; min-width: 0; margin-left: -1px; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.chain #shown-placed-with > .caret-button { height: 30px; }
+.chain .menu-items .link[aria-current] .batch-title { font-weight: 600; }
+.chain .menu-items .workflow { flex: none; margin-left: auto; padding-left: 16px; color: var(--muted); font-size: 12px; }
+.chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }
+.chain .menu-items .batch-title { max-width: 48ch; }
+.chain .menu-items .link:hover { background: var(--accent-soft); }
+.chain .proposal { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; }
+.chain .proposal:empty { display: none; }
+/* The proposal shortens before the title. */
+.chain .link .proposal { flex-shrink: 1000; margin-left: 6px; }
+.chain .batch {
+  display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  margin-left: 0;
+  height: 30px;
   border-radius: 15px;
 }
-.batch-title { overflow: hidden; max-width: 32ch; font-weight: 600; text-overflow: ellipsis; }
-.views .batch .n { margin-left: 0; }
-.views button[aria-pressed="true"] {
+.batch-title { overflow: hidden; max-width: 24ch; font-weight: 600; text-overflow: ellipsis; }
+:is(.views, .chain) button[aria-pressed="true"] {
   position: relative;
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -441,6 +511,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .list tr.item { cursor: pointer; }
 .list tr.item:not([aria-current]):hover { background: #f5f8fc; }
 .list tr.item .text { cursor: text; }
+/* A batch placed under another follows it, indented one step per depth. */
+.list tr.under > td:first-child { padding-left: calc(8px + var(--depth) * 20px); }
+.list tr.under > td:first-child::before { content: "\21B3  "; color: var(--muted); }
 .list tr[aria-current="page"] { background: var(--accent-soft); }
 .list tr[aria-current="page"] a { font-weight: 600; }
 .list .follows { color: var(--done); font-weight: 600; }
@@ -513,10 +586,17 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .map-edge path { fill: none; stroke: var(--muted); stroke-width: 1.5; }
 .map-edge.optional path { stroke-dasharray: 5 4; }
 .map-edge.filled path { stroke: var(--accent); stroke-width: 2; }
+/* Two lines of 1.5 px: a wide path and a gap of the background along it */
+.map-edge.rows path { stroke: var(--done); stroke-width: 4.5; }
+.map-edge.rows path.gap { stroke: var(--panel); stroke-width: 1.5; }
+.map-edge.rows path.head { stroke: none; }
 .map-edge path.hit { stroke: transparent; stroke-width: 10; stroke-dasharray: none; pointer-events: stroke; }
 .map-graph svg g { pointer-events: auto; }
 .arrow-plain path { fill: var(--muted); }
 .arrow-filled path { fill: var(--accent); }
+.arrow-rows path { fill: var(--done); }
+.map-node .hint a { color: var(--accent); text-decoration: none; }
+.map-node .hint a:hover { text-decoration: underline; }
 
 .new-batch, .new-workspace {
   display: flex;
@@ -581,7 +661,7 @@ body[inert] main { opacity: 0.6; transition: opacity 0.1s 0.3s; }
 
 /* The page without a batch: the Batches view only */
 
-.no-batch [data-view="rows"], .no-batch .views .within, .no-batch #files, .no-batch main .right { display: none; }
+.no-batch .within, .no-batch .chain, .no-batch #files, .no-batch main .right { display: none; }
 .no-batch main { grid-template-columns: minmax(0, 1fr); }
 
 /* The launch page: the list of workspaces only */

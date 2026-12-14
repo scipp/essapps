@@ -28,7 +28,7 @@ from ..definition import FolderDefinitions
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
-from ..source import Range, RowSource, can_fill, can_read, columns_read
+from ..source import FilesTable, Range, RowSource, can_fill, can_read, columns_read
 from ..table import read_table
 from ..workflow_map import (
     Param,
@@ -40,6 +40,13 @@ from ..workflow_map import (
 from ..workspaces import WorkspaceHeader
 from ..writing import Writing
 from . import forms, view
+from .chain import (
+    in_list_order,
+    levels,
+    placed_downstream,
+    placed_together,
+    placed_under,
+)
 from .errors import (
     NotFound,
     Rejected,
@@ -51,6 +58,8 @@ from .models import (
     BatchCounts,
     Batches,
     BatchRow,
+    Chain,
+    Linked,
     Made,
     NewBatch,
     Notice,
@@ -67,6 +76,10 @@ if TYPE_CHECKING:
     from ess.apps.writers import Writer
 
     from ..publish import Publisher
+
+
+_NO_PROPOSAL = 'local'
+"""The proposal of a workspace that has none (:class:`~ess.batch.WorkspaceHeader`)."""
 
 
 class _Lock:
@@ -111,7 +124,7 @@ class Pages:
     folder:
         The location of the data shown in the header, such as a folder path.
     writers:
-        The writers that the tab "Output" offers, by spec name, in addition
+        The writers that the tab "Export" offers, by spec name, in addition
         to :data:`~ess.apps.writers.SCIPP_HDF5`.
     description_templates:
         The description template of the results of each spec, by spec name
@@ -119,7 +132,7 @@ class Pages:
     catalogue:
         The catalogue to publish results to (:class:`~..publish.Publisher`).
         Without it, the page has no button "Publish" and no column
-        "Published". With it, the default owner and contact of the output
+        "Published". With it, the default owner and contact of the export
         options are the principal investigator of the proposal, read from
         the catalogue once, here.
 
@@ -276,17 +289,29 @@ class Pages:
                     page.after_step()
 
     def batches(self) -> Batches:
-        """The batches, as the Batches view of each page lists them."""
+        """
+        The batches, in the order in which the Batches view of each page lists
+        them (:func:`~.chain.in_list_order`).
+        """
         with self.lock:
+            headers = self.intake.manager.headers()
+            made = {label: self._made_from(label) for label in headers}
+            placed = placed_under(
+                {
+                    label: list(m.get('upstream', {}).values())
+                    for label, m in made.items()
+                }
+            )
             rows = [
                 BatchRow(
                     label=label,
-                    title=header.title,
-                    description=header.description,
+                    title=headers[label].title,
+                    description=headers[label].description,
                     follows=label in self.intake.following,
-                    **self._made_from(label),
+                    placed_under=placed[label],
+                    **made[label],
                 )
-                for label, header in self.intake.manager.headers().items()
+                for label in in_list_order(placed)
             ]
             return Batches(application=self.title, rows=rows)
 
@@ -301,6 +326,63 @@ class Pages:
             }
         except ValueError:
             return {}
+
+    def chain(self, label: str, batches: Sequence[BatchRow]) -> Chain:
+        """
+        The chain of the batch ``label`` among ``batches``, as :meth:`batches`
+        lists them.
+        """
+        with self.lock:
+            listed = {b.label: b for b in batches}
+            reads = {b.label: list(b.upstream.values()) for b in batches}
+            placed = {b.label: b.placed_under for b in batches}
+            together = placed_together(placed)
+
+            def linked(name: str) -> Linked:
+                return self._linked(name, listed.get(name))
+
+            def chip(name: str) -> Linked:
+                if name not in listed:
+                    return linked(name)
+                placed_with = together[placed[name]]
+                if len(placed_with) == 1:
+                    return linked(name)
+                return linked(name).model_copy(
+                    update={'placed_with': [linked(n) for n in placed_with]}
+                )
+
+            return Chain(
+                upstream=[[chip(n) for n in level] for level in levels(label, reads)],
+                shown=chip(label),
+                placed={
+                    above: [linked(n) for n in under]
+                    for above, under in placed_downstream(label, placed).items()
+                },
+            )
+
+    def _linked(self, label: str, listed: BatchRow | None) -> Linked:
+        """
+        The batch ``label`` of a chain; ``listed`` is its row in the list,
+        ``None`` for a removed batch.
+        """
+        manager = self.intake.manager
+        if listed is None:
+            return Linked(label=label)
+        try:
+            workflow = manager.batch(label).spec.title
+        except (ValueError, OSError):  # the page of the batch shows why
+            workflow = ''
+        proposal = manager.client.proposal
+        if not self._reads_files(listed.row_source) or proposal == _NO_PROPOSAL:
+            return Linked(label=label, workflow=workflow)
+        return Linked(label=label, workflow=workflow, proposal=proposal)
+
+    def _reads_files(self, name: str | None) -> bool:
+        """Whether the row source ``name`` reads the files table."""
+        source = None if name is None else self.intake.sources.get(name)
+        return source is not None and any(
+            isinstance(read, FilesTable) for read in source.reads.values()
+        )
 
     def sources(self) -> list[SourceChoice]:
         """
@@ -349,7 +431,7 @@ class Pages:
         each (:func:`~ess.batch.workflow_map.workspace_map`).
         """
         with self.lock:
-            return workspace_map(self.intake.manager, self.intake.sources)
+            return workspace_map(self.intake)
 
     def givers(self, name: str) -> dict[str, list[str]]:
         """

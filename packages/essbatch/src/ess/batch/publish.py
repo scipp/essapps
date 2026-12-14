@@ -44,7 +44,7 @@ class Publisher:
 
     def publish(self, label: str, keys: Sequence[str]) -> dict[str, str]:
         """
-        Publishes the result of the row of each of ``keys``, by the output
+        Publishes the result of the row of each of ``keys``, by the export
         options of ``label``. Returns the catalogue identifier of each, by key.
 
         A record is published at most once. A newer result of a row is
@@ -55,7 +55,7 @@ class Publisher:
         KeyError
             If no batch has ``label``.
         ValueError
-            Before any upload, if the output options cannot be used, or a row
+            Before any upload, if the export options cannot be used, or a row
             has no result to publish (:func:`~.state.publishable`) or was
             published already.
         UploadFailed
@@ -66,7 +66,7 @@ class Publisher:
         options = self.writing.options(label)
         records = self._results(label, keys)
         if missing := options.lacking:
-            raise ValueError(f'the output options name no {", no ".join(missing)}')
+            raise ValueError(f'the export options name no {", no ".join(missing)}')
         pids: dict[str, str] = {}
         for key, record in records.items():
             try:

@@ -59,8 +59,8 @@ class Writer:
     Parameters
     ----------
     name:
-        The name of the format, such as ``'nxcansas'``. Stored output options
-        (``ess.batch.definition.OutputOptions``) refer to the writer by this
+        The name of the format, such as ``'nxcansas'``. Stored export options
+        (``ess.batch.definition.ExportOptions``) refer to the writer by this
         name, so that the title may change.
     title:
         The name of the format shown to a person, such as ``'NXcanSAS'``.
