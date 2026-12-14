@@ -2746,7 +2746,7 @@ def test_a_change_while_rows_run_ends_with_the_counts_of_both_batches_right(
     shows(page, 'Scan')
     rows_view(page)
     page.wait_for_selector('.chip.st-done .n:text-is("3")')
-    assert page.locator('.chip.st-running').count() == 0
+    assert page.is_hidden('.chip.st-running')
 
 
 # Making a batch

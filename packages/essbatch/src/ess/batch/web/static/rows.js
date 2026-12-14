@@ -33,6 +33,7 @@ function wireRows(page) {
   $('replace-rows-open').onclick = openReplaceRows;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);
+  $('chips').replaceChildren(...CHIPS.map(chip));
 
   const addMenu = $('add-menu');
   addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
@@ -257,45 +258,32 @@ function renderAction(action, settingsChanged) {
   $('settings-changed-badge').title = `${count(settingsChanged)} with changed settings`;
 }
 
-// The chip of each status is made once and updated in place, so that a chip
-// with the keyboard focus does not lose it.
-const chips = new Map();
-
+// The chip of a status, made once, so that a chip keeps the keyboard focus
+// and a click while the counts change.
 function chip(status) {
-  if (!chips.has(status)) {
-    chips.set(
-      status,
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `chip ${statusClass(status)}`,
-          onclick: () => {
-            view.filter = view.filter === status ? 'all' : status;
-            remember();
-            rows.filter(view.filter);
-            renderChips(view.state.counts);
-          },
-        },
-        h('span', {class: 'dot'}),
-        h('span', {text: status}),
-        h('span', {class: 'n'}),
-      ),
-    );
-  }
-  return chips.get(status);
+  const toggle = () => {
+    view.filter = view.filter === status ? 'all' : status;
+    remember();
+    rows.filter(view.filter);
+    renderChips(view.state.counts);
+  };
+  return h(
+    'button',
+    {type: 'button', class: `chip ${statusClass(status)}`, 'data-status': status, hidden: true, onclick: toggle},
+    h('span', {class: 'dot'}),
+    h('span', {text: status}),
+    h('span', {class: 'n'}),
+  );
 }
 
+// A chip shows for all rows, for each status of a row, and for the filter.
 function renderChips(counts) {
-  const box = $('chips');
-  const shown = CHIPS.filter((s) => s === 'all' || counts[s] > 0 || s === view.filter);
-  shown.forEach((status, i) => {
-    const element = chip(status);
+  for (const element of $('chips').children) {
+    const {status} = element.dataset;
+    element.hidden = !(status === 'all' || counts[status] > 0 || status === view.filter);
     element.setAttribute('aria-pressed', String(view.filter === status));
     element.querySelector('.n').textContent = counts[status];
-    if (box.children[i] !== element) box.insertBefore(element, box.children[i] ?? null);
-  });
-  [...box.children].slice(shown.length).forEach((element) => element.remove());
+  }
 }
 
 function renderFollow(follow) {
