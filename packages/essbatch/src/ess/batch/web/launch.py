@@ -31,6 +31,7 @@ from starlette.routing import Mount, Route, Router
 
 from ..app import App, imported_app
 from ..definition import Header, check_label
+from ..export import exports_root
 from ..workspaces import (
     WORKSPACE_FILE,
     FileSources,
@@ -196,11 +197,19 @@ class Launcher:
 
     def _enter(self, folder: Path, header: WorkspaceHeader, held: ExitStack) -> Pages:
         """Open the workspace in ``folder``, held until ``held`` closes."""
+        exports = exports_root(folder)
         client, definitions = open_workspace(
-            folder, header, self.app.bindings, allowed=self._allowed
+            folder, header, self.app.bind(exports=exports), allowed=self._allowed
         )
         held.enter_context(client)
-        return pages_of(self.app, client, definitions, header, interval=self._interval)
+        return pages_of(
+            self.app,
+            client,
+            definitions,
+            header,
+            interval=self._interval,
+            exports=exports,
+        )
 
     async def _arrive(self, request: Request) -> Response:
         """

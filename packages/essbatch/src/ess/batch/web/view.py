@@ -25,7 +25,7 @@ from ess.apps.records import Status
 from ess.spec import OutputRef, field_types
 from ess.spec.refs import iter_refs
 
-from ..state import RowState, left_to_reduce, ready
+from ..state import RowState, left_to_reduce, ready, with_changed_settings
 from ..table import NAME, as_request, row_names
 from ..workflow_map import Output
 from . import forms
@@ -344,6 +344,7 @@ def action(
         blocked=blocked,
         remaining=n,
         again=len(ready(states)),
+        settings_changed=len(with_changed_settings(states)),
         running=sum(s.record_status is Status.PENDING for s in states.values()),
         progress=_progress(states),
     )

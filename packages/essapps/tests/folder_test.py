@@ -295,7 +295,14 @@ def test_a_scan_leaves_out_what_the_workspace_keeps_in_its_folder(
     tmp_path: Path,
 ) -> None:
     (tmp_path / 'store' / 'r1').mkdir(parents=True)
-    for name in ('store/r1/7.json', 'files.csv', 'log.jsonl', '1.json'):
+    (tmp_path / 'exports' / 'b1' / '7').mkdir(parents=True)
+    for name in (
+        'store/r1/7.json',
+        'exports/b1/7/7.json',
+        'files.csv',
+        'log.jsonl',
+        '1.json',
+    ):
         (tmp_path / name).write_text('1.0')
 
     assert scan_folder(tmp_path, lambda path: {}) == [{'file': '1.json'}]

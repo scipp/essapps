@@ -34,7 +34,7 @@ Five problems followed:
 
 - **The batch layer does not know which batch holds the runs.** An application registers a row source that reads the files table and makes a row per run. It makes a batch of that source first, with a spec that reads one run, and lets it follow.
 - **A row function receives one frame per table read**, under the name that the source gives the table.
-- **Of a batch, a row function receives every row with its cells now.** The cell of an output is empty until the row has status `done`.
+- **Of a batch, a row function receives every row with its cells now.** The cell of an output is empty until the row has status `done`, or another status that the row source states for that batch, such as `settings changed` ([ADR 0017](0017-an-export-is-a-batch.md)).
 - **Each batch read is chosen when a batch is made from the source**, and stored with it.
 - **An edited cell reaches the rows that a source makes later, and no row that a table has.** This is ADR 0013, which now holds for the runs too.
 - **Nothing follows the file source.** A row is made from the metadata listed when it is added. Replacing a row from its source, which every batch offers, takes the metadata listed now.

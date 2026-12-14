@@ -223,6 +223,8 @@ The server computes where each batch is placed (`chain.placed_under`), and the l
 So a click on a batch of the chain changes which batch is shown and keeps the chain: from `Runs → I(Q) 2 → Subtracted 2`, a click on Runs keeps the three, and a click on I(Q) 2 returns to the start.
 The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
 The server sends the batches placed under each batch downstream of the batch shown (`Chain.placed`), and the page picks the path, so the chain is right when the page loads.
+An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
+It is no step of the chain downstream, has no caret and is in no menu of a caret, since it is no alternative to the batches placed with it.
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.

@@ -21,3 +21,4 @@ In reading order:
 - [ADR 0013: Follow adds the rows that a batch has not seen](0013-follow-adds-the-rows-not-considered.md). A step adds the complete rows whose keys are not seen, and changes no row that the table has.
 - [ADR 0014: An application for science users is a distribution of its own](0014-applications-for-science-users-are-distributions-of-their-own.md). The batch application is `essbatch`, built on `essapps`; a single reduction is a batch of one row.
 - [ADR 0016: The runs are a batch, and a row source reads tables](0016-the-runs-are-a-batch.md). A row source reads the files table or batches, of a batch columns as well as outputs, and a person edits a run as a cell.
+- [ADR 0017: An export is a batch](0017-an-export-is-a-batch.md). An export spec per export method runs in the workspace as any batch, and a result is exported to the catalogue once (proposed).

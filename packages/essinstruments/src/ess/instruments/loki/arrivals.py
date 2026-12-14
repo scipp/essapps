@@ -45,6 +45,7 @@ from ess.batch.demo_experiment import (
     Run,
     measurements,
 )
+from ess.batch.export import exports_root
 from ess.batch.web import Pages, pages_of
 from ess.batch.web.api import STATIC, create_app, every
 from ess.loki import data
@@ -153,6 +154,7 @@ def pages(
         header,
         interval=interval,
         settings={IOFQ.name: _settings(instrument, banks)},
+        exports=exports_root(instrument.directory),
     )
 
 
@@ -218,7 +220,10 @@ def main() -> None:
     header = WorkspaceHeader(Header(directory.name))
     write_workspace_header(directory, header)
     client, definitions = open_workspace(
-        directory, header, LOKI.bindings, allowed=file_sources(['local'])
+        directory,
+        header,
+        LOKI.bind(exports=exports_root(directory)),
+        allowed=file_sources(['local']),
     )
     _say(f'folder {directory}')
     with client:

@@ -27,7 +27,7 @@ from ess.batch.table import KEY
 from pydantic import BaseModel, Field, ValidationError
 
 from ess.apps import Client
-from ess.apps.testing import FakeFiles
+from ess.apps.testing import FakeFiles, read_file
 from ess.apps.writers import DatasetMetadata, Writer
 from ess.spec import FileRef, Referenced, RunFile, WorkflowSpec
 
@@ -506,4 +506,73 @@ def refused_metadata() -> ValidationError:
 
 REFUSED_METADATA = (
     'run must be a valid integer, unable to parse string as an integer; role is missing'
+)
+
+
+# A spec with a setting and an output of a group of its own: its results can
+# be exported, and a batch of it has rows with status settings changed.
+
+
+class ScaleParams(BaseModel):
+    sample: RunFile
+    factor: float = 1.0
+
+
+class ScaleOutputs(BaseModel):
+    offset: Offset
+    total: float
+
+
+SCALE = WorkflowSpec(
+    name='scale',
+    version=1,
+    title='Scale',
+    description='A toy whose offset is the sample scaled.',
+    params=ScaleParams,
+    outputs=ScaleOutputs,
+)
+
+
+def scale(params: ScaleParams) -> ScaleOutputs:
+    value = read_file(params.sample) * params.factor
+    return ScaleOutputs(offset=Offset(value=value), total=value)
+
+
+def _offset_text(
+    outputs: Mapping[str, Any], metadata: DatasetMetadata, directory: Path
+) -> None:
+    (directory / 'offset.txt').write_text(
+        f'{metadata.name}: {outputs["offset"].value}\n{metadata.description}'
+    )
+
+
+OFFSET_TEXT = Writer(
+    name='offset-text',
+    title='Offset as text',
+    description='The name, the offset and the description in offset.txt.',
+    outputs=('offset',),
+    write=_offset_text,
+)
+
+
+class NamedSampleNotes(BaseModel):
+    name: str | None
+
+
+def named_samples(files: pd.DataFrame) -> pd.DataFrame:
+    """A row per sample run, keyed by run, with the name of its sample."""
+    rows = [
+        {KEY: str(f.run), 'sample': f.Index, 'name': f.sample}
+        for f in files.itertuples()
+        if f.role == 'sample'
+    ]
+    frame = pd.DataFrame.from_records(rows, columns=[KEY, 'sample', 'name'])
+    return frame.set_index(KEY)
+
+
+NAMED_SAMPLES = RowSource(
+    named_samples,
+    fills=SampleFills,
+    notes=NamedSampleNotes,
+    reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
 )

@@ -13,6 +13,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -25,6 +26,7 @@ from ess.spec import WorkflowSpec, field_types
 
 from ..app import App, create_first
 from ..definition import FolderDefinitions
+from ..export import ExportMethod, export_method, is_export_spec, runs_once
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
@@ -291,11 +293,14 @@ class Pages:
     def batches(self) -> Batches:
         """
         The batches, in the order in which the Batches view of each page lists
-        them (:func:`~.chain.in_list_order`).
+        them (:func:`~.chain.in_list_order`): among those placed under one
+        batch, the export batches first.
         """
         with self.lock:
             headers = self.intake.manager.headers()
-            made = {label: self._made_from(label) for label in headers}
+            exports = {label: self._export_method(label) for label in headers}
+            first = sorted(headers, key=lambda label: exports[label] is None)
+            made = {label: self._made_from(label) for label in first}
             placed = placed_under(
                 {
                     label: list(m.get('upstream', {}).values())
@@ -309,6 +314,7 @@ class Pages:
                     description=headers[label].description,
                     follows=label in self.intake.following,
                     placed_under=placed[label],
+                    export=exports[label],
                     **made[label],
                 )
                 for label in in_list_order(placed)
@@ -331,18 +337,21 @@ class Pages:
         """
         The chain of the batch ``label`` among ``batches``, as :meth:`batches`
         lists them.
+
+        An export batch has no menu of the batches placed with it, is in none,
+        and is no step downstream.
         """
         with self.lock:
             listed = {b.label: b for b in batches}
             reads = {b.label: list(b.upstream.values()) for b in batches}
-            placed = {b.label: b.placed_under for b in batches}
+            placed = {b.label: b.placed_under for b in batches if b.export is None}
             together = placed_together(placed)
 
             def linked(name: str) -> Linked:
                 return self._linked(name, listed.get(name))
 
             def chip(name: str) -> Linked:
-                if name not in listed:
+                if name not in placed:
                     return linked(name)
                 placed_with = together[placed[name]]
                 if len(placed_with) == 1:
@@ -359,6 +368,13 @@ class Pages:
                     for above, under in placed_downstream(label, placed).items()
                 },
             )
+
+    def _export_method(self, label: str) -> ExportMethod | None:
+        """The export method of the batch ``label``; ``None`` if it is no export."""
+        try:
+            return export_method(self.intake.manager.batch(label).spec)
+        except (ValueError, OSError):  # the page of the batch shows why
+            return None
 
     def _linked(self, label: str, listed: BatchRow | None) -> Linked:
         """
@@ -395,11 +411,12 @@ class Pages:
         row source is left out if it can fill no spec. The last choice is no
         row source, with every spec. The parameters offered as columns are
         the source columns, then each other parameter whose cell the page can
-        edit.
+        edit. Export specs are not offered (:func:`~ess.batch.export.is_export_spec`),
+        so neither are the export sources, which fill only them.
         """
         with self.lock:
             manager = self.intake.manager
-            specs = manager.specs()
+            specs = [s for s in manager.specs() if not is_export_spec(s)]
             listing = self.listing
             batches = batch_choices(manager, self.intake.sources)
 
@@ -437,10 +454,15 @@ class Pages:
         """
         The titles of the workflows whose outputs may fill each position in
         the parameters of the spec ``name``, by position
-        (:attr:`~ess.batch.workflow_map.Position.givers`).
+        (:attr:`~ess.batch.workflow_map.Position.givers`). No export spec
+        gives.
         """
         with self.lock:
-            specs = self.intake.manager.specs()
+            specs = [
+                s
+                for s in self.intake.manager.specs()
+                if s.name == name or not is_export_spec(s)
+            ]
             mapped = workflow_map(specs, self.intake.sources, [], set())
         titles = {spec.name: spec.title for spec in specs}
         return {
@@ -552,12 +574,17 @@ class Pages:
         """
         with self.lock:
             self.check(label)
-            title = self.intake.manager.headers()[label].title
+            manager = self.intake.manager
+            title = manager.headers()[label].title
+            kept = clear and _runs_once(manager, label)
             with reject_on_error('The batch was not removed'):
-                self.intake.manager.remove(label, clear=clear)
+                manager.remove(label, clear=clear)
             self._pages.pop(label, None)
             self.last_step.forget(label)
-            cleared = ' and cleared its outputs' if clear else ''
+            if kept:
+                cleared = ', and kept its outputs: a row of it runs once'
+            else:
+                cleared = ' and cleared its outputs' if clear else ''
             return Notice(notice=f'Removed {title}{cleared}.')
 
     def clear(self) -> Notice:
@@ -568,9 +595,13 @@ class Pages:
         Raises :class:`~.errors.Rejected` if the manager raises.
         """
         with self.lock, reject_on_error('Nothing was cleared'):
-            self.intake.manager.clear()
+            manager = self.intake.manager
+            manager.clear()
+            kept = any(runs_once(spec) for spec in manager.specs())
+        but = ', except the exports to the catalogue' if kept else ''
         return Notice(
-            notice='Cleared the outputs of every batch. Reduce computes them again.'
+            notice=f'Cleared the outputs of every batch{but}. Reduce computes them '
+            'again.'
         )
 
     def close(self) -> None:
@@ -617,6 +648,14 @@ class Pages:
             )
 
 
+def _runs_once(manager: BatchManager, label: str) -> bool:
+    """Whether a row of the batch ``label`` runs once; not if it cannot be read."""
+    try:
+        return manager.batch(label).once
+    except (ValueError, OSError):
+        return False
+
+
 def pages_of(
     app: App,
     client: Client,
@@ -626,6 +665,7 @@ def pages_of(
     interval: float = 5.0,
     settings: Mapping[str, Mapping[str, Any]] | None = None,
     catalogue: Callable[[str], Catalogue] | None = None,
+    exports: Path | None = None,
 ) -> Pages:
     """
     The pages of the batches of a workspace that was opened, of ``app``.
@@ -643,11 +683,18 @@ def pages_of(
     catalogue:
         Returns the catalogue of the proposal of the workspace, to publish
         results to (:class:`Pages`). ``None``: no publishing.
+    exports:
+        The exports root that the workspace was bound with (:meth:`.App.bind`),
+        whose folder of a batch goes when the batch is removed.
     """
     manager = BatchManager(
-        client, definitions=definitions, settings=settings, staged=app.staged
+        client,
+        definitions=definitions,
+        settings=settings,
+        staged=app.staged,
+        exports=exports,
     )
-    intake = Intake(manager, sources=app.sources)
+    intake = Intake(manager, sources=app.row_sources)
     if not manager.headers():
         kind = header.files.partition(':')[0]
         create_first(intake, app.first.get(kind, ()))

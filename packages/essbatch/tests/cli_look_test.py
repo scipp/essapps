@@ -524,3 +524,22 @@ def test_map_refuses_json_and_dot_together(
 
     assert exited.value.code == 2
     assert capsys.readouterr().err.endswith('error: give --json or --dot, not both\n')
+
+
+def test_an_export_batch_made_with_the_command_writes_a_folder_per_row(
+    mapping: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert find(mapping, folder, '1') == 0
+    template = folder / 'exported.yaml'
+    template.write_text(
+        'spec: {name: export-files-cli-find, version: 1}\nblanks: [result, row]\n'
+    )
+    capsys.readouterr()
+
+    reduce = ['--source', 'export-cli-find', '--upstream', 'results=find']
+    assert main([*mapping, 'reduce', str(template), *reduce, '-l', 'out']) == 0
+
+    written = folder / 'exports' / 'out' / 'row-0'
+    assert sorted(p.name for p in written.iterdir()) == ['_record.json', 'offset.h5']
+    assert main([*mapping, 'map']) == 0
+    assert 'export' not in capsys.readouterr().out

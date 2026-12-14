@@ -21,6 +21,7 @@ from ess.apps.fields import (
     Input,
     InputsField,
     MultiSelectField,
+    OneOf,
     RecordField,
     RowsField,
 )
@@ -1461,3 +1462,54 @@ def test_the_fields_import_no_widget_library() -> None:
         [sys.executable, '-c', code], capture_output=True, text=True, check=True
     )
     assert not set(done.stdout.split()) & {'panel', 'bokeh'}
+
+
+class Exported(BaseModel):
+    result: str = ''
+    format: Annotated[str, OneOf(('nxcansas', 'scipp-hdf5'))] = 'nxcansas'
+    outputs: list[Annotated[str, OneOf(('iofq', 'transmission'))]] = ['iofq']
+
+
+def test_a_text_marked_one_of_is_a_picker_of_its_values(client: Client) -> None:
+    form = Fields(Exported, Listing(client))
+    picker = form.fields['format']
+
+    assert isinstance(picker, Input)
+    assert [o for o in picker.options if o != '(choose)'] == ['nxcansas', 'scipp-hdf5']
+    assert form.params['format'] == 'nxcansas'
+
+
+def test_a_list_of_texts_marked_one_of_is_a_box_per_value(client: Client) -> None:
+    form = Fields(Exported, Listing(client))
+    boxes = form.fields['outputs']
+
+    assert isinstance(boxes, MultiSelectField)
+    assert list(boxes.options) == ['iofq', 'transmission']
+    assert form.params['outputs'] == ['iofq']
+
+
+def test_a_text_marked_one_of_accepts_only_its_values() -> None:
+    with pytest.raises(ValueError, match='not one of nxcansas, scipp-hdf5'):
+        Exported(format='orso')
+
+
+def test_the_values_of_one_of_leave_the_digest_of_a_spec_unchanged() -> None:
+    class Other(BaseModel):
+        result: str = ''
+        format: Annotated[str, OneOf(('orso',))] = 'orso'
+        outputs: list[Annotated[str, OneOf(('iofq',))]] = ['iofq']
+
+    class Written(BaseModel):
+        pid: str
+
+    def spec(params: type[BaseModel]) -> Spec:
+        return WorkflowSpec(
+            name='export',
+            version=1,
+            title='Export',
+            description='A toy.',
+            params=params,
+            outputs=Written,
+        )
+
+    assert spec(Exported).digest == spec(Other).digest
