@@ -477,6 +477,24 @@ def test_a_workflow_whose_batch_is_read_is_left_of_the_one_that_reads_it() -> No
     assert node(read, 'iofq').column == 4
 
 
+def test_a_workflow_whose_batch_reads_only_its_own_batches_is_in_the_last_column() -> (
+    None
+):
+    mapped = workflow_map(
+        [HISTOGRAM, IOFQ, CREATE],
+        {'of-runs': _of_runs(RunNotes)},
+        [(RUNS, HISTOGRAM), (MORNING, HISTOGRAM)],
+        set(),
+        {'morning': OF_RUNS},
+    )
+
+    assert {n.name: n.column for n in mapped.nodes} == {
+        'create': 0,
+        'iofq': 1,
+        'histogram': 2,
+    }
+
+
 def test_in_a_column_the_workflow_whose_batch_is_read_comes_first() -> None:
     mapped = workflow_map(
         SPECS,

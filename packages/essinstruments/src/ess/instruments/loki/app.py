@@ -147,6 +147,5 @@ LOKI = App(
     views=VIEWS,
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
-    # The sources key every row by its run, the sample run for a subtraction.
     summaries={binding.spec.name: run_range for binding in BINDINGS},
 )

@@ -45,9 +45,9 @@ from ..workflow_map import (
     Param,
     WorkflowMap,
     batch_choices,
-    columns,
     readable,
     spec_links,
+    workflow_columns,
     workflow_map,
     workspace_map,
 )
@@ -358,7 +358,7 @@ class Pages:
 
     @cached_property
     def _spec_links(self) -> list[tuple[str, str]]:
-        """:func:`~ess.batch.workflow_map.spec_links` of :attr:`_specs`."""
+        """``spec_links`` of ``_specs``."""
         return spec_links(self._specs)
 
     @cached_property
@@ -374,26 +374,22 @@ class Pages:
         """
         The columns of the specs bound, with ``batches`` as :meth:`batches`
         lists them: those of the map of the workflows
-        (:func:`~ess.batch.workflow_map.columns`), linked by the batches that
-        each batch reads, then by the edges of the specs.
+        (:func:`~ess.batch.workflow_map.workflow_columns`), and the export
+        specs in the column after them.
         """
         with self.lock:
-            spec = {b.label: b.spec for b in batches if b.spec}
-            # In the order of the labels, as the map reads the batches.
-            reads = [
-                (spec[read], b.spec)
-                for b in sorted(batches, key=lambda b: b.label)
-                for read in b.upstream.values()
-                if b.spec and read in spec
-            ]
-            names = [s.name for s in self._specs]
-            column = columns(names, [*reads, *self._spec_links])
+            column = workflow_columns(
+                [s.name for s in self._specs],
+                {b.label: b.spec for b in batches if b.spec},
+                {b.label: b.upstream for b in batches},
+                self._spec_links,
+            )
             exports = 1 + max(column.values(), default=-1)
+            specs = self.intake.manager.specs()
+            bound = any(is_export_spec(s) for s in specs)
             return Network(
-                columns={
-                    s.name: column.get(s.name, exports)
-                    for s in self.intake.manager.specs()
-                }
+                columns={s.name: column.get(s.name, exports) for s in specs},
+                export_column=exports if bound else None,
             )
 
     def export_methods(
@@ -772,7 +768,7 @@ class Pages:
         """
         sources = self.intake.sources
         fitting_any = {n for names in self._fitting.values() for n in names}
-        can_read = readable({n: sources[n] for n in fitting_any}, batches)
+        readable_by = readable({n: sources[n] for n in fitting_any}, batches)
         read_by: dict[str, set[str]] = {
             spec.name: set() for spec, _ in batches.values()
         }
@@ -785,7 +781,7 @@ class Pages:
             places: list[tuple[str | None, str, str | None]] = [
                 (label, name, read)
                 for name in fitting
-                for read, labels in can_read[name].items()
+                for read, labels in readable_by[name].items()
                 for label in labels
                 if label not in read_by.get(spec.name, ())
             ]

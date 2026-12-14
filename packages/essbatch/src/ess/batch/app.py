@@ -16,7 +16,6 @@ from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pandas as pd
 from pydantic import BaseModel
 
 from ess.apps.plotting import Views
@@ -38,6 +37,8 @@ from .intake import Intake
 from .source import RowSource, columns_read, outputs_read, unreadable
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ess.apps.scicat import Catalogue
 
 
@@ -115,8 +116,13 @@ class App:
     """
     summaries: Mapping[str, Callable[[pd.DataFrame], str]] = field(default_factory=dict)
     """
-    The summary line of a batch of a spec, from its batch table, by spec name,
-    such as ``'runs 60301\N{EN DASH}60327'``. The header of the page shows it.
+    By spec name: returns the one-line summary of a batch from its batch
+    table, such as ``'runs 60301\N{EN DASH}60327'``. The header of the page
+    shows it.
+
+    Each open page asks for the counts of the batches about every 2 s, and
+    each time the function runs for every batch of its spec, so keep it
+    cheap. An exception fails that request (``GET api/batches/counts``).
     """
 
     def __post_init__(self) -> None:

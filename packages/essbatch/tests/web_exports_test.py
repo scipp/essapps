@@ -204,7 +204,7 @@ def test_two_files_exports_of_one_batch_are_numbered(pages: Pages) -> None:
     assert titles[second.json()['label']].title == 'Runs: Files export 2'
 
 
-def test_the_counts_of_an_export_batch_give_its_rows_done_and_no_summary(
+def test_an_export_batch_is_counted_by_status_and_has_no_summary(
     pages: Pages,
 ) -> None:
     label = label_of(pages, 'Runs')

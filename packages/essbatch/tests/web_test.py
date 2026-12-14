@@ -38,7 +38,7 @@ from ess.batch.definition import (
     Key,
 )
 from ess.batch.web import Pages, create_app, demo, pages_of
-from ess.batch.web.chain import in_list_order, levels, placed_under
+from ess.batch.web.chain import in_list_order, placed_under
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch, Placeholder
 from fastapi import FastAPI
@@ -3903,10 +3903,12 @@ def read_again(manager: BatchManager, sample: Measure) -> Pages:
     return Pages(intake)
 
 
-def again_of(intake: Intake, before: str, label: str) -> None:
+def again_of(
+    intake: Intake, before: str, label: str, spec: WorkflowSpec[Any, Any] = FIND
+) -> None:
     """Make the batch ``label`` of the source ``again``, which reads ``before``."""
     intake.create(
-        FIND.name,
+        spec.name,
         title=label.title(),
         source='again',
         upstream={'before': before},
@@ -4005,16 +4007,40 @@ def test_where_a_batch_read_closes_a_cycle_with_the_specs_the_batch_read_decides
     assert columns == {node.name: node.column for node in read_again.map().nodes}
 
 
-def test_the_demo_network_puts_the_exports_in_the_column_after_all_others(
-    tmp_path: Path,
+def test_where_batch_reads_close_a_cycle_the_network_has_the_columns_of_the_map(
+    read_again: Pages,
 ) -> None:
-    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+    # Plain reads Find, Staged reads Plain, and Plain reads Staged.
+    again_of(read_again.intake, 'runs', 'x1', PLAIN)
+    again_of(read_again.intake, 'x1', 'x2', STAGED)
+    again_of(read_again.intake, 'x2', 'x3', PLAIN)
 
+    columns = state(opened(read_again, 'x3'))['network']['columns']
+
+    assert (columns[FIND.name], columns[STAGED.name], columns[PLAIN.name]) == (0, 1, 2)
+    assert columns == {node.name: node.column for node in read_again.map().nodes}
+
+
+def test_without_export_specs_the_network_has_no_export_column(
+    read_again: Pages,
+) -> None:
+    assert state(opened(read_again, 'shifted'))['network']['export_column'] is None
+
+
+@pytest.fixture
+def demo_subtracted(tmp_path: Path) -> dict[str, Any]:
+    """The state of the page of Subtracted of the demo."""
+    client, definitions, header = demo.open_demo(tmp_path, samples=2)
     with client:
         app = demo_app(client, definitions, header)
-        shown = state(batch_page(app, 'Subtracted'))
+        return state(batch_page(app, 'Subtracted'))
 
-    columns = shown['network']['columns']
+
+def test_the_demo_network_puts_the_exports_in_the_column_after_all_others(
+    demo_subtracted: dict[str, Any],
+) -> None:
+    network = demo_subtracted['network']
+    columns = network['columns']
     exports = {n: c for n, c in columns.items() if n.startswith('export-')}
     assert {n: c for n, c in columns.items() if n not in exports} == {
         'demo-run': 0,
@@ -4022,8 +4048,11 @@ def test_the_demo_network_puts_the_exports_in_the_column_after_all_others(
         'demo-subtract': 2,
     }
     assert exports
-    assert set(exports.values()) == {3}
-    assert [b['proposal'] for b in shown['batches']] == [None, None, None]
+    assert set(exports.values()) == {network['export_column']} == {3}
+
+
+def test_the_demo_batches_state_no_proposal(demo_subtracted: dict[str, Any]) -> None:
+    assert [b['proposal'] for b in demo_subtracted['batches']] == [None, None, None]
 
 
 # The summaries and the placeholders of the counts
@@ -4081,6 +4110,32 @@ def test_a_workflow_without_a_batch_has_a_placeholder_of_a_source_that_reads_non
     ]
 
 
+def test_a_workflow_without_a_batch_has_no_placeholder_of_a_source_that_reads_one(
+    manager: BatchManager,
+) -> None:
+    sources = {'offset-by': toys.OFFSET_BY, 'pairs': toys.PAIRS}
+
+    placeholders = Pages(Intake(manager, sources=sources)).counts().placeholders
+
+    assert placeholders == [placeholder(STAGED, 'pairs'), placeholder(PLAIN, 'pairs')]
+
+
+def test_a_batch_that_cannot_be_counted_counts_as_no_batch_for_the_placeholders(
+    chained: Pages, client: Client, definitions: FolderDefinitions
+) -> None:
+    definitions.save(TABLE.key('find'), {'nonsense': 1})
+    manager = BatchManager(client, definitions=definitions)
+
+    counted = Pages(Intake(manager, sources=CHAINED)).counts()
+
+    assert list(counted.failed) == ['find']
+    assert counted.placeholders == [
+        placeholder(STAGED, 'pairs'),
+        placeholder(PLAIN, 'pairs'),
+        placeholder(FIND, 'samples'),
+    ]
+
+
 def test_a_placeholder_follows_each_batch_that_a_source_of_a_workflow_can_read(
     chained: Pages,
 ) -> None:
@@ -4088,13 +4143,6 @@ def test_a_placeholder_follows_each_batch_that_a_source_of_a_workflow_can_read(
         placeholder(STAGED, 'offset-by', after='find', read='find'),
         placeholder(PLAIN, 'offset-by', after='find', read='find'),
     ]
-
-
-def test_a_workflow_with_a_placeholder_after_a_batch_has_none_without_one(
-    chained: Pages,
-) -> None:
-    assert chained.intake.sources['pairs'].batches_read == {}
-    assert [p.spec for p in chained.counts().placeholders if p.after is None] == []
 
 
 def test_a_placeholder_goes_once_a_batch_of_its_workflow_reads_its_batch(
@@ -4116,10 +4164,6 @@ def test_a_batch_has_one_placeholder_per_workflow_of_the_first_source_and_read(
         placeholder(PLAIN, 'paired', after='runs', read='runs'),
         placeholder(FIND, 'again', after='runs', read='before'),
     ]
-
-
-def test_a_cycle_of_reads_ends_the_chain_where_it_closes() -> None:
-    assert levels('a', {'a': ['b'], 'b': ['a']}) == [['b']]
 
 
 # The batch that a batch is placed under

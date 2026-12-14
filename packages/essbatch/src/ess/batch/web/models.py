@@ -216,11 +216,19 @@ class HeaderShown(BaseModel):
 class Network(BaseModel):
     """
     The column of each spec bound in the header of the page, by spec name
-    (:meth:`~.pages.Pages.network`). The export specs share the column after
-    all others.
+    (:meth:`~.pages.Pages.network`).
+
+    A batch that cannot be loaded has no spec (:attr:`BatchRow.spec` is
+    ``''``), so it has no column and the page does not draw it. Neither its
+    reads nor the reads of it link specs.
     """
 
     columns: dict[str, int]
+    export_column: int | None
+    """
+    The column of the export specs, after all others; ``None`` if no export
+    spec is bound.
+    """
 
 
 class ExportChoice(BaseModel):
@@ -398,13 +406,18 @@ class Placeholder(BaseModel):
     ``workflow``, from the row source ``source``, which reads the batch
     ``after`` as ``read``.
 
-    A placeholder follows a batch B for a spec W if a source that can fill W
-    can read B, and no batch of W reads B. Of several such sources and
-    reads, it has the first. A spec without a batch and without a
-    placeholder after a batch has one placeholder with ``after`` and
-    ``read`` ``None``, of the first source that can fill it and reads no
-    batch, if there is one. No export spec or export batch has a
-    placeholder.
+    A spec has a placeholder after the batch ``after`` if a source that can
+    fill the spec can read ``after``, and no batch of the spec reads
+    ``after``. Of several such sources and reads, it has the first. A spec
+    without a batch and without a placeholder after a batch has one
+    placeholder with ``after`` and ``read`` ``None``, of the first source
+    that can fill it and reads no batch, if there is one. No export spec or
+    export batch has a placeholder.
+
+    A batch that cannot be counted (:attr:`BatchCounts.failed`) counts as
+    no batch here: no placeholder comes after it, its reads do not remove a
+    placeholder, and a spec whose only batch it is has a placeholder with
+    ``after`` ``None``.
     """
 
     spec: str
