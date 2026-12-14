@@ -576,6 +576,20 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
     assert page.input_value('#plot-view') == 'By label'
 
 
+def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
+    page: Any, batch: Batch, sample: Measure, client: Client
+) -> None:
+    page.select_option('#plot-view', 'By label')
+    page.focus('#plot-view')
+
+    sample(4, 'r4')
+    batch.set_table(toys.rows(client))
+
+    page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
+    assert page.evaluate('document.activeElement.id') == 'plot-view'
+    assert page.input_value('#plot-view') == 'By label'
+
+
 def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page: Any, client: Client
 ) -> None:
@@ -3652,6 +3666,19 @@ def test_a_person_saves_a_title_and_a_description(
     assert manager.headers()['scan'] == Header('Morning', '1 mm cells')
 
 
+def test_a_title_typed_and_not_saved_stays_while_rows_arrive(
+    page: Any, batch: Batch, sample: Measure, client: Client
+) -> None:
+    page.click('[data-tab=batch]')
+    page.fill('#batch-title', 'Typed')
+
+    sample(4, 'r4')
+    batch.set_table(toys.rows(client))
+
+    page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
+    assert page.input_value('#batch-title') == 'Typed'
+
+
 def test_a_refused_header_shows_at_the_form_and_changes_nothing(
     page: Any, manager: BatchManager
 ) -> None:
@@ -3942,6 +3969,26 @@ def test_the_panel_offers_export_for_the_batch_shown_only(exporting: Any) -> Non
 
     page.wait_for_selector('#network-panel h2:text-is("I(Q)")')
     assert (shown, menus.count()) == (1, 0)
+
+
+def test_the_export_menu_stays_open_while_the_facts_change_and_escape_closes_it_first(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_methods(page)
+    menu = '#network-panel .export-menu'
+
+    page.pages.intake.manager.change(label_of(page.pages, 'Runs'), title='Morning')
+
+    page.wait_for_selector('#network-panel .fact:has-text("Morning")')
+    assert page.is_visible(f'{menu} .menu-items')
+    assert page.evaluate(f'document.activeElement.matches("{menu} .menu-button")')
+    page.keyboard.press('Escape')
+    page.wait_for_selector(f'{menu} .menu-items', state='hidden')
+    assert page.is_visible('#network.expanded')
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#network:not(.expanded)')
+    assert page.evaluate('document.activeElement.matches(".net-node.shown")')
 
 
 def test_the_button_of_an_export_batch_and_its_menu_say_export(
