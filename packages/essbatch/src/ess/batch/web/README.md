@@ -470,7 +470,7 @@ What blocks, opening a workspace, the end of the timer and the close of the clie
 
 ```sh
 cd packages/essbatch
-python -m pytest tests/web_browser_test.py   # in Chromium
+python -m pytest tests/browser/             # in Chromium
 python -m pytest tests/web_test.py           # the API, without a browser
 ```
 

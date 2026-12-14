@@ -1,0 +1,477 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+"""The grid of rows and the plots of the batch page, in Chromium."""
+
+from typing import Any
+
+import pandas as pd
+from ess.batch import Batch, BatchManager
+
+from ess.apps import Client
+from ess.apps.testing import FakeFiles
+
+from .. import toys
+from ..toys import PLAIN, Gate, Measure
+from .conftest import SHOWN, add_rows, cell, editor, select, to_batch, watched
+
+PLOT = "document.querySelector('#plot .figure-plot')"
+"""The first plot of the tab Result, in JavaScript."""
+
+
+def test_a_click_on_a_cell_edits_it(page: Any, batch: Batch) -> None:
+    cell(page, 'sds', 'thickness').click()
+    editor(page).fill('2.5')
+    editor(page).press('Enter')
+
+    cell(page, 'sds', 'thickness').filter(has_text='2.5').wait_for()
+    assert batch.table().at['2', 'thickness'] == 2.5
+
+
+def test_an_editor_left_unchanged_writes_nothing_and_the_table_updates_after(
+    page: Any, batch: Batch
+) -> None:
+    before = batch.table()
+    cell(page, 'water', 'transmission').click()
+    page.click('#title')
+    cell(page, 'water', 'thickness').click()
+    editor(page).press('Escape')
+    unchanged = batch.table()
+
+    toys.edit(batch, '3', thickness=7.0)
+
+    page.wait_for_selector('#rows .tabulator-cell:has-text("7.0")')
+    pd.testing.assert_frame_equal(unchanged, before)
+
+
+def test_an_edit_in_a_row_checked_with_others_writes_each(
+    page: Any, batch: Batch
+) -> None:
+    for name in ['water', 'oil']:
+        row = page.locator('#rows .tabulator-row', has_text=name)
+        row.locator('.tabulator-row-header input').click()
+
+    cell(page, 'oil', 'thickness').click()
+    editor(page).fill('4')
+    editor(page).press('Enter')
+
+    page.wait_for_selector('#toast:has-text("set on 2 rows")')
+    thickness = batch.table()['thickness']
+    assert (list(thickness[['1', '3']]), pd.isna(thickness['2'])) == ([4.0, 4.0], True)
+
+
+def test_an_edit_of_a_note_in_a_row_checked_with_others_writes_each(
+    page: Any, batch: Batch
+) -> None:
+    for name in ['water', 'oil']:
+        select(page, name)
+
+    cell(page, 'oil', 'run').click()
+    editor(page).fill('9')
+    editor(page).press('Enter')
+
+    page.wait_for_selector('#toast:has-text("Run set on 2 rows")')
+    assert list(batch.table()['run']) == [9, 2, 9]
+
+
+def test_the_selection_and_the_plot_stay_put_while_rows_run(
+    page: Any, client: Client, gate: Gate
+) -> None:
+    plots: list[str] = []
+    page.on('request', lambda r: plots.append(r.url) if '/api/plot' in r.url else None)
+    page.locator('#rows .tabulator-row', has_text='sds').locator('input').click()
+    page.wait_for_timeout(300)
+    gate.close()
+    page.click('#reduce')
+    page.wait_for_selector('#reduce.running')
+    asked = len(plots)
+
+    page.wait_for_timeout(2500)
+
+    assert len(plots) == asked
+    assert page.inner_text('#selection') == '1 selected'
+    gate.open()
+    client.wait(client.records())
+    page.wait_for_selector('.chip.st-done')
+
+
+def test_removing_the_row_whose_checkbox_has_the_focus_raises_no_error(
+    page: Any, batch: Batch
+) -> None:
+    select(page, 'oil')
+
+    batch.set_table(batch.table().drop(index=['3']))
+
+    page.locator('#rows .tabulator-row', has_text='oil').wait_for(state='detached')
+    assert page.errors == []
+
+
+def test_the_tabs_of_the_right_pane_are_in_the_order_of_the_work(page: Any) -> None:
+    tabs = page.eval_on_selector_all(
+        '.tabs [data-tab]', 'tabs => tabs.map((tab) => tab.dataset.tab)'
+    )
+
+    assert tabs == ['settings', 'result', 'row', 'batch']
+    assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
+
+
+def test_cancel_shows_only_while_rows_run(
+    page: Any, client: Client, gate: Gate
+) -> None:
+    idle = page.is_hidden('#cancel')
+    gate.close()
+    page.click('#reduce')
+
+    page.wait_for_selector('#cancel:visible')
+    page.click('#cancel')
+
+    page.wait_for_selector('#cancel', state='hidden')
+    assert idle
+    gate.open()
+    client.wait(client.records())
+
+
+def test_a_batch_of_a_source_adds_rows_by_a_menu(page: Any) -> None:
+    alone = page.is_visible('#add-row')
+
+    page.click('#add-menu .menu-button')
+
+    items = page.locator('#add-menu .menu-items button').all_inner_texts()
+    assert not alone
+    assert items == ['Empty row…', 'From the source…', 'Replace changed rows…']
+    assert [page.is_visible(f'#{i}') for i in ADD_ITEMS] == [True, True, True]
+
+
+ADD_ITEMS = ['add-row', 'add-rows-open', 'replace-rows-open']
+
+
+def test_a_batch_without_a_source_adds_a_row_by_one_button(page: Any) -> None:
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    page.select_option('#new-source', label='none: no rows')
+    page.fill('#new-title', 'Plain')
+    page.click('#new-batch [type=submit]')
+    page.wait_for_selector(f'{SHOWN}:has-text("Plain")')
+
+    page.wait_for_selector('#add-row:visible:text-is("+ Add row")')
+    assert page.is_hidden('#add-menu')
+    page.click('#add-row')
+    page.wait_for_selector('#add-form:visible')
+    assert page.is_hidden('#add-row')
+
+
+def test_the_menu_to_add_rows_gives_way_to_the_form_of_the_key_and_returns(
+    page: Any,
+) -> None:
+    add_rows(page, '#add-row')
+    page.wait_for_selector('#add-form:visible')
+    closed = page.is_hidden('#add-menu')
+    page.wait_for_timeout(1500)
+    stays = page.is_hidden('#add-menu')
+
+    page.keyboard.press('Escape')
+
+    page.wait_for_selector('#add-menu .menu-button:visible')
+    assert closed
+    assert stays
+    assert page.is_hidden('#add-menu .menu-items')
+
+
+def test_escape_closes_the_menu_to_add_rows(page: Any) -> None:
+    page.click('#add-menu .menu-button')
+    page.wait_for_selector('#add-menu .menu-items:visible')
+
+    page.keyboard.press('Escape')
+
+    page.wait_for_selector('#add-menu .menu-items', state='hidden')
+
+
+def test_the_footer_of_the_rows_fits_a_narrow_window_with_rows_selected(
+    page: Any,
+) -> None:
+    page.set_viewport_size({'width': 1000, 'height': 800})
+    select(page, 'sds')
+    page.wait_for_selector('#remove:visible')
+
+    wide, shown = page.eval_on_selector(
+        '.table-foot', 'foot => [foot.scrollWidth, foot.clientWidth]'
+    )
+
+    assert wide <= shown
+
+
+def test_the_button_to_list_the_files_again_has_its_label_beside_a_problem(
+    page: Any, fake: FakeFiles
+) -> None:
+    named = page.get_attribute('#relist', 'aria-label')
+    icon = page.is_hidden('#relist .label')
+
+    with toys.unreachable(fake, 'list'):
+        page.click('#relist')
+        page.wait_for_selector('#files-problem:visible')
+        labelled = page.is_visible('#relist .label')
+    page.click('#relist')
+
+    page.wait_for_selector('#relist .label', state='hidden')
+    assert named == 'List files again'
+    assert icon
+    assert labelled
+
+
+def test_the_headers_of_the_rows_show_whole_and_the_status_takes_a_pill(
+    page: Any,
+) -> None:
+    titles = '#rows .tabulator-col-title'
+    cut = page.eval_on_selector_all(
+        titles, 'titles => titles.filter((t) => t.scrollWidth > t.clientWidth).length'
+    )
+    status = page.eval_on_selector(
+        '#rows .tabulator-col[tabulator-field=status]', 'column => column.offsetWidth'
+    )
+
+    assert cut == 0
+    assert status == 144
+
+
+def test_the_headers_of_the_rows_show_whole_in_a_wider_font(
+    browser: Any, url: str
+) -> None:
+    # The width of a title depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = watched(browser)
+    page.add_init_script(
+        "addEventListener('DOMContentLoaded', () => document.head.append("
+        "Object.assign(document.createElement('style'),"
+        " {textContent: '* { letter-spacing: 1.5px !important; }'})))"
+    )
+    page.goto(url)
+    page.wait_for_selector('#rows .tabulator-row')
+
+    cut = page.eval_on_selector_all(
+        '#rows .tabulator-col-title',
+        'titles => titles.filter((t) => t.scrollWidth > t.clientWidth).length',
+    )
+    page.close()
+
+    assert cut == 0
+    assert page.errors == []
+
+
+def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
+    add_rows(page, '#add-row')
+    page.keyboard.type('blank')
+    page.keyboard.press('Enter')
+
+    page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
+    assert 'blank' in batch.table().index
+
+
+def test_typing_in_a_run_cell_replaces_what_it_shows(page: Any, batch: Batch) -> None:
+    cell(page, 'water', 'transmission').click()
+    page.keyboard.type('1002')
+    page.keyboard.press('Enter')
+
+    cell(page, 'water', 'transmission').filter(has_text='1002').wait_for()
+    table = batch.table()
+    assert table.at['1', 'transmission'] == table.at['2', 'transmission']
+
+
+def test_an_empty_run_cell_left_writes_nothing_and_tab_goes_on(
+    page: Any, batch: Batch
+) -> None:
+    add_rows(page, '#add-row')
+    page.keyboard.type('blank')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
+
+    cell(page, 'blank', 'transmission').click()
+    page.click('#title')
+    cell(page, 'blank', 'transmission').click()
+    editor(page).press('Tab')
+
+    focused = 'document.activeElement.closest(".tabulator-cell")'
+    assert page.evaluate(f'{focused}.getAttribute("tabulator-field")') == (
+        'cells.thickness.value'
+    )
+    editor(page).press('Escape')
+    assert batch.table().loc['blank'].isna().all()
+
+
+def test_an_option_clicked_in_an_empty_run_cell_is_written(
+    page: Any, batch: Batch
+) -> None:
+    add_rows(page, '#add-row')
+    page.keyboard.type('blank')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
+
+    cell(page, 'blank', 'transmission').click()
+    page.locator('.choices [role=option]', has_text='run 1002').click()
+
+    cell(page, 'blank', 'transmission').filter(has_text='1002').wait_for()
+    table = batch.table()
+    assert table.at['blank', 'transmission'] == table.at['2', 'transmission']
+
+
+ZOOMED = f'JSON.stringify({PLOT}?.layout.xaxis.range) === "[0.2,0.8]"'
+"""Whether the first plot shows the zoom of ``zoom``, in JavaScript."""
+
+
+def zoom(page: Any) -> None:
+    page.evaluate(f"Plotly.relayout({PLOT}, {{'xaxis.range': [0.2, 0.8]}})")
+
+
+def test_the_zoom_stays_with_a_new_selection_and_goes_with_the_view_scale_or_batch(
+    second: str, page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+    zoom(page)
+
+    select(page, 'sds')
+
+    page.wait_for_function(f'{PLOT}?.data?.length === 1')
+    assert page.evaluate(ZOOMED)
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f'!({ZOOMED})')
+    zoom(page)
+    page.click('[data-axis="y"]')
+    page.wait_for_function(f'!({ZOOMED})')
+    zoom(page)
+    to_batch(page, 'Other')
+    page.go_back()
+    page.wait_for_function(f'{PLOT}?.data && !({ZOOMED})')
+
+
+def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reload(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+
+    page.select_option('#plot-view', 'By label')
+
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
+    assert page.inner_text('#plot-title') == 'Total of oil'
+    page.reload()
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    assert page.input_value('#plot-view') == 'By label'
+
+
+def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
+    page: Any, batch: Batch, sample: Measure, client: Client
+) -> None:
+    page.select_option('#plot-view', 'By label')
+    page.focus('#plot-view')
+
+    sample(4, 'r4')
+    batch.set_table(toys.rows(client))
+
+    page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
+    assert page.evaluate('document.activeElement.id') == 'plot-view'
+    assert page.input_value('#plot-view') == 'By label'
+
+
+def test_the_choice_of_the_view_offers_the_views_of_the_batch_shown(
+    page: Any, manager: BatchManager
+) -> None:
+    manager.create(PLAIN.name, title='Plain', label='plain')
+    options = page.locator('#plot-view option')
+    staged = options.all_inner_texts()
+
+    to_batch(page, 'Plain')
+
+    assert staged == ['Total', 'By label', 'Image', 'Banks']
+    assert options.count() == 0
+
+
+def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
+    page: Any, client: Client
+) -> None:
+    def scales() -> list[tuple[str, str | None]]:
+        return [
+            (
+                page.evaluate(f'{PLOT}.layout.{a}axis.type'),
+                page.get_attribute(f'[data-axis="{a}"]', 'aria-pressed'),
+            )
+            for a in 'xy'
+        ]
+
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+    assert scales() == [('log', 'true'), ('log', 'true')]
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    assert scales() == [('linear', 'false'), ('linear', 'false')]
+
+    page.click('[data-axis="y"]')
+
+    page.wait_for_function(f"{PLOT}?.layout?.yaxis?.type === 'log'")
+    assert scales() == [('linear', 'false'), ('log', 'true')]
+    page.reload()
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    assert scales() == [('linear', 'false'), ('log', 'true')]
+    page.select_option('#plot-view', 'Total')
+    page.wait_for_function(f"!['low', undefined].includes({PLOT}?.data?.[0]?.name)")
+    assert scales() == [('log', 'true'), ('log', 'true')]
+
+
+def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+    page.click('[data-axis="x"]')
+
+    page.select_option('#plot-view', 'Image')
+
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'heatmap'")
+    assert page.locator('.axes').is_hidden()
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.inner_text('#plot-title') == 'Counts of oil'
+    xaxis = page.evaluate(f'{PLOT}.layout.xaxis')
+    assert ('exponentformat' in xaxis, xaxis['title']['text']) == (False, 'x [m]')
+    assert page.evaluate(f'{PLOT}.layout.yaxis.scaleanchor') == 'x'
+    page.select_option('#plot-view', 'Total')
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'scatter'")
+    assert page.locator('.axes').is_visible()
+    assert page.evaluate(f'{PLOT}.layout.xaxis.type') == 'linear'
+
+
+def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
+    page: Any, client: Client
+) -> None:
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('#plot .main-svg')
+
+    page.select_option('#plot-view', 'Banks')
+
+    page.wait_for_function(
+        "[...document.querySelectorAll('#plot .figure-plot')]"
+        ".filter((p) => p.data?.[0].type === 'heatmap').length === 4"
+    )
+    assert page.locator('#plot .figure-title').all_inner_texts() == [
+        'front',
+        'rear',
+        'left',
+        'right',
+    ]
+    tops = page.eval_on_selector_all(
+        '#plot .figure-plot', 'plots => plots.map(p => p.getBoundingClientRect().top)'
+    )
+    assert tops[0] == tops[1] == tops[2] < tops[3]  # three in a row
+    assert page.locator('.axes').is_hidden()
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.inner_text('#plot-title') == 'Counts of oil'
+    page.select_option('#plot-view', 'By label')
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    assert page.locator('#plot .figure-plot').count() == 1
+    assert page.locator('#plot .figure-title').is_hidden()
+    page.click('[data-axis="y"]')
+    page.wait_for_function(f"{PLOT}?.layout?.yaxis?.type === 'log'")
