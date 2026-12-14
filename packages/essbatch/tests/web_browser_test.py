@@ -1377,6 +1377,55 @@ def test_a_batch_that_could_not_be_counted_shows_why_in_its_row(page: Any) -> No
     page.wait_for_selector('#batches td.bad:text-is("half written")')
 
 
+def test_a_count_that_fails_outside_the_batches_view_shows_no_message(
+    page: Any,
+) -> None:
+    refused = {'message': 'Cannot count.'}
+    page.route('**/api/batches/counts', lambda r: r.fulfill(status=422, json=refused))
+
+    assert asked(page, '/api/batches/counts', seconds=2.5) >= 1
+
+    assert page.is_hidden('#message')
+    page.unroute('**/api/batches/counts')
+    assert all('status of 422' in e for e in page.errors)
+    page.errors.clear()
+
+
+def counted(page: Any, rows: dict[str, dict[str, int]], **summaries: str) -> None:
+    """Answer each count of ``page`` with ``rows`` and ``summaries`` by label."""
+    answer = {'rows': rows, 'failed': {}, 'summaries': summaries, 'placeholders': []}
+    page.route('**/api/batches/counts', lambda r: r.fulfill(json=answer))
+
+
+def test_a_pill_states_failed_rows_before_its_count_also_with_a_summary(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        counted(page, {'runs': {'done': 20, 'failed': 1}}, runs='runs 1 to 3')
+
+        runs = pill(page, 'Runs')
+        runs.locator('.failed').wait_for()
+
+        line = runs.locator('.net-line > *').all_inner_texts()
+        detail = runs.locator('.net-detail').inner_text()
+    assert line == ['Runs', '1 failed', '21', '']
+    assert detail == 'runs 1 to 3'
+
+
+def test_a_pill_without_a_summary_states_its_counts_in_words_else_no_rows(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        counted(page, {'runs': {}, 'shifted': {'ready': 2, 'done': 1}})
+
+        details = pill(page, 'Shifted').locator(
+            '.net-detail:text-is("2 ready · 1 done")'
+        )
+        details.wait_for()
+
+        assert pill(page, 'Runs').locator('.net-detail').inner_text() == 'no rows'
+
+
 # A change of batch
 
 
@@ -1497,6 +1546,19 @@ def test_a_click_on_the_batch_shown_opens_its_rows_and_back_returns_to_the_list(
     page.wait_for_selector('#view-rows')
 
 
+def test_the_files_menu_names_the_workspace_first(
+    browser: Any, chain_pages: Pages
+) -> None:
+    named = Pages(chain_pages.intake, interval=0.2, workspace='Beamtime 42')
+
+    with chain_page(browser, named, 'again') as page:
+        page.click('#files .menu-button')
+
+        first = page.locator('#files .menu-items > *').first
+        assert first.inner_text() == 'Workspace: Beamtime 42'
+        assert first.evaluate('e => e.tagName') == 'DIV'
+
+
 def test_the_batches_view_hides_the_pane_and_the_files_menu_of_the_batch(
     page: Any,
 ) -> None:
@@ -1584,13 +1646,14 @@ def chain_page(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
 
 SEEN = """nodes => nodes
   .filter((node) => getComputedStyle(node).visibility === 'visible')
-  .map((node) => (node.querySelector('.net-title') ?? node).textContent)"""
+  .toSorted((a, b) => a.offsetLeft - b.offsetLeft || a.offsetTop - b.offsetTop)
+  .map((node) => node.querySelector('.net-title').textContent)"""
 
 
 def seen(page: Any) -> list[str]:
     """
-    The titles of the nodes that the network shows, in the order of the
-    drawing: the chain first, then the other batches, then the placeholders.
+    The titles of the nodes that the network shows, by column from the left,
+    each column from the top.
     """
     return page.eval_on_selector_all('#network .net-node', SEEN)
 
@@ -1738,7 +1801,7 @@ def test_a_click_on_the_batch_shown_expands_the_network_over_the_page_and_select
         after = page.locator('main').bounding_box()
 
     assert (caret, marks) == ('▾', ['true', 'true'])
-    assert titles[:4] == ['Runs', 'Again', 'Shifted', 'Other']
+    assert titles[:3] == ['Runs', 'Again', 'Other']
     assert panel == 'Again'
     assert after == main
     assert header['y'] + header['height'] > main['y'] + 100
@@ -1768,23 +1831,36 @@ def test_expanded_a_click_on_another_batch_selects_it_and_the_panel_states_it(
 ) -> None:
     with chain_page(browser, chain_pages, 'again') as page:
         expand(page)
-        shown = page.inner_text('#network-panel button.primary')
+        shown = page.locator('#network-panel button.primary')
+        before = (shown.inner_text(), shown.is_disabled())
 
         pill(page, 'Runs').click()
 
         page.wait_for_selector('#network-panel h2:text-is("Runs")')
         panel = page.inner_text('#network-panel .panel-info').split('\n')
         pressed = pill(page, 'Runs').get_attribute('aria-pressed')
-        page.click('#network-panel button:text-is("Show rows")')
-        page.wait_for_selector(f'{SHOWN}:text-is("Runs")')
-        page.wait_for_selector('#network-panel button.primary:text-is("Shown")')
-        assert page.is_visible('#network.expanded')
-    assert shown == 'Shown'
+        after = (shown.inner_text(), shown.is_disabled())
+    assert before == ('Shown', True)
+    assert after == ('Show rows', False)
     assert pressed == 'true'
     assert panel == ['Runs', 'Find', 'Rows from', 'runs', 'Proposal', 'p1', '2 ready']
 
 
-def test_a_double_click_on_a_batch_of_the_expanded_network_shows_it(
+def test_show_rows_collapses_the_network_and_shows_the_rows_of_the_batch(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        pill(page, 'Runs').click()
+
+        page.click('#network-panel button:text-is("Show rows")')
+
+        shows(page, 'Runs')
+        assert page.is_visible('#network:not(.expanded)')
+        assert page.is_visible('#view-rows')
+
+
+def test_a_double_click_on_a_batch_of_the_expanded_network_collapses_it_and_shows_it(
     browser: Any, chain_pages: Pages
 ) -> None:
     with chain_page(browser, chain_pages, 'again') as page:
@@ -1792,9 +1868,86 @@ def test_a_double_click_on_a_batch_of_the_expanded_network_shows_it(
 
         pill(page, 'Shifted').dblclick()
 
-        page.wait_for_selector(f'{SHOWN}:text-is("Shifted")')
-        assert pill(page, 'Shifted').get_attribute('aria-pressed') == 'true'
+        shows(page, 'Shifted')
+        assert page.is_visible('#network:not(.expanded)')
+
+
+def test_a_double_click_on_the_batch_shown_leaves_the_network_expanded_and_the_history(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)  # selects the batch shown, so that its next click collapses
+        entries = page.evaluate('history.length')
+
+        pill(page, 'Again').dblclick()
+
+        page.wait_for_timeout(300)  # the end of the transition of the header
         assert page.is_visible('#network.expanded')
+        assert page.evaluate('history.length') == entries
+
+
+def test_in_the_batches_view_a_click_on_the_batch_shown_shows_its_rows(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        page.click('[data-view=batches]')
+
+        pill(page, 'Again').click()
+
+        page.wait_for_selector('#view-rows')
+        assert page.is_visible('#network:not(.expanded)')
+
+
+def test_a_press_outside_the_header_collapses_the_network(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+
+        page.mouse.click(700, page.viewport_size['height'] - 10)
+
+        page.wait_for_selector('#network:not(.expanded)')
+
+
+def test_the_button_of_the_panel_follows_a_change_of_view_at_once(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        # No count answers, so that only the change of view draws the panel.
+        page.route('**/api/batches/counts', lambda route: None)
+
+        page.click('[data-view=batches]')
+
+        shown = page.locator('#network-panel button.primary')
+        assert (shown.inner_text(), shown.is_disabled()) == ('Show rows', False)
+        page.unroute('**/api/batches/counts')
+
+
+def test_a_focused_pill_keeps_the_focus_when_the_network_is_drawn_again(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        pill(page, 'Shifted').focus()
+
+        again_of(chain_pages.intake, 'runs', 'other', 'Other')
+
+        pill(page, 'Other').wait_for(state='attached')
+        assert page.evaluate('document.activeElement.dataset.key') == 'shifted'
+
+
+def test_a_focused_button_of_the_panel_keeps_the_focus_when_the_facts_change(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        pill(page, 'Runs').click()
+        page.focus('#network-panel button:text-is("Show rows")')
+
+        chain_pages.intake.manager.change('runs', description='Changed')
+
+        page.wait_for_selector('#network-panel .description:text-is("Changed")')
+        assert page.evaluate('document.activeElement.textContent') == 'Show rows'
 
 
 def test_escape_collapses_the_network_and_the_focus_goes_to_the_batch_shown(
@@ -1811,7 +1964,7 @@ def test_escape_collapses_the_network_and_the_focus_goes_to_the_batch_shown(
         assert page.evaluate('document.activeElement.matches(".net-node.shown")')
 
 
-def test_the_pills_are_buttons_that_tab_reaches_and_enter_and_space_click(
+def test_enter_and_space_on_a_pill_act_as_a_click(
     browser: Any, chain_pages: Pages
 ) -> None:
     with chain_page(browser, chain_pages, 'again') as page:
@@ -1853,6 +2006,120 @@ def test_in_a_narrow_window_the_network_scrolls_and_the_files_menu_stays(
     assert scrolls
     assert network['x'] + network['width'] <= files['x']
     assert files['x'] + files['width'] <= 600
+
+
+IN_VIEW = """network => {
+  const box = network.getBoundingClientRect();
+  const shown = network.querySelector('.net-node.shown').getBoundingClientRect();
+  return box.left <= shown.left && shown.right <= box.right;
+}"""
+"""Whether the network shows the whole width of the pill of the batch shown."""
+
+
+def test_a_narrower_window_scrolls_the_batch_shown_into_view(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.set_viewport_size({'width': 700, 'height': 700})
+
+        assert page.eval_on_selector('#network', IN_VIEW)
+
+
+def test_in_a_narrow_window_a_change_of_batch_scrolls_the_batch_shown_into_view(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'runs') as page:
+        page.set_viewport_size({'width': 700, 'height': 700})
+
+        to_batch(page, 'Shifted')
+
+        assert page.eval_on_selector('#network', IN_VIEW)
+
+
+def test_the_expanded_header_fits_a_short_window_and_its_network_scrolls(
+    browser: Any, placed_pages: Pages
+) -> None:
+    with chain_page(browser, placed_pages, 'again') as page:
+        page.set_viewport_size({'width': 1280, 'height': 400})
+
+        expand(page)
+
+        header = page.locator('header.top').bounding_box()
+        button = page.locator('#network-panel button.primary').bounding_box()
+        assert header['y'] + header['height'] < 400
+        assert button['y'] + button['height'] < header['y'] + header['height']
+        assert page.eval_on_selector('#network', 'e => e.scrollHeight > e.clientHeight')
+
+
+def test_the_other_batches_of_a_column_are_grouped_by_workflow(
+    browser: Any, chain_pages: Pages
+) -> None:
+    # Labels before ``runs``: the list holds them first, in this order.
+    manager = chain_pages.intake.manager
+    manager.create(PLAIN.name, title='Plain 1', label='p-1')
+    manager.create(STAGED.name, title='Staged 1', label='q-1')
+    manager.create(PLAIN.name, title='Plain 2', label='r-1')
+
+    with chain_page(browser, chain_pages, 'runs') as page:
+        expand(page)
+        titles = [t for t in seen(page) if t[-1].isdigit()]
+
+    assert titles == ['Plain 1', 'Plain 2', 'Staged 1']
+
+
+def test_without_export_specs_no_column_is_titled_exports(
+    browser: Any, chain_pages: Pages
+) -> None:
+    chain_pages.intake.manager.create(toys.SERIES.name, title='Series')
+
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        titles = page.locator('#network .net-column').all_inner_texts()
+
+    assert titles[-1] == 'SERIES'
+
+
+def test_a_column_of_the_map_without_a_pill_takes_no_room_in_the_network(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        # The state puts an empty column between any two.
+        page.route('**/api/state*', spread)
+        page.reload()
+        page.wait_for_selector('#network .net-node.shown')
+        lefts = page.eval_on_selector_all(
+            '#network .net-node', 'ns => ns.map((n) => n.offsetLeft)'
+        )
+
+    assert sorted(set(lefts)) == [0, 214]
+
+
+def spread(route: Any) -> None:
+    """Answer the state with an empty column before each column but the first."""
+    response = route.fetch()
+    state = response.json()
+    columns = state['network']['columns']
+    state['network']['columns'] = {spec: 2 * c for spec, c in columns.items()}
+    route.fulfill(response=response, json=state)
+
+
+def test_the_batches_of_the_chain_in_one_column_stack_in_list_order(
+    browser: Any, chain_pages: Pages
+) -> None:
+    # Zeta reads no batch, as Runs; Again reads Runs. The list holds Zeta
+    # last, by its label.
+    intake = chain_pages.intake
+    intake.create(FIND.name, title='Zeta', source='runs', label='zeta')
+    intake.create(
+        PLAIN.name,
+        title='Shifted 2',
+        source='shifted',
+        upstream={'runs': 'zeta', 'find': 'again'},
+        label='shifted-2',
+    )
+
+    with chain_page(browser, chain_pages, 'shifted-2') as page:
+        assert seen(page) == ['Runs', 'Again', 'Zeta', 'Shifted 2']
 
 
 def test_the_list_indents_each_batch_under_the_batch_that_it_is_placed_under(
@@ -2654,7 +2921,7 @@ def test_new_batch_of_a_placeholder_opens_the_form_with_its_workflow_source_and_
 ) -> None:
     page = chained
     expand(page)
-    page.click('#network .net-node.placeholder:text-is("+ Plain")')
+    pill(page, '+ Plain').click()
     panel = page.inner_text('#network-panel .panel-info').split('\n')
 
     page.click('#network-panel button:text-is("New batch…")')
@@ -2668,6 +2935,77 @@ def test_new_batch_of_a_placeholder_opens_the_form_with_its_workflow_source_and_
     assert chosen == ['Plain', 'from offset-by', 'Find']
     assert page.is_visible('#network:not(.expanded)')
     assert page.is_visible('#view-batches')
+
+
+def test_new_batch_of_a_placeholder_chooses_the_batch_that_the_placeholder_reads(
+    chained: Any, manager: BatchManager
+) -> None:
+    Intake(manager, sources=CHAINED).create(
+        FIND.name, title='Find 2', source='samples', label='find-2'
+    )
+    page = chained
+    expand(page)
+    after = '#network .net-node.placeholder:has(.net-detail:text-is("after Find 2"))'
+
+    page.click(after)
+    page.click('#network-panel button:text-is("New batch…")')
+
+    page.wait_for_selector(
+        '#new-upstream-find option:checked:text-is("Find 2")', state='attached'
+    )
+
+
+def test_a_placeholder_states_below_its_workflow_the_batch_that_it_would_read(
+    chained: Any,
+) -> None:
+    detail = pill(chained, '+ Plain').locator('.net-detail')
+
+    expand(chained)
+
+    assert detail.inner_text() == 'after Find'
+
+
+def new_batch_of_placeholder(page: Any) -> None:
+    """Open "New batch…" of the placeholder "+ Plain" from the rows of Find."""
+    expand(page)
+    pill(page, '+ Plain').click()
+    page.click('#network-panel button:text-is("New batch…")')
+    page.wait_for_selector('#new-batch:not([hidden])')
+
+
+def test_cancel_after_new_batch_of_a_placeholder_returns_to_the_rows(
+    chained: Any,
+) -> None:
+    new_batch_of_placeholder(chained)
+
+    chained.click('#new-batch [data-cancel]')
+
+    chained.wait_for_selector('#view-rows')
+    assert chained.is_hidden('#new-batch')
+
+
+def test_back_after_new_batch_of_a_placeholder_returns_to_the_rows(
+    chained: Any,
+) -> None:
+    new_batch_of_placeholder(chained)
+
+    chained.go_back()
+
+    chained.wait_for_selector('#view-rows')
+    assert chained.url.endswith('/batches/find/')
+    assert chained.is_hidden('#new-batch')
+
+
+def test_the_form_offers_the_settings_of_the_batch_shown_only_for_its_workflow(
+    chained: Any,
+) -> None:
+    new_batch_of_placeholder(chained)
+    plain = chained.is_visible('#new-settings')
+
+    chained.select_option('#new-spec', label='Find')
+
+    assert not plain
+    assert chained.inner_text('#new-like') == 'Start with the settings of Find'
 
 
 def test_the_tooltip_of_a_cell_of_an_output_has_its_label(
@@ -3389,12 +3727,11 @@ def test_the_export_batches_are_pills_after_all_others_with_their_rows_done_of_a
     assert exports == [max(lefts)] * 2
 
 
-def test_a_pill_states_the_summary_of_its_batch_else_its_counts_in_words(
+def test_a_pill_states_the_summary_of_its_batch_and_an_export_the_batch_it_reads(
     exporting: Any,
 ) -> None:
     page = exporting
     exported_by_menu(page, 'files')
-    done = page.inner_text('.chip.st-done .n')
 
     details = {
         title: pill(page, title).locator('.net-detail').inner_text()
@@ -3402,7 +3739,47 @@ def test_a_pill_states_the_summary_of_its_batch_else_its_counts_in_words(
     }
 
     assert details['Runs'].startswith('runs 6030')
-    assert details['Files export'] == f'{done} done'
+    assert details['Files export'] == 'of Runs'
+
+
+def test_an_export_batch_is_no_step_of_the_chain_downstream(exporting: Any) -> None:
+    page = exporting
+    runs = page.url.rstrip('/').rsplit('/', 1)[-1]
+
+    page.pages.export(runs, 'files')
+
+    pill(page, 'Files export').wait_for(state='attached')
+    assert seen(page) == ['Runs', 'I(Q)', 'Subtracted', '+ Export']
+
+
+def test_the_dashed_arrow_to_export_starts_at_the_batch_shown(exporting: Any) -> None:
+    page = exporting
+    expand(page)
+
+    start = page.eval_on_selector_all('#network path.dashed', STARTS)
+
+    assert start == [True]
+
+
+STARTS = """paths => paths.map((path) => {
+  const {x, y} = path.getPointAtLength(0);
+  const shown = document.querySelector('#network .net-node.shown');
+  const [left, bottom] = [shown.offsetLeft, shown.offsetTop + shown.offsetHeight];
+  return left < x && x < left + shown.offsetWidth && Math.abs(y - bottom) < 1;
+})"""
+"""Whether each path starts at the bottom of the pill of the batch shown."""
+
+
+def test_the_panel_offers_export_for_the_batch_shown_only(exporting: Any) -> None:
+    page = exporting
+    expand(page)
+    menus = page.locator('#network-panel .export-menu')
+    shown = menus.count()
+
+    pill(page, 'I(Q)').click()
+
+    page.wait_for_selector('#network-panel h2:text-is("I(Q)")')
+    assert (shown, menus.count()) == (1, 0)
 
 
 def test_the_button_of_an_export_batch_and_its_menu_say_export(

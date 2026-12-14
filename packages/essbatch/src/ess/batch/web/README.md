@@ -156,7 +156,7 @@ sequenceDiagram
 (batch.revision,              # the batch table and the template
  listing.cursor,              # the position in the workspace's records
  listing.revision,            # the files listed, and why they cannot be listed
- manager.revision,            # the headers of the batches, and so the chain of the batch
+ manager.revision,            # the headers of the batches, and so the list of batches and the network
  intake.following,            # the batches that follow
  last_step.token(label))      # what the page shows of the last step of Follow
 ```
@@ -166,7 +166,7 @@ If anything changed, it lists the files again and increments `Page.revision`.
 No signal reports that a file arrived, so the listing is only refreshed at a poll, an action or a step of Follow.
 `start` is new at each start of the server; a page that sees another `start` reloads.
 
-A batch reads the batches chosen when it was made, and no others later, so its chain changes only with `manager.revision`: a batch made, removed or retitled.
+A batch reads the batches chosen when it was made, and no others later, so the list of batches and the columns of the network change only with `manager.revision`: a batch made, removed or retitled.
 The page without a batch polls no state; it reloads the list of batches with each count.
 
 ## The browser
@@ -196,36 +196,51 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu.
+The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu, whose first line names the workspace (`State.workspace`).
 
-The network draws each batch of the workspace as a pill in the column of its workflow, as the map of the workflows places them (`State.network.columns`); the export batches share the column after all others.
-An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`); within one column it goes from the bottom of one pill to the top of the other.
-A pill states the title of its batch and its count of rows, and below them the summary of the batch (`App.summaries`), else its counts in words, such as `7 done · 2 ready`.
-An export batch counts its rows done of all its rows, such as `3/9`, and leaves out the title of its batch read: "Files export 2" for "I(Q): Files export 2".
-A dashed pill "+ Plain" is a placeholder of a batch not made yet, as `api/batches/counts` lists them (`Placeholder`), with a dashed arrow from the batch that it would read.
-The placeholder "+ Export" follows the batch shown, in the column of the export batches, if **+ Export** offers a method (`State.export_methods`).
+The network draws each batch that can be loaded as a pill in the column of its workflow, as the map of the workflows places them (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
+A column without a pill takes no room.
+An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`).
+Within one column it goes from the bottom of one pill to the top of the other; within one row of pills, past other columns, it passes under the row.
+
+A pill has two lines.
+The first states the title of its batch, its failed rows in red, and its count of rows.
+The second states why the batch could not be counted, in red; else its summary (`App.summaries`), such as `runs 60301–60344`; else its counts in words, such as `7 done · 2 ready`, or `no rows`.
+The pill of an export batch leaves out the title of its batch read, "Files export 2" for "I(Q): Files export 2", counts its rows done of all its rows, such as `3/9`, and names its batch read on the second line: `of I(Q)`.
+A dashed pill such as "+ Subtract the can" is a placeholder of a batch not made yet, as `api/batches/counts` lists them (`Placeholder`).
+Its second line, such as `after I(Q) 2`, and a dashed arrow name the batch that it would read, if any.
+The placeholder "+ Export" comes after the batch shown, in the first row of pills of the column of the export batches, if **+ Export** offers a method (`State.export_methods`).
 
 The *chain* of the batch shown holds the batches that it reads, directly or through others, the batch shown, and the path downstream (below); its arrows have the accent colour.
-In each column the batches of the chain come first, in the order of the chain. The other batches start in the row after the chain, by workflow in the order of the list, then the placeholders. "+ Export" takes the first row.
-Collapsed, the header is as tall as the rows of the chain, normally one row of 48 px, and shows only them. Expanded, it drops down over the page with every row, without moving the page, and a panel under the views shows the node selected:
+In each column the batches of the chain come first, in list order.
+The other batches start in the row of pills after the chain, by workflow, each workflow in list order; the placeholders come last.
+
+Collapsed, the header is as tall as the rows of pills of the chain, normally one row of 48 px, and shows only them and the arrows between them.
+In a narrow window the network scrolls sideways, to the batch shown whenever it changes or the window narrows, and the Files menu stays.
+Expanded, the header drops down over the page with every row of pills, without moving the page, and a panel under the left part of the header shows the pill selected.
+The header is then at most the height of the window less 32 px, and the network and the panel scroll inside it.
 
 | Click on | Collapsed | Expanded |
 |---|---|---|
-| the batch shown | expands, selects it | selects it; once selected, collapses |
-| another batch | shows it | selects it |
+| the batch shown | Rows view: expands, selects it; Batches view: shows its rows | selects it; once selected, collapses |
+| another batch | shows its rows | selects it |
 | "+ Export" | expands, selects it | selects it |
-| a batch, twice | — | shows it |
+| a batch, double-click | — | collapses, shows its rows; the batch shown: stays expanded |
+| outside the header | — | collapses |
 
-Escape collapses the network, or first closes an open menu. Enter and Space act as a click.
-The panel of a batch states its title, workflow, "Rows from" as the list does, proposal, summary, a chip per status, and description. **Show rows** shows the batch, and is disabled as "Shown" for the batch shown in the Rows view; the batch shown also has **+ Export**.
-The panel of a placeholder states the row source and the batch that it would read. **New batch…** opens the form "New batch" of the Batches view with the workflow, the source and the batch read chosen; the panel of "+ Export" has **+ Export**.
-In a narrow window the network scrolls sideways, and the Files menu stays.
+Escape collapses the network, or first closes an open menu.
+The panel of a batch states its title, workflow, "Rows from" as the list does, proposal, summary, the counts by status as the list shows them, and description.
+**Show rows** collapses the network and shows the rows of the batch; it is disabled as "Shown" for the batch shown in the Rows view.
+The panel of the batch shown also has **+ Export** if it offers a method.
+The panel of a placeholder states the row source and the batch that it would read.
+**New batch…** opens the form "New batch" of the Batches view with the workflow, the source and the batch read chosen, in a new entry of the history: Cancel and Back return to the view before.
+The panel of "+ Export" has **+ Export**.
 
-A batch reads those of `Intake.upstream`.
-Of the batches upstream in the chain, a batch is one level after the last level of the batches of the chain that it reads, so a batch that reads none of them is on the first level.
+The batches that a batch reads are those of `Intake.upstream`.
+Levels order the batches that a batch reads, directly or through others: one that reads none of them is on the first level, any other one level after the last level of those that it reads.
 A read that would close a cycle does not count.
 
-A batch is *placed under* the batch that it reads on the last level of its own chain, or under the first of them in the order of its reads if several are there.
+A batch is *placed under* the batch that it reads on the last level, or under the first of them in the order of its reads if several are on that level.
 A batch that reads no batch, or only removed ones, is placed under none.
 In the demo, "I(Q)" is placed under "Runs", and "Subtracted", which reads both, under "I(Q)".
 Of two batches that read each other, the first by label is placed under none.
@@ -242,7 +257,7 @@ A batch that reads the batch shown is not always in its chain downstream: a batc
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch, in the list, on the map or in the collapsed network, shows its rows.
+A click on a batch in the list or on the map shows its rows.
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
 In the list of batches, "Rows from" of an export batch states its method, such as "Files export of I(Q)".

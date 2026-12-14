@@ -129,8 +129,8 @@ class Pages:
     views:
         The views of results (:class:`~ess.apps.plotting.View`), by spec name.
         The first is the default.
-    folder:
-        The location of the data shown in the header, such as a folder path.
+    workspace:
+        The title of the workspace, shown in the menu Files.
     writers:
         The writers by which a page downloads results, by spec name, in
         addition to :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
@@ -159,7 +159,7 @@ class Pages:
         interval: float = 5.0,
         title: str = '',
         views: Mapping[str, Sequence[View]] | None = None,
-        folder: str = '',
+        workspace: str = '',
         writers: Mapping[str, Sequence[Writer]] | None = None,
         catalogue: Catalogue | None = None,
         summaries: Mapping[str, Callable[[pd.DataFrame], str]] | None = None,
@@ -177,7 +177,7 @@ class Pages:
         self.interval = interval
         self.title = title
         self.views = {} if views is None else views
-        self.folder = folder
+        self.workspace = workspace
         self.lock = _Lock()
         self._listing = SafeListing(intake.manager.client, origin=self._origin())
         self.last_step = LastStep(intake, interval)
@@ -856,7 +856,7 @@ def pages_of(
         interval=interval,
         title=app.title,
         views=app.views,
-        folder=header.header.title,
+        workspace=header.header.title,
         writers=app.writers,
         catalogue=None if catalogue is None else catalogue(client.proposal),
         summaries=app.summaries,

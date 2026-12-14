@@ -9,20 +9,11 @@
 // runs in a lane of its own: above the nodes if it goes right, below them if
 // it goes back, which closes a cycle.
 
-import {h} from './dom.js';
+import {h, s} from './dom.js';
 import {onChoose} from './list.js';
 
 const LANE = 7; // px between two lanes
 const TURN = 8; // px from a node to where the outermost lane turns
-const SVG = 'http://www.w3.org/2000/svg';
-
-function s(tag, attributes = {}, ...children) {
-  const el = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
-  el.append(...children);
-  return el;
-}
-
 const fill = (f) => `${f.output}${f.element ? '[]' : ''} → ${f.position}`;
 
 // Each output that may fill a position of the workflow `n`: its giver with

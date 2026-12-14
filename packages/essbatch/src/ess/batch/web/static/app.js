@@ -241,7 +241,8 @@ function render(state) {
   const named = [state.title, state.application].filter(Boolean);
   document.title = named.join(' · ');
   if (state.application) $('title').textContent = state.application;
-  $('folder').textContent = state.folder;
+  $('workspace').hidden = !state.workspace;
+  $('workspace').textContent = `Workspace: ${state.workspace}`;
   shownNow(state.label, state.batches);
   renderNetwork();
   renderAction(state.action, state.action.settings_changed);
@@ -359,8 +360,9 @@ function showBatches(listed) {
 // Batches view fetches the map of the workflows. The next count starts 2 s
 // after the response to the one before, since the server reads the state of
 // every batch for a count, and the pages and Follow wait meanwhile. A failed
-// count shows no counts. A page that shows no batch also loads the list with
-// each count. Nothing counts while the browser tab is hidden.
+// count shows no counts, and says why only in the Batches view: elsewhere
+// in the console. A page that shows no batch also loads the list with each
+// count. Nothing counts while the browser tab is hidden.
 let counting = false; // whether a count is on its way
 let nextCount; // the timer of the next count
 async function countBatches() {
@@ -369,7 +371,8 @@ async function countBatches() {
   counting = true;
   const listed = document.body.classList.contains('no-batch') && (await request('batches'));
   if (listed) showBatches(listed);
-  view.counts = await request('batches/counts');
+  const say = view.page === 'batches' ? showMessage : (text) => console.warn(text);
+  view.counts = await request('batches/counts', {say});
   if (view.page === 'batches') view.map = (await request('map')) ?? view.map;
   counting = false;
   drawBatches();
@@ -378,14 +381,15 @@ async function countBatches() {
 }
 
 // Where the rows of `batch` come from, as nodes: the name of its row source
-// and a link to each batch of `batches` that the source reads. None for a
-// batch made without a row source.
-function rowsFrom(batch, batches) {
+// and a link to each batch of `batches` that the source reads, or with
+// `linked` false its title. None for a batch made without a row source.
+function rowsFrom(batch, batches, linked = true) {
   if (!batch?.row_source) return [];
   const source = batch.export ? EXPORTS[batch.export] : batch.row_source;
   const read = Object.values(batch.upstream).map((label) => {
     const upstream = batches.find((b) => b.label === label);
     if (!upstream) return 'a removed batch';
+    if (!linked) return upstream.title;
     const open = (event) => {
       event.stopPropagation(); // a click on the row would show the batch of the row
       onChoose(() => choose(upstream.label))(event);
@@ -414,23 +418,28 @@ function shownNow(label, batches) {
   remember();
 }
 
+// The least height of the expanded header, in px, so that the panel beside
+// the network has room for the facts of a batch and its buttons.
+const PANEL_HEIGHT = 290;
+
 // The network in the header (network.js), drawn again only when what it
 // shows changes. Collapsed, the header shows the rows of the chain; expanded,
 // it drops down over the page with every row and the panel of the node
-// selected.
+// selected. A change of the batch shown scrolls its pill into view.
 function renderNetwork() {
   const {state} = view;
   if (!state) return;
   const net = layout({
     batches: state.batches,
     columns: state.network.columns,
+    exportColumn: state.network.export_column,
     placeholders: view.counts?.placeholders ?? [],
     shown: state.label,
     recent: view.recent,
     exportable: state.export_methods.length > 0,
   });
   if (!net.nodes.some((n) => n.key === view.node)) view.node = state.label;
-  const texts = new Map(net.nodes.filter((n) => n.batch).map((n) => [n.key, nodeText(n.batch)]));
+  const texts = new Map(net.nodes.map((n) => [n.key, nodeText(n)]));
   const box = $('network');
   const drawn = JSON.stringify([net, [...texts]]);
   if (drawn !== box.drawn) {
@@ -438,26 +447,44 @@ function renderNetwork() {
     drawNetwork(box, net, {text: (n) => texts.get(n.key), click: clickNode, open: openNode});
   }
   markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded});
+  if (box.revealed !== state.label) {
+    box.revealed = state.label;
+    revealShown();
+  }
   document.body.style.setProperty('--header', `${collapsedHeight(net)}px`);
-  document.querySelector('header.top').style.height = view.expanded ? `${Math.max(expandedHeight(net), 290)}px` : '';
+  document.querySelector('header.top').style.height = view.expanded ? `${Math.max(expandedHeight(net), PANEL_HEIGHT)}px` : '';
+  if (!view.expanded) box.scrollTop = 0; // the rows of the chain, also after a scroll down while expanded
   drawPanel(net.nodes.find((n) => n.key === view.node));
 }
 
-// What the pill of `batch` shows: its title, its count of rows (done/all for
-// an export batch), and its summary, else why it was not counted, else its
-// counts in words.
-function nodeText(batch) {
+// Scrolls the network sideways, if needed, so that the pill of the batch
+// shown is in view.
+const revealShown = () => $('network').querySelector('.net-node.shown')?.scrollIntoView({inline: 'nearest', block: 'nearest'});
+
+// What the pill of `node` shows. A batch: its title, its failed rows, its
+// count of rows (done/all for an export batch); below them why it was not
+// counted, else for an export batch the batch it reads, else its summary,
+// else its counts in words. A placeholder: "+ <workflow>", and below it the
+// batch it would read.
+function nodeText({batch, placeholder}) {
   const {state, counts} = view;
+  const titleOf = (label) => state.batches.find((b) => b.label === label)?.title;
+  if (placeholder) {
+    const after = titleOf(placeholder.after);
+    return {title: `+ ${placeholder.workflow}`, detail: after ? `after ${after}` : ''};
+  }
   const n = (batch.label === state.label ? state.counts : counts?.rows[batch.label]) ?? null;
   const statuses = CHIPS.filter((s) => s !== 'all' && n?.[s]);
   const total = statuses.reduce((sum, s) => sum + n[s], 0);
-  const summary = counts?.summaries[batch.label];
-  const failed = counts?.failed[batch.label];
+  const uncounted = counts?.failed[batch.label];
+  const read = batch.export && titleOf(Object.values(batch.upstream)[0]);
+  const words = n === null ? '' : total ? statuses.filter((s) => s !== 'failed').map((s) => `${n[s]} ${s}`).join(' · ') : 'no rows';
   return {
     title: shortTitle(batch, state.batches),
+    failed: n?.failed ? `${n.failed} failed` : '',
     count: n === null ? '' : batch.export ? `${n.done ?? 0}/${total}` : String(total),
-    detail: summary ?? failed ?? statuses.map((s) => `${n[s]} ${s}`).join(' · '),
-    bad: !summary && Boolean(failed),
+    detail: uncounted ?? (batch.export ? (read ? `of ${read}` : '') : (counts?.summaries[batch.label] ?? words)),
+    bad: Boolean(uncounted),
     tooltip: tooltipOf(batch, state.batches),
   };
 }
@@ -472,30 +499,38 @@ function shortTitle(batch, batches) {
 
 // The tooltip of a pill: the title, workflow, row source and proposal.
 function tooltipOf(batch, batches) {
-  const from = rowsFrom(batch, batches)
-    .map((node) => (typeof node === 'string' ? node : node.textContent))
-    .join('');
+  const from = rowsFrom(batch, batches, false).join('');
   const lines = [batch.title, batch.workflow && `Workflow: ${batch.workflow}`, from && `Rows from: ${from}`, batch.proposal && `Proposal: ${batch.proposal}`];
   return lines.filter(Boolean).join('\n');
 }
 
-// A click on a node: collapsed, the batch shown and "+ Export" expand the
-// network and select themselves, and another batch is shown. Expanded, a click
-// selects; on the batch shown once selected, it collapses.
+// A click on a node. Collapsed, a click on another batch shows its rows, and
+// so does one on the batch shown in the Batches view; otherwise the network
+// expands and the node is selected. Expanded, a click selects; on the batch
+// shown once selected, it collapses.
+let collapsedByClick = false; // whether the last click on a node collapsed the network
 function clickNode(node, event) {
   if (event.detail > 1) return; // the second click of a double click: see `openNode`
   const shown = node.key === view.state.label;
-  if (!view.expanded && node.batch && !shown) return choose(node.key);
-  if (view.expanded && shown && view.node === node.key) return expand(false);
+  collapsedByClick = view.expanded && shown && view.node === node.key;
+  if (collapsedByClick) return expand(false);
+  if (!view.expanded && node.batch && (!shown || view.page === 'batches')) return choose(node.key);
   view.node = node.key;
   expand(true);
 }
 
-// A double click on a batch of the expanded network shows it.
+// A double click on another batch of the expanded network shows its rows. On
+// the batch shown it leaves the network expanded, also where its first click
+// collapsed it.
 function openNode(node) {
-  if (!view.expanded || !node.batch) return;
-  view.node = node.key;
-  choose(node.key);
+  if (node.key === shownLabel()) return collapsedByClick && expand(true);
+  if (view.expanded && node.batch) showRows(node.key);
+}
+
+// Collapses the network and shows the rows of the batch `label`.
+function showRows(label) {
+  expand(false);
+  choose(label);
 }
 
 // Expands or collapses the network. A focus in what collapsing hides goes to
@@ -535,7 +570,7 @@ function drawPanel(node) {
     ];
     const here = batch.label === state.label && view.page === 'rows';
     actions = [
-      h('button', {type: 'button', class: 'primary', disabled: here, text: here ? 'Shown' : 'Show rows', onclick: () => choose(batch.label)}),
+      h('button', {type: 'button', class: 'primary', disabled: here, text: here ? 'Shown' : 'Show rows', onclick: () => showRows(batch.label)}),
       ...(batch.label === state.label ? exportMenu(state.export_methods) : []),
     ];
   } else {
@@ -545,25 +580,29 @@ function drawPanel(node) {
     ];
     actions = node.key === EXPORT ? exportMenu(state.export_methods) : [h('button', {type: 'button', class: 'primary', text: 'New batch…', onclick: () => newBatchOf(placeholder)})];
   }
-  // Drawn again only on a change, so that the focus and an open menu stay.
-  const said = h('div', {class: 'panel-info'}, info);
-  if (said.outerHTML !== panel.firstElementChild?.outerHTML) {
-    panel.replaceChildren(said, h('div', {class: 'panel-actions'}));
-    panel.drawn = null;
-  }
+  // The facts and the buttons are each drawn again only on a change of their
+  // own, so that the focus on a button and an open menu stay.
+  if (!panel.firstElementChild) panel.replaceChildren(h('div', {class: 'panel-info'}), h('div', {class: 'panel-actions'}));
+  const [said, buttons] = panel.children;
+  const facts = h('div', {class: 'panel-info'}, info);
+  if (facts.outerHTML !== said.outerHTML) said.replaceWith(facts);
   const acts = JSON.stringify([node.key, view.page, state.label, state.export_methods]);
   if (acts !== panel.drawn) {
     panel.drawn = acts;
-    panel.lastElementChild.replaceChildren(...actions);
+    buttons.replaceChildren(...actions);
   }
 }
 
 // Opens the form "New batch" for `placeholder`, with its source and the batch
-// it reads.
+// it reads, in the Batches view, as an entry of the history of its own: Back
+// and Cancel return to the view before.
+let newBatchEntry = false; // whether the form has an entry of the history of its own
 function newBatchOf({spec, source, read, after}) {
   expand(false);
+  history.pushState(null, '', location.href);
   showPage('batches');
   openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}});
+  newBatchEntry = true;
 }
 
 // "+ Export ▾": a menu of the export methods offered, none if there is none.
@@ -681,7 +720,7 @@ async function show(url, page, how) {
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
   here = location.href;
-  Object.assign(view, batchView(), {state: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, detail: '', dismissed: ''});
+  Object.assign(view, batchView(), {state: null, node: null, plotted: null, zoom: view.zoom + 1, legend: {colors: {}, row: null}, detail: '', dismissed: ''});
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   document.querySelectorAll('dialog[open]').forEach((d) => d.close());
   closeAdd();
@@ -740,6 +779,13 @@ async function openNewBatch(spec = null, preset = {}) {
 function closeNewBatch() {
   $('new-batch').hidden = true;
   $('new-batch-open').hidden = false;
+  newBatchEntry = false;
+}
+
+function cancelNewBatch() {
+  const back = newBatchEntry;
+  closeNewBatch();
+  if (back) history.back();
 }
 
 const way = () => {
@@ -877,12 +923,14 @@ function chooseFollow() {
 // The parameter boxes of the workflow chosen. A parameter that the source
 // fills is always a column. The others start as the columns of the batch
 // shown if it is of that workflow, else without a source as the default
-// columns of the workflow.
+// columns of the workflow. Only a batch shown of that workflow offers its
+// settings to start with.
 function chooseSpec() {
   const {name, source_columns: sourceColumns} = chosenSource();
   const spec = chosenSpec();
   const batch = view.state;
-  const ticked = batch?.header.spec === spec?.name ? batch.columns.map((c) => c.name) : name === null ? (spec?.default_columns ?? []) : [];
+  const alike = batch?.header.spec === spec?.name;
+  const ticked = alike ? batch.columns.map((c) => c.name) : name === null ? (spec?.default_columns ?? []) : [];
   $('new-columns').replaceChildren(
     ...(spec?.params ?? []).map((p) => {
       const fixed = sourceColumns.includes(p.name);
@@ -890,8 +938,8 @@ function chooseSpec() {
       return h('label', {title: fixed ? `Filled by ${name}` : null}, box, p.title);
     }),
   );
-  $('new-settings').hidden = !batch;
-  $('new-like').textContent = batch ? `Start with the settings of ${batch.title}` : '';
+  $('new-settings').hidden = !alike;
+  $('new-like').textContent = alike ? `Start with the settings of ${batch.title}` : '';
 }
 
 // Loads the rows of the source for the range. Only a complete row can be the
@@ -1693,6 +1741,7 @@ function showPage(page, chosen = true) {
   $('files').hidden = page !== 'rows';
   if (page === 'batches') countBatches();
   else rows?.built.then(() => rows.table.redraw());
+  renderNetwork();
 }
 
 const TABS = ['settings', 'result', 'row', 'batch'];
@@ -1757,8 +1806,8 @@ function wire() {
   newBatch.elements.follow.onchange = () => chooseFollow() && markRange();
   $('add-rows-open').onclick = openAddRows;
   $('replace-rows-open').onclick = openReplaceRows;
-  newBatch.querySelector('[data-cancel]').onclick = closeNewBatch;
-  newBatch.addEventListener('keydown', (event) => event.key === 'Escape' && closeNewBatch());
+  newBatch.querySelector('[data-cancel]').onclick = cancelNewBatch;
+  newBatch.addEventListener('keydown', (event) => event.key === 'Escape' && cancelNewBatch());
   $('batch-form').onsubmit = saveBatch;
   $('remove-batch').onclick = removeBatch;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
@@ -1852,10 +1901,23 @@ function wire() {
     menus.forEach((m) => (m.hidden = true));
     if (!menus.length && view.expanded) expand(false);
   });
+  // A press outside the header collapses the expanded network.
+  document.addEventListener('pointerdown', (event) => {
+    if (view.expanded && !event.target.closest('header.top')) expand(false);
+  });
+  // A narrower window may move the pill of the batch shown out of view.
+  let width = innerWidth;
+  window.addEventListener('resize', () => {
+    if (innerWidth < width) revealShown();
+    width = innerWidth;
+  });
   window.addEventListener('popstate', (event) => {
     const page = event.state?.page;
     if (location.href !== here || !view.state) show(location.href, page);
-    else if (page) showPage(page);
+    else if (page) {
+      closeNewBatch();
+      showPage(page);
+    }
   });
   document.addEventListener('visibilitychange', countBatches);
 }

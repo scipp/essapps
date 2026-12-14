@@ -275,7 +275,7 @@ class State(BaseModel):
     title: str
     header: HeaderShown
     application: str
-    folder: str
+    workspace: str
     notes: list[Column]
     columns: list[Column]
     output_columns: list[Column] = []
