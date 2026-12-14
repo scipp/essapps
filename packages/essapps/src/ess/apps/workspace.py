@@ -28,11 +28,13 @@ Exceptions to the lock:
 - ``_Accumulator.checked`` is read and written without ``_changed``. A race
   costs only another check.
 
-A worker does not queue work or wait: with one worker, it would wait for
-itself. So a call made on a worker, such as by a binding through a client,
-raises if it would queue work (submit, freeze, open an accumulator, push) or
-block (a read of a pending record or of a state not yet reached, ``changes``
-with a timeout, close). Reads that need no wait pass.
+A call on one of this workspace's workers raises, with any number of workers,
+if it would wait: a read of a pending record or of an accumulator state not yet
+reached, ``changes`` with a timeout, close. The wait would hold a worker that
+the work it waits for may need. Submit, freeze, opening an accumulator and push
+raise too, so that ``compute`` fails at its first step and leaves no record
+behind, and so that a record makes no records that its request does not show.
+Reads that need no wait pass.
 
 History
 -------
@@ -577,7 +579,8 @@ class Workspace(WorkspaceProtocol):
         for the work running, and raises ``Stopped``. Closing again does
         nothing more.
         """
-        self._refuse_on_worker('close the workspace')
+        # Before the try: the shutdown below waits for the workers.
+        self._refuse_on_worker('close')
         try:
             with self._changed:
                 self._closed = True
@@ -713,11 +716,11 @@ class Workspace(WorkspaceProtocol):
         self._worker.marked = True
 
     def _refuse_on_worker(self, call: str) -> None:
-        """Raise if a worker makes ``call``, which queues work or waits."""
+        """Raise if a worker makes ``call``."""
         if getattr(self._worker, 'marked', False):
             raise _Failure(
-                f'cannot {call} from a binding: a binding reads through the '
-                'client and must not submit or wait'
+                f'cannot {call} on a worker of the workspace: a binding reads '
+                'through the client, and must not submit, wait or close'
             )
 
     def _wait_for_locked(
@@ -727,7 +730,7 @@ class Workspace(WorkspaceProtocol):
         Wait until ``predicate`` holds, at most ``timeout`` seconds. Raise if
         the workspace stops or closes, or if a worker would wait.
         """
-        if timeout != 0 and not predicate():
+        if (timeout is None or timeout > 0) and not predicate():
             self._refuse_on_worker('wait')
         self._changed.wait_for(
             lambda: self._stopped is not None or self._closed or predicate(), timeout

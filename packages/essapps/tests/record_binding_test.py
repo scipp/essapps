@@ -305,9 +305,41 @@ def _finished(client: Client, record: Record) -> Status:
 
 def _refused(call: str) -> str:
     return (
-        f'cannot {call} from a binding: a binding reads through the client and '
-        'must not submit or wait'
+        f'cannot {call} on a worker of the workspace: a binding reads through '
+        'the client, and must not submit, wait or close'
     )
+
+
+class Calling:
+    """A record binding that makes one call through its client."""
+
+    spec = REPORT
+
+    def __init__(self, call: Callable[[Record, Client], Any]) -> None:
+        self.call = call
+
+    def compute_record(self, record: Record, client: Client) -> ReportOutputs:
+        return ReportOutputs(text=str(self.call(record, client)))
+
+
+@pytest.fixture
+def calling(files: FakeFiles, store: CountingStore) -> Iterator[Callable[..., Client]]:
+    """A client of a workspace whose record binding makes a call, given."""
+    opened: list[Workspace] = []
+
+    def calling(call: Callable[[Record, Client], Any]) -> Client:
+        workspace = Workspace(
+            proposal='p1',
+            files=files,
+            bind=[function_binding(FIND, find), Calling(call)],
+            store=store,
+        )
+        opened.append(workspace)
+        return Client(workspace, submitter='anna', on_close=workspace.close)
+
+    yield calling
+    for workspace in opened:
+        workspace.close()
 
 
 def _submits(record: Record, client: Client) -> Any:
@@ -318,22 +350,61 @@ def _waits(record: Record, client: Client) -> Any:
     return client.wait(record)
 
 
-@pytest.mark.parametrize(('call', 'name'), [(_submits, 'submit'), (_waits, 'wait')])
-def test_a_record_binding_that_submits_or_waits_fails_and_the_workspace_goes_on(
-    client: Client,
+def _reads_its_own_output(record: Record, client: Client) -> Any:
+    return client.output(record, 'text')
+
+
+@pytest.mark.parametrize(
+    ('call', 'name'),
+    [
+        (_submits, 'submit'),
+        (_waits, 'wait'),
+        (_reads_its_own_output, 'wait'),
+    ],
+)
+def test_a_record_binding_that_submits_or_waits_fails_and_the_rest_goes_on(
     files: FakeFiles,
-    report: Report,
+    calling: Callable[..., Client],
     call: Callable[[Record, Client], Any],
     name: str,
 ) -> None:
+    client = calling(call)
     found = _found(client, files)
-    report.compute_record = call  # type: ignore[method-assign]
     record = client.submit(REPORT, params={'result': found.ref('amount')})
 
     assert _finished(client, record) is Status.FAILED
     assert client.failure(record) == _refused(name)
     later = client.submit(FIND, params={'sample': files.measure(2, 1.0)})
     assert _finished(client, later) is Status.COMPLETED
+
+
+def test_a_record_binding_that_closes_the_workspace_fails_its_record(
+    files: FakeFiles, calling: Callable[..., Client]
+) -> None:
+    clients: list[Client] = []  # the binding's own client does not close
+    client = calling(lambda record, _: clients[0].close())
+    clients.append(client)
+    found = _found(client, files)
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+
+    assert _finished(client, record) is Status.FAILED
+    assert client.failure(record) == _refused('close')
+
+
+def test_a_record_binding_that_waits_on_a_completed_record_reads_its_output(
+    files: FakeFiles, calling: Callable[..., Client]
+) -> None:
+    def read_after_wait(record: Record, client: Client) -> Any:
+        (found,) = client.records(ids=[record.request.params['result'].record])
+        client.wait(found)
+        return client.output(found, 'amount').value
+
+    client = calling(read_after_wait)
+    found = _found(client, files)
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+
+    assert _finished(client, record) is Status.COMPLETED
+    assert client.output(record, 'text') == '3.0'
 
 
 def test_an_ordinary_binding_that_waits_through_a_client_it_holds_fails_likewise(
