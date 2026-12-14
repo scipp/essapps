@@ -32,10 +32,6 @@ function shownNow(label, batches) {
   remember();
 }
 
-// The least height of the expanded header, in px, so that the panel beside
-// the network has room for the facts of a batch and its buttons.
-const PANEL_HEIGHT = 290;
-
 // The network in the header (network.js), drawn again only when what it
 // shows changes. Collapsed, the header shows the rows of the chain; expanded,
 // it drops down over the page with every row and the panel of the node
@@ -66,7 +62,7 @@ function renderNetwork() {
     revealShown();
   }
   document.body.style.setProperty('--header', `${collapsedHeight(net)}px`);
-  document.querySelector('header.top').style.height = view.expanded ? `${Math.max(expandedHeight(net), PANEL_HEIGHT)}px` : '';
+  document.querySelector('header.top').style.height = view.expanded ? `${expandedHeight(net)}px` : '';
   if (!view.expanded) box.scrollTop = 0; // the rows of the chain, also after a scroll down while expanded
   drawPanel(net.nodes.find((n) => n.key === view.node));
 }

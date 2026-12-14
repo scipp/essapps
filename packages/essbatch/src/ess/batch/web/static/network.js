@@ -61,7 +61,8 @@ function chainOf(shown, batches, recent) {
 //   exportable: whether "+ Export" comes after the batch shown
 // Returns
 //   nodes: {key, column, row, chain, batch | placeholder}, `column` counting
-//     only the columns that hold a node
+//     only the columns that hold a node; in the order of reading, by row,
+//     then by column, which is the order of Tab
 //   edges: {from, to, chain, dashed, under} between the keys of two nodes;
 //     `under` if a node between them in their row would hide a straight arrow,
 //     so that the arrow passes under the row
@@ -121,6 +122,7 @@ export function layout({batches, columns, exportColumn, placeholders, shown, rec
       edges.push({from, to: n.key, chain: n.chain && a.chain, dashed: !n.batch, under: under(a, n)});
     }
   }
+  nodes.sort((a, b) => a.row - b.row || a.column - b.column);
   return {nodes, edges, rows: chainRows, columns: titles, size: {columns: byColumn.length, rows}};
 }
 
@@ -201,7 +203,7 @@ export function drawNetwork(box, net, {text, click, open}) {
     );
     return button;
   });
-  const labels = net.columns.map((titles, i) => h('span', {class: 'net-column beyond', 'aria-hidden': 'true', style: `left: ${i * COLUMN + 4}px; top: ${TOP + net.size.rows * ROW + 6}px`, text: titles.join(' · ')}));
+  const labels = net.columns.map((titles, i) => h('span', {class: 'net-column beyond', 'aria-hidden': 'true', style: `left: ${i * COLUMN + 4}px; top: ${TOP + net.size.rows * ROW + 6}px; max-width: ${COLUMN - 8}px`, text: titles.join(' · ')}));
   // Taking the focused button out of the document drops the focus, even if
   // the same call puts the button back.
   const focused = document.activeElement;
