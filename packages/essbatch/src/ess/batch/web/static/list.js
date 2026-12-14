@@ -1,6 +1,5 @@
-// What the list of batches and the list of workspaces share: a row with the
-// title as a link, the name and the description; what a click on it does; and
-// the fields Title and Description of a form. A page adds its own columns.
+// Rows of a list drawn as a table: a batch, a workspace, or a row of a row
+// source; the fields Title and Description. A page adds its own columns.
 
 import {h} from './dom.js';
 
@@ -73,3 +72,32 @@ export function headerOf(form) {
   const {title, description} = form.elements;
   return {title: title.value.trim(), description: description.value.trim()};
 }
+
+// A table of the rows of a source, with `status(row)` as a pill. With
+// `picked`, each row gets a box, and each change calls `picked` with the
+// keys checked.
+function sourceTable({columns, rows: listed}, status, picked) {
+  if (!listed.length) return h('div', {class: 'empty', text: 'No rows.'});
+  const boxes = [];
+  const pills = {incomplete: 'st-incomplete', taken: 'st-done'};
+  const body = listed.map((row) => {
+    const said = status(row);
+    const box = picked && h('input', {type: 'checkbox', value: row.key, 'aria-label': row.name});
+    if (box) {
+      box.onchange = () => picked(boxes.filter((b) => b.checked).map((b) => b.value));
+      boxes.push(box);
+    }
+    return h(
+      'tr',
+      {class: said === 'left out' ? 'out' : null},
+      box && h('td', {}, box),
+      h('td', {text: row.name}),
+      columns.map((c) => h('td', {text: row.cells[c.name]})),
+      h('td', {}, said && h('span', {class: `pill ${pills[said] ?? 'st-cancelled'}`, text: said})),
+    );
+  });
+  const head = h('tr', {}, picked && h('th'), h('th', {text: 'Name'}), columns.map((c) => h('th', {text: c.title})), h('th'));
+  return h('table', {}, h('thead', {}, head), h('tbody', {}, body));
+}
+
+export {sourceTable};
