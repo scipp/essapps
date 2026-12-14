@@ -66,19 +66,24 @@ const NOT_REMOVED = 'A dataset cannot be removed from this page.';
 // export batch to SciCat, which asks first, since a dataset stays.
 const confirmedUpload = (n) => exportMethodOf(view.state) !== 'catalogue' || confirm(`Export ${count(n)} to SciCat? ${NOT_REMOVED}`);
 
-// Apply and Discard are never disabled, since a click on them may first send
-// a typed value, at the blur.
+// The tab Settings and the badges on its button. Apply and Discard are never
+// disabled, since a click on them may first send a typed value, at the blur.
 function renderSettings(state) {
   const {action, settings_unapplied: changed, settings_problem: problem} = state;
+  const n = action.settings_changed;
+  $('settings-badge').hidden = !action.blocked;
+  $('settings-badge').title = action.blocked ?? '';
+  $('settings-changed-badge').hidden = n === 0;
+  $('settings-changed-badge').textContent = n;
+  $('settings-changed-badge').title = `${count(n)} with changed settings`;
   // A row that runs once is not counted: it is not reduced again.
-  $('settings-changed').hidden = action.settings_changed === 0;
-  $('settings-changed-state').textContent = `${count(action.settings_changed)} with changed settings.`;
-  $('reduce-settings-changed').disabled = Boolean(action.blocked);
+  $('settings-changed').hidden = n === 0;
+  $('settings-changed-state').textContent = `${count(n)} with changed settings.`;
+  const again = $('reduce-settings-changed');
+  again.disabled = Boolean(action.blocked);
+  again.title = action.blocked ?? '';
+  again.querySelector('.verb').textContent = action.verb;
   renderDraft($('draft'), changed, problem ? `${problem}.` : '');
-  // The file holds the settings in force, so it waits for Apply or Discard.
-  const download = document.querySelector('[data-file="settings.yaml"]');
-  download.disabled = changed;
-  download.title = changed ? `${action.blocked} first.` : '';
   const offer = (node) =>
     node.column
       ? h(

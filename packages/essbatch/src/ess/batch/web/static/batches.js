@@ -1,6 +1,7 @@
-// The Batches view: the list of batches and the form "New batch"; and what
-// the page says of a batch in several regions: where its rows come from, its
-// unmet needs, its counts as pills.
+// The Batches view: the list of batches, their number on the button of the
+// view, and the form "New batch"; and what the page says of a batch in
+// several regions: where its rows come from, its unmet needs, its counts as
+// pills.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
@@ -40,19 +41,11 @@ function wireBatches(page) {
 // batch.
 function showBatches(listed) {
   view.batchData = listed;
-  showNames(listed);
+  $('workspace-title').textContent = listed.workspace;
+  $('workspace-title').hidden = !listed.workspace;
   $('n-batches').textContent = listed.rows.length;
   drawBatches();
   drawFollowChoice();
-}
-
-// Shows the application in the header, the workspace as the heading of the
-// Batches view, and both in the browser tab.
-function showNames({application, workspace}) {
-  if (application) $('title').textContent = application;
-  $('workspace-title').textContent = workspace;
-  $('workspace-title').hidden = !workspace;
-  document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
 // Where the rows of a batch come from, `from` as `readsOf` returns it, as
@@ -465,4 +458,4 @@ function clearAll() {
   });
 }
 
-export {wireBatches, showBatches, showNames, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, newBatchOf, rowsFrom, unmetLines, pills};
+export {wireBatches, showBatches, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, newBatchOf, rowsFrom, unmetLines, pills};

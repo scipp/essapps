@@ -10,10 +10,10 @@
 // the list of batches, Back or Forward, happens in place (see `show`). The
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
-import {$, h, get, toast} from './dom.js';
-import {batchUrl, batchView, remember, root, shownLabel, verbed, view} from './view.js';
-import {closeNewBatch, drawBatches, drawFormUnmet, openNewBatch, showBatches, showNames, wireBatches} from './batches.js';
-import {expand, renderHeader, renderNetwork, revealShown, wireHeader} from './header.js';
+import {$, h, toast} from './dom.js';
+import {batchUrl, batchView, remember, shownLabel, verbed, view} from './view.js';
+import {closeNewBatch, drawBatches, drawFormUnmet, openNewBatch, showBatches, wireBatches} from './batches.js';
+import {expand, linkHome, renderHeader, renderNetwork, revealShown, showNames, wireHeader} from './header.js';
 import {renderPane, wirePane} from './pane.js';
 import {closeAdd, hasGrid, redrawGrid, renderRows, wireRows} from './rows.js';
 import {Offline, Unshown, changeBatch, changeCount, connect, pageUrl, refresh, request, setPage} from './server.js';
@@ -42,8 +42,7 @@ async function poll(at = changeCount()) {
         document.body.inert = false;
         document.body.classList.add('no-batch');
         showPage('batches', false);
-        if (view.batchData) showNames(view.batchData);
-        else document.title = $('title').textContent = '';
+        showNames(view.batchData);
       }
     } else throw error;
   } finally {
@@ -85,7 +84,7 @@ function render(state) {
   }
   renderHeader(state, first);
   renderRows(state, old);
-  showBatches({application: state.application, workspace: state.workspace, rows: state.batches});
+  showListed({application: state.application, workspace: state.workspace, rows: state.batches});
   renderSubmitErrors(state.submit_errors);
   renderPane(state, first);
 }
@@ -105,7 +104,7 @@ async function countBatches() {
   if (counting || document.hidden) return;
   counting = true;
   const listed = document.body.classList.contains('no-batch') && (await request('batches'));
-  if (listed) showBatches(listed);
+  if (listed) showListed(listed);
   const say = view.page === 'batches' ? showMessage : (text) => console.warn(text);
   view.counts = await request('batches/counts', {say});
   counting = false;
@@ -257,17 +256,15 @@ async function showWorkspace(why = '') {
   if (why) showMessage(why);
   const listed = await request('batches', {kind: 'batches'});
   if (!listed) return;
-  showBatches(listed);
-  if (!view.batchData.rows.length) openNewBatch();
+  showListed(listed);
+  if (!listed.rows.length) openNewBatch();
 }
 
-// The link of the header to the page that lists the workspaces, if the
-// server names one.
-async function linkHome() {
-  const {ok, body} = await get('home', root()).catch(() => ({ok: false}));
-  if (!ok || body.url === null) return;
-  $('home').href = new URL(body.url, root()).href;
-  $('home').hidden = false;
+// The list of batches `listed`, from a state or from api/batches, and the
+// names it states.
+function showListed(listed) {
+  showBatches(listed);
+  showNames(listed);
 }
 
 connect({

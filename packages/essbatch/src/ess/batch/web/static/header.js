@@ -1,8 +1,9 @@
-// The header: the texts and clicks of the network (drawn by network.js), the
-// panel of the node selected, and "+ Export".
-import {$, h, openMenu, redraw} from './dom.js';
+// The header: the link to the workspaces, the application, the texts and
+// clicks of the network (drawn by network.js), the panel of the node
+// selected, and "+ Export"; and the title of the browser tab.
+import {$, get, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {batchUrl, countsOf, readsOf, remember, shownLabel, totalOf, view} from './view.js';
+import {batchUrl, countsOf, readsOf, remember, root, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
 import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
@@ -14,6 +15,23 @@ let show;
 
 function wireHeader(page) {
   ({choose, show} = page);
+}
+
+// The link to the page that lists the workspaces, if the server names one.
+async function linkHome() {
+  const {ok, body} = await get('home', root()).catch(() => ({ok: false}));
+  if (!ok || body.url === null) return;
+  $('home').href = new URL(body.url, root()).href;
+  $('home').hidden = false;
+}
+
+// The application in the header, and the workspace and the application in the
+// browser tab, as the list of batches `listed` states them; both blank while
+// no list has arrived (null).
+function showNames(listed) {
+  const {application = '', workspace = ''} = listed ?? {};
+  if (application || !listed) $('title').textContent = application;
+  document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
 // At most this many labels of batches shown are stored, the latest first.
@@ -257,4 +275,4 @@ async function makeExport(method) {
   if ((await show(batchUrl(made.label), 'rows', 'pushState')) && view.state.settings_problem) showTab('settings');
 }
 
-export {wireHeader, renderHeader, renderNetwork, expand, revealShown};
+export {wireHeader, linkHome, showNames, renderHeader, renderNetwork, expand, revealShown};
