@@ -232,10 +232,6 @@ function render(state) {
     }
     document.body.classList.remove('no-batch');
     document.body.inert = false;
-    if (settingsIfRejected === changes) {
-      settingsIfRejected = -1;
-      if (state.settings_problem) showTab('settings');
-    }
   }
   shownNow(state.label, state.batches);
   renderNetwork();
@@ -632,16 +628,13 @@ function exportMenu(methods) {
 
 // Makes the export batch of the batch shown by `method`, and shows it: in
 // the tab Settings if its settings are rejected, such as without an owner.
-let settingsIfRejected = -1; // the change of batch after which to check
 async function makeExport(method) {
   document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
   expand(false);
   const page = here;
   const made = await queued(() => request('exports', {body: {method}, page}));
   if (!made || page !== here) return;
-  const shown = show(batchUrl(made.label), 'rows', 'pushState');
-  settingsIfRejected = changes;
-  await shown;
+  if ((await show(batchUrl(made.label), 'rows', 'pushState')) && view.state.settings_problem) showTab('settings');
 }
 
 // The list of batches, with their counts or why a count failed.
@@ -735,7 +728,8 @@ function choose(label) {
 // sort are those stored for the batch; forms, menus, dialogs and messages
 // close; a response that would draw the batch before is dropped (`changes`,
 // and `sent` for each `kind`). The page ignores clicks (`inert`) until the
-// first state is drawn.
+// first state is drawn. Resolves once the first state is drawn, to whether
+// the page shows it: false after a later change of batch, or without a batch.
 async function show(url, page, how) {
   document.activeElement?.blur();
   const at = ++changes;
@@ -744,7 +738,7 @@ async function show(url, page, how) {
   if (how) history[how](null, '', url);
   if (!shownLabel()) {
     const home = await fetch(location.href).catch(() => null);
-    if (at !== changes) return;
+    if (at !== changes) return false;
     if (home?.redirected) history.replaceState(null, '', home.url);
   }
   here = location.href;
@@ -759,8 +753,9 @@ async function show(url, page, how) {
   $('batch-problem').textContent = '';
   showPage(page ?? view.page);
   drawBatches();
-  if (shownLabel()) poll();
+  if (shownLabel()) await poll(at);
   else showWorkspace();
+  return at === changes && view.state !== null;
 }
 
 // The form "New batch". api/sources lists what a batch can be made from, by

@@ -312,6 +312,7 @@ The server decides which needs are unmet, from the state of each batch (`RowStat
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
+`show` resolves once the first state of the new batch is drawn, so that its caller can act on that state, such as opening the tab Settings of a new export batch.
 After the removal of an export batch the page shows the batch it read, if that is still listed, else the root.
 `showPage` stores the view in the state of the entry of the history, so that Back after a click on a batch returns to the view left. A click on the batch shown adds an entry with the same URL.
 The grids stay and receive the rows and columns of the new batch.
