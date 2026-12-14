@@ -175,6 +175,7 @@ Each module starts with its rule; a module imports only modules below it in this
 | Module | Rule |
 |---|---|
 | `app.js` | the page of a batch: starts it, changes the batch and the view shown, polls, draws the state |
+| `header.js` | the header: the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export" |
 | `pane.js` | the right pane: its four tabs, each about the batch shown or the rows selected |
 | `batches.js` | the Batches view: the list of batches and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
 | `view.js` | the state of the page that more than one module reads, what it stores per browser tab, and the URLs of the page; no element of the page |
