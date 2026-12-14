@@ -74,12 +74,14 @@ const CHIPS = ['all', 'ready', 'running', 'done', 'settings changed', 'outdated'
 // The rows of the batch `label` by status, in the order of `CHIPS`, without
 // 'all' and without statuses of no row. They come from the state for the
 // batch shown, which is newer, else from the last count of the batches. Null
-// while that count failed, and for another batch that it could not count.
+// for another batch while that count failed or could not count it.
 function countsOf(label) {
-  if (!view.counts) return null;
-  const n = label === view.state?.label ? view.state.counts : view.counts.rows[label];
+  const n = label === view.state?.label ? view.state.counts : view.counts?.rows[label];
   return n ? Object.fromEntries(CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => [s, n[s]])) : null;
 }
+
+// The number of rows of the counts `n` of `countsOf`; 0 for null.
+const totalOf = (n) => Object.values(n ?? {}).reduce((sum, k) => sum + k, 0);
 
 // Where the rows of `batch` come from, as data: the name of its row source,
 // and the label and title of the batch of each read, null for a removed one.
@@ -104,4 +106,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, readsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};

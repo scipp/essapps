@@ -1,6 +1,6 @@
 // The Rows view: the toolbar, the chips, the grid of rows and its footer,
 // their dialogs, and the Files menu.
-import {$, h, openMenu, query} from './dom.js';
+import {$, h, openMenu, query, redraw} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
@@ -347,25 +347,29 @@ function renderSelection() {
 // The entries "Download results as ..." of the menu Files, one per format:
 // the results of the rows selected, else of all rows.
 function renderResultFiles() {
-  const rows = view.selected.length ? selectedRows() : view.state.rows;
-  const done = rows.filter((row) => row.result);
+  const done = resultRows().filter((row) => row.result);
   const old = done.filter((row) => row.result === 'outdated').length;
   const which = view.selected.length ? 'selected' : 'all';
-  const said = `${done.length} ${which}${old ? `, ${old} outdated` : ''}`;
   const formats = view.state.downloads;
   $('results-heading').hidden = !formats.length;
-  $('results-downloads').replaceChildren(
+  redraw($('results-downloads'), {formats, said: `${done.length} ${which}${old ? `, ${old} outdated` : ''}`, none: done.length === 0}, drawResultFiles);
+}
+
+const resultRows = () => (view.selected.length ? selectedRows() : view.state.rows);
+
+function drawResultFiles(el, {formats, said, none}) {
+  el.replaceChildren(
     ...formats.map((format) =>
       h(
         'button',
         {
           type: 'button',
-          'data-format': format.name,
+          'data-key': format.name,
           title: format.description,
-          disabled: done.length === 0,
+          disabled: none,
           onclick: () => {
             $('files').querySelector('.menu-items').hidden = true;
-            downloadResults(rows, format.name);
+            downloadResults(resultRows(), format.name);
           },
         },
         `Download results as ${format.title} `,

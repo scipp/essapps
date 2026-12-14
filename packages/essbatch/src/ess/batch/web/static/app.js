@@ -114,9 +114,10 @@ function render(state) {
 // needs of the form "New batch". The next count starts 2 s after the response
 // to the one before, since the server reads the state of
 // every batch for a count, and the pages and Follow wait meanwhile. A failed
-// count shows no counts, and says why only in the Batches view: elsewhere
-// in the console. A page that shows no batch also loads the list with each
-// count. Nothing counts while the browser tab is hidden.
+// count shows no counts of the batches other than the one shown, and says why
+// only in the Batches view: elsewhere in the console. A page that shows no
+// batch also loads the list with each count. Nothing counts while the browser
+// tab is hidden.
 let counting = false; // whether a count is on its way
 let nextCount; // the timer of the next count
 async function countBatches() {

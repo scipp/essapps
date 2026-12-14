@@ -201,7 +201,7 @@ redraw(el, data, draw);
 //   data-key, it moves to the element of that key that draw made
 ```
 
-So a poll that changes nothing keeps the focus, an open menu and a text selection, and a poll that changes something keeps the focus on the element of the same key.
+So a state that changes nothing that a region shows keeps the focus, an open menu and a text selection in the region, and a state that changes something keeps the focus on the element of the same key.
 The rule that keeps this correct: `draw` shows nothing but `data`, and only `redraw` writes the children of `el`.
 A handler that `draw` attaches may read the state when it runs.
 A value that a region shows and leaves out of its data stays stale after a poll.

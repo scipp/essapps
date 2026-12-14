@@ -92,19 +92,22 @@ function renderSettings(state) {
 // the page polls.
 function renderBatch(state) {
   const {header, label} = state;
-  const from = rowsFrom(readsOf(state.batches.find((b) => b.label === label), state.batches));
   const fixed = {
-    Workflow: [header.workflow],
-    'Rows from': from,
-    Columns: [state.columns.map((c) => c.title).join(', ')],
-    Label: [label],
+    workflow: header.workflow,
+    from: readsOf(state.batches.find((b) => b.label === label), state.batches),
+    columns: state.columns.map((c) => c.title).join(', '),
+    label,
   };
-  const shownFixed = Object.entries(fixed).filter(([, nodes]) => nodes.length > 0);
-  $('batch-fixed').replaceChildren(...shownFixed.flatMap(([name, nodes]) => [h('dt', {text: name}), h('dd', {}, ...nodes)]));
+  redraw($('batch-fixed'), fixed, drawFixed);
   redraw($('batch-form'), {at: changeCount(), title: state.title, description: header.description}, (form, shown) => {
     form.elements.title.value = shown.title;
     form.elements.description.value = shown.description;
   });
+}
+
+function drawFixed(dl, f) {
+  const facts = [['Workflow', [f.workflow]], ['Rows from', rowsFrom(f.from)], ['Columns', [f.columns]], ['Label', [f.label]]];
+  dl.replaceChildren(...facts.filter(([, nodes]) => nodes.length > 0).flatMap(([name, nodes]) => [h('dt', {text: name}), h('dd', {}, ...nodes)]));
 }
 
 // What the tab "Batch" says of the outputs of the batch shown: an export

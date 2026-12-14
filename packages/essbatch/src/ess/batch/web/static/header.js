@@ -2,7 +2,7 @@
 // panel of the node selected, and "+ Export".
 import {$, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {batchUrl, countsOf, readsOf, remember, shownLabel, view} from './view.js';
+import {batchUrl, countsOf, readsOf, remember, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
 import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
@@ -80,7 +80,7 @@ function nodeText({batch, placeholder}) {
     return {title: `+ ${placeholder.workflow}`, detail: after ? `after ${after}` : ''};
   }
   const n = countsOf(batch.label);
-  const total = Object.values(n ?? {}).reduce((sum, k) => sum + k, 0);
+  const total = totalOf(n);
   const uncounted = counts?.failed[batch.label];
   const read = batch.export && titleOf(Object.values(batch.upstream)[0]);
   const words = n === null ? '' : total ? Object.entries(n).filter(([s]) => s !== 'failed').map(([s, k]) => `${k} ${s}`).join(' · ') : 'no rows';
@@ -175,7 +175,7 @@ function panelOf({key, batch, placeholder}) {
       title: `+ ${placeholder.workflow}`,
       workflow: 'not made yet',
       of: key === EXPORT ? after.title : null,
-      source: key === EXPORT ? null : [placeholder.source, after?.title ?? null],
+      source: key === EXPORT ? null : `${placeholder.source}${after ? ` of ${after.title}` : ''}`,
       unmet: counts?.unmet[placeholder.spec] ?? [],
     },
     actions: key === EXPORT ? {exports: state.export_methods} : {make: [placeholder.spec, placeholder.after]},
@@ -189,7 +189,7 @@ function drawFacts(el, f) {
       h('div', {class: 'panel-head'}, h('h2', {text: f.title}), h('span', {class: 'workflow', text: f.workflow})),
       f.from && fact('Rows from', ...rowsFrom(f.from)),
       f.of && fact('Of', f.of),
-      f.source && fact('Rows from', f.source[0], f.source[1] ? ` of ${f.source[1]}` : ''),
+      f.source && fact('Rows from', f.source),
       f.proposal && fact('Proposal', f.proposal),
       f.summary && fact('Summary', f.summary),
       f.counts && h('div', {class: 'panel-counts'}, pills(f.counts)),

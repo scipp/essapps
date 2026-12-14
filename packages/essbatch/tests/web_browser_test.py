@@ -1429,21 +1429,34 @@ def test_the_rows_are_counted_every_two_seconds_in_each_view(
 
 
 def test_a_count_that_fails_says_why_in_the_batches_view_and_shows_no_counts(
-    page: Any,
+    page: Any, second: str
 ) -> None:
     page.click('[data-view=batches]')
-    page.wait_for_selector('#batches .pill')
+    other = '#batches tr:not([aria-current]) .pill'
+    page.wait_for_selector(other)
 
     refused = {'message': 'Cannot count.'}
     page.route('**/api/batches/counts', lambda r: r.fulfill(status=422, json=refused))
 
     page.wait_for_selector('#message:has-text("Cannot count.")')
+    page.wait_for_selector(other, state='detached')
     assert page.is_visible('#message')
-    assert page.locator('#batches .pill').count() == 0
+    assert page.locator('#batches tr[aria-current] .pill').count() > 0
     page.unroute('**/api/batches/counts')
-    page.wait_for_selector('#batches .pill')
+    page.wait_for_selector(other)
     assert all('status of 422' in e for e in page.errors)
     page.errors.clear()
+
+
+def test_the_pill_of_the_batch_shown_states_its_count_before_the_first_count(
+    browser: Any, url: str
+) -> None:
+    page = watched(browser)
+    stop(page, 'batches/counts')
+    page.goto(url)
+
+    page.wait_for_selector('#network .shown .n:text-is("3")')
+    page.close()
 
 
 def test_a_batch_that_could_not_be_counted_shows_why_in_its_row(page: Any) -> None:
@@ -4274,6 +4287,22 @@ def test_the_files_menu_downloads_the_results_of_the_rows_selected(
     first.locator('input').click()
 
     assert downloaded(page, 'scipp HDF5') == [key]
+
+
+def test_the_focus_on_a_download_stays_while_a_state_changes_its_count(
+    page: Any, batch: Batch, client: Client
+) -> None:
+    client.wait(batch.reduce(['1']))
+    page.click('#files .menu-button')
+    button = '#results-downloads button'
+    page.wait_for_selector(f'{button}:not([disabled]) small:text-is("1 all")')
+    page.focus(button)
+
+    client.wait(batch.reduce(['2']))
+
+    page.wait_for_selector(f'{button} small:text-is("2 all")')
+    assert page.is_visible('#files .menu-items')
+    assert page.evaluate(f'document.activeElement.matches("{button}")')
 
 
 def test_the_files_menu_of_an_export_batch_offers_no_download_of_results(

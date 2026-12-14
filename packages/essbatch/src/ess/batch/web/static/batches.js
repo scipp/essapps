@@ -4,7 +4,7 @@
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -114,7 +114,7 @@ function drawBatches() {
     else row.removeAttribute('aria-current');
     const n = countsOf(label);
     const [, number, status] = row.cells;
-    redraw(number, n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '', (td, text) => (td.textContent = text));
+    redraw(number, n ? count(totalOf(n)) : '', (td, text) => (td.textContent = text));
     redraw(status, {failed: view.counts?.failed[label] ?? null, n}, (td, {failed, n}) => {
       td.className = failed ? 'bad' : '';
       td.replaceChildren(failed ?? '', ...pills(n ?? {}));
