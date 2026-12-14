@@ -139,7 +139,7 @@ sequenceDiagram
             server-->>page: the State
         end
     end
-    loop 2 s after each answer, while the Batches view is shown and the browser tab is visible
+    loop 2 s after each answer, while the browser tab is visible
         page->>server: GET api/batches/counts
         server-->>page: the rows of each batch by status, or why they cannot be counted; summaries; placeholders
         page->>server: GET api/map, in the Batches view only
@@ -171,7 +171,7 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 ## The browser
 
-`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `dom.js` (the element helper, the calls of the API and the toast).
+`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `map.js` (the map of the workflows), `network.js` (the network of the header), `dom.js` (the element helper, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
 The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
@@ -196,14 +196,34 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown, in the header network (`State.network`).
-The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches placed under it (below).
+The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu.
+
+The network draws each batch of the workspace as a pill in the column of its workflow, as the map of the workflows places them (`State.network.columns`); the export batches share the column after all others.
+An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`); within one column it goes from the bottom of one pill to the top of the other.
+A pill states the title of its batch and its count of rows, and below them the summary of the batch (`App.summaries`), else its counts in words, such as `7 done · 2 ready`.
+An export batch counts its rows done of all its rows, such as `3/9`, and leaves out the title of its batch read: "Files export 2" for "I(Q): Files export 2".
+A dashed pill "+ Plain" is a placeholder of a batch not made yet, as `api/batches/counts` lists them (`Placeholder`), with a dashed arrow from the batch that it would read.
+The placeholder "+ Export" follows the batch shown, in the column of the export batches, if **+ Export** offers a method (`State.export_methods`).
+
+The *chain* of the batch shown holds the batches that it reads, directly or through others, the batch shown, and the path downstream (below); its arrows have the accent colour.
+In each column the batches of the chain come first, in the order of the chain. The other batches start in the row after the chain, by workflow in the order of the list, then the placeholders. "+ Export" takes the first row.
+Collapsed, the header is as tall as the rows of the chain, normally one row of 48 px, and shows only them. Expanded, it drops down over the page with every row, without moving the page, and a panel under the views shows the node selected:
+
+| Click on | Collapsed | Expanded |
+|---|---|---|
+| the batch shown | expands, selects it | selects it; once selected, collapses |
+| another batch | shows it | selects it |
+| "+ Export" | expands, selects it | selects it |
+| a batch, twice | — | shows it |
+
+Escape collapses the network, or first closes an open menu. Enter and Space act as a click.
+The panel of a batch states its title, workflow, "Rows from" as the list does, proposal, summary, a chip per status, and description. **Show rows** shows the batch, and is disabled as "Shown" for the batch shown in the Rows view; the batch shown also has **+ Export**.
+The panel of a placeholder states the row source and the batch that it would read. **New batch…** opens the form "New batch" of the Batches view with the workflow, the source and the batch read chosen; the panel of "+ Export" has **+ Export**.
+In a narrow window the network scrolls sideways, and the Files menu stays.
+
 A batch reads those of `Intake.upstream`.
-It is one level after the last level of the batches of the chain that it reads, so a batch upstream that reads none of them is on the first level.
+Of the batches upstream in the chain, a batch is one level after the last level of the batches of the chain that it reads, so a batch that reads none of them is on the first level.
 A read that would close a cycle does not count.
-The page computes the levels from `BatchRow.upstream` and draws them.
-An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
-The batches of one level upstream show side by side without an arrow, since neither reads the other.
 
 A batch is *placed under* the batch that it reads on the last level of its own chain, or under the first of them in the order of its reads if several are there.
 A batch that reads no batch, or only removed ones, is placed under none.
@@ -213,26 +233,18 @@ The server computes where each batch is placed (`chain.placed_under`), and the l
 
 - The list holds each batch, then the batches placed under it, indented one step deeper, depth first. Batches placed under the same batch are in the order of their labels.
 - Downstream, the chain holds a batch placed under the batch shown, a batch placed under that one, and so on, until a batch has none placed under it. Of several batches placed under one batch, the chain takes the one shown latest in this tab, else the first in the order of the list.
-- A batch of the chain has a caret if other batches are placed with it, that is, under the batch that it is placed under. The caret opens a menu of all these batches, its own marked; the title stays its link. Where the workflows of the entries differ, each entry states its own.
 
 So a click on a batch of the chain changes which batch is shown and keeps the chain: from `Runs → I(Q) 2 → Subtracted 2`, a click on Runs keeps the three, and a click on I(Q) 2 returns to the start.
 The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
-The page picks the path from `BatchRow.placed_under`, so the chain is right when the page loads.
-An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
-It is no step of the chain downstream, has no caret and is in no menu of a caret, since it is no alternative to the batches placed with it: the header shows it as a chip after its batch read (below).
-A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
+An export batch is placed by the same rule, and comes first among the batches placed under its batch read.
+It is no step of the chain downstream, since it is no alternative to the other batches placed under its batch read: the chain of an export batch ends with it.
+A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads is in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
-The chain stays in the Batches view, so that a click returns to the batch, and its titles shorten so that the Files menu stays in a narrow window.
-A title before a caret shortens to 3em and no further, so that the caret stays whole. The batches downstream go from the end of the chain. The batch shown shortens last: first its count of rows goes, then its title shortens.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
-A click on a batch, in the list, on the map or in the chain, shows its rows.
-After the chain, the header has a chip per export batch of the batch shown, with the count of its rows done, such as 5/9, and the control **+ Export**.
-A chip shows the title of its batch without the title of the batch read before it, such as "Files export 2" for "I(Q): Files export 2", and the whole title otherwise; so does the header of the export batch.
+A click on a batch, in the list, on the map or in the collapsed network, shows its rows.
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
-The levels and the path downstream of the chain leave out export batches; an export batch shows the chain of its batch read, then its own chip, and no **+ Export**.
-More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**, each after a "+". A chip ends its title in an ellipsis and keeps its count.
 In the list of batches, "Rows from" of an export batch states its method, such as "Files export of I(Q)".
 
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
@@ -264,7 +276,7 @@ The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are se
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view and the tab (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and whether the network is expanded (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## The map of the workflows
 

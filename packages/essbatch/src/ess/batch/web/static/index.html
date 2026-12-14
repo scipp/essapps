@@ -13,18 +13,15 @@
 <body>
   <div class="offline" id="offline" role="alert" hidden></div>
   <header class="top">
-    <a class="home" id="home" hidden>Workspaces</a>
-    <h1 id="title">Batch reduction</h1>
-    <nav class="views" aria-label="View">
-      <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
-    </nav>
-    <span class="within" aria-hidden="true">›</span>
-    <nav class="chain" id="chain" aria-label="Chain of batches">
-      <ol>
-        <li class="step" id="chain-shown"><span class="arrow" aria-hidden="true">→</span><div class="split placed-with" id="shown-placed-with"><button type="button" class="batch" data-view="rows" aria-pressed="true" aria-current="page"><span class="batch-title" id="shown-batch"></span> <span class="proposal" id="shown-proposal"></span> <span class="n"><span id="n-rows"></span> <span id="n-rows-unit"></span></span></button></div></li>
-      </ol>
-      <div class="exports" id="exports" hidden></div>
-    </nav>
+    <div class="lead">
+      <a class="home" id="home" hidden>Workspaces</a>
+      <h1 id="title">Batch reduction</h1>
+      <nav class="views" aria-label="View">
+        <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
+      </nav>
+    </div>
+    <nav class="network" id="network" aria-label="Batches of the workspace"></nav>
+    <aside class="network-panel" id="network-panel" aria-label="Selected in the network" hidden></aside>
     <span class="spacer"></span>
     <span class="folder" id="folder" title="Data folder"></span>
     <div class="menu" id="files">
