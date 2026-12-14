@@ -220,8 +220,7 @@ def is_export_record(record: Record) -> bool:
     spec (:func:`export_spec_name`). Its outputs are what it exported, so they
     are never cleared (:func:`~.reduction.clear_records`).
     """
-    prefixes = tuple(export_spec_name('', method) for method in EXPORT_METHODS)
-    return record.spec.name.startswith(prefixes)
+    return record.spec.name.startswith(EXPORT_SPEC_PREFIXES)
 
 
 def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
@@ -262,6 +261,10 @@ def exported_output(spec: WorkflowSpec[Any, Any]) -> str | None:
 def export_spec_name(spec: str, method: ExportMethod) -> str:
     """The name of the export spec of the spec named ``spec`` by ``method``."""
     return f'export-{method}-{spec}'
+
+
+EXPORT_SPEC_PREFIXES = tuple(export_spec_name('', m) for m in EXPORT_METHODS)
+"""What the name of an export spec starts with, per export method."""
 
 
 def export_source_name(spec: str) -> str:

@@ -1788,13 +1788,10 @@ function showTab(name) {
   if (tab === 'result' && !$('plot').hidden) plots().forEach((plot) => Plotly.Plots.resize(plot));
 }
 
-// No upload to SciCat is asked for here: a row of a catalogue export is final
-// once exported, and one that is not final refers to another result, which
-// is a change of a column, so it has status outdated.
 function reduceSettingsChanged() {
   const n = view.state.action.settings_changed;
   const question = `${view.state.action.verb} the ${count(n)} with changed settings again, with the settings now?`;
-  if (confirm(question)) act('reduce', {which: 'settings changed'});
+  if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
 }
 
 // The number of rows that each entry of the menu of the primary button reduces.

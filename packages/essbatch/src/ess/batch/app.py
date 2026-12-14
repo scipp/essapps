@@ -25,6 +25,7 @@ from ess.spec import Binding, WorkflowSpec
 
 from .export import (
     EXPORT_METHODS,
+    EXPORT_SPEC_PREFIXES,
     CatalogueExport,
     ExportMethod,
     FilesExport,
@@ -70,8 +71,7 @@ class Bound:
     bindings: list[Binding[Any, Any] | RecordBinding]
     exports: Path
     """
-    The exports root. A files export writes a row into ``exports/<label>/<key>``,
-    and removing its batch deletes ``exports/<label>``.
+    The exports root (batch.md, "Exports").
     """
     catalogue: Callable[[str], Catalogue] | None
     """Returns the catalogue of a proposal; ``None``: no export to the catalogue."""
@@ -203,6 +203,13 @@ class App:
             exported = self.export_sources
         except ValueError as error:
             raise ValueError(f'description_templates: {error}') from None
+        for binding in self.bindings:
+            if binding.spec.name.startswith(EXPORT_SPEC_PREFIXES):
+                raise ValueError(
+                    f'bindings: {binding.spec.name} starts like the name of an '
+                    'export spec, which the batch layer makes; name the spec '
+                    'otherwise'
+                )
         if taken := sorted(set(self.sources) & set(exported)):
             raise ValueError(
                 f'sources: {", ".join(taken)} is the name of an export source, '

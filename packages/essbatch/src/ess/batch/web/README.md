@@ -348,7 +348,7 @@ A parent that mounts batch apps while it runs, as the launch app does, enters th
 
 `create_launch_app(Launcher(root, app, allowed=...))` serves at `/` the list of the workspaces of `root` and the form "New workspace".
 The application (`ess.batch.App`) gives the bindings, the first batches and what the pages show; the server gives the file sources it allows (`ess.batch.file_sources`).
-Once the launcher opened a workspace with `app.bind(...).bindings`, `pages_of(app, client, definitions, header, bound)` makes its `Pages`.
+Once the launcher opened a workspace with `bound = app.bind(...)` and `bound.bindings`, `pages_of(app, client, definitions, header, bound)` makes its `Pages`.
 So the launch page knows no instrument.
 `python -m ess.batch.web MODULE:APP ROOT` serves it.
 The header of each batch page links back to the launch page (`create_app(pages, home=...)`).

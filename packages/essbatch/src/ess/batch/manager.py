@@ -323,8 +323,9 @@ class BatchManager:
 
     def remove(self, label: str, *, clear: bool = False) -> Path | None:
         """
-        Remove the batch of ``label`` and every entry of the label; the folder
-        of the files that it exported, if it deleted one.
+        Remove the batch of ``label`` and every entry of the label. Returns
+        the folder of the files that it exported if it deleted one, else
+        ``None``.
 
         Its records stay, and running ones keep running. A ``Batch`` of the
         label returned before must not be used after: it would write its
@@ -340,7 +341,8 @@ class BatchManager:
 
         Raises ``ValueError``, and removes nothing, if the batch is an export
         batch to files and a record of it is pending, since that record would
-        write into the folder again.
+        write into the folder again. An export that was cancelled after its
+        write started still writes its folder.
         """
         if label not in self._headers and label not in self.definitions.labels():
             raise KeyError(label)
@@ -349,8 +351,8 @@ class BatchManager:
             records = self.client.records(label=label)
             if Status.PENDING in self.client.status(records):
                 raise ValueError(
-                    f'{label}: an export of the batch has not ended; cancel it, '
-                    'or wait until it ends'
+                    f'{label}: an export of the batch has not ended; '
+                    'remove the batch once it ends'
                 )
         if clear:
             self._clear(self.client.records(label=label))
@@ -375,6 +377,7 @@ class BatchManager:
         if self._exports is None:
             return None
         try:  # a batch that cannot be read is removed all the same
+            check_label(label)
             template = SETTINGS.load(self.definitions, label)
             spec = None if template is None else self.spec_named(template.spec.name)
         except ValueError:

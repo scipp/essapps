@@ -974,6 +974,7 @@ export.reduce(['60339', '60340'])                  # one dataset per row
 ```
 
 The batch layer makes an export spec per export method of each spec bound with an output of a group type that no other output of it has, such as `loki-iofq` with `iofq`: `export-files-loki-iofq` and `export-catalogue-loki-iofq`.
+`App` raises `ValueError` for a binding whose spec name starts with `export-files-` or `export-catalogue-`.
 Its row source `export-loki-iofq` reads the batch exported as `results`, and makes a row per row with status `done` or `settings changed`, keyed alike.
 It fills `result`, a reference to the result; `name`, the note `name` of the row read, or empty; and `about`, the description template of the spec filled per row, or empty.
 The parameter `name` names the row on the page (`table.row_names`), so the grid shows it as Name and not as a column; an empty `name` names a row by its key.

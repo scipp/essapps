@@ -50,7 +50,7 @@ from ess.apps.records import Record, SpecId, Status, Template
 from ess.spec import WorkflowSpec, dot
 
 from . import frames
-from .app import App, imported, imported_app
+from .app import App, Bound, imported, imported_app
 from .auto import Step
 from .definition import DefinitionWriteError, FolderDefinitions, Header, template_of
 from .export import (
@@ -371,24 +371,20 @@ def _catalogue(name: str) -> Callable[[str], Any]:
     return make
 
 
-def _the_catalogue(given: _Context, proposal: str) -> Catalogue | None:
+def _catalogue_of(name: str, make: Callable[[str], Any], proposal: str) -> Catalogue:
     """
-    The catalogue that the function of ``--catalogue`` returns for
-    ``proposal``, ``None`` without one; ``_UsageError`` if it returns another
-    thing.
+    The catalogue that ``make``, the function of ``--catalogue name``, returns
+    for ``proposal``; ``_UsageError`` if it returns another thing.
     """
-    args = given.args
-    if args.catalogue is None:
-        return None
     from ess.apps.scicat import Catalogue  # the extra scicat
 
     try:
-        catalogue = _catalogue(args.catalogue)(proposal)
+        catalogue = make(proposal)
     except Exception as error:  # a real catalogue logs in, and may fail to
-        raise _CommandError(f'{args.catalogue}: {error_text(error)}') from None
+        raise _CommandError(f'{name}: {error_text(error)}') from None
     if not isinstance(catalogue, Catalogue):
         raise _UsageError(
-            f'{args.catalogue} gave a {type(catalogue).__name__}, not a catalogue '
+            f'{name} gave a {type(catalogue).__name__}, not a catalogue '
             '(ess.apps.scicat.Catalogue)'
         )
     return catalogue
@@ -407,12 +403,12 @@ class _Context:
     """
     What a command runs with: its arguments, the application of ``-a`` if
     the command needs it, and the client and definitions of the folder and
-    its exports root, if the command opens it.
+    the application bound for it, if the command opens it.
     """
 
     args: argparse.Namespace
     application: App | None = None
-    folder: tuple[Client, FolderDefinitions, Path] | None = None
+    folder: tuple[Client, FolderDefinitions, Bound] | None = None
 
     @property
     def app(self) -> App:
@@ -426,6 +422,12 @@ class _Context:
             raise RuntimeError('the command does not open the folder')
         return self.folder[0]
 
+    @property
+    def bound(self) -> Bound:
+        if self.folder is None:
+            raise RuntimeError('the command does not open the folder')
+        return self.folder[2]
+
     @functools.cached_property
     def manager(self) -> BatchManager:
         """
@@ -435,9 +437,12 @@ class _Context:
         """
         if self.folder is None:
             raise RuntimeError('the command does not open the folder')
-        client, definitions, exports = self.folder
+        client, definitions, bound = self.folder
         return BatchManager(
-            client, definitions=definitions, staged=self.app.staged, exports=exports
+            client,
+            definitions=definitions,
+            staged=self.app.staged,
+            exports=bound.exports,
         )
 
     def batch(self, label: str) -> Batch:
@@ -530,7 +535,7 @@ def _catalogue_files(given: _Context, proposal: str) -> list[dict[str, Any]]:
         raise _UsageError('give READ, or the catalogue with -c to list its files')
     if proposal == 'local':
         raise _UsageError('give --proposal, whose files the catalogue lists')
-    catalogue = _the_catalogue(given, proposal)
+    catalogue = _catalogue_of(args.catalogue, _catalogue(args.catalogue), proposal)
     from ess.apps.scicat import ScicatFiles, scan_catalogue  # the extra scicat
 
     try:
@@ -967,7 +972,8 @@ def _export_batch(given: _Context) -> pd.DataFrame:
     if args.to == 'catalogue':
         from ess.apps.scicat import principal_investigator
 
-        catalogue = _the_catalogue(given, client.proposal)  # -c: _export_batch_check
+        make = given.bound.catalogue  # -c: _export_batch_check
+        catalogue = _catalogue_of(args.catalogue, make, client.proposal)
         contact = principal_investigator(catalogue, client.proposal)
     export_label = args.as_label or f'{label}-{args.to}'
     if export_label in manager.headers():
@@ -2066,7 +2072,7 @@ def _opened(given: _Context, command: _Command) -> _Result:
     except RuntimeError as error:  # another process holds the folder
         raise _CommandError(str(error)) from None
     with client:
-        opened = (client, definitions, bound.exports)
+        opened = (client, definitions, bound)
         return command.run(_Context(args, given.app, opened))
 
 
