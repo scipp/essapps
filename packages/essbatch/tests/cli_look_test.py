@@ -9,20 +9,14 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
-from ess.batch import (
-    BatchManager,
-    FolderDefinitions,
-    Intake,
-)
+from ess.batch import FolderDefinitions
 from ess.batch.cli import main
 from ess.batch.definition import TABLE
 from ess.batch.table import read_text
 from ess.batch.templates import load_template
-from ess.batch.web.pages import Pages
 from ess.batch.workflow_map import BatchChoice, WorkflowMap
 
 from ess.apps import Template
-from ess.apps.folder import open_folder
 from ess.spec import edges
 
 from .conftest import (
@@ -407,18 +401,16 @@ def test_map_names_the_batch_that_the_source_of_a_batch_reads(
     assert toy.endswith('  batches  chain\n  reads    found reads find (cli-find)')
 
 
-def test_map_as_json_is_the_map_of_the_page(mapping: list[str], folder: Path) -> None:
+def test_map_as_json_names_the_batches_by_label_and_title(
+    mapping: list[str], folder: Path
+) -> None:
     assert find(mapping, folder) == 0
     out = folder / 'map.json'
 
     assert main([*mapping, '--json', 'map', '-o', str(out)]) == 0
 
-    module = import_module('cli_toys_batch_files')
-    with open_folder(folder, module.MAP_APP.bindings) as client:
-        manager = BatchManager(client, definitions=FolderDefinitions(folder))
-        page = Pages(Intake(manager, sources=module.MAP_APP.sources)).map()
-    assert WorkflowMap.model_validate_json(out.read_text()) == page
-    assert [u.batches for n in page.nodes for u in n.unmet] == [
+    mapped = WorkflowMap.model_validate_json(out.read_text())
+    assert [u.batches for n in mapped.nodes for u in n.unmet] == [
         [BatchChoice(label='find', title='find')]
     ]
 

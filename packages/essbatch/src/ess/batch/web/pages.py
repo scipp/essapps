@@ -43,7 +43,6 @@ from ..source import FilesTable, Range, RowSource, can_fill, can_read, columns_r
 from ..table import read_table
 from ..workflow_map import (
     Param,
-    WorkflowMap,
     batch_choices,
     readable,
     spec_links,
@@ -74,6 +73,7 @@ from .models import (
     SourceChoice,
     SourceRows,
     SpecChoice,
+    UnmetNeed,
 )
 from .page import Page
 from .tempfiles import read_file
@@ -517,14 +517,6 @@ class Pages:
             given = [choice(n, s) for n, s in self.intake.sources.items()]
             return [c for c in given if c.specs] + [choice(None, None)]
 
-    def map(self) -> WorkflowMap:
-        """
-        The map of the specs bound, with the row sources and the batches of
-        each (:func:`~ess.batch.workflow_map.workspace_map`).
-        """
-        with self.lock:
-            return workspace_map(self.intake)
-
     def givers(self, name: str) -> dict[str, list[str]]:
         """
         The titles of the workflows whose outputs may fill each position in
@@ -723,7 +715,7 @@ class Pages:
     def counts(self) -> BatchCounts:
         """
         The number of rows of each batch by status, the summary line of each
-        batch whose spec has one, and the placeholders.
+        batch whose spec has one, the placeholders, and the unmet needs.
 
         The state of each batch is read as its page reads it
         (:meth:`~ess.batch.Batch.shown`), without asking its row source. A
@@ -756,7 +748,35 @@ class Pages:
                         if not is_export_spec(spec)
                     }
                 ),
+                unmet=self._unmet(
+                    {
+                        label: (spec, any(s.result_readable for s in states.values()))
+                        for label, (states, spec, _) in read.items()
+                    }
+                ),
             )
+
+    def _unmet(
+        self, read: Mapping[str, tuple[WorkflowSpec[Any, Any], bool]]
+    ) -> dict[str, list[UnmetNeed]]:
+        """
+        The unmet needs of each spec that has one, by spec name
+        (:attr:`~ess.batch.workflow_map.WorkflowNode.unmet`), of the batches
+        of ``read`` (:func:`~ess.batch.workflow_map.workspace_map`).
+        """
+        titles = {spec.name: spec.title for spec in self._specs}
+        return {
+            node.name: [
+                UnmetNeed(
+                    params=[p.title for p in u.params],
+                    givers=[titles[g] for g in u.givers],
+                    batches=u.batches,
+                )
+                for u in node.unmet
+            ]
+            for node in workspace_map(self.intake, read).nodes
+            if node.unmet
+        }
 
     def _placeholders(
         self, batches: Mapping[str, tuple[WorkflowSpec[Any, Any], Collection[str]]]

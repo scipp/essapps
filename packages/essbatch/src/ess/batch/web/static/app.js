@@ -10,7 +10,6 @@ import {h, get, post, query, save, toast} from './dom.js';
 import {Grid, capitalized, cellColumns, statusClass, statusColumn} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {fillList, headerFields, headerOf, listRow, onChoose} from './list.js';
-import {drawMap} from './map.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +48,6 @@ const view = {
   dismissed: '', // the submit errors whose message was closed
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted
-  map: null, // the map of the workflows, as last loaded
   node: null, // the key of the node selected in the network
   columns: '', // the notes and the columns that the grid of the rows shows
 };
@@ -362,9 +360,9 @@ function showNames({application, workspace}) {
   document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
-// Counts the rows of each batch, for the network and the list, and in the
-// Batches view fetches the map of the workflows. The next count starts 2 s
-// after the response to the one before, since the server reads the state of
+// Counts the rows of each batch, for the network, the list and the unmet
+// needs of the form "New batch". The next count starts 2 s after the response
+// to the one before, since the server reads the state of
 // every batch for a count, and the pages and Follow wait meanwhile. A failed
 // count shows no counts, and says why only in the Batches view: elsewhere
 // in the console. A page that shows no batch also loads the list with each
@@ -379,9 +377,9 @@ async function countBatches() {
   if (listed) showBatches(listed);
   const say = view.page === 'batches' ? showMessage : (text) => console.warn(text);
   view.counts = await request('batches/counts', {say});
-  if (view.page === 'batches') view.map = (await request('map')) ?? view.map;
   counting = false;
   drawBatches();
+  drawFormUnmet();
   renderNetwork();
   nextCount = setTimeout(countBatches, 2000);
 }
@@ -553,8 +551,9 @@ function expand(open) {
 }
 
 // The panel of `node` beside the expanded network: for a batch, what the list
-// states of it, its counts, Show rows, and "+ Export" if it is the batch
-// shown; for a placeholder, what it would read, and the button that makes it.
+// states of it, its counts, the unmet needs of its workflow, Show rows, and
+// "+ Export" if it is the batch shown; for a placeholder, what it would read,
+// the unmet needs of its workflow, and the button that makes it.
 function drawPanel(node) {
   const panel = $('network-panel');
   panel.hidden = !view.expanded;
@@ -575,6 +574,7 @@ function drawPanel(node) {
       batch.proposal && fact('Proposal', batch.proposal),
       summary && fact('Summary', summary),
       h('div', {class: 'panel-counts'}, pills(n ?? {})),
+      h('ul', {class: 'unmet'}, unmetLines(batch.spec)),
       batch.description && h('p', {class: 'hint description', text: batch.description}),
     ];
     const here = batch.label === state.label && view.page === 'rows';
@@ -586,6 +586,7 @@ function drawPanel(node) {
     info = [
       h('div', {class: 'panel-head'}, h('h2', {text: `+ ${placeholder.workflow}`}), h('span', {class: 'workflow', text: 'not made yet'})),
       node.key === EXPORT ? fact('Of', after.title) : fact('Rows from', placeholder.source, after ? ` of ${after.title}` : ''),
+      h('ul', {class: 'unmet'}, unmetLines(placeholder.spec)),
     ];
     // The server may choose another source or read with each count, so the
     // button reads the placeholder when clicked.
@@ -649,7 +650,7 @@ async function makeExport(method) {
   await shown;
 }
 
-// The list of batches and the map, with their counts or why a count failed.
+// The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
 // one step for each batch that it is placed under, directly or through others.
 // The rows are rebuilt only when the list changes. A count updates the cells
@@ -688,24 +689,38 @@ function drawBatches() {
     status.className = failed ? 'bad' : '';
     status.replaceChildren(failed ?? '', ...pills(n ?? {}));
   }
-  if (view.map) {
-    drawMap($('map'), view.map, {
-      batch: {
-        href: batchUrl,
-        open: choose,
-        rowsFrom: (label) => rowsFrom(view.batchData.rows.find((b) => b.label === label), view.batchData.rows),
-        pills: (label) => (view.counts?.failed[label] ? [h('span', {class: 'bad', text: view.counts.failed[label]})] : pills(view.counts?.rows[label] ?? {})),
-      },
-      create: openNewBatch,
-    });
-  }
 }
 
 const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
 
+// The unmet needs of the workflow `spec` (`BatchCounts.unmet`), a list item
+// each, such as "Masks: needs a batch of Pixel masks or Create mask." A batch
+// named links to its page.
+function unmetLines(spec) {
+  const link = (b) => h('a', {href: batchUrl(b.label), text: b.title, onclick: onChoose(() => choose(b.label))});
+  const either = (items) => items.map((item, i) => [i > 0 && ' or ', item]);
+  return (view.counts?.unmet[spec] ?? []).map((need) => {
+    const said =
+      need.givers.length === 0
+        ? 'no workflow here gives it.'
+        : need.batches.length === 0
+          ? `needs a batch of ${need.givers.join(' or ')}.`
+          : ['no row of ', either(need.batches.map(link)), ' has a result yet.'];
+    return h('li', {}, h('b', {text: need.params.join(', ')}), ': ', said);
+  });
+}
+
+// The unmet needs of the workflow chosen in "New batch", under its select;
+// drawn again only on a change, so that the focus on a link stays.
+function drawFormUnmet() {
+  const box = $('new-unmet');
+  const drawn = h('ul', {class: 'unmet', id: 'new-unmet'}, unmetLines($('new-batch').elements.spec.value));
+  if (drawn.outerHTML !== box.outerHTML) box.replaceWith(drawn);
+}
+
 // A click on a batch in the list (see `onChoose` in list.js), in "Rows from"
-// or on the map shows the rows of that batch. Back
-// then returns to the view left, also if the batch was the one shown.
+// or in an unmet need shows the rows of that batch. Back then returns to the
+// view left, also if the batch was the one shown.
 function choose(label) {
   if (label !== shownLabel()) return show(batchUrl(label), 'rows', 'pushState');
   history.pushState(null, '', location.href);
@@ -757,8 +772,8 @@ async function show(url, page, how) {
 // that fit it. The server validates the batch, and an error shows at the
 // form. Opened on the page of a batch, the form starts with that batch's
 // workflow, source, columns and settings, so that the next batch needs only a
-// range that starts later. Opened for a workflow of the map, the form chooses
-// it; for a placeholder of the network, also its source and the batch read.
+// range that starts later. Opened for a placeholder of the network, the form
+// chooses its workflow, its source and the batch read.
 // Follow is off unless ticked, since it reduces rows at once, and a batch
 // of the same source that follows reduces each new run a second time.
 let choices = []; // what a new batch can be made with, as last loaded
@@ -845,6 +860,7 @@ function chooseWorkflow(bare = false, preset = {}) {
     h('option', {value: none, text: 'none: no rows'}),
   );
   elements.title.placeholder = chosenTitle();
+  drawFormUnmet();
   const kept = sourcePicked && [...offered, FILE, String(none)].includes(before);
   const named = (name) => offered.find((i) => choices[i].name === name);
   const first = named(preset.source) ?? named(view.state?.follow.row_source) ?? offered[0];

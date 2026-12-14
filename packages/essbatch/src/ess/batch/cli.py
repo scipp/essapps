@@ -326,7 +326,7 @@ edge is to a parameter that a value fills too. Draw it with Graphviz:
 
     essbatch -w FOLDER -a MODULE:NAME map --dot | dot -Tsvg > map.svg
 
-essbatch --json map writes the map as the page receives it, with titles."""
+essbatch --json map writes the map as JSON, with titles."""
 """The description of ``essbatch map --help``."""
 
 
@@ -2002,7 +2002,7 @@ def _parser() -> argparse.ArgumentParser:
         action='store_true',
         help='write tables as JSON: a list of objects, one per row, with the '
         'key as a field and null for an empty cell; follow: an object per '
-        'line; map: the map as the page receives it',
+        'line; map: the map, with titles',
     )
     commands = parser.add_subparsers(
         dest='command',
