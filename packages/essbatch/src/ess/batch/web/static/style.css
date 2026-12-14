@@ -14,6 +14,8 @@
   --bad-soft: #fde8e6;
   --radius: 4px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* A header of one row of pills: 2 * TOP + NODE.height of network.js. */
+  --header-row: 48px;
 
   --ready: #4b5563;        --ready-bg: #eef0f3;
   --running: #1d5fa8;      --running-bg: #e1edfb;
@@ -35,7 +37,7 @@ html, body {
 
 body {
   display: grid;
-  grid-template-rows: var(--header, 48px) 1fr;
+  grid-template-rows: var(--header, var(--header-row)) 1fr;
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
@@ -108,6 +110,7 @@ small, .n { color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Header */
 
 header.top {
+  --lead: 276px; /* the width of the title and the views, and of the panel below them */
   position: relative;
   z-index: 30;
   display: flex;
@@ -122,17 +125,18 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .home { flex: none; color: var(--accent-dark); text-decoration: none; white-space: nowrap; }
 .home::before { content: "\2190  "; }
 /* The batch page: the application and the views, the network of the batches,
-   and the Files menu, each in the top 48 px. The header is as tall as the
-   rows of the chain of the batch shown (--header, set by header.js); expanded,
+   and the Files menu, each in the top --header-row. The header is as tall as
+   the rows of the chain of the batch shown (--header, set by header.js); expanded,
    it drops down over the page, with the panel of the node selected under the
    views, and leaves a strip of the page below it to click. */
 header.top:has(.network) { align-items: flex-start; gap: 14px; transition: height 0.18s ease; }
 header.top:has(.network.expanded) {
+  min-height: 290px; /* the panel beside the network: 48 + 8 px above, 220 px, 14 px below */
   max-height: calc(100vh - 32px);
   border-bottom-color: var(--line-strong);
   box-shadow: 0 6px 12px rgb(31 35 41 / 8%);
 }
-.lead { display: flex; flex: none; align-items: center; gap: 14px; width: 276px; height: 48px; }
+.lead { display: flex; flex: none; align-items: center; gap: 14px; width: var(--lead); height: var(--header-row); }
 .lead h1 { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
 .views { display: flex; flex: none; align-items: center; gap: 0; }
 .views button { flex: none; height: 30px; }
@@ -196,7 +200,6 @@ header.top:has(.network) #files { margin-top: 10px; }
 .net-column {
   position: absolute;
   overflow: hidden;
-  max-width: 206px;
   color: var(--muted);
   font-size: 11px;
   letter-spacing: 0.04em;
@@ -206,13 +209,13 @@ header.top:has(.network) #files { margin-top: 10px; }
 }
 .network-panel {
   position: absolute;
-  top: 56px;
+  top: calc(var(--header-row) + 8px);
   bottom: 14px;
   left: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 276px;
+  width: var(--lead);
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -602,8 +605,8 @@ body[inert] main { opacity: 0.6; transition: opacity 0.1s 0.3s; }
 /* The page without a batch: the Batches view only */
 
 .no-batch :is(.network, .network-panel, #files), .no-batch main .right { display: none; }
-body.no-batch { --header: 48px !important; }
-.no-batch header.top { height: auto !important; }
+body.no-batch { --header: var(--header-row) !important; }
+.no-batch header.top { height: auto !important; min-height: 0 !important; }
 .no-batch main { grid-template-columns: minmax(0, 1fr); }
 
 /* The launch page: the list of workspaces only */

@@ -2074,13 +2074,40 @@ def test_enter_and_space_on_a_pill_act_as_a_click(
         page.focus('#network .net-node.shown')
         page.keyboard.press('Enter')
         page.wait_for_selector('#network.expanded')
-        page.keyboard.press('Tab')
-        focused = page.evaluate('document.activeElement.textContent')
+        pill(page, 'Shifted').focus()
 
         page.keyboard.press('Space')
 
         page.wait_for_selector('#network-panel h2:text-is("Shifted")')
-    assert focused.startswith('Shifted')
+
+
+READING = """nodes => nodes
+  .toSorted((a, b) => a.offsetTop - b.offsetTop || a.offsetLeft - b.offsetLeft)
+  .map((node) => [node.dataset.key, node.offsetTop])"""
+
+
+def test_tab_passes_the_pills_of_the_expanded_network_row_by_row_from_the_left(
+    browser: Any, placed_pages: Pages
+) -> None:
+    with chain_page(browser, placed_pages, 'again') as page:
+        expand(page)
+        reading = page.eval_on_selector_all('#network .net-node', READING)
+        keys = [key for key, _ in reading]
+        page.focus(f'#network .net-node[data-key="{keys[0]}"]')
+        tabbed = [page.evaluate('document.activeElement.dataset.key')]
+        for _ in keys[1:]:
+            page.keyboard.press('Tab')
+            tabbed.append(page.evaluate('document.activeElement.dataset.key'))
+
+    assert len({top for _, top in reading}) > 2
+    assert tabbed == keys
+
+
+def test_a_collapsed_header_of_one_row_is_as_tall_as_its_lead(page: Any) -> None:
+    header = page.locator('header.top').bounding_box()['height']
+    lead = page.locator('.lead').bounding_box()['height']
+
+    assert header == lead
 
 
 def test_the_network_stays_expanded_at_a_reload(
