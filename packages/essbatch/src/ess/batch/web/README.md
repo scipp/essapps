@@ -247,7 +247,8 @@ The header is then at most the height of the window less 32 px, and the network 
 
 Escape collapses the network, or first closes an open menu.
 The panel of a batch states its title, workflow, "Rows from" as the list does, proposal, summary, the counts by status as the list shows them, and description.
-**Show rows** collapses the network and shows the rows of the batch; it is disabled as "Shown" for the batch shown in the Rows view.
+**Show rows** shows the rows of the batch; it is disabled as "Shown" for the batch shown in the Rows view.
+Show rows, a link to a batch in the panel, and a double click on a batch each collapse the network and show the rows of that batch.
 The panel of the batch shown also has **+ Export** if it offers a method.
 The panel of a placeholder states the row source and the batch that it would read.
 The panel of a batch or of a placeholder also states the unmet needs of its workflow (below).

@@ -944,7 +944,7 @@ The toggles **log x** and **log y** show the scales of the curves drawn, and a p
 An output is read when the function first uses it, so a view reads only the outputs it draws.
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.
 The app of `ess.apps.panel` offers the same views, `App(client, views=LOKI.views)`, for the record of the output selected, and draws them with plopp (`ess.apps.panel.figures`).
-The network in the header of the page draws the batches in a column per workflow ([`web/README.md`](../src/ess/batch/web/README.md), "The browser").
+The network in the header of the page draws each batch in the column of its workflow ([`web/README.md`](../src/ess/batch/web/README.md), "The browser").
 Except in a cycle, a workflow is right of the workflows whose outputs may fill its parameters, and right of the workflows of the batches that the sources of its batches read. So the workflow of the batch of the runs is left of the workflows whose batches read it.
 The form "New batch" and the panel of the network state each reference that a workflow requires and that no batch can give yet, such as the masks of I(Q) before a batch of Pixel masks has a row done.
 The page shows a parameter or an output by its title, else by its name in words: an output `iofq` without a title shows as `Iofq`.

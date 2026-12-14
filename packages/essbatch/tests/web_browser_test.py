@@ -3468,6 +3468,48 @@ def test_the_panel_of_a_batch_and_of_a_placeholder_states_the_unmet_needs(
     assert demo_page.locator(unmet).all_inner_texts() == of_batch
 
 
+def test_a_link_in_an_unmet_need_of_the_panel_collapses_the_network_and_shows_it(
+    demo_page: Any,
+) -> None:
+    to_batch(demo_page, 'Subtracted')
+    expand(demo_page)
+    demo_page.evaluate(KEEP)
+
+    demo_page.click('#network-panel .unmet a:text-is("I(Q)")')
+
+    shows(demo_page, 'I(Q)')
+    assert demo_page.is_visible('#network:not(.expanded)')
+    assert demo_page.url == href(demo_page, 'I(Q)')
+    assert demo_page.evaluate(KEPT)
+
+
+def test_a_link_in_an_unmet_need_of_the_form_shows_the_batch_in_place(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+    demo_page.evaluate(KEEP)
+
+    demo_page.click('#new-unmet a:text-is("I(Q)")')
+
+    shows(demo_page, 'I(Q)')
+    assert demo_page.is_visible('#view-rows')
+    assert demo_page.url == href(demo_page, 'I(Q)')
+    assert demo_page.evaluate(KEPT)
+
+
+def test_a_focused_link_in_an_unmet_need_of_the_form_keeps_the_focus_while_it_counts(
+    demo_page: Any,
+) -> None:
+    new_batch_of(demo_page, 'Subtract the can')
+    demo_page.focus('#new-unmet a')
+
+    with demo_page.expect_response('**/api/batches/counts'):
+        pass
+    demo_page.wait_for_timeout(100)
+
+    assert demo_page.evaluate('document.activeElement.closest("#new-unmet") !== null')
+
+
 def test_an_unmet_need_states_why_no_batch_gives_it(demo_page: Any) -> None:
     needs = [
         {'params': ['Masks'], 'givers': [], 'batches': []},

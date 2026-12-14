@@ -373,7 +373,7 @@ class Pages:
     def network(self, batches: Sequence[BatchRow]) -> Network:
         """
         The columns of the specs bound, with ``batches`` as :meth:`batches`
-        lists them: those of the map of the workflows
+        lists them: as ``essbatch map`` places them
         (:func:`~ess.batch.workflow_map.workflow_columns`), and the export
         specs in the column after them.
         """

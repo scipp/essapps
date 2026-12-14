@@ -528,13 +528,7 @@ function clickNode(node, event) {
 // collapsed it.
 function openNode(node) {
   if (node.key === shownLabel()) return collapsedByClick && expand(true);
-  if (view.expanded && node.batch) showRows(node.key);
-}
-
-// Collapses the network and shows the rows of the batch `label`.
-function showRows(label) {
-  expand(false);
-  choose(label);
+  if (view.expanded && node.batch) choose(node.key);
 }
 
 // Expands or collapses the network. Collapsing brings the pill of the batch
@@ -579,7 +573,7 @@ function drawPanel(node) {
     ];
     const here = batch.label === state.label && view.page === 'rows';
     actions = [
-      h('button', {type: 'button', class: 'primary', disabled: here, text: here ? 'Shown' : 'Show rows', onclick: () => showRows(batch.label)}),
+      h('button', {type: 'button', class: 'primary', disabled: here, text: here ? 'Shown' : 'Show rows', onclick: () => choose(batch.label)}),
       ...(batch.label === state.label ? exportMenu(state.export_methods) : []),
     ];
   } else {
@@ -719,9 +713,11 @@ function drawFormUnmet() {
 }
 
 // A click on a batch in the list (see `onChoose` in list.js), in "Rows from"
-// or in an unmet need shows the rows of that batch. Back then returns to the
-// view left, also if the batch was the one shown.
+// or in an unmet need, on Show rows, or a double click in the network,
+// collapses the network and shows the rows of that batch. Back then returns
+// to the view left, also if the batch was the one shown.
 function choose(label) {
+  if (view.expanded) expand(false);
   if (label !== shownLabel()) return show(batchUrl(label), 'rows', 'pushState');
   history.pushState(null, '', location.href);
   showPage('rows');
