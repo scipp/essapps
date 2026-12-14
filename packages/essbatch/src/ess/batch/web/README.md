@@ -34,7 +34,7 @@ An arrow points from a caller to what it calls:
 
 ```mermaid
 flowchart TD
-    browser["browser: static/app.js"]
+    browser["browser: static/"]
     api["api.create_app: routes, the timer of Follow"]
     pages["Pages: the lock, the open pages, the listing of the files, making and removing batches, counts"]
     last_step["LastStep: the outcome of the last step of Follow"]
@@ -127,7 +127,7 @@ URLs are relative to the page's own, `batches/<label>/`:
 
 ```mermaid
 sequenceDiagram
-    participant page as browser: app.js
+    participant page as browser: server.js
     participant server as server: api
     page->>server: POST api/cells, an action, in the order of the queue
     server-->>page: the State after it, or 422 with a message
@@ -169,7 +169,27 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 ## The browser
 
-`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `network.js` (the network of the header), `dom.js` (the element helpers `h` and `s`, the calls of the API and the toast).
+`static/` holds the page as ES modules, with no build step.
+Each module starts with its rule; a module imports only modules below it in this list, and any module may import `view.js` and `dom.js`:
+
+| Module | Rule |
+|---|---|
+| `app.js` | starts the page, changes the batch and the view shown, polls the state and the counts, shows the message, and hands each state to the regions; draws no region |
+| `header.js` | the header: the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export" |
+| `rows.js` | the Rows view: the toolbar, the chips, the grid of rows and its footer, their dialogs, and the Files menu |
+| `pane.js` | the right pane: its four tabs, each about the batch shown or the rows selected |
+| `batches.js` | the Batches view: the list of batches and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
+| `view.js` | the state of the page that more than one module reads, what it stores per browser tab, and the URLs of the page; no element of the page |
+| `server.js` | every request to the server: the order in which actions are sent, and which answers are dropped; no element of the page |
+| `network.js` | the network of the header |
+| `tables.js` | Tabulator grids |
+| `form.js` | the settings form |
+| `list.js` | rows of a list drawn as a table: a batch, a workspace, or a row of a row source; the fields Title and Description |
+| `dom.js` | helpers that know the browser and nothing of batches: elements (`h`, `s`, `$`), menus, the calls of the API, files, the toast |
+
+The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
+To change the batch or the view shown, a region calls `choose`, `show` or `showPage` of the page object that `app.js` hands to its `wire*` function once.
+
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
 The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
@@ -316,9 +336,9 @@ A change of batch (a click on a batch, a new batch, a removal, Back and Forward)
 After the removal of an export batch the page shows the batch it read, if that is still listed, else the root.
 `showPage` stores the view in the state of the entry of the history, so that Back after a click on a batch returns to the view left. A click on the batch shown adds an entry with the same URL.
 The grids stay and receive the rows and columns of the new batch.
-Two counters drop answers that arrive late: `changes` counts the changes of batch, and `sent[kind]` counts the requests of each kind, such as `api/plot`.
+Two counters in `server.js` drop answers that arrive late: `changes` counts the changes of batch, and `sent[kind]` counts the requests of each kind, such as `api/plot`.
 
-Every request that depends on the actions before it waits in one queue (`queued` in `app.js`), so that the server receives them in the order a person made them:
+Every request that depends on the actions before it waits in one queue (`queued` in `server.js`), so that the server receives them in the order a person made them:
 
 | In the queue | Why |
 |---|---|
@@ -330,7 +350,7 @@ The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are se
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `view.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## Mounting under a prefix
 

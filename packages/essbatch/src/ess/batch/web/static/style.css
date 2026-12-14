@@ -123,7 +123,7 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .home::before { content: "\2190  "; }
 /* The batch page: the application and the views, the network of the batches,
    and the Files menu, each in the top 48 px. The header is as tall as the
-   rows of the chain of the batch shown (--header, set by app.js); expanded,
+   rows of the chain of the batch shown (--header, set by header.js); expanded,
    it drops down over the page, with the panel of the node selected under the
    views, and leaves a strip of the page below it to click. */
 header.top:has(.network) { align-items: flex-start; gap: 14px; transition: height 0.18s ease; }

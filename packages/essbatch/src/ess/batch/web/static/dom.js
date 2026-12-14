@@ -1,4 +1,7 @@
-// The element helpers `h` and `s`, the calls of the API, and the toast.
+// Helpers that know the browser and nothing of batches: elements (`h`, `s`,
+// `$`), menus, the calls of the API, files, the toast.
+
+const $ = (id) => document.getElementById(id);
 
 // h('button', {class: 'primary', onclick: f}, 'Reduce') returns a button.
 // A prop that starts with "on" adds an event handler. `class` and `text` set
@@ -71,3 +74,12 @@ export function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (box.hidden = true), 3500);
 }
+
+function openMenu(menu) {
+  const items = menu.querySelector('.menu-items');
+  const open = items.hidden;
+  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  items.hidden = !open;
+}
+
+export {$, openMenu};
