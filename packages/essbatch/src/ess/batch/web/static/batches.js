@@ -4,7 +4,7 @@
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {CHIPS, EXPORTS, REDUCED_AGAIN, batchUrl, count, shownLabel, view} from './view.js';
+import {EXPORTS, REDUCED_AGAIN, batchUrl, count, countsOf, shownLabel, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -114,7 +114,7 @@ function drawBatches() {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');
     else row.removeAttribute('aria-current');
-    const n = view.counts?.rows[label];
+    const n = countsOf(label);
     const failed = view.counts?.failed[label];
     const counted = JSON.stringify([n, failed]);
     if (counted === row.counted) continue;
@@ -126,7 +126,8 @@ function drawBatches() {
   }
 }
 
-const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
+// The counts `n`, as `countsOf` returns them, as a pill each.
+const pills = (n) => Object.entries(n).map(([s, k]) => h('span', {class: `pill ${statusClass(s)}`, text: `${k} ${s}`}));
 
 // The unmet needs of a workflow (`BatchCounts.unmet`), a list item each, such
 // as "Masks: needs a batch of Pixel masks or Create mask." A batch named links

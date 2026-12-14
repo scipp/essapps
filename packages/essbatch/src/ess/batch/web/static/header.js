@@ -2,7 +2,7 @@
 // panel of the node selected, and "+ Export".
 import {$, h, openMenu} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {CHIPS, batchUrl, remember, shownLabel, view} from './view.js';
+import {batchUrl, countsOf, remember, shownLabel, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
 import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
@@ -83,12 +83,11 @@ function nodeText({batch, placeholder}) {
     const after = titleOf(placeholder.after);
     return {title: `+ ${placeholder.workflow}`, detail: after ? `after ${after}` : ''};
   }
-  const n = (batch.label === state.label ? state.counts : counts?.rows[batch.label]) ?? null;
-  const statuses = CHIPS.filter((s) => s !== 'all' && n?.[s]);
-  const total = statuses.reduce((sum, s) => sum + n[s], 0);
+  const n = countsOf(batch.label);
+  const total = Object.values(n ?? {}).reduce((sum, k) => sum + k, 0);
   const uncounted = counts?.failed[batch.label];
   const read = batch.export && titleOf(Object.values(batch.upstream)[0]);
-  const words = n === null ? '' : total ? statuses.filter((s) => s !== 'failed').map((s) => `${n[s]} ${s}`).join(' · ') : 'no rows';
+  const words = n === null ? '' : total ? Object.entries(n).filter(([s]) => s !== 'failed').map(([s, k]) => `${k} ${s}`).join(' · ') : 'no rows';
   return {
     title: shortTitle(batch, state.batches),
     failed: n?.failed ? `${n.failed} failed` : '',
@@ -165,7 +164,7 @@ function drawPanel(node) {
   let info;
   let actions;
   if (batch) {
-    const n = batch.label === state.label ? state.counts : view.counts?.rows[batch.label];
+    const n = countsOf(batch.label);
     const from = rowsFrom(batch, state.batches);
     const summary = view.counts?.summaries[batch.label];
     info = [

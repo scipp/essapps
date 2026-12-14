@@ -72,6 +72,16 @@ const verbed = () => ({Reduce: 'reduced', Export: 'exported'})[view.state.action
 
 const CHIPS = ['all', 'ready', 'running', 'done', 'settings changed', 'outdated', 'failed', 'incomplete', 'cancelled', 'cleared'];
 
+// The rows of the batch `label` by status, in the order of `CHIPS`, without
+// 'all' and without statuses of no row. They come from the state for the
+// batch shown, which is newer, else from the last count of the batches. Null
+// while that count failed, and for another batch that it could not count.
+function countsOf(label) {
+  if (!view.counts) return null;
+  const n = label === view.state?.label ? view.state.counts : view.counts.rows[label];
+  return n ? Object.fromEntries(CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => [s, n[s]])) : null;
+}
+
 // The export method of the batch shown; none if it is no export batch.
 const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
 
@@ -81,4 +91,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
