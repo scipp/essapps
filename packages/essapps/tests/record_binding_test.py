@@ -4,6 +4,7 @@
 
 import shutil
 import threading
+import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -291,3 +292,82 @@ def test_a_record_binding_that_serves_stages_or_accumulators_is_rejected(
 ) -> None:
     with pytest.raises(ValueError, match='serves plain requests only'):
         Workspace(proposal='p1', files=files, bind=[binding])
+
+
+def _finished(client: Client, record: Record) -> Status:
+    """The status of the record once it has finished; fails a test that would hang."""
+    deadline = time.monotonic() + 10
+    while (status := client.status(record)) is Status.PENDING:
+        assert time.monotonic() < deadline, f'record {record.id} does not finish'
+        time.sleep(0.01)
+    return status
+
+
+def _refused(call: str) -> str:
+    return (
+        f'cannot {call} from a binding: a binding reads through the client and '
+        'must not submit or wait'
+    )
+
+
+def _submits(record: Record, client: Client) -> Any:
+    return client.submit(record.request)
+
+
+def _waits(record: Record, client: Client) -> Any:
+    return client.wait(record)
+
+
+@pytest.mark.parametrize(('call', 'name'), [(_submits, 'submit'), (_waits, 'wait')])
+def test_a_record_binding_that_submits_or_waits_fails_and_the_workspace_goes_on(
+    client: Client,
+    files: FakeFiles,
+    report: Report,
+    call: Callable[[Record, Client], Any],
+    name: str,
+) -> None:
+    found = _found(client, files)
+    report.compute_record = call  # type: ignore[method-assign]
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+
+    assert _finished(client, record) is Status.FAILED
+    assert client.failure(record) == _refused(name)
+    later = client.submit(FIND, params={'sample': files.measure(2, 1.0)})
+    assert _finished(client, later) is Status.COMPLETED
+
+
+def test_an_ordinary_binding_that_waits_through_a_client_it_holds_fails_likewise(
+    files: FakeFiles,
+) -> None:
+    clients: list[Client] = []
+
+    def wait_for_all(params: FindParams) -> FindOutputs:
+        (held,) = clients
+        held.wait(held.records())  # its own record among them
+        return find(params)
+
+    workspace = Workspace(
+        proposal='p1', files=files, bind=[function_binding(FIND, wait_for_all)]
+    )
+    with Client(workspace, submitter='anna', on_close=workspace.close) as client:
+        clients.append(client)
+        record = client.submit(FIND, params={'sample': files.measure(1, 3.0)})
+
+        assert _finished(client, record) is Status.FAILED
+        assert client.failure(record) == _refused('wait')
+
+
+def test_a_record_binding_fails_to_read_an_output_in_memory_released_while_it_runs(
+    client: Client, files: FakeFiles, report: Report
+) -> None:
+    found = client.compute(FIND, params={'sample': files.measure(1, 3.0)})
+    report.gate.clear()
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+    assert report.started.wait(10)
+    client.release(found)
+    report.gate.set()
+
+    assert client.wait(record) is Status.FAILED
+    assert client.failure(record) == (
+        f'record {found.id} is neither in memory nor persisted'
+    )

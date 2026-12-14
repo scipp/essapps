@@ -28,6 +28,12 @@ Exceptions to the lock:
 - ``_Accumulator.checked`` is read and written without ``_changed``. A race
   costs only another check.
 
+A worker does not queue work or wait: with one worker, it would wait for
+itself. So a call made on a worker, such as by a binding through a client,
+raises if it would queue work (submit, freeze, open an accumulator, push) or
+block (a read of a pending record or of a state not yet reached, ``changes``
+with a timeout, close). Reads that need no wait pass.
+
 History
 -------
 The log (``log.py``) is the workspace's only record of history. A change is
@@ -528,7 +534,10 @@ class Workspace(WorkspaceProtocol):
         except ValueError:
             self._log.close()  # the workspace owns its log
             raise
-        self._executor = ThreadPoolExecutor(max_workers=workers)
+        self._worker = threading.local()  # ``marked`` on this workspace's workers
+        self._executor = ThreadPoolExecutor(
+            max_workers=workers, initializer=self._mark_worker
+        )
         self._changed = threading.Condition()
         self._stopped: Exception | None = None  # why an append failed
         self._closed = False
@@ -568,6 +577,7 @@ class Workspace(WorkspaceProtocol):
         for the work running, and raises ``Stopped``. Closing again does
         nothing more.
         """
+        self._refuse_on_worker('close the workspace')
         try:
             with self._changed:
                 self._closed = True
@@ -698,10 +708,29 @@ class Workspace(WorkspaceProtocol):
         if self._closed:
             raise Stopped('the workspace is closed')
 
-    def _wait_for_locked(self, predicate: Callable[[], bool]) -> None:
-        """Wait until ``predicate`` holds; raise if the workspace stops or closes."""
+    def _mark_worker(self) -> None:
+        """Mark the calling thread as a worker of this workspace."""
+        self._worker.marked = True
+
+    def _refuse_on_worker(self, call: str) -> None:
+        """Raise if a worker makes ``call``, which queues work or waits."""
+        if getattr(self._worker, 'marked', False):
+            raise _Failure(
+                f'cannot {call} from a binding: a binding reads through the '
+                'client and must not submit or wait'
+            )
+
+    def _wait_for_locked(
+        self, predicate: Callable[[], bool], timeout: float | None = None
+    ) -> None:
+        """
+        Wait until ``predicate`` holds, at most ``timeout`` seconds. Raise if
+        the workspace stops or closes, or if a worker would wait.
+        """
+        if timeout != 0 and not predicate():
+            self._refuse_on_worker('wait')
         self._changed.wait_for(
-            lambda: self._stopped is not None or self._closed or predicate()
+            lambda: self._stopped is not None or self._closed or predicate(), timeout
         )
         self._check_running()
 
@@ -714,6 +743,7 @@ class Workspace(WorkspaceProtocol):
         *,
         persist: bool | Sequence[str] = False,
     ) -> list[Record]:
+        self._refuse_on_worker('submit')
         self._check_running()
         prepared = _every([e.request for e in entries], self._prepare)
         requests = [request for request, _ in prepared]
@@ -1340,15 +1370,9 @@ class Workspace(WorkspaceProtocol):
     def changes(self, after: int, *, timeout: float = 0.0) -> Changes:
         with self._changed:
             self._check_running()
-            self._changed.wait_for(
-                lambda: (
-                    self._stopped is not None
-                    or self._closed
-                    or self._views.changes(after).records
-                ),
-                timeout,
+            self._wait_for_locked(
+                lambda: bool(self._views.changes(after).records), timeout
             )
-            self._check_running()
             return self._views.changes(after)
 
     def outputs(
@@ -1546,6 +1570,7 @@ class Workspace(WorkspaceProtocol):
 
     def open_accumulator(self, template: Template) -> tuple[str, Template]:
         spec_id, blanks = template.spec, template.blanks
+        self._refuse_on_worker('open an accumulator')
         self._check_running()
         bound = self._known(spec_id)
         tables = bound.spec.tables
@@ -1581,6 +1606,7 @@ class Workspace(WorkspaceProtocol):
         return accumulator_id, acc.template
 
     def push(self, accumulator_id: str, rows: Mapping[str, list[Any]]) -> None:
+        self._refuse_on_worker('push')
         with self._changed:
             self._check_running()
             acc = self._pushed_into_locked(accumulator_id)
@@ -1607,6 +1633,7 @@ class Workspace(WorkspaceProtocol):
         *,
         persist: bool | Sequence[str] = False,
     ) -> Record:
+        self._refuse_on_worker('freeze')
         with self._changed:
             acc = self._settled_locked(accumulator_id)
             persisted = self._persisted(acc.template.spec, persist)

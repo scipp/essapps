@@ -637,14 +637,15 @@ class RecordBinding(Protocol):
 
     The client is one of the workspace, with the submitter of the record.
     The binding reads through it: outputs, provenance, software and other
-    records. It must not submit, wait or compute through it: with one
-    worker, the call would wait for itself. While the binding runs, the
-    outputs that the record references are held, so no clear removes them.
+    records. A call that would submit or wait, such as ``compute`` or a read
+    of a pending record, raises and so fails the record: with one worker, it
+    would wait for itself. While the binding runs, the outputs that the
+    record references are held, so no clear removes them.
 
     A referenced output that is held in memory and not stored can be
-    released by its submitter while the record waits. A record binding then
-    fails to read it, where an ordinary binding would complete. Reference
-    stored outputs.
+    released by its submitter before the binding reads it, while the record
+    waits or runs. The binding then fails to read it, where an ordinary
+    binding would complete. Reference stored outputs.
     """
 
     @property
