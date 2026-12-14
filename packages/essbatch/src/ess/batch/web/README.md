@@ -174,8 +174,9 @@ Each module starts with its rule; a module imports only modules below it in this
 
 | Module | Rule |
 |---|---|
-| `app.js` | the page of a batch: starts it, changes the batch and the view shown, polls, draws the state |
+| `app.js` | starts the page, changes the batch and the view shown, polls the state and the counts, shows the message, and hands each state to the regions; draws no region |
 | `header.js` | the header: the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export" |
+| `rows.js` | the Rows view: the toolbar, the chips, the grid of rows and its footer, their dialogs, and the Files menu |
 | `pane.js` | the right pane: its four tabs, each about the batch shown or the rows selected |
 | `batches.js` | the Batches view: the list of batches and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
 | `view.js` | the state of the page that more than one module reads, what it stores per browser tab, and the URLs of the page; no element of the page |
@@ -185,6 +186,9 @@ Each module starts with its rule; a module imports only modules below it in this
 | `form.js` | the settings form |
 | `list.js` | rows of a list drawn as a table: a batch, a workspace, or a row of a row source; the fields Title and Description |
 | `dom.js` | helpers that know the browser and nothing of batches: elements (`h`, `s`, `$`), menus, the calls of the API, files, the toast |
+
+The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
+To change the batch or the view shown, a region calls `choose`, `show` or `showPage` of the page object that `app.js` hands to its `wire*` function once.
 
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
