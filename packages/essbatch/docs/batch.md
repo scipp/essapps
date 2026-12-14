@@ -350,7 +350,7 @@ MEASURED_RUNS = RowSource(
 - Of a batch, the function receives every row of its batch table with its cells now, by key.
 - A field of the model typed `Referenced[T]` reads an output of the batch (below). Any other field reads the column of that name of the batch table, with the dtype of the field.
 - A batch whose batch table lacks a column read cannot be read: `intake.create` raises and names the column. A cell that does not fit its field raises `ValueError` naming the row and the column.
-- A field with a default, such as `name: str | None = None`, reads its column if the batch table has it. Where it has none, the cells are empty and the batch can be read.
+- A field with a default, such as `name: str | None = None`, reads its column if the batch table has it. Where it has none, each cell holds the default and the batch can be read.
 - Which batch is read under each name is chosen when a batch is made from the source ([From a row source](#from-a-row-source)).
 
 A person edits a note cell of the batch of the runs on the page, with the editor of its field in `notes`, such as the role of a run tagged wrongly.
@@ -896,6 +896,7 @@ LOKI = App(
     },
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
+    summaries={IOFQ.name: run_range},
 )
 ```
 
@@ -910,6 +911,7 @@ essbatch -w ROOT/NAME -a ess.instruments.loki.app:LOKI batches
 It is filled per row from `{title}`, the title of the batch read, `{name}`, the name of the row, `{key}`, and each column of the batch read.
 A row of "Subtracted" with key `70004` and can `70001` is described as `Sample 70004, can subtracted 70001`, then the `description` of the export batch.
 A cell that refers to an output or a file fills as that reference: `{sample}` of this row is `r4.iofq`, not the name of the sample.
+`summaries` holds a function per spec that returns a one-line summary of a batch from its batch table, such as `runs 60301–60327`; the header of the page shows it (see the docstring of `App.summaries`).
 A local workspace gets "Runs" first, and it follows, so that each run listed gets a row.
 The `reads` of a first batch gives, for each batch that its source reads, the title of a first batch made before it in the same list: "Subtracted" reads "Runs" as `runs` and "I(Q)" as `iofq`.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
@@ -1013,11 +1015,10 @@ Cancel does not stop an upload that has started: the dataset exists, the row is 
 
 Every place where the workspace is opened binds the export specs: `App.bind(exports=..., catalogue=...)` returns the bindings of the application and of its export specs.
 The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
-`ess.batch.export.runs_once` tells the batch, the manager and the page which specs export once; the `Intake` registers `App.row_sources`, the row sources and the export sources.
+The `Intake` registers `App.row_sources`, the row sources and the export sources.
 The form "New batch", the unmet needs on the page, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).
 On the command line, `essbatch export-batch -l afternoon --to catalogue` makes the export batch `afternoon-catalogue` with the first settings of `create_export`, and exports each row; `--set NAME=VALUE` changes a setting, `--as LABEL` names the batch, and `--to catalogue` needs `-c`.
-Run again, it refuses, since the export batch exists: `reduce -l afternoon-catalogue` exports its rows left.
-`essbatch reduce -l afternoon-catalogue` then exports the rows left, such as a failed upload.
+Run again, it refuses, since the export batch exists; `essbatch reduce -l afternoon-catalogue` exports the rows left, such as a failed upload.
 `essbatch export -l afternoon DIR` writes the results to `DIR` in a format of the spec, and makes no export batch.
 
 ## What is stored on disk
@@ -1034,7 +1035,6 @@ Run again, it refuses, since the export batch exists: `reduce -l afternoon-catal
 | `workspace.json` | `{"proposal": ..., "files": ..., "title": ..., "description": ...}` | `create_workspace`, `essbatch files` if it is missing |
 
 `source.json` exists only for a batch made from a row source.
-Earlier versions stored `output_options.json` and `publish.json` of a batch; nothing reads them now, and `manager.remove` deletes them with the label.
 Each file of `definitions/` has one writer, and `FolderDefinitions` writes it whole through a temporary file.
 `write_workspace_header` writes `workspace.json` whole through a temporary file; nothing changes it once it is written.
 `settings.json` has the shape of a template file of the client, and `table.json` that of pandas' `to_json(orient='table')`.

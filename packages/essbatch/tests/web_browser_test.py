@@ -249,6 +249,9 @@ def editor(page: Any) -> Any:
     return page.locator('#rows .tabulator-cell.tabulator-editing input')
 
 
+# The grid of rows
+
+
 def test_a_click_on_a_cell_edits_it(page: Any, batch: Batch) -> None:
     cell(page, 'sds', 'thickness').click()
     editor(page).fill('2.5')
@@ -538,6 +541,9 @@ def test_an_option_clicked_in_an_empty_run_cell_is_written(
     assert table.at['blank', 'transmission'] == table.at['2', 'transmission']
 
 
+# Plots
+
+
 def test_the_zoom_stays_when_the_selection_changes(page: Any, client: Client) -> None:
     page.click('#reduce')
     client.wait(client.records())
@@ -658,6 +664,9 @@ def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
     assert page.locator('#plot .figure-title').is_hidden()
     page.click('[data-axis="y"]')
     page.wait_for_function(f"{PLOT}?.layout?.yaxis?.type === 'log'")
+
+
+# Requests that fail
 
 
 def test_an_edit_the_server_does_not_get_is_taken_back_and_said(
@@ -797,6 +806,9 @@ BINS = '#settings input[data-path=\'["binning","bins"]\']'
 APPLY_FILL = (
     "getComputedStyle(document.querySelector('#settings-apply')).backgroundColor"
 )
+
+
+# Settings
 
 
 def test_apply_stands_out_only_while_the_settings_form_holds_a_change(
@@ -1095,6 +1107,9 @@ def holder(page: Any, batch: Batch, sample: Measure, client: Client) -> Any:
     return page.locator('#rows .tabulator-tableholder')
 
 
+# Scroll and focus while the page polls
+
+
 def test_the_scroll_position_stays_when_a_row_arrives(
     holder: Any, page: Any, batch: Batch, sample: Measure, client: Client
 ) -> None:
@@ -1145,6 +1160,9 @@ def following(browser: Any, pages: Pages, intake: Intake) -> Iterator[Any]:
         yield page
         page.close()
     assert errors == []
+
+
+# Follow
 
 
 def test_while_a_batch_follows_rows_appear_and_are_reduced_without_a_click(
@@ -1232,6 +1250,27 @@ def test_html_in_a_cell_shows_as_text_in_its_tooltip(page: Any, batch: Batch) ->
     page.wait_for_selector('.tabulator-tooltip')
     assert HTML in page.inner_text('.tabulator-tooltip')
     assert page.locator('.tabulator-tooltip img').count() == 0
+
+
+def test_html_in_the_header_of_a_table_file_shows_as_text_in_the_title_of_its_column(
+    demo_page: Any,
+) -> None:
+    table = f'key,{HTML}\n1,a\n'
+    made = demo_page.request.post(
+        f'{demo_page.url}api/batches/table',
+        params={'title': 'Table', 'spec': 'demo-iofq', 'name': 'table.csv'},
+        data=table,
+        headers={'Content-Type': 'application/octet-stream'},
+    )
+    assert made.ok
+
+    demo_page.reload()
+    demo_page.click('[data-view=batches]')
+    demo_page.click('#batches td:first-child a:text-is("Table")')
+
+    demo_page.locator('#rows .tabulator-col-title', has_text='<img').wait_for()
+    assert demo_page.locator('#rows .tabulator-col-title img').count() == 0
+    assert demo_page.evaluate('window.__xss') is None
 
 
 def test_a_run_that_arrives_can_be_chosen_in_a_cell(page: Any, sample: Measure) -> None:
@@ -1530,7 +1569,6 @@ def test_a_click_on_the_row_of_a_batch_opens_its_rows(second: str, page: Any) ->
 
     shows(page, 'Other')
     assert page.is_visible('#view-rows')
-    assert page.is_visible('#view-rows')
     assert page.url.endswith(f'/batches/{second}/')
     assert page.evaluate(KEPT)
     page.click('[data-view=batches]')
@@ -1696,6 +1734,9 @@ def expand(page: Any) -> None:
     """Expand the network by a click on the batch shown."""
     page.click('#network .net-node.shown')
     page.wait_for_selector('#network.expanded')
+
+
+# The network of the header
 
 
 def test_the_collapsed_header_shows_the_batches_read_the_batch_shown_and_its_readers(
@@ -2070,7 +2111,7 @@ def test_a_narrower_window_scrolls_the_batch_shown_into_view(
     with chain_page(browser, chain_pages, 'shifted') as page:
         page.set_viewport_size({'width': 700, 'height': 700})
 
-        assert page.eval_on_selector('#network', IN_VIEW)
+        page.wait_for_function(IN_VIEW, arg=page.query_selector('#network'))
 
 
 def test_in_a_narrow_window_a_change_of_batch_scrolls_the_batch_shown_into_view(
@@ -2207,6 +2248,9 @@ LISTED = """rows => rows.map((row) => [
   getComputedStyle(row.cells[0]).paddingLeft,
 ])"""
 """The title of each row of a list, and the indent of its first cell."""
+
+
+# A change of batch: what stays and what goes
 
 
 def test_a_plot_drawn_while_the_batches_are_shown_fits_its_box_in_the_rows_view(
@@ -3434,18 +3478,20 @@ def test_the_form_states_the_unmet_needs_of_the_workflow_chosen_until_a_row_is_d
 ) -> None:
     unmet = demo_page.locator('#new-unmet li')
     new_batch_of(demo_page, 'I(Q) demo')
-    none = unmet.count()
     demo_page.select_option('#new-spec', label='Subtract the can')
+    unmet.first.wait_for()
     said = unmet.all_inner_texts()
     link = unmet.locator('a').get_attribute('href')
-
-    reduce = demo_page.request.post(f'{href(demo_page, "I(Q)")}api/reduce', data={})
+    demo_page.select_option('#new-spec', label='I(Q) demo')
     unmet.first.wait_for(state='detached')
 
+    reduce = demo_page.request.post(f'{href(demo_page, "I(Q)")}api/reduce', data={})
+    demo_page.select_option('#new-spec', label='Subtract the can')
+
     assert reduce.ok
-    assert none == 0
     assert said == ['Sample I(Q), Can I(Q): no row of I(Q) has a result yet.']
     assert link == href(demo_page, 'I(Q)')
+    unmet.first.wait_for(state='detached')
 
 
 def test_the_panel_of_a_batch_and_of_a_placeholder_states_the_unmet_needs(
@@ -3726,6 +3772,14 @@ def test_another_page_of_a_removed_batch_shows_why_and_the_list(
 # Export batches
 
 
+def label_of(pages: Pages, title: str) -> str:
+    """The label of the batch titled ``title``."""
+    (label,) = [
+        label for label, h in pages.intake.manager.headers().items() if h.title == title
+    ]
+    return label
+
+
 @contextmanager
 def exporting_demo(
     browser: Any, folder: Path, catalogue: Callable[[str], Any] | None
@@ -3746,11 +3800,7 @@ def exporting_demo(
             catalogue=catalogue,
             exports=exports_root(folder),
         )
-        runs = next(
-            label
-            for label, h in pages.intake.manager.headers().items()
-            if h.title == 'Runs'
-        )
+        runs = label_of(pages, 'Runs')
         batch = pages.intake.manager.batch(runs)
         client.wait(list(batch.reduce(list(batch.table().index)).values()))
         with serve(create_app(pages)) as root:
@@ -4114,25 +4164,19 @@ def test_without_a_catalogue_export_offers_files_only(
 
 def exports_of_iofq(page: Any, methods: Sequence[str]) -> None:
     """Show I(Q), with an export batch of it by each of ``methods``."""
-    labels = {
-        h.title: label for label, h in page.pages.intake.manager.headers().items()
-    }
     for method in methods:
-        page.pages.export(labels['I(Q)'], method)
+        page.pages.export(label_of(page.pages, 'I(Q)'), method)
     to_batch(page, 'I(Q)')
 
 
 def second_iofq(page: Any) -> None:
     """Make a second batch of I(Q) of "Runs", titled "I(Q) 2"."""
-    labels = {
-        h.title: label for label, h in page.pages.intake.manager.headers().items()
-    }
     page.pages.create(
         NewBatch(
             title='I(Q) 2',
             source='measured-runs',
             spec='demo-iofq',
-            upstream={'runs': labels['Runs']},
+            upstream={'runs': label_of(page.pages, 'Runs')},
         )
     )
 

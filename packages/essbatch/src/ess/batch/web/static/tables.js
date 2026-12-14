@@ -27,6 +27,10 @@ class Tooltip extends TooltipModule {
 }
 Tabulator.registerModule(Tooltip);
 
+// Tabulator inserts a column title as HTML, and a title can come from the header
+// of an uploaded table. A formatter that returns a node writes it as text.
+export const titled = (title) => ({title, titleFormatter: () => document.createTextNode(title)});
+
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 const matching = (options, text) =>
@@ -205,7 +209,7 @@ export function cellColumns(columns, {current, say, menu}) {
     const items = menu?.(column) ?? [];
     const header = titleWidth(column.title) + (items.length ? 52 : 16);
     return {
-      title: column.title,
+      ...titled(column.title),
       headerTooltip: [column.title, column.description].filter(Boolean).join('\n'),
       field: `cells.${column.name}.value`,
       minWidth: Math.max(96, header),

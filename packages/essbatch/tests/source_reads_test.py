@@ -42,16 +42,20 @@ def test_a_field_with_a_default_reads_its_column_where_the_batch_table_has_it() 
     assert read.loc['1', 'name'] == 'water'
 
 
-def test_a_field_with_a_default_is_empty_where_the_batch_table_lacks_its_column() -> (
-    None
-):
+class LabelledRead(BaseModel):
+    offset: Referenced[Offset]
+    label: str = 'unlabelled'
+    count: int = 3
+
+
+def test_a_field_with_a_default_has_it_where_the_batch_table_lacks_its_column() -> None:
     table = pd.DataFrame({'sample': ['run:1']}, index=pd.Index(['1'], name=KEY))
 
-    read = read_of(NamedRead, table, {'offset': 'offset'}, {'1': 'r1'})
+    read = read_of(LabelledRead, table, {'offset': 'offset'}, {'1': 'r1'})
 
-    assert pd.isna(read.loc['1', 'name'])
+    assert (read.loc['1', 'label'], read.loc['1', 'count']) == ('unlabelled', 3)
     assert read.loc['1', 'offset'] == 'r1.offset'
-    assert unreadable(NamedRead, SCALE, ['sample']) == []
+    assert unreadable(LabelledRead, SCALE, ['sample']) == []
 
 
 def test_a_field_without_a_default_needs_its_column() -> None:

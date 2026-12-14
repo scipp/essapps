@@ -361,7 +361,10 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
 
     @workspace.get('/api/batches/counts')
     def counts() -> BatchCounts:
-        """The number of rows of each batch by status."""
+        """
+        The rows of each batch by status, why a batch cannot be counted, the
+        summaries, the placeholders and the unmet needs.
+        """
         return pages.counts()
 
     @workspace.post('/api/batches')

@@ -566,17 +566,18 @@ class _Read(NamedTuple):
 def _read_of(read: _Read) -> pd.DataFrame:
     """What a row function receives of a batch (:func:`~.source.read_of`)."""
     batch = read.batch
-    done: dict[str, str] = {}
+    records: dict[str, str] = {}
     if read.outputs:
-        # Status done means reduced with the batch's present settings, so the
-        # rows read, such as a sample and its can, share those settings.
-        done = {
+        # The rows of the statuses that the source reads. With only done, the
+        # rows read, such as a sample and its can, share the batch's present
+        # settings.
+        records = {
             key: state.record.id
             for key, state in batch.shown()[0].items()
             if state.status in read.statuses and state.record is not None
         }
     try:
-        frame = read_of(read.model, batch.table(), read.outputs, done)
+        frame = read_of(read.model, batch.table(), read.outputs, records)
     except ValueError as error:
         raise ValueError(f'the batch {batch.label}: {error}') from None
     frame.attrs['title'] = read.title

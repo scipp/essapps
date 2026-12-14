@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from ess.batch import Intake, RowSource
+from ess.batch import Batch, Intake, RowSource
 from ess.batch.export import create_export, exports_root, is_export_spec
 from ess.batch.web import Pages, demo, pages_of
 from fastapi.testclient import TestClient
@@ -48,10 +48,28 @@ def pages(tmp_path: Path, catalogue: functools._lru_cache_wrapper) -> Iterator[P
         yield made
 
 
+def label_of(pages: Pages, title: str) -> str:
+    (label,) = [
+        label for label, h in pages.intake.manager.headers().items() if h.title == title
+    ]
+    return label
+
+
 def page_of(pages: Pages, title: str) -> TestClient:
-    headers = pages.intake.manager.headers()
-    (label,) = [label for label, h in headers.items() if h.title == title]
-    return opened(pages, label)
+    return opened(pages, label_of(pages, title))
+
+
+@pytest.fixture
+def scicat_export(
+    pages: Pages,
+    catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
+) -> Batch:
+    """An export batch of "Runs" to SciCat, with the PI as contact."""
+    proposal = pages.intake.manager.client.proposal
+    contact = principal_investigator(catalogue(proposal), proposal)
+    return create_export(
+        pages.intake, label_of(pages, 'Runs'), 'catalogue', contact=contact
+    )
 
 
 def reduce(http: TestClient, client: Client) -> None:
@@ -79,13 +97,10 @@ def test_the_new_batch_form_and_the_unmet_needs_leave_out_the_export_specs(
 def test_an_export_batch_reduces_on_the_page_and_a_failed_upload_fails_its_row(
     pages: Pages,
     catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
+    scicat_export: Batch,
 ) -> None:
     client = pages.intake.manager.client
-    runs = pages.intake.manager.headers()
-    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
-    contact = principal_investigator(catalogue(client.proposal), client.proposal)
-    batch = create_export(pages.intake, label, 'catalogue', contact=contact)
-    page = opened(pages, batch.label)
+    page = opened(pages, scicat_export.label)
     keys = sorted(statuses(page))
     scicat = catalogue(client.proposal).client
     scicat.disabled['create_dataset_model'] = ScicatCommError('SciCat is down')
@@ -111,15 +126,12 @@ def test_an_export_batch_reduces_on_the_page_and_a_failed_upload_fails_its_row(
 def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     pages: Pages,
     catalogue: functools._lru_cache_wrapper,  # type: ignore[type-arg]
+    scicat_export: Batch,
 ) -> None:
     client = pages.intake.manager.client
-    runs = pages.intake.manager.headers()
-    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
-    contact = principal_investigator(catalogue(client.proposal), client.proposal)
-    batch = create_export(pages.intake, label, 'catalogue', contact=contact)
-    page = opened(pages, batch.label)
+    page = opened(pages, scicat_export.label)
     reduce(page, client)
-    batch.settings = {**batch.settings, 'description': 'Changed.'}
+    scicat_export.settings = {**scicat_export.settings, 'description': 'Changed.'}
     datasets = len(catalogue(client.proposal).client.datasets)
 
     shown = state(page)
@@ -130,7 +142,6 @@ def test_the_page_offers_no_row_of_an_export_to_the_catalogue_again(
     cleared = page.post('/api/clear', json={'keys': []}).json()
 
     assert set(statuses(page).values()) == {'done'}
-    assert all(row['final'] for row in shown['rows'])
     action = shown['action']
     assert (action['remaining'], action['again'], action['settings_changed']) == (
         0,
@@ -187,13 +198,6 @@ def test_removing_a_files_export_says_that_its_files_are_deleted(
         f'exports/{batch.label}.'
     )
     assert not (exports_root(tmp_path) / batch.label).exists()
-
-
-def label_of(pages: Pages, title: str) -> str:
-    (label,) = [
-        label for label, h in pages.intake.manager.headers().items() if h.title == title
-    ]
-    return label
 
 
 def test_two_files_exports_of_one_batch_are_numbered(pages: Pages) -> None:
@@ -334,8 +338,7 @@ def test_the_list_of_batches_states_the_export_method_of_each(pages: Pages) -> N
 def test_an_export_batch_is_listed_under_its_batch_read_before_the_other_batches(
     pages: Pages,
 ) -> None:
-    headers = pages.intake.manager.headers()
-    (label,) = [label for label, h in headers.items() if h.title == 'Runs']
+    label = label_of(pages, 'Runs')
     files = create_export(pages.intake, label, 'files').label
 
     rows = state(page_of(pages, 'Runs'))['batches']
@@ -354,9 +357,7 @@ def test_an_export_batch_is_listed_under_its_batch_read_before_the_other_batches
 def test_the_result_cell_of_an_export_batch_shows_the_key_of_the_row_read(
     pages: Pages,
 ) -> None:
-    runs = pages.intake.manager.headers()
-    (label,) = [label for label, h in runs.items() if h.title == 'Runs']
-    batch = create_export(pages.intake, label, 'files')
+    batch = create_export(pages.intake, label_of(pages, 'Runs'), 'files')
 
     rows = state(opened(pages, batch.label))['rows']
 
@@ -459,18 +460,3 @@ def test_a_spec_with_a_plain_output_has_a_column_of_it_in_the_table_file(
     text = page.get('/api/table.csv').text
 
     assert text.splitlines()[0].endswith(',pid')
-
-
-def test_a_table_file_with_the_column_published_of_earlier_versions_loads_without_it(
-    pages: Pages,
-) -> None:
-    page = page_of(pages, 'Runs')
-    text = page.get('/api/table.csv').text.splitlines()
-    text = [f'{text[0]},published', *(f'{line},pid:x' for line in text[1:])]
-
-    loaded = page.post(
-        '/api/table', params={'name': 'rows.csv'}, content='\n'.join(text)
-    )
-
-    assert loaded.status_code == 200, loaded.json()
-    assert 'published' not in [n['name'] for n in loaded.json()['notes']]

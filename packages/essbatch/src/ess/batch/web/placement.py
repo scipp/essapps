@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The batch that each batch is placed under, from the batches that each batch
-reads, and the order of the list of batches. The rules: ``web/README.md``,
-"The browser".
+Where each batch is placed: the batch it is placed under, computed from the
+batches that each batch reads, and the order of the list of batches that
+follows from it. The rules: ``web/README.md``, "The browser".
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping
 
 
-def levels(label: str, reads: Mapping[str, Collection[str]]) -> list[list[str]]:
+def _levels(label: str, reads: Mapping[str, Collection[str]]) -> list[list[str]]:
     """
     The labels upstream of ``label``, by level.
 
@@ -35,7 +35,7 @@ def placed_under(reads: Mapping[str, Collection[str]]) -> dict[str, str | None]:
     The label of the batch that each batch of ``reads`` is placed under, by
     label; ``None`` for a batch placed under none.
 
-    ``reads`` is as for :func:`levels`::
+    ``reads`` holds the labels that each batch reads, by label::
 
         placed_under({'runs': [], 'iofq': ['runs'], 'sub': ['runs', 'iofq']})
         # {'runs': None, 'iofq': 'runs', 'sub': 'iofq'}
@@ -43,7 +43,7 @@ def placed_under(reads: Mapping[str, Collection[str]]) -> dict[str, str | None]:
     placed: dict[str, str | None] = {}
     for label, read in reads.items():
         level = {
-            name: i for i, names in enumerate(levels(label, reads)) for name in names
+            name: i for i, names in enumerate(_levels(label, reads)) for name in names
         }
         batches = [name for name in read if name in reads and name in level]
         # max() returns the first of equal levels: the first in ``read``.
@@ -62,7 +62,7 @@ def placed_under(reads: Mapping[str, Collection[str]]) -> dict[str, str | None]:
     return placed
 
 
-def placed_together(placed: Mapping[str, str | None]) -> dict[str | None, list[str]]:
+def _placed_together(placed: Mapping[str, str | None]) -> dict[str | None, list[str]]:
     """
     The labels placed under each label, in the order of ``placed``; under
     ``None``, those placed under none. ``placed`` is as :func:`placed_under`
@@ -79,7 +79,7 @@ def in_list_order(placed: Mapping[str, str | None]) -> list[str]:
     The labels of ``placed``, each followed by those placed under it, depth
     first, in the order of ``placed`` among those placed under one batch.
     """
-    together = placed_together(placed)
+    together = _placed_together(placed)
     listed: list[str] = []
 
     def add(label: str) -> None:

@@ -225,6 +225,23 @@ class _Held:
         return self._client.upload_new_dataset_now(dataset)
 
 
+class _FailsOnce:
+    """A SciCat client whose first upload fails."""
+
+    def __init__(self, client: FakeClient) -> None:
+        self._client = client
+        self.failed = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    def upload_new_dataset_now(self, dataset: Any) -> Any:
+        if not self.failed:
+            self.failed = True
+            raise ScicatCommError('SciCat is down')
+        return self._client.upload_new_dataset_now(dataset)
+
+
 # The specs and the rows of an export
 
 
@@ -409,13 +426,32 @@ def test_a_format_whose_writer_is_gone_names_it(world: World) -> None:
         binding.compute_record(record, world.client)
 
 
-def test_removing_a_files_export_batch_removes_its_folders(world: World) -> None:
-    batch = world.export('files', export_label='files')
-    world.run(batch)
+@pytest.mark.parametrize(
+    ('name', 'message'),
+    [
+        ('{format}', r'may hold \{name\} and \{key\}, not \{format\}'),
+        (' ', 'not empty'),
+    ],
+)
+def test_a_dataset_name_with_another_placeholder_or_none_is_refused(
+    world: World, name: str, message: str
+) -> None:
+    batch = world.export('files', settings={'dataset_name': name})
+
+    with pytest.raises(ValueError, match=message):
+        batch.reduce(['1'])
+
+
+def test_removing_a_files_export_batch_removes_its_folders_and_nothing_else(
+    world: World,
+) -> None:
+    world.run(world.export('files', export_label='files'))
+    world.run(world.export('files', export_label='other'))
+    (world.exports / 'kept.txt').write_text('')
 
     world.manager.remove('files')
 
-    assert not (world.exports / 'files').exists()
+    assert sorted(p.name for p in world.exports.iterdir()) == ['kept.txt', 'other']
 
 
 def test_removing_another_batch_leaves_a_folder_of_its_label(world: World) -> None:
@@ -779,6 +815,16 @@ def test_an_upload_that_the_catalogue_rejects_fails_its_row_which_is_exported_ag
 
     del scicat.disabled['create_dataset_model']
     assert world.run(batch, ['1'])['1'] == 'done'
+    assert len(scicat.datasets) == 1
+
+
+def test_a_failed_upload_fails_its_row_and_the_other_rows_are_exported(
+    tmp_path: Path, scicat: FakeClient
+) -> None:
+    with _world(tmp_path, _catalogue(_FailsOnce(scicat))) as world:
+        statuses = world.run(world.export('catalogue'))
+
+    assert sorted(statuses.values()) == ['done', 'failed']
     assert len(scicat.datasets) == 1
 
 

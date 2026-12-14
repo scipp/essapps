@@ -38,9 +38,9 @@ from ess.batch.definition import (
     Key,
 )
 from ess.batch.web import Pages, create_app, demo, pages_of
-from ess.batch.web.chain import in_list_order, placed_under
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch, Placeholder
+from ess.batch.web.placement import in_list_order, placed_under
 from ess.batch.workflow_map import workspace_map
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

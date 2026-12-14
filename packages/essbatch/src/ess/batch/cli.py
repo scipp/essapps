@@ -58,6 +58,7 @@ from .export import (
     by_writer,
     create_export,
     export_method,
+    export_refusal,
     export_spec_name,
     export_table,
     exports_root,
@@ -956,24 +957,9 @@ def _export_batch(given: _Context) -> pd.DataFrame:
     intake = given.intake()
     manager = intake.manager
     label = _known(manager, args.label)
-    contact = None
-    if args.to == 'catalogue':
-        from ess.apps.scicat import principal_investigator
-
-        catalogue = _the_catalogue(given, client.proposal)
-        if catalogue is None:
-            raise ValueError('export-batch --to catalogue needs -c/--catalogue')
-        contact = principal_investigator(catalogue, client.proposal)
-    read = manager.batch(label).spec
-    if is_export_spec(read):
-        raise ValueError(f'{label}: an export batch; export the batch it reads')
-    try:
-        spec = manager.spec_named(export_spec_name(read.name, args.to))
-    except (KeyError, ValueError):
-        raise ValueError(
-            f'{label}: {read.name} has no output of a group type of its own, '
-            'which an export takes'
-        ) from None
+    if (refused := export_refusal(intake, label, args.to)) is not None:
+        raise ValueError(refused)
+    spec = manager.spec_named(export_spec_name(manager.batch(label).spec.name, args.to))
     settings = None
     if args.set:
         template = _with_set(Template(spec, params={}), spec, dict(args.set))
@@ -981,6 +967,12 @@ def _export_batch(given: _Context) -> pd.DataFrame:
             settings = checked_settings(spec, template)
         except ValueError as error:
             raise ValueError(_set_error(str(error), dict(args.set))) from None
+    contact = None
+    if args.to == 'catalogue':
+        from ess.apps.scicat import principal_investigator
+
+        catalogue = _the_catalogue(given, client.proposal)  # -c: _export_batch_check
+        contact = principal_investigator(catalogue, client.proposal)
     export_label = args.as_label or f'{label}-{args.to}'
     if export_label in manager.headers():
         if label in intake.upstream(export_label).values():
@@ -1579,18 +1571,6 @@ def _setting(text: str) -> tuple[str, Any]:
         raise argparse.ArgumentTypeError(f'{text}: {error}') from None
 
 
-def _export_setting(text: str) -> tuple[str, Any]:
-    """
-    A NAME=VALUE of --set of export-batch, as :func:`_setting` reads it, except
-    a VALUE that starts with ``{``, which is text, such as ``{name}`` in a
-    dataset name, not a YAML mapping.
-    """
-    name, equals, value = text.partition('=')
-    if name and equals and value.startswith('{'):
-        return name, value
-    return _setting(text)
-
-
 def _export_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'table',
@@ -1634,13 +1614,14 @@ def _export_batch_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         '--set',
-        type=_export_setting,
+        type=_setting,
         action='append',
         default=[],
         metavar='NAME=VALUE',
         help='set the parameter NAME to VALUE, written as in a template, on top '
-        'of the first settings, such as dataset_name or format; a VALUE that '
-        'starts with { is text, such as dataset_name={name} 2; repeatable',
+        'of the first settings, such as dataset_name or format; quote a text '
+        "with braces, as in a template: --set \"dataset_name='{name} 2'\"; "
+        'repeatable',
     )
 
 

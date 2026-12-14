@@ -7,7 +7,7 @@
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
 import {h, get, post, query, save, toast} from './dom.js';
-import {Grid, capitalized, cellColumns, statusClass, statusColumn} from './tables.js';
+import {Grid, capitalized, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {renderForm, summary} from './form.js';
 import {fillList, headerFields, headerOf, listRow, onChoose} from './list.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
@@ -280,7 +280,7 @@ function gridColumns(state) {
   });
   // An output of text or a number, such as the identity of a dataset that an export made.
   const outputs = state.output_columns.map((column) => ({
-    title: column.title,
+    ...titled(column.title),
     field: `outputs.${column.name}`,
     minWidth: 120,
     headerSort: false,
@@ -1778,7 +1778,7 @@ function showPage(page, chosen = true) {
 const TABS = ['settings', 'result', 'row', 'batch'];
 
 function showTab(name) {
-  // A tab stored before a rename, such as `output`, has no pane.
+  // A stored tab that the page does not have shows Result.
   const tab = TABS.includes(name) ? name : 'result';
   view.tab = tab;
   remember();

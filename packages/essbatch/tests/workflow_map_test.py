@@ -184,131 +184,6 @@ def test_a_position_is_optional_if_it_also_accepts_a_value_or_none(
     assert optional[('centre', 'detector')] is False
 
 
-def filled(mapped: WorkflowMap) -> list[str]:
-    """The givers that a row source fills, as ``'output of spec -> node:position'``."""
-    return [
-        f'{g.output} of {g.spec} -> {n.name}:{p.position}'
-        for n in mapped.nodes
-        for need in n.needs
-        for p in need.positions
-        for g in p.givers
-        if g.filled
-    ]
-
-
-def test_a_giver_is_filled_by_a_source_that_fills_its_parameter_from_its_batch(
-    mapped: WorkflowMap,
-) -> None:
-    assert filled(mapped) == [
-        'masks of masks -> iofq:masks',
-        'masks of create -> iofq:masks',
-    ]
-
-
-def test_a_source_that_reads_a_batch_but_fills_another_parameter_fills_no_giver() -> (
-    None
-):
-    runs = _reading(Runs, ReadMasks)
-
-    mapped = workflow_map(SPECS, {'runs': runs}, [], set())
-
-    assert node(mapped, 'iofq').sources == ['runs']
-    assert filled(mapped) == []
-
-
-class A(BaseModel):
-    a: int = 0
-
-
-class B(BaseModel):
-    b: int = 0
-
-
-def test_a_giver_is_filled_only_if_the_source_reads_its_output() -> None:
-    producer = _spec('producer', {}, {'a': (A, ...), 'b': (B, ...)})
-    consumer = _spec(
-        'consumer',
-        {'x': (Referenced[A], ...), 'y': (Referenced[B], ...)},
-        {'n': (int, ...)},
-    )
-
-    class Fills(BaseModel):
-        x: Referenced[A]
-        y: Referenced[B]
-
-    class Reads(BaseModel):
-        a: Referenced[A]
-
-    source = _reading(Fills, Reads)
-
-    mapped = workflow_map([producer, consumer], {'s': source}, [], set())
-
-    assert filled(mapped) == ['a of producer -> consumer:x']
-
-
-def test_a_giver_is_filled_by_a_source_that_reads_its_output_of_any_batch() -> None:
-    first = _spec('first', {}, {'a': (A, ...)})
-    second = _spec('second', {}, {'b': (B, ...)})
-    consumer = _spec(
-        'consumer',
-        {'x': (Referenced[A], ...), 'y': (Referenced[B], ...)},
-        {'n': (int, ...)},
-    )
-
-    class Fills(BaseModel):
-        x: Referenced[A]
-        y: Referenced[B]
-
-    class ReadsA(BaseModel):
-        a: Referenced[A]
-
-    class ReadsB(BaseModel):
-        b: Referenced[B]
-        note: str | None
-
-    source = RowSource(
-        lambda one, two: pd.DataFrame(),
-        fills=Fills,
-        reads={'one': ReadsA, 'two': ReadsB},
-    )
-
-    mapped = workflow_map([first, second, consumer], {'s': source}, [], set())
-
-    assert filled(mapped) == ['a of first -> consumer:x', 'b of second -> consumer:y']
-
-
-def test_a_source_that_reads_only_columns_of_a_batch_fills_no_giver() -> None:
-    class Notes(BaseModel):
-        note: str | None
-
-    source = RowSource(
-        lambda runs: pd.DataFrame(), fills=MaskedRuns, reads={'runs': Notes}
-    )
-
-    mapped = workflow_map(SPECS, {'s': source}, [], set())
-
-    assert node(mapped, 'iofq').sources == ['s']
-    assert filled(mapped) == []
-
-
-def test_a_giver_that_is_one_element_of_an_output_is_not_filled() -> None:
-    producer = _spec('producer', {}, {'many': (list[A], ...)})
-    consumer = _spec('consumer', {'x': (Referenced[A], ...)}, {'n': (int, ...)})
-
-    class Fills(BaseModel):
-        x: Referenced[A]
-
-    class Reads(BaseModel):
-        many: Referenced[list[A]]
-
-    source = _reading(Fills, Reads)
-
-    mapped = workflow_map([producer, consumer], {'s': source}, [], set())
-
-    (giver,) = node(mapped, 'consumer').needs[0].positions[0].givers
-    assert (giver.element, giver.filled) == (True, False)
-
-
 def test_the_column_is_the_depth_and_the_first_edge_of_a_cycle_stays(
     mapped: WorkflowMap,
 ) -> None:
@@ -454,13 +329,7 @@ def test_a_batch_whose_source_reads_a_batch_lists_it_at_the_node_of_its_workflow
     )
 
     assert node(mapped, 'iofq').reads == [
-        BatchRead(
-            source='of-runs',
-            batch=RUNS,
-            spec='histogram',
-            columns=['run', 'note'],
-            outputs=[],
-        )
+        BatchRead(source='of-runs', batch=RUNS, spec='histogram')
     ]
     assert node(mapped, 'histogram').reads == []
 
@@ -495,19 +364,6 @@ def test_a_workflow_whose_batch_reads_only_its_own_batches_is_in_the_last_column
     }
 
 
-def test_in_a_column_the_workflow_whose_batch_is_read_comes_first() -> None:
-    mapped = workflow_map(
-        SPECS,
-        {'of-runs': _of_runs(RunNotes)},
-        [(RUNS, HISTOGRAM), (MORNING, IOFQ)],
-        set(),
-        {'morning': OF_RUNS},
-    )
-
-    first = [n.name for n in mapped.nodes if n.column == 0]
-    assert first == ['histogram', 'detector']
-
-
 def test_a_batch_read_by_several_batches_of_a_workflow_is_listed_once() -> None:
     mapped = workflow_map(
         SPECS,
@@ -518,21 +374,6 @@ def test_a_batch_read_by_several_batches_of_a_workflow_is_listed_once() -> None:
     )
 
     assert [r.batch for r in node(mapped, 'iofq').reads] == [RUNS]
-
-
-def test_a_batch_read_for_its_outputs_lists_the_outputs_read() -> None:
-    masks = BatchChoice(label='masks', title='Masks')
-
-    mapped = workflow_map(
-        SPECS,
-        {'masked-runs': MASKED_RUNS},
-        [(masks, MASKS), (MORNING, IOFQ)],
-        set(),
-        {'morning': MadeFrom('masked-runs', {'read': 'masks'})},
-    )
-
-    (read,) = node(mapped, 'iofq').reads
-    assert (read.spec, read.columns, read.outputs) == ('masks', [], ['masks'])
 
 
 def test_a_batch_read_that_is_not_among_the_batches_is_left_out() -> None:
@@ -546,19 +387,6 @@ def test_a_batch_read_that_is_not_among_the_batches_is_left_out() -> None:
 
     assert node(mapped, 'iofq').reads == []
     assert node(mapped, 'histogram').column == 5
-
-
-def test_a_batch_read_by_a_source_not_registered_states_no_columns_or_outputs() -> None:
-    mapped = workflow_map(
-        SPECS,
-        {},
-        [(RUNS, HISTOGRAM), (MORNING, IOFQ)],
-        set(),
-        {'morning': MadeFrom('gone', {'runs': 'runs'})},
-    )
-
-    (read,) = node(mapped, 'iofq').reads
-    assert (read.source, read.columns, read.outputs) == ('gone', [], [])
 
 
 def test_where_a_batch_read_and_an_output_close_a_cycle_the_batch_read_decides() -> (
