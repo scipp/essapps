@@ -3803,6 +3803,17 @@ def test_a_title_typed_and_not_saved_stays_while_rows_arrive(
     assert page.input_value('#batch-title') == 'Typed'
 
 
+def test_the_tab_batch_states_a_header_changed_elsewhere(
+    page: Any, manager: BatchManager
+) -> None:
+    page.click('[data-tab=batch]')
+
+    manager.change('scan', title='Morning', description='Changed')
+
+    page.wait_for_function("document.querySelector('#batch-title').value === 'Morning'")
+    assert page.input_value('#batch-description') == 'Changed'
+
+
 def test_a_refused_header_shows_at_the_form_and_changes_nothing(
     page: Any, manager: BatchManager
 ) -> None:

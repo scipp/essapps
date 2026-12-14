@@ -87,8 +87,9 @@ function renderSettings(state) {
   renderForm($('settings'), state.settings, (edit) => act('settings', edit), offer);
 }
 
-// The tab "Batch". The inputs are filled again only when the header changes,
-// so that a typed value stays while the page polls.
+// The tab "Batch". The inputs are filled again only at a change of the batch
+// shown (`changeCount`) or of its header, so that a typed value stays while
+// the page polls.
 function renderBatch(state) {
   const {header, label} = state;
   const from = rowsFrom(readsOf(state.batches.find((b) => b.label === label), state.batches));
@@ -100,12 +101,10 @@ function renderBatch(state) {
   };
   const shownFixed = Object.entries(fixed).filter(([, nodes]) => nodes.length > 0);
   $('batch-fixed').replaceChildren(...shownFixed.flatMap(([name, nodes]) => [h('dt', {text: name}), h('dd', {}, ...nodes)]));
-  const form = $('batch-form');
-  const shown = JSON.stringify([state.title, header]);
-  if (shown === form.shown) return;
-  form.shown = shown;
-  form.elements.title.value = state.title;
-  form.elements.description.value = header.description;
+  redraw($('batch-form'), {at: changeCount(), title: state.title, description: header.description}, (form, shown) => {
+    form.elements.title.value = shown.title;
+    form.elements.description.value = shown.description;
+  });
 }
 
 // What the tab "Batch" says of the outputs of the batch shown: an export

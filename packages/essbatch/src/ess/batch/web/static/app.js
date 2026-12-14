@@ -177,7 +177,6 @@ async function show(url, page, how) {
   closeNewBatch();
   hideMessage();
   $('toast').hidden = true;
-  $('batch-form').shown = null;
   $('batch-problem').textContent = '';
   showPage(page ?? view.page);
   drawBatches();
