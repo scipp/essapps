@@ -8,9 +8,8 @@ import pandas as pd
 import pydantic
 import pytest
 from ess.batch import Batch
-from ess.batch.export import plain_outputs
 from ess.batch.frames import RESULT, reduce_batch, reduce_table, with_results
-from ess.batch.table import KEY, read_table, write_table
+from ess.batch.table import KEY, plain_outputs, read_table, write_table
 
 from ess.apps import Client, SubmitError, Template, file
 from ess.apps.folder import open_folder

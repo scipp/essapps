@@ -175,7 +175,7 @@ def _world(
     workspace = Workspace(
         proposal='p1',
         files=files,
-        bind=bind(app.bind(exports=exports, catalogue=catalogue)),
+        bind=bind(app.bind(exports=exports, catalogue=catalogue).bindings),
         workers=2,
         **stored,
     )
@@ -449,8 +449,9 @@ def test_removing_a_files_export_batch_removes_its_folders_and_nothing_else(
     world.run(world.export('files', export_label='other'))
     (world.exports / 'kept.txt').write_text('')
 
-    world.manager.remove('files')
+    deleted = world.manager.remove('files')
 
+    assert deleted == world.exports / 'files'
     assert sorted(p.name for p in world.exports.iterdir()) == ['kept.txt', 'other']
 
 
@@ -458,9 +459,50 @@ def test_removing_another_batch_leaves_a_folder_of_its_label(world: World) -> No
     world.export('catalogue', export_label='cat')
     (world.exports / 'cat').mkdir(parents=True)
 
-    world.manager.remove('cat')
+    deleted = world.manager.remove('cat')
 
+    assert deleted is None
     assert (world.exports / 'cat').is_dir()
+
+
+@dataclass(frozen=True)
+class _Waiting:
+    """A record binding that runs ``binding`` once ``go`` is set."""
+
+    binding: RecordBinding
+    go: threading.Event
+
+    @property
+    def spec(self) -> Any:
+        return self.binding.spec
+
+    def compute_record(self, record: Any, client: Client) -> Any:
+        assert self.go.wait(10)
+        return self.binding.compute_record(record, client)
+
+
+def test_a_files_export_batch_is_not_removed_while_an_export_of_it_runs(
+    tmp_path: Path,
+) -> None:
+    go = threading.Event()
+
+    def waiting(bindings: list[Any]) -> list[Any]:
+        return [_Waiting(b, go) if isinstance(b, FilesExport) else b for b in bindings]
+
+    with _world(tmp_path, None, bind=waiting) as world:
+        batch = world.export('files', export_label='files')
+        (record,) = batch.reduce(['1']).values()
+        try:
+            with pytest.raises(ValueError, match='an export of the batch has not'):
+                world.manager.remove('files')
+        finally:
+            go.set()
+        kept = 'files' in world.manager.headers()
+        world.client.wait([record])
+        world.manager.remove('files')
+
+    assert kept
+    assert not (world.exports / 'files').exists()
 
 
 # The catalogue
@@ -693,6 +735,24 @@ def test_clearing_every_record_clears_the_batch_that_an_export_reads(
 
     states = world.manager.batch('scaled').state()
     assert {s.status for s in states.values()} == {'cleared'}
+
+
+def test_clearing_every_record_leaves_those_of_an_export_spec_no_longer_bound(
+    tmp_path: Path, scicat: FakeClient
+) -> None:
+    with _world(tmp_path, _catalogue(scicat), on_disk=True) as world:
+        batch = world.export('catalogue', export_label='cat')
+        world.run(batch)
+        records = [s.record for s in batch.state().values()]
+
+    def unexported(bindings: list[Any]) -> list[Any]:
+        exports = FilesExport | CatalogueExport
+        return [b for b in bindings if not isinstance(b, exports)]
+
+    with _world(tmp_path, None, on_disk=True, bind=unexported) as world:
+        world.manager.clear()
+
+        assert world.client.cleared(records) == [False, False]
 
 
 def test_removing_a_catalogue_export_with_clear_keeps_its_outputs(

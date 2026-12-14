@@ -285,7 +285,7 @@ In the list of batches, "Rows from" of an export batch states its method, such a
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
 A row exported to SciCat has status `done` and is never exported again.
 Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
-A plain output (`export.plain_outputs`), of text, a number, or true or false, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
+A plain output (`table.plain_outputs`), of text, a number, or true or false, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
 For a spec without a view, the tab Result lists the outputs of the row selected, or of the newest, such as the files that an export wrote.
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
 
@@ -348,7 +348,7 @@ A parent that mounts batch apps while it runs, as the launch app does, enters th
 
 `create_launch_app(Launcher(root, app, allowed=...))` serves at `/` the list of the workspaces of `root` and the form "New workspace".
 The application (`ess.batch.App`) gives the bindings, the first batches and what the pages show; the server gives the file sources it allows (`ess.batch.file_sources`).
-Once the launcher opened a workspace, `pages_of(app, client, definitions, header)` makes its `Pages`.
+Once the launcher opened a workspace with `app.bind(...).bindings`, `pages_of(app, client, definitions, header, bound)` makes its `Pages`.
 So the launch page knows no instrument.
 `python -m ess.batch.web MODULE:APP ROOT` serves it.
 The header of each batch page links back to the launch page (`create_app(pages, home=...)`).

@@ -25,10 +25,9 @@ import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import pandas as pd
-import scipp as sc
 from pydantic import AfterValidator, BaseModel, Field, create_model
 
 from ess.apps import writers
@@ -39,7 +38,7 @@ from ess.apps.writers import SCIPP_HDF5, DatasetMetadata, Person, Writer
 from ess.spec import Referenced, WorkflowSpec, field_types, outputs_fitting
 
 from .source import FromBatch, RowSource
-from .table import cell_text
+from .table import cell_text, output_text
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
@@ -211,13 +210,18 @@ def export_method(spec: WorkflowSpec[Any, Any]) -> ExportMethod | None:
 
 
 def is_export_spec(spec: WorkflowSpec[Any, Any]) -> bool:
-    """
-    Whether ``spec`` is an export spec, which an application does not write.
-
-    The records of an export spec are never cleared: their outputs are what
-    was exported (:func:`not_cleared`).
-    """
+    """Whether ``spec`` is an export spec, which an application does not write."""
     return export_method(spec) is not None
+
+
+def is_export_record(record: Record) -> bool:
+    """
+    Whether ``record`` is of an export spec, bound or not, by the name of its
+    spec (:func:`export_spec_name`). Its outputs are what it exported, so they
+    are never cleared (:func:`~.reduction.clear_records`).
+    """
+    prefixes = tuple(export_spec_name('', method) for method in EXPORT_METHODS)
+    return record.spec.name.startswith(prefixes)
 
 
 def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
@@ -228,18 +232,14 @@ def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
     return export_method(spec) == 'catalogue'
 
 
-def not_cleared(method: ExportMethod, label: str) -> str:
+def not_cleared(method: ExportMethod) -> str:
     """
-    Why the outputs of the export batch ``label`` are not cleared::
+    Why the outputs of an export batch by ``method`` are not cleared::
 
-        its outputs are the files it exported, in exports/x; removing the batch
-        deletes them
+        its outputs are the files it exported; removing the batch deletes them
     """
     if method == 'files':
-        return (
-            f'its outputs are the files it exported, in exports/{label}; '
-            'removing the batch deletes them'
-        )
+        return 'its outputs are the files it exported; removing the batch deletes them'
     return 'its outputs are the datasets it exported, which stay in SciCat'
 
 
@@ -581,51 +581,6 @@ def _record_of(reference: Any) -> str | None:
     if isinstance(reference, Mapping):  # a request of a spec no longer bound
         return reference.get('record')
     return getattr(reference, 'record', None)
-
-
-def output_text(value: Any) -> str:
-    """
-    An output ``value`` as text: a list as one item per line. An output of a
-    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
-    """
-    if isinstance(value, sc.DataGroup) and 'value' in value:
-        value = value['value']
-    if isinstance(value, list | tuple):
-        return '\n'.join(str(v) for v in value)
-    return str(value)
-
-
-_PLAIN = (str, int, float, bool)
-
-
-def plain_outputs(
-    spec: WorkflowSpec[Any, Any], *, lists: bool = False
-) -> tuple[str, ...]:
-    """
-    The plain outputs of ``spec``: its outputs of text, a number, or true or
-    false, such as the ``pid`` of a catalogue export, which a column can show.
-    With ``lists``, also those of a list of such, such as the ``files`` of a
-    files export.
-    """
-    names = []
-    for name, info in spec.outputs.model_fields.items():
-        tp, _ = field_types.optional(info.annotation)
-        if tp in _PLAIN or (
-            lists and get_origin(tp) is list and get_args(tp)[0] in _PLAIN
-        ):
-            names.append(name)
-    return tuple(names)
-
-
-def output_texts(
-    client: Client, record: Record, names: Sequence[str]
-) -> dict[str, str]:
-    """
-    The outputs ``names`` that the completed ``record`` returned, by name,
-    each as :func:`output_text`.
-    """
-    readable = client.readable([record])[0]
-    return {n: output_text(client.output(record, n)) for n in names if n in readable}
 
 
 def export_settings(

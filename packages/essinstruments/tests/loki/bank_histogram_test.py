@@ -19,9 +19,10 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
+from ess.batch.export import exports_root
 from ess.batch.web import create_app, pages_of
 from ess.instruments.loki.app import LOKI
-from ess.instruments.loki.bindings import BINDINGS, bank_histogram_binding
+from ess.instruments.loki.bindings import bank_histogram_binding
 from ess.instruments.loki.specs import BANK_HISTOGRAM, BankHistogramParams
 from fastapi.testclient import TestClient
 
@@ -85,13 +86,14 @@ def test_a_batch_of_the_runs_with_the_bank_histogram_draws_a_histogram_per_run(
     write_files_table(
         folder, [{'file': f'raw/{r}.hdf', 'run': r, 'kind': 'raw'} for r in (1, 2)]
     )
-    client, definitions = open_workspace(
-        folder, header, BINDINGS, allowed=file_sources(['local'])
-    )
     first = FirstBatch(source='runs', spec=BANK_HISTOGRAM, title='Runs')
+    histograms = dataclasses.replace(LOKI, first={'local': [first]})
+    bound = histograms.bind(exports=exports_root(folder))
+    client, definitions = open_workspace(
+        folder, header, bound.bindings, allowed=file_sources(['local'])
+    )
     with client:
-        histograms = dataclasses.replace(LOKI, first={'local': [first]})
-        pages = pages_of(histograms, client, definitions, header)
+        pages = pages_of(histograms, client, definitions, header, bound)
         app = create_app(pages)
         manager = pages.intake.manager
         (label,) = manager.headers()

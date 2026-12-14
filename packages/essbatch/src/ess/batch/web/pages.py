@@ -14,7 +14,6 @@ from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
 from functools import cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -26,7 +25,7 @@ from ess.apps.records import Record, Status
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import WorkflowSpec, field_types
 
-from ..app import App, create_first
+from ..app import App, Bound, create_first
 from ..definition import FolderDefinitions
 from ..export import (
     ExportMethod,
@@ -34,13 +33,12 @@ from ..export import (
     export_method,
     export_methods,
     is_export_spec,
-    plain_outputs,
 )
 from ..intake import Intake
 from ..manager import BatchManager
 from ..reduction import record_name
 from ..source import FilesTable, Range, RowSource, can_fill, can_read, columns_read
-from ..table import read_table
+from ..table import plain_outputs, read_table
 from ..workflow_map import (
     Param,
     batch_choices,
@@ -611,8 +609,8 @@ class Pages:
         :class:`~.errors.NotFound` from then on.
 
         Raises :class:`~.errors.NotFound` if no batch has the label, and
-        :class:`~.errors.Rejected` if the clear is refused or the definitions
-        cannot be written.
+        :class:`~.errors.Rejected` if the manager raises, such as for a clear
+        refused, or the definitions cannot be written.
         """
         with self.lock:
             self.check(label)
@@ -621,13 +619,11 @@ class Pages:
             spec = self._spec(label)
             method = None if spec is None else export_method(spec)
             with reject_on_error('The batch was not removed'):
-                manager.remove(label, clear=clear)
+                folder = manager.remove(label, clear=clear)
             self._pages.pop(label, None)
             self.last_step.forget(label)
-            if method == 'files':
-                notice = (
-                    f'Removed {title} and the files it exported, in exports/{label}.'
-                )
+            if folder is not None:
+                notice = f'Removed {title} and the files it exported, in {folder}.'
             elif method == 'catalogue':
                 notice = f'Removed {title}. The datasets it exported stay in SciCat.'
             else:
@@ -805,14 +801,14 @@ def pages_of(
     client: Client,
     definitions: FolderDefinitions,
     header: WorkspaceHeader,
+    bound: Bound,
     *,
     interval: float = 5.0,
     settings: Mapping[str, Mapping[str, Any]] | None = None,
-    catalogue: Callable[[str], Catalogue] | None = None,
-    exports: Path | None = None,
 ) -> Pages:
     """
-    The pages of the batches of a workspace that was opened, of ``app``.
+    The pages of the batches of a workspace that was opened with
+    ``bound.bindings``, of ``app``.
 
     If the workspace has no batch, such as after a person removed the last one,
     it gets the first batches of ``app`` for its file source
@@ -824,19 +820,13 @@ def pages_of(
         The seconds between two steps of Follow.
     settings:
         The settings that a new batch starts with, by spec name.
-    catalogue:
-        Returns the catalogue of the proposal of the workspace
-        (:class:`Pages`). ``None``: no export to SciCat.
-    exports:
-        The exports root that the workspace was bound with (:meth:`.App.bind`),
-        whose folder of a batch goes when the batch is removed.
     """
     manager = BatchManager(
         client,
         definitions=definitions,
         settings=settings,
         staged=app.staged,
-        exports=exports,
+        exports=bound.exports,
     )
     intake = Intake(manager, sources=app.row_sources)
     if not manager.headers():
@@ -849,7 +839,7 @@ def pages_of(
         views=app.views,
         workspace=header.header.title,
         writers=app.writers,
-        catalogue=None if catalogue is None else catalogue(client.proposal),
+        catalogue=None if bound.catalogue is None else bound.catalogue(client.proposal),
         summaries=app.summaries,
     )
 

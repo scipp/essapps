@@ -60,6 +60,23 @@ class FirstBatch:
     """
 
 
+@dataclass(frozen=True, kw_only=True)
+class Bound:
+    """
+    An application bound for one workspace (:meth:`App.bind`): the bindings
+    that the workspace runs, and where its export batches export to.
+    """
+
+    bindings: list[Binding[Any, Any] | RecordBinding]
+    exports: Path
+    """
+    The exports root. A files export writes a row into ``exports/<label>/<key>``,
+    and removing its batch deletes ``exports/<label>``.
+    """
+    catalogue: Callable[[str], Catalogue] | None
+    """Returns the catalogue of a proposal; ``None``: no export to the catalogue."""
+
+
 FILE_SOURCE_KINDS = ('local', 'scicat')
 """The kinds of file source: the part of ``WorkspaceHeader.files`` before ``:``."""
 
@@ -244,26 +261,21 @@ class App:
         *,
         exports: Path,
         catalogue: Callable[[str], Catalogue] | None = None,
-    ) -> list[Binding[Any, Any] | RecordBinding]:
+    ) -> Bound:
         """
-        :attr:`bindings`, and a binding of each export spec.
+        :attr:`bindings` and a binding of each export spec, with where they
+        export to.
 
-        Parameters
-        ----------
-        exports:
-            The exports root: a files export writes a row into
-            ``exports/<label>/<key>``.
-        catalogue:
-            Returns the catalogue of a proposal. Without it, the catalogue
-            export specs are bound all the same, and each record of them fails
-            and says that the server has no catalogue.
+        Without ``catalogue``, the catalogue export specs are bound all the
+        same, and each record of them fails and says that the server has no
+        catalogue.
         """
         made: list[Binding[Any, Any] | RecordBinding] = list(self.bindings)
         for name, specs in self.export_specs.items():
             formats = self.formats(name)
             made.append(FilesExport(specs['files'], formats, exports))
             made.append(CatalogueExport(specs['catalogue'], formats, catalogue))
-        return made
+        return Bound(bindings=made, exports=exports, catalogue=catalogue)
 
     def _check_first(self, batch: FirstBatch, before: Sequence[FirstBatch]) -> None:
         """

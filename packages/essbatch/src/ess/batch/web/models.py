@@ -252,7 +252,7 @@ class State(BaseModel):
     ``notes`` are the note columns except ``name``, ``columns`` the
     parameter columns except the ``name`` of an export spec, and
     ``output_columns`` the plain outputs
-    (:func:`~ess.batch.export.plain_outputs`) that are no column of the table.
+    (:func:`~ess.batch.table.plain_outputs`) that are no column of the table.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
@@ -468,7 +468,7 @@ class Plot(BaseModel):
     of an image, by its label.
 
     For a spec without a view, ``outputs`` are the title and the text of each
-    output of one row (:func:`~ess.batch.export.plain_outputs` with lists),
+    output of one row (:func:`~ess.batch.table.plain_outputs` with lists),
     such as the files that an export wrote.
     """
 

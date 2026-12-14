@@ -64,13 +64,12 @@ from .export import (
     exports_root,
     is_export_spec,
     not_cleared,
-    plain_outputs,
 )
 from .intake import Intake, not_registered, step_failure
 from .manager import BatchManager
 from .reduction import Batch
 from .source import FilesTable, Range, RowSource, columns_read, outputs_read
-from .table import KEY, SUFFIXES, read_table, read_text, write_table
+from .table import KEY, SUFFIXES, plain_outputs, read_table, read_text, write_table
 from .templates import checked_settings, load_template, settings_text, template_to_fill
 from .workflow_map import Giver, Unmet, WorkflowMap, workspace_map
 from .workspaces import (
@@ -407,13 +406,13 @@ def _existing(text: str) -> Path:
 class _Context:
     """
     What a command runs with: its arguments, the application of ``-a`` if
-    the command needs it, and the client and definitions of the folder, if the
-    command opens it.
+    the command needs it, and the client and definitions of the folder and
+    its exports root, if the command opens it.
     """
 
     args: argparse.Namespace
     application: App | None = None
-    folder: tuple[Client, FolderDefinitions] | None = None
+    folder: tuple[Client, FolderDefinitions, Path] | None = None
 
     @property
     def app(self) -> App:
@@ -436,12 +435,9 @@ class _Context:
         """
         if self.folder is None:
             raise RuntimeError('the command does not open the folder')
-        client, definitions = self.folder
+        client, definitions, exports = self.folder
         return BatchManager(
-            client,
-            definitions=definitions,
-            staged=self.app.staged,
-            exports=exports_root(self.args.workspace),
+            client, definitions=definitions, staged=self.app.staged, exports=exports
         )
 
     def batch(self, label: str) -> Batch:
@@ -1034,15 +1030,14 @@ def _remove(given: _Context) -> int:
     its records stay.
     """
     label = given.args.label
-    to_files = given.manager.exports().get(label) == 'files'
     try:
-        given.manager.remove(label, clear=given.args.clear)
+        folder = given.manager.remove(label, clear=given.args.clear)
     except KeyError:
         raise ValueError(
             f'{label}: no batch has the label; batches lists them'
         ) from None
     records = len(given.client.records(label=label))
-    deleted = f' and the files it exported, in exports/{label}' if to_files else ''
+    deleted = '' if folder is None else f' and the files it exported, in {folder}'
     sys.stderr.write(
         f'removed {label}{deleted}; '
         + (
@@ -1071,9 +1066,7 @@ def _clear(given: _Context) -> int:
         return 0
     batch = given.batch(args.label)
     if (method := export_method(batch.spec)) is not None:
-        sys.stderr.write(
-            f'cleared nothing in {args.label}: {not_cleared(method, args.label)}\n'
-        )
+        sys.stderr.write(f'cleared nothing in {args.label}: {not_cleared(method)}\n')
         return 0
     try:
         batch.clear(args.keys or None)
@@ -2065,13 +2058,16 @@ def _opened(given: _Context, command: _Command) -> _Result:
     allowed = file_sources([header.files])  # logs in at the first query
     # The catalogue of -c is called at the first export to it.
     catalogue = None if args.catalogue is None else _catalogue(args.catalogue)
-    bind = given.app.bind(exports=exports_root(folder), catalogue=catalogue)
+    bound = given.app.bind(exports=exports_root(folder), catalogue=catalogue)
     try:
-        client, definitions = open_workspace(folder, header, bind, allowed=allowed)
+        client, definitions = open_workspace(
+            folder, header, bound.bindings, allowed=allowed
+        )
     except RuntimeError as error:  # another process holds the folder
         raise _CommandError(str(error)) from None
     with client:
-        return command.run(_Context(args, given.app, (client, definitions)))
+        opened = (client, definitions, bound.exports)
+        return command.run(_Context(args, given.app, opened))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

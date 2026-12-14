@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ess.batch import (
+    Bound,
     FolderDefinitions,
     Header,
     WorkspaceHeader,
@@ -128,6 +129,7 @@ def pages(
     client: Client,
     definitions: FolderDefinitions,
     header: WorkspaceHeader,
+    bound: Bound,
     instrument: Instrument,
     *,
     banks: Sequence[str] = BANKS,
@@ -152,9 +154,9 @@ def pages(
         client,
         definitions,
         header,
+        bound,
         interval=interval,
         settings={IOFQ.name: _settings(instrument, banks)},
-        exports=exports_root(instrument.directory),
     )
 
 
@@ -219,11 +221,9 @@ def main() -> None:
     instrument = Instrument(directory)
     header = WorkspaceHeader(Header(directory.name))
     write_workspace_header(directory, header)
+    bound = LOKI.bind(exports=exports_root(directory))
     client, definitions = open_workspace(
-        directory,
-        header,
-        LOKI.bind(exports=exports_root(directory)),
-        allowed=file_sources(['local']),
+        directory, header, bound.bindings, allowed=file_sources(['local'])
     )
     _say(f'folder {directory}')
     with client:
@@ -244,6 +244,7 @@ def main() -> None:
             client,
             definitions,
             header,
+            bound,
             instrument,
             interval=args.follow or 5.0,
             follow=args.follow is not None,
