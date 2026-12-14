@@ -422,9 +422,6 @@ def table_of(data: Any) -> pd.DataFrame:
 RESULT = ('status', 'record', 'failure', 'newer')
 """The result columns, which a table file may hold."""
 
-_EARLIER = ('published',)
-"""The result columns that a table file of an earlier version may hold."""
-
 _READERS: dict[str, Callable[..., pd.DataFrame]] = {
     '.csv': pd.read_csv,
     '.tsv': partial(pd.read_csv, sep='\t'),
@@ -470,9 +467,8 @@ def read_table(
 ) -> pd.DataFrame:
     """
     The batch table in a table file, for the params model ``model``.
-    It drops the columns of :data:`RESULT`, of ``outputs``, the plain outputs
-    of the spec (:func:`~.frames.with_results`), and ``published``, which
-    earlier versions wrote.
+    It drops the columns of :data:`RESULT` and of ``outputs``, the plain
+    outputs of the spec (:func:`~.frames.with_results`).
 
     How the columns are read is in the guide, "Table files". A ``.xlsx`` file
     keeps 15 significant digits, as Excel does: ``0.1 + 0.2`` reads back as
@@ -513,7 +509,7 @@ def _read_table(
     )
     if KEY not in frame.columns:
         raise ValueError(f'a table has a column {KEY!r}, the key of each row')
-    results = [*RESULT, *_EARLIER, *outputs]
+    results = [*RESULT, *outputs]
     frame = frame.drop(columns=results, errors='ignore').set_index(KEY)
     for name, column in frame.items():
         if types.get(name) == 'object':

@@ -19,7 +19,6 @@ from __future__ import annotations
 import dataclasses
 import os
 import re
-import string
 import tempfile
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -257,40 +256,6 @@ class SourceEntry:
     upstream: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
-PLACEHOLDERS = ('title', 'name', 'key')
-"""
-The placeholders of a description template (:func:`~.export.export_source`):
-the title of the batch read, and the name (:func:`~.table.row_names`) and the
-key of the row.
-"""
-
-
-def placeholders(text: str) -> list[str]:
-    """
-    The placeholders of ``text``, in order: ``['title', 'key']`` for
-    ``'{title} of {key}'``.
-
-    Raises ``ValueError`` for braces that do not match, and for a placeholder
-    that is not a name, such as ``{title:>9}``, ``{title!r}`` or ``{0}``.
-    """
-    try:
-        parsed = [
-            (field, spec, conversion)
-            for _, field, spec, conversion in string.Formatter().parse(text)
-            if field is not None
-        ]
-    except ValueError as error:
-        raise ValueError(f'braces that do not match: {error}') from None
-    for field, spec, conversion in parsed:
-        if not field.isidentifier() or spec or conversion:
-            written = field + (f'!{conversion}' if conversion else '')
-            written += f':{spec}' if spec else ''
-            raise ValueError(
-                f'a placeholder is a name in braces, such as {{key}}, not {{{written}}}'
-            )
-    return [field for field, _, _ in parsed]
-
-
 @dataclass(frozen=True)
 class Entry[T]:
     """
@@ -325,11 +290,6 @@ def _adapted[T](part: str, kind: type[T]) -> Entry[T]:
     )
 
 
-def _as_is(data: Any) -> Any:
-    """``data`` unchanged: an entry that nothing reads."""
-    return data
-
-
 _TEMPLATE = TypeAdapter(Template)
 
 
@@ -358,9 +318,5 @@ SETTINGS = Entry('settings', template_data, template_of)
 TABLE = Entry('table', data_of, table_of)
 """Read as stored; :meth:`.manager.BatchManager.batch` types it for the spec."""
 SOURCE = Entry('source', _source_data, partial(_checked, TypeAdapter(SourceEntry)))
-# What earlier versions stored of a batch, as output_options.json and
-# publish.json: nothing reads them, and removing the batch deletes them.
-_LEGACY = tuple(Entry(part, _as_is, _as_is) for part in ('output_options', 'publish'))
-
-LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, *_LEGACY)
+LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS)
 """Every entry of a label, the header first, which removing a batch deletes."""

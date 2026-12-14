@@ -202,10 +202,10 @@ def test_export_batch_takes_settings_of_set(
     assert (names, owners) == (['Run row-0', 'Run row-1'], {'Anna'})
 
 
-def test_export_batch_takes_a_value_of_set_that_starts_with_a_brace_as_text(
+def test_export_batch_reads_a_quoted_value_of_set_with_braces_as_text(
     found: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    named = ['--set', 'dataset_name={name} again']
+    named = ['--set', "dataset_name='{name} again'"]
 
     code = main([*found, 'export-batch', '-l', 'find', '--to', 'files', *named])
 
@@ -301,7 +301,7 @@ def test_export_batch_of_a_batch_whose_results_cannot_be_exported_is_refused(
 
     assert code == 2
     assert capsys.readouterr().err == (
-        'x: cli-toy has no output of a group type of its own, which an export takes\n'
+        'x: the application exports no result of cli-toy to files\n'
     )
 
 
@@ -315,5 +315,5 @@ def test_export_batch_of_an_export_batch_says_to_export_the_batch_it_reads(
 
     assert code == 2
     assert capsys.readouterr().err == (
-        'find-files: an export batch; export the batch it reads\n'
+        'find: Files export is an export batch; export the batch it reads\n'
     )

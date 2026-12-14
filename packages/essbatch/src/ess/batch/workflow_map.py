@@ -29,7 +29,7 @@ from ess.spec import WorkflowSpec, edges, field_types
 from ess.spec.graph import Edge, field_references
 
 from .export import is_export_spec
-from .source import RowSource, can_fill, can_read, columns_read, outputs_read
+from .source import RowSource, can_fill, can_read
 
 if TYPE_CHECKING:
     from .intake import Intake
@@ -56,16 +56,11 @@ class Giver(BaseModel):
     An output of the workflow ``spec`` that may fill a position; with
     ``element``, one element of it. ``spec`` may be the workflow of the
     position itself.
-
-    ``filled`` is true if a row source that can fill the workflow of the
-    position fills the parameter, and reads this output as a whole from a
-    batch of ``spec``.
     """
 
     spec: str
     output: str
     element: bool
-    filled: bool
 
 
 class Position(BaseModel):
@@ -118,17 +113,12 @@ class Unmet(BaseModel):
 class BatchRead(BaseModel):
     """
     A batch that ``source``, the row source of a batch of the node, reads.
-
-    ``spec`` is the workflow of the batch read. ``columns`` and ``outputs``
-    are what ``source`` reads of it (:attr:`~ess.batch.source.RowSource.reads`);
-    both are empty if the source is not registered.
+    ``spec`` is the workflow of the batch read.
     """
 
     source: str
     batch: BatchChoice
     spec: str
-    columns: list[str]
-    outputs: list[str]
 
 
 class MadeFrom(NamedTuple):
@@ -161,7 +151,7 @@ class WorkflowNode(BaseModel):
 class WorkflowMap(BaseModel):
     """
     The workflows, by column, with the outputs that may fill their parameters.
-    In a column, the workflows whose batches are read come first.
+    In a column, the workflows are in the order of the specs.
     """
 
     nodes: list[WorkflowNode]
@@ -197,14 +187,14 @@ def workflow_map(
     batches = list(batches)
     found = edges(specs)
     made_from = made_from or {}
-    reads = _reads(sources, batches, made_from)
+    reads = _reads(batches, made_from)
     column = workflow_columns(
         [s.name for s in specs],
         {b.label: spec.name for b, spec in batches},
         {label: made.upstream for label, made in made_from.items()},
         _links(specs, found),
     )
-    needed = _needs(specs, sources, found, column)
+    needed = _needs(specs, found, column)
     held: dict[str, list[BatchChoice]] = {n: [] for n in needed}
     for b, of in batches:
         held.setdefault(of.name, []).append(b)
@@ -243,14 +233,10 @@ def workflow_map(
         )
         for spec in specs
     ]
-    read = {r.spec for node in nodes for r in node.reads}
-    return WorkflowMap(
-        nodes=sorted(nodes, key=lambda node: (node.column, node.name not in read))
-    )
+    return WorkflowMap(nodes=sorted(nodes, key=lambda node: node.column))
 
 
 def _reads(
-    sources: Mapping[str, RowSource],
     batches: Sequence[tuple[BatchChoice, WorkflowSpec[Any, Any]]],
     made_from: Mapping[str, MadeFrom],
 ) -> dict[str, list[BatchRead]]:
@@ -260,23 +246,11 @@ def _reads(
     for label, made in made_from.items():
         if label not in of:
             continue
-        models = s.batches_read if (s := sources.get(made.source)) else {}
-        for read_as, read_label in made.upstream.items():
+        for read_label in made.upstream.values():
             if read_label not in of:
                 continue
             batch, spec = of[read_label]
-            columns, outputs = [], []
-            if (model := models.get(read_as)) is not None:
-                columns = list(columns_read(model))
-                with suppress(ValueError):
-                    outputs = list(outputs_read(model, spec).values())
-            read = BatchRead(
-                source=made.source,
-                batch=batch,
-                spec=spec.name,
-                columns=columns,
-                outputs=outputs,
-            )
+            read = BatchRead(source=made.source, batch=batch, spec=spec.name)
             node = reads.setdefault(of[label][1].name, [])
             if read not in node:
                 node.append(read)
@@ -285,7 +259,6 @@ def _reads(
 
 def _needs(
     specs: Sequence[WorkflowSpec[Any, Any]],
-    sources: Mapping[str, RowSource],
     found: Sequence[Edge],
     column: Mapping[str, int],
 ) -> dict[str, list[Need]]:
@@ -300,16 +273,9 @@ def _needs(
         at.setdefault((by_key[e.consumer].name, e.param), []).append(e)
 
     def needs(spec: WorkflowSpec[Any, Any]) -> list[Need]:
-        fillers = [s for s in sources.values() if s.batches_read and can_fill(s, spec)]
-
-        def giver(param: str, e: Edge) -> Giver:
-            producer = by_key[e.producer]
-            filled = not e.element and any(
-                param in s.fills.model_fields and e.output in _outputs_read(s, producer)
-                for s in fillers
-            )
+        def giver(e: Edge) -> Giver:
             return Giver(
-                spec=producer.name, output=e.output, element=e.element, filled=filled
+                spec=by_key[e.producer].name, output=e.output, element=e.element
             )
 
         return [
@@ -321,7 +287,7 @@ def _needs(
                         position=position,
                         optional=not field.reference_only,
                         givers=sorted(
-                            (giver(n, e) for e in at.get((spec.name, position), [])),
+                            (giver(e) for e in at.get((spec.name, position), [])),
                             key=lambda g: column[g.spec],
                         ),
                     )
@@ -333,18 +299,6 @@ def _needs(
         ]
 
     return {spec.name: needs(spec) for spec in specs}
-
-
-def _outputs_read(source: RowSource, spec: WorkflowSpec[Any, Any]) -> set[str]:
-    """
-    The outputs of ``spec`` that ``source`` reads of a batch, under any name
-    of its reads; none where ``spec`` lacks an output that the name reads.
-    """
-    found: set[str] = set()
-    for model in source.batches_read.values():
-        with suppress(ValueError):
-            found.update(outputs_read(model, spec).values())
-    return found
 
 
 def spec_links(specs: Sequence[WorkflowSpec[Any, Any]]) -> list[tuple[str, str]]:

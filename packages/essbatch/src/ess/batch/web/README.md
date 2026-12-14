@@ -100,7 +100,7 @@ A request returns what the page needs next:
 | Request | Returns |
 |---|---|
 | an action on a batch | the `State` after it |
-| an action on the workspace (`api/batches`, `api/batch/remove`, `api/outputs/clear`) | `Made` or `Notice`, since the page without a batch has no `State` |
+| a request that makes or removes a batch (`api/batches`, `api/exports`, `api/batch/remove`, `api/outputs/clear`) | `Made` or `Notice`, since the page without a batch has no `State` |
 | a read (`api/plot`, `api/row`, `api/results.zip`, ...) | what it reads, also when it is a POST because the body is long |
 | any request that fails | 422 `{message}` (`errors.Rejected`), or 404 for a label without a batch (`errors.NotFound`) |
 
@@ -169,7 +169,7 @@ The page without a batch polls no state; it reloads the list of batches with eac
 
 ## The browser
 
-`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `network.js` (the network of the header), `dom.js` (the element helper, the calls of the API and the toast).
+`static/` holds the page as ES modules, with no build step: `app.js`, `tables.js` (Tabulator grids), `form.js`, `list.js` (the row of a list and the fields Title and Description), `network.js` (the network of the header), `dom.js` (the element helpers `h` and `s`, the calls of the API and the toast).
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 
 The grid of the rows shows the name of each row, a column per other note, then a column per parameter column.
@@ -264,7 +264,7 @@ A batch is *placed under* the batch that it reads on the last level, or under th
 A batch that reads no batch, or only removed ones, is placed under none.
 In the demo, "I(Q)" is placed under "Runs", and "Subtracted", which reads both, under "I(Q)".
 Of two batches that read each other, the first by label is placed under none.
-The server computes where each batch is placed (`chain.placed_under`), and the list of batches and the chain follow it:
+The server computes where each batch is placed (`placement.placed_under`), and the list of batches and the chain follow it:
 
 - The list holds each batch, then the batches placed under it, indented one step deeper, depth first. Batches placed under the same batch are in the order of their labels.
 - Downstream, the chain holds a batch placed under the batch shown, a batch placed under that one, and so on, until a batch has none placed under it. Of several batches placed under one batch, the chain takes the one shown latest in this tab, else the first in the order of the list.
@@ -329,7 +329,7 @@ The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are se
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab and whether the network is expanded (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `app.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## Mounting under a prefix
 

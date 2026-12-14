@@ -127,8 +127,8 @@ class RowSource:
         batch, alone or in a :class:`FromBatch`. A field of the model typed
         ``Referenced[T]`` reads the output of the spec of the batch whose type
         fits (:func:`outputs_read`). A field of any other type reads the column
-        of the batch table with its name; one with a default is empty where
-        the batch table lacks the column. Which batch is read is chosen when
+        of the batch table with its name; one with a default has its default
+        where the batch table lacks the column. Which batch is read is chosen when
         a batch is made from the source (:meth:`~.intake.Intake.create`).
     description:
         For a person: what a row is and how ``rows`` pairs the files.
@@ -429,7 +429,7 @@ def read_of(
     model: type[BaseModel],
     table: pd.DataFrame,
     outputs: Mapping[str, str] | None = None,
-    done: Mapping[str, str] | None = None,
+    records: Mapping[str, str] | None = None,
 ) -> pd.DataFrame:
     """
     What a :data:`RowFunction` receives of a batch read as ``model``: a row
@@ -438,12 +438,12 @@ def read_of(
 
     A field of :func:`columns_read` has the cells of its column of ``table``,
     with a number as its text for a text field, and the text of a number as
-    the number for a number field. A field with a default is empty where
-    ``table`` lacks its column.
+    the number for a number field. A field with a default has its default
+    where ``table`` lacks its column.
     Each other field refers to its output in ``outputs``
     (:func:`outputs_read`) of the record of the row, and is empty for a row
-    without a record in ``done``, which holds the ID of the record of each row
-    with status ``done``, by key::
+    without a record in ``records``, which holds the ID of the record of each
+    row read, by key::
 
         read_of(Reads, table, {'iofq': 'iofq'}, {'70001': 'r1'})
         #        role    iofq
@@ -454,21 +454,23 @@ def read_of(
     Raises ``ValueError`` if ``table`` lacks a column read whose field has no
     default, or has a cell there that does not fit the type of its field.
     """
-    outputs, done = outputs or {}, done or {}
+    outputs, records = outputs or {}, records or {}
     columns = columns_read(model)
     lacking = [name for name in _required_columns(model) if name not in table]
     if lacking:
         raise ValueError('; '.join(map(_no_column, lacking)))
     types = dtypes(model)
-    empty = pd.Series(None, index=table.index, dtype=object)
+    fields = model.model_fields
     cells: dict[str, Any] = {
-        name: _as_field(table[name], types[name]) if name in table else empty
+        name: _as_field(table[name], types[name])
+        if name in table
+        else [fields[name].get_default(call_default_factory=True) for _ in table.index]
         for name in columns
     }
     for name in _output_types(model):
         cells[name] = [
-            str(OutputRef(record=done[key], output=outputs[name]))
-            if key in done
+            str(OutputRef(record=records[key], output=outputs[name]))
+            if key in records
             else None
             for key in table.index
         ]

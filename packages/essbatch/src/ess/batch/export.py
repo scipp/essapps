@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import string
 import tempfile
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -37,7 +38,6 @@ from ess.apps.records import Record, Status
 from ess.apps.writers import SCIPP_HDF5, DatasetMetadata, Person, Writer
 from ess.spec import Referenced, WorkflowSpec, field_types, outputs_fitting
 
-from .definition import PLACEHOLDERS, placeholders
 from .source import FromBatch, RowSource
 from .table import cell_text
 
@@ -132,6 +132,40 @@ type ExportMethod = Literal['files', 'catalogue']
 """Where an export spec exports a result: a folder of the server, or the catalogue."""
 
 EXPORT_METHODS: tuple[ExportMethod, ...] = ('files', 'catalogue')
+
+PLACEHOLDERS = ('title', 'name', 'key')
+"""
+The placeholders of a description template (:func:`export_source`):
+the title of the batch read, and the name (:func:`~.table.row_names`) and the
+key of the row.
+"""
+
+
+def placeholders(text: str) -> list[str]:
+    """
+    The placeholders of ``text``, in order: ``['title', 'key']`` for
+    ``'{title} of {key}'``.
+
+    Raises ``ValueError`` for braces that do not match, and for a placeholder
+    that is not a name, such as ``{title:>9}``, ``{title!r}`` or ``{0}``.
+    """
+    try:
+        parsed = [
+            (name, spec, conversion)
+            for _, name, spec, conversion in string.Formatter().parse(text)
+            if name is not None
+        ]
+    except ValueError as error:
+        raise ValueError(f'braces that do not match: {error}') from None
+    for name, spec, conversion in parsed:
+        if not name.isidentifier() or spec or conversion:
+            written = name + (f'!{conversion}' if conversion else '')
+            written += f':{spec}' if spec else ''
+            raise ValueError(
+                f'a placeholder is a name in braces, such as {{key}}, not {{{written}}}'
+            )
+    return [name for name, _, _ in parsed]
+
 
 ROW_PLACEHOLDERS = ('name', 'key')
 """The placeholders of the dataset name of an export: the row's name and key."""
@@ -633,6 +667,54 @@ def export_title(title: str, method: ExportMethod, taken: Collection[str] = ()) 
     return free
 
 
+_WHERE: dict[ExportMethod, str] = {'files': 'files', 'catalogue': 'SciCat'}
+
+
+def export_refusal(intake: Intake, label: str, method: ExportMethod) -> str | None:
+    """
+    Why the batch ``label`` may get no export batch by ``method``, or ``None``
+    if it may (:func:`create_export`).
+
+    Raises as :meth:`.manager.BatchManager.batch` raises.
+    """
+    manager = intake.manager
+    headers = manager.headers()
+    title = headers[label].title
+    spec = manager.batch(label).spec
+    if is_export_spec(spec):
+        return f'{title} is an export batch; export the batch it reads'
+    if export_spec_name(spec.name, method) not in {s.name for s in manager.specs()}:
+        return (
+            f'{title}: the application exports no result of {spec.name} '
+            f'to {_WHERE[method]}'
+        )
+    if method == 'catalogue':
+        for other, its in manager.exports().items():
+            if its == method and label in intake.upstream(other).values():
+                return (
+                    f'{title} has an export batch to SciCat already: '
+                    f'{headers[other].title}'
+                )
+    return None
+
+
+def export_methods(
+    intake: Intake, label: str, *, catalogue: bool
+) -> list[ExportMethod]:
+    """
+    The methods by which the batch ``label`` may get an export batch
+    (:func:`create_export`); the catalogue only with ``catalogue``.
+
+    Raises as :meth:`.manager.BatchManager.batch` raises.
+    """
+    return [
+        method
+        for method in EXPORT_METHODS
+        if (catalogue or method != 'catalogue')
+        and export_refusal(intake, label, method) is None
+    ]
+
+
 def create_export(
     intake: Intake,
     label: str,
@@ -650,22 +732,16 @@ def create_export(
     ``settings`` on top; its ``Batch``. The title is that of
     :func:`export_title` unless given.
 
-    Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
-    spec cannot be exported, ``intake`` lacks its export source, ``method`` is
-    the catalogue and an export batch of ``label`` exports to it already, or
-    as :meth:`.intake.Intake.create` raises.
+    Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` with
+    the reason of :func:`export_refusal`, or as :meth:`.intake.Intake.create`
+    raises.
     """
+    if (refused := export_refusal(intake, label, method)) is not None:
+        raise ValueError(refused)
     manager = intake.manager
     headers = manager.headers()
     header = headers[label]
     spec = manager.batch(label).spec.name
-    if method == 'catalogue':
-        for other, its in manager.exports().items():
-            if its == method and label in intake.upstream(other).values():
-                raise ValueError(
-                    f'{header.title} has an export batch to SciCat already: '
-                    f'{headers[other].title}'
-                )
     return intake.create(
         export_spec_name(spec, method),
         title=(

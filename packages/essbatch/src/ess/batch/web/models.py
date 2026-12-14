@@ -130,8 +130,7 @@ class Row(BaseModel):
     For a row with status ``settings changed``, ``changed`` lists the settings
     changed since its result, such as ``'Binning changed'``. ``newer`` names
     the records that the row reads whose rows have a newer result
-    (:func:`~ess.batch.frames.newer_text`), empty if none. ``final`` is true
-    if the row is not reduced again (:attr:`~ess.batch.state.RowState.final`).
+    (:func:`~ess.batch.frames.newer_text`), empty if none.
     ``outputs`` holds the text of each output of :class:`State`
     ``output_columns`` that its result returned.
     """
@@ -145,7 +144,6 @@ class Row(BaseModel):
     result: Literal['current', 'outdated'] | None
     cells: dict[str, Cell]
     newer: str = ''
-    final: bool = False
     outputs: dict[str, str] = {}
 
 

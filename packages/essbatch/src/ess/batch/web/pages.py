@@ -32,7 +32,7 @@ from ..export import (
     ExportMethod,
     create_export,
     export_method,
-    export_spec_name,
+    export_methods,
     is_export_spec,
     plain_outputs,
 )
@@ -52,7 +52,6 @@ from ..workflow_map import (
 )
 from ..workspaces import WorkspaceHeader
 from . import forms, view
-from .chain import in_list_order, placed_under
 from .errors import (
     NotFound,
     Rejected,
@@ -76,6 +75,7 @@ from .models import (
     UnmetNeed,
 )
 from .page import Page
+from .placement import in_list_order, placed_under
 from .tempfiles import read_file
 
 if TYPE_CHECKING:
@@ -297,7 +297,7 @@ class Pages:
     def batches(self) -> Batches:
         """
         The batches, in the order in which the Batches view of each page lists
-        them (:func:`~.chain.in_list_order`): among those placed under one
+        them (:func:`~.placement.in_list_order`): among those placed under one
         batch, the export batches first.
         """
         with self.lock:
@@ -392,47 +392,20 @@ class Pages:
                 export_column=exports if bound else None,
             )
 
-    def export_methods(
-        self, label: str, batches: Sequence[BatchRow]
-    ) -> list[ExportChoice]:
+    def export_methods(self, label: str) -> list[ExportChoice]:
         """
-        The export methods that "+ Export" offers for the batch ``label``:
-        files, and the catalogue if the pages have one and no export batch of
-        ``label`` among ``batches``, as :meth:`batches` lists them, exports to
-        it. None for a batch whose spec cannot be exported, and for an export
-        batch.
+        The export methods that "+ Export" offers for the batch ``label``
+        (:func:`~ess.batch.export.export_methods`), the catalogue only if the
+        pages have one.
         """
         with self.lock:
-            taken = {
-                b.export
-                for b in batches
-                if b.export is not None and label in b.upstream.values()
-            }
-            return [
-                ExportChoice(method=method, title=_METHODS[method])
-                for method in self._methods(label)
-                if method != 'catalogue' or method not in taken
-            ]
-
-    def _methods(self, label: str) -> list[ExportMethod]:
-        """
-        The export methods of the batch ``label`` that the workspace binds,
-        the catalogue only if the pages have one; none for an export batch.
-        """
-        manager = self.intake.manager
-        try:
-            spec = manager.batch(label).spec
-        except (ValueError, OSError):  # the page of the batch shows why
-            return []
-        if is_export_spec(spec):
-            return []
-        bound = {s.name for s in manager.specs()}
-        return [
-            method
-            for method in _METHODS
-            if export_spec_name(spec.name, method) in bound
-            and (method != 'catalogue' or self.has_catalogue)
-        ]
+            try:
+                methods = export_methods(
+                    self.intake, label, catalogue=self.has_catalogue
+                )
+            except (ValueError, OSError):  # the page of the batch shows why
+                return []
+            return [ExportChoice(method=m, title=_METHODS[m]) for m in methods]
 
     def export(self, label: str, method: ExportMethod) -> Made:
         """
@@ -441,14 +414,12 @@ class Pages:
         investigator as owner and contact if the pages have a catalogue.
 
         Raises :class:`~.errors.NotFound` if no batch has ``label``, and
-        :class:`~.errors.Rejected` if the workspace binds no export spec of
-        ``method`` for it, ``method`` is the catalogue and the pages have
-        none, or the batch layer raises, as for a second export to the
-        catalogue.
+        :class:`~.errors.Rejected` if ``method`` is the catalogue and the
+        pages have none, or the batch layer raises.
         """
         with self.lock:
             self.check(label)
-            if method not in self._methods(label):
+            if method == 'catalogue' and not self.has_catalogue:
                 title = self.intake.manager.headers()[label].title
                 raise Rejected(
                     f'The batch was not made: {title} is not exported to '

@@ -132,17 +132,20 @@ def store(tmp_path: Path) -> CountingStore:
 @pytest.fixture
 def start(
     tmp_path: Path, files: FakeFiles, report: Report, store: CountingStore
-) -> Iterator[Callable[[Path], Client]]:
-    """A client of a workspace with one worker over the log at a path."""
+) -> Iterator[Callable[..., Client]]:
+    """
+    A client of a workspace with one worker over the log at a path, and the
+    store in a folder, by default ``store``.
+    """
     opened: list[Workspace] = []
 
-    def start(log: Path) -> Client:
+    def start(log: Path, folder: Path | None = None) -> Client:
         workspace = Workspace(
             proposal='p1',
             files=files,
             bind=[function_binding(FIND, find), report],
             log=Log(log),
-            store=store,
+            store=store if folder is None else FolderStore(folder),
         )
         opened.append(workspace)
         return Client(workspace, submitter='anna', on_close=workspace.close)
@@ -154,7 +157,7 @@ def start(
 
 
 @pytest.fixture
-def client(tmp_path: Path, start: Callable[[Path], Client]) -> Client:
+def client(tmp_path: Path, start: Callable[..., Client]) -> Client:
     return start(tmp_path / 'log.jsonl')
 
 
@@ -234,29 +237,34 @@ def test_an_output_that_a_running_record_binding_reads_cannot_be_cleared(
     assert client.wait(record) is Status.COMPLETED
 
 
-def test_a_pending_record_of_a_record_binding_runs_when_the_folder_opens_again(
+def test_at_a_restart_a_pending_record_binding_runs_and_a_running_one_fails(
     tmp_path: Path,
-    start: Callable[[Path], Client],
+    start: Callable[..., Client],
     client: Client,
     files: FakeFiles,
     report: Report,
 ) -> None:
     found = _found(client, files)
     report.gate.clear()  # the one worker runs the first report
-    client.submit(REPORT, params={'result': found.ref('amount')}, persist=True)
+    running = client.submit(
+        REPORT, params={'result': found.ref('amount')}, persist=True
+    )
     assert report.started.wait(10)
     pending = client.submit(
         REPORT, params={'result': found.ref('amount'), 'note': 'later'}, persist=True
     )
-    copy = tmp_path / 'copy.jsonl'  # the log as the process left it
-    shutil.copy(tmp_path / 'log.jsonl', copy)
+    # The log and the store as the process left them.
+    shutil.copy(tmp_path / 'log.jsonl', tmp_path / 'copy.jsonl')
+    shutil.copytree(tmp_path / 'store', tmp_path / 'store-copy')
     report.gate.set()
 
-    again = start(copy)
+    again = start(tmp_path / 'copy.jsonl', tmp_path / 'store-copy')
+    (first,) = again.records(ids=[running.id])
     (record,) = again.records(ids=[pending.id])
 
     assert again.wait(record) is Status.COMPLETED
     assert again.output(record, 'text') == '3.0 from uuid:run-1, with software'
+    assert again.failure(first) == 'the workspace ended while it ran'
 
 
 class _Staging(Report):

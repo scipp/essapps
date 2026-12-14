@@ -180,6 +180,8 @@ export function drawNetwork(box, net, {text, click, open}) {
     const button = kept.get(n.key) ?? h('button', {type: 'button', 'data-key': n.key, onclick: (event) => click(button.node, event), ondblclick: () => open(button.node)});
     button.node = n;
     const {x, y} = at(n);
+    button.style.width = `${NODE.width}px`;
+    button.style.height = `${NODE.height}px`;
     button.style.left = `${x}px`;
     button.style.top = `${y}px`;
     button.className = ['net-node', n.placeholder && 'placeholder', n.chain && 'chain', beyond(n) && 'beyond'].filter(Boolean).join(' ');

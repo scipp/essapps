@@ -176,7 +176,7 @@ def with_results(
     states_of = [states[key] for key in keys]
     texts = [
         output_texts(client, s.record, names)
-        if s.record is not None and s.record_status is Status.COMPLETED
+        if names and s.record is not None and s.record_status is Status.COMPLETED
         else {}
         for s in states_of
     ]

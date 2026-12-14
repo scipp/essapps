@@ -173,8 +173,6 @@ header.top:has(.network) #files { margin-top: 10px; }
   flex-direction: column;
   justify-content: center;
   align-items: flex-start;
-  width: 182px;
-  height: 38px;
   padding: 0 12px;
   border-color: var(--line);
   border-radius: 10px;

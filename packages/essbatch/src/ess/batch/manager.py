@@ -336,13 +336,15 @@ class BatchManager:
         With ``clear``, the outputs of the records of the label are cleared
         first, as :meth:`clear` clears them. If that raises, nothing is
         removed. The folder of an export batch to files in ``exports`` is
-        deleted last.
+        deleted next; if that raises, the batch stays.
         """
         if label not in self._headers and label not in self.definitions.labels():
             raise KeyError(label)
         to_files = self._exports_to_files(label)
         if clear:
             self._clear(self.client.records(label=label))
+        if to_files and (folder := to_files / label).is_dir():
+            shutil.rmtree(folder)
         header, *parts = LABEL_ENTRIES
         self.definitions.delete(header.key(label))
         self._headers.pop(label, None)
@@ -351,8 +353,6 @@ class BatchManager:
             batch.close()
         for entry in parts:
             self.definitions.delete(entry.key(label))
-        if to_files and (folder := to_files / label).is_dir():
-            shutil.rmtree(folder)
 
     def _exports_to_files(self, label: str) -> Path | None:
         """The exports root if ``label`` is an export batch to files, else ``None``."""
