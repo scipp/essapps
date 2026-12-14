@@ -175,10 +175,10 @@ Each module starts with its rule; a module imports only modules below it in this
 | Module | Rule |
 |---|---|
 | `app.js` | starts the page, changes the batch and the view shown, polls the state and the counts, shows the message, and hands each state to the regions; draws no region |
-| `header.js` | the header: the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export" |
+| `header.js` | the header: the link to the workspaces, the application, the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export"; and the title of the browser tab |
 | `rows.js` | the Rows view: the toolbar, the chips, the grid of rows and its footer, their dialogs, and the Files menu |
 | `pane.js` | the right pane: its four tabs, each about the batch shown or the rows selected |
-| `batches.js` | the Batches view: the list of batches and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
+| `batches.js` | the Batches view: the list of batches and their number on its button, and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
 | `view.js` | the state of the page that more than one module reads, what it stores per browser tab, and the URLs of the page; no element of the page |
 | `server.js` | every request to the server: the order in which actions are sent, and which answers are dropped; no element of the page |
 | `network.js` | the network of the header |
@@ -188,7 +188,11 @@ Each module starts with its rule; a module imports only modules below it in this
 | `dom.js` | helpers that know the browser and nothing of batches: elements (`h`, `s`, `$`), `redraw`, menus, the calls of the API, files, the toast |
 
 The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
-To change the batch or the view shown, a region calls `choose`, `show` or `showPage` of the page object that `app.js` hands to its `wire*` function once.
+To change the batch or the view shown, or to show a message, a region calls the page object `{choose, show, showPage, say}`, which `app.js` hands to its `wire*` function once.
+Each piece of state of the page has one owner, the module that writes it.
+The exception is what is stored per batch (the tab, the filter, the selection, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
+It is a variable of that module, unless another module reads it or it is stored per browser tab; then it is a field of `view` in `view.js`.
+`render` in `app.js` tells each region whether a state is the first of a batch, and the region then drops what it holds of the batch before.
 
 Each state that arrives, after an action or at a poll that finds a change, is drawn in every region; while rows run, that is once a second.
 A region with elements that a person may focus, select or open first computes its *data*: a plain JSON value of everything it shows, computed without touching an element, such as `panelOf` in `header.js`.
@@ -360,7 +364,8 @@ The server decides which needs are unmet, from the state of each batch (`RowStat
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
-`show` resolves once the first state of the new batch is drawn, so that its caller can act on that state, such as opening the tab Settings of a new export batch.
+`show` resolves after the first poll, to whether the state of the new batch is drawn: false after a later change of batch, without a batch, or when the server does not answer.
+So its caller can act on that state, such as opening the tab Settings of a new export batch.
 After the removal of an export batch the page shows the batch it read, if that is still listed, else the root.
 `showPage` stores the view in the state of the entry of the history, so that Back after a click on a batch returns to the view left. A click on the batch shown adds an entry with the same URL.
 The grids stay and receive the rows and columns of the new batch.

@@ -3,48 +3,55 @@
 // which replaces this one.
 import {h} from './dom.js';
 
-// A new form replaces the one shown, and the focus returns to the input of the
-// same path. The new form waits while the focused input holds a typed value
-// not yet sent, so that the caret stays and no half-typed value is sent. It
-// also waits while an edit is in flight, since the response to that edit is
-// newer. A waiting form is drawn once neither holds; it is never dropped.
-// `edit` returns a promise that settles once its response is drawn.
-// `action(node)` returns an element for the heading of a parameter, or null.
-export function renderForm(container, nodes, edit, action = () => null) {
-  container.onfocusout ??= (event) => drawWaiting(container, event.relatedTarget);
-  const json = JSON.stringify(nodes);
-  if (json !== container.given) {
-    container.given = json;
-    container.sending ??= 0;
-    const send = (change) => {
-      container.given = null; // draw the response even if it equals this form
-      container.sending += 1;
-      Promise.resolve(edit(change)).finally(() => {
-        container.sending -= 1;
-        drawWaiting(container);
-      });
-    };
-    container.waiting = () =>
-      container.replaceChildren(
-        ...nodes.map((node) =>
-          h('section', {class: 'param'}, h('h3', {}, h('span', {text: node.label}), action(node)), ...body(node, send)),
-        ),
-      );
-  }
-  drawWaiting(container);
-}
+// The value that each text or number input drew or sent last.
+const drawnValue = new WeakMap();
 
-// Draws the waiting form, if there is one and nothing holds it, and returns
-// the focus to `focused`.
-function drawWaiting(container, focused = document.activeElement) {
-  const active = document.activeElement;
-  const typed = container.contains(active) && active.drawn !== undefined && active.value !== active.drawn;
-  if (!container.waiting || container.sending || typed) return;
-  const draw = container.waiting;
-  container.waiting = null;
-  const path = container.contains(focused) ? focused.dataset.path : null;
-  draw();
-  if (path) container.querySelector(`[data-path='${CSS.escape(path)}']`)?.focus();
+// Returns `show(nodes, action)`, which replaces the form in `container` by the
+// form of `nodes` and returns the focus to the input of the same path. The new
+// form waits while the focused input holds a typed value not yet sent, so that
+// the caret stays and no half-typed value is sent. It also waits while an edit
+// is in flight, since the response to that edit is newer. A waiting form is
+// drawn once neither holds; it is never dropped. `edit` returns a promise that
+// settles once its response is drawn. `action(node)` returns an element for
+// the heading of a parameter, or null.
+export function settingsForm(container, edit) {
+  let given = null; // the nodes last given, as JSON
+  let sending = 0; // the edits in flight
+  let waiting = null; // draws the form given, while it waits
+  const send = (change) => {
+    given = null; // draw the response even if it equals this form
+    sending += 1;
+    Promise.resolve(edit(change)).finally(() => {
+      sending -= 1;
+      drawWaiting();
+    });
+  };
+  // Draws the waiting form, if there is one and nothing holds it, and returns
+  // the focus to `focused`.
+  const drawWaiting = (focused = document.activeElement) => {
+    const active = document.activeElement;
+    const typed = container.contains(active) && drawnValue.has(active) && active.value !== drawnValue.get(active);
+    if (!waiting || sending || typed) return;
+    const draw = waiting;
+    waiting = null;
+    const path = container.contains(focused) ? focused.dataset.path : null;
+    draw();
+    if (path) container.querySelector(`[data-path='${CSS.escape(path)}']`)?.focus();
+  };
+  container.addEventListener('focusout', (event) => drawWaiting(event.relatedTarget));
+  return (nodes, action = () => null) => {
+    const json = JSON.stringify(nodes);
+    if (json !== given) {
+      given = json;
+      waiting = () =>
+        container.replaceChildren(
+          ...nodes.map((node) =>
+            h('section', {class: 'param'}, h('h3', {}, h('span', {text: node.label}), action(node)), ...body(node, send)),
+          ),
+        );
+    }
+    drawWaiting();
+  };
 }
 
 function body(node, edit) {
@@ -112,8 +119,8 @@ function alternatives(node, edit) {
 const isSwitch = (node) => node.options.length === 2 && node.options.join() === 'True,False';
 
 // A text or number input sends its value on `change` (Enter or leaving), if
-// it differs from `drawn`, the value drawn or sent last. Escape restores
-// `drawn`.
+// it differs from the value drawn or sent last (`drawnValue`). Escape
+// restores that value.
 function control(node, edit) {
   const path = JSON.stringify(node.path);
   const props = {id: `f-${path}`, 'data-path': path, 'aria-invalid': node.problem ? 'true' : null};
@@ -141,16 +148,16 @@ function control(node, edit) {
     step: node.input === 'int' ? '1' : number ? 'any' : null,
     value: node.value ?? '',
   });
-  input.drawn = input.value;
+  drawnValue.set(input, input.value);
   input.addEventListener('change', () => {
-    if (input.value === input.drawn) return;
-    input.drawn = input.value;
+    if (input.value === drawnValue.get(input)) return;
+    drawnValue.set(input, input.value);
     if (number) send(input.value === '' ? null : Number(input.value));
     else send(input.value);
   });
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      input.value = input.drawn;
+      input.value = drawnValue.get(input);
       input.blur();
     }
   });

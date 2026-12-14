@@ -1,10 +1,10 @@
-// The Batches view: the list of batches and the form "New batch"; and what
-// the page says of a batch in several regions: where its rows come from, its
-// unmet needs, its counts as pills.
+// The Batches view: the list of batches and their number on its button, and
+// the form "New batch"; and what the page says of a batch in several regions:
+// where its rows come from, its unmet needs, its counts as pills.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, totalOf, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, countsOf, placedPath, readsOf, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -40,19 +40,11 @@ function wireBatches(page) {
 // batch.
 function showBatches(listed) {
   view.batchData = listed;
-  showNames(listed);
+  $('workspace-title').textContent = listed.workspace;
+  $('workspace-title').hidden = !listed.workspace;
   $('n-batches').textContent = listed.rows.length;
   drawBatches();
   drawFollowChoice();
-}
-
-// Shows the application in the header, the workspace as the heading of the
-// Batches view, and both in the browser tab.
-function showNames({application, workspace}) {
-  if (application) $('title').textContent = application;
-  $('workspace-title').textContent = workspace;
-  $('workspace-title').hidden = !workspace;
-  document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
 // Where the rows of a batch come from, `from` as `readsOf` returns it, as
@@ -72,17 +64,6 @@ function rowsFrom(from, linked = true) {
   return [from.source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
-// Opens the form "New batch" for `placeholder`, with its source and the batch
-// it reads, in the Batches view, as an entry of the history of its own: Back
-// and Cancel return to the view before.
-let newBatchEntry = false; // whether the form has an entry of the history of its own
-function newBatchOf({spec, source, read, after}) {
-  history.pushState(null, '', location.href);
-  showPage('batches');
-  openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}});
-  newBatchEntry = true;
-}
-
 // The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
 // one step for each batch that it is placed under, directly or through others.
@@ -91,7 +72,6 @@ function newBatchOf({spec, source, read, after}) {
 function drawBatches() {
   if (!view.batchData) return;
   const {rows} = view.batchData;
-  const above = new Map(rows.map((b) => [b.label, b.placed_under]));
   const rowOf = (batch) => {
     const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
@@ -102,8 +82,7 @@ function drawBatches() {
       h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, rows))),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
-    let depth = 0;
-    for (let label = batch.placed_under; label; label = above.get(label)) depth += 1;
+    const depth = placedPath(batch.label, rows).length - 1;
     row.classList.toggle('under', depth > 0);
     row.style.setProperty('--depth', depth);
     return row;
@@ -159,13 +138,22 @@ let choices = []; // what a new batch can be made with, as last loaded
 let none = 0; // the index of the choice without a source
 let sourceRows = null; // the rows of the source chosen, as last loaded
 let sourcePicked = false; // whether a person chose the source: a change of workflow then keeps it
+let newBatchEntry = false; // whether the form has an entry of the history of its own
 const FILE = 'file'; // the value of the choice "from a table file"
 
 // `preset` may name the `source` and, by read, the `upstream` batch to choose.
-async function openNewBatch(spec = null, preset = {}) {
+// With `entry`, the form shows in the Batches view as an entry of the history
+// of its own, once the sources are loaded: Back and Cancel return to the view
+// before.
+async function openNewBatch(spec = null, preset = {}, entry = false) {
   const form = $('new-batch');
   const loaded = await request('sources', {kind: 'sources'});
   if (!loaded) return;
+  if (entry) {
+    history.pushState(null, '', location.href);
+    showPage('batches');
+  }
+  newBatchEntry = entry;
   choices = loaded;
   none = choices.findIndex((c) => c.name === null);
   sourcePicked = false;
@@ -302,10 +290,10 @@ function drawFollowChoice() {
   const others = (view.batchData?.rows ?? []).filter((batch) => batch.follows).map((batch) => batch.title);
   const ticked = $('new-batch').elements.follow.checked;
   const n = ticked && sourceRows ? sourceRows.rows.filter((row) => row.mark === 'taken').length : 0;
-  const none = ticked && rangeChosen().later;
+  const later = ticked && rangeChosen().later;
   $('new-follow-other').textContent = [
     n ? `${count(n)} taken ${n === 1 ? 'is' : 'are'} reduced at once.` : '',
-    none ? 'The batch gets only the rows that arrive later.' : '',
+    later ? 'The batch gets only the rows that arrive later.' : '',
     others.length ? `${others.join(', ')} ${others.length === 1 ? 'follows' : 'follow'}${ticked ? ' too' : ''}.` : '',
   ].join(' ').trim();
 }
@@ -465,4 +453,4 @@ function clearAll() {
   });
 }
 
-export {wireBatches, showBatches, showNames, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, newBatchOf, rowsFrom, unmetLines, pills};
+export {wireBatches, showBatches, drawBatches, drawFormUnmet, openNewBatch, closeNewBatch, rowsFrom, unmetLines, pills};

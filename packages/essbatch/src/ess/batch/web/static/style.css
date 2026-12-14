@@ -606,6 +606,9 @@ body[inert] main { opacity: 0.6; transition: opacity 0.1s 0.3s; }
 
 .no-batch :is(.network, .network-panel, #files), .no-batch main .right { display: none; }
 body.no-batch { --header: var(--header-row) !important; }
+/* min-height: 0 undoes the min-height of an expanded network, whose rule is
+   more specific: the network may still be marked expanded, since only
+   markNetwork clears `expanded`. */
 .no-batch header.top { height: auto !important; min-height: 0 !important; }
 .no-batch main { grid-template-columns: minmax(0, 1fr); }
 

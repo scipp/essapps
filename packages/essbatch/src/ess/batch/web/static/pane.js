@@ -2,7 +2,7 @@
 // selected.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
-import {renderForm, summary} from './form.js';
+import {settingsForm, summary} from './form.js';
 import {headerFields, headerOf} from './list.js';
 import {REDUCED_AGAIN, batchUrl, count, exportMethodOf, readsOf, remember, root, selectedRows, verbed, view} from './view.js';
 import {act, changeCount, pageUrl, queued, request} from './server.js';
@@ -11,6 +11,8 @@ import {rowsFrom} from './batches.js';
 // The function of the page object of app.js that this module calls (see
 // `wirePane`).
 let show;
+
+const drawSettings = settingsForm($('settings'), (edit) => act('settings', edit));
 
 function wirePane(page) {
   ({show} = page);
@@ -24,7 +26,6 @@ function wirePane(page) {
   document.querySelectorAll('[data-tab]').forEach((button) => (button.onclick = () => showTab(button.dataset.tab)));
   $('plot-view').onchange = (event) => {
     view.resultView = event.target.value;
-    view.zoom += 1;
     remember();
     renderPlot();
   };
@@ -36,11 +37,24 @@ function wirePane(page) {
       const scale = button.getAttribute('aria-pressed') === 'true' ? 'linear' : 'log';
       (view.scales[shown] ??= {})[button.dataset.axis] = scale;
       button.setAttribute('aria-pressed', String(scale === 'log'));
-      view.zoom += 1;
       remember();
       renderPlot();
     };
   });
+}
+
+// Draws the right pane for `state`, also at a change of the selection. The
+// `first` state of a batch drops what the pane holds of the batch before.
+function renderPane(state, first = false) {
+  if (first) {
+    legend = {colors: {}, row: null};
+    $('batch-problem').textContent = '';
+  }
+  renderSettings(state);
+  renderBatch(state);
+  renderExportHints(state);
+  renderPlot();
+  if (view.tab === 'row') loadRow();
 }
 
 const NOT_REMOVED = 'A dataset cannot be removed from this page.';
@@ -49,19 +63,24 @@ const NOT_REMOVED = 'A dataset cannot be removed from this page.';
 // export batch to SciCat, which asks first, since a dataset stays.
 const confirmedUpload = (n) => exportMethodOf(view.state) !== 'catalogue' || confirm(`Export ${count(n)} to SciCat? ${NOT_REMOVED}`);
 
-// Apply and Discard are never disabled, since a click on them may first send
-// a typed value, at the blur.
+// The tab Settings and the badges on its button. Apply and Discard are never
+// disabled, since a click on them may first send a typed value, at the blur.
 function renderSettings(state) {
   const {action, settings_unapplied: changed, settings_problem: problem} = state;
+  const n = action.settings_changed;
+  $('settings-badge').hidden = !action.blocked;
+  $('settings-badge').title = action.blocked ?? '';
+  $('settings-changed-badge').hidden = n === 0;
+  $('settings-changed-badge').textContent = n;
+  $('settings-changed-badge').title = `${count(n)} with changed settings`;
   // A row that runs once is not counted: it is not reduced again.
-  $('settings-changed').hidden = action.settings_changed === 0;
-  $('settings-changed-state').textContent = `${count(action.settings_changed)} with changed settings.`;
-  $('reduce-settings-changed').disabled = Boolean(action.blocked);
+  $('settings-changed').hidden = n === 0;
+  $('settings-changed-state').textContent = `${count(n)} with changed settings.`;
+  const again = $('reduce-settings-changed');
+  again.disabled = Boolean(action.blocked);
+  again.title = action.blocked ?? '';
+  again.querySelector('.verb').textContent = action.verb;
   renderDraft($('draft'), changed, problem ? `${problem}.` : '');
-  // The file holds the settings in force, so it waits for Apply or Discard.
-  const download = document.querySelector('[data-file="settings.yaml"]');
-  download.disabled = changed;
-  download.title = changed ? `${action.blocked} first.` : '';
   const offer = (node) =>
     node.column
       ? h(
@@ -84,7 +103,7 @@ function renderSettings(state) {
           title: 'Each row may then give its own value in its cell. A row whose cell is empty, also one added later, takes this setting.',
           onclick: () => act('settings/column', {name: node.path[0]}),
         });
-  renderForm($('settings'), state.settings, (edit) => act('settings', edit), offer);
+  drawSettings(state.settings, offer);
 }
 
 // The tab "Batch". The inputs are filled again only at a change of the batch
@@ -112,7 +131,7 @@ function drawFixed(dl, f) {
 
 // What the tab "Batch" says of the outputs of the batch shown: an export
 // batch offers no "Clear outputs", since its outputs are what it exported.
-function renderOutputsOf(state) {
+function renderExportHints(state) {
   const method = exportMethodOf(state);
   $('clear-batch').hidden = Boolean(method);
   $('remove-clear-choice').hidden = Boolean(method);
@@ -179,6 +198,9 @@ function renderDraft(bar, changed, said) {
 }
 
 // The result
+
+let plotted = null; // what the plots show, as JSON, to fetch them again only on a change
+let legend = {colors: {}, row: null}; // the colours of the curves drawn, as `api/plot` answers
 
 const PLOT_LAYOUT = {
   margin: {l: 64, r: 12, t: 8, b: 44},
@@ -258,10 +280,12 @@ async function renderPlot() {
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
   const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.name]);
   const shown = shownView();
-  const what = JSON.stringify([view.selected, drawn, view.scales[shown], view.zoom, shown]);
+  // The zoom of the plots stays until the batch, the view or a scale changes.
+  const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
+  const what = JSON.stringify([view.selected, drawn, revision]);
   renderLegend();
-  if (what === view.plotted) return;
-  view.plotted = what;
+  if (what === plotted) return;
+  plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
   const {figures, note, kind, colors, row, outputs} = answer;
@@ -269,7 +293,7 @@ async function renderPlot() {
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
   // The outputs of a row name it in the title, not in a legend.
-  view.legend = {colors, row: outputs.length ? null : row};
+  legend = {colors, row: outputs.length ? null : row};
   renderLegend();
   const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
@@ -299,7 +323,7 @@ async function renderPlot() {
     ...figure.layout,
     ...PLOT_LAYOUT,
     showlegend: false,
-    uirevision: view.zoom,
+    uirevision: revision,
     xaxis: axis(figure.layout.xaxis, scale(figure, 'x')),
     yaxis: axis(figure.layout.yaxis, scale(figure, 'y')),
   }));
@@ -325,7 +349,7 @@ function renderOutputs(outputs) {
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
-  const {colors, row: one} = view.legend;
+  const {colors, row: one} = legend;
   const shown = one !== null
     ? view.state.rows.filter((row) => row.key === one)
     : view.selected.length
@@ -466,4 +490,4 @@ function reduceSettingsChanged() {
   if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
 }
 
-export {wirePane, showTab, renderSettings, renderBatch, renderOutputsOf, renderPlot, loadRow, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};
+export {wirePane, renderPane, showTab, clearOutputs, replaceChanges, reduceSettingsChanged, confirmedUpload, NOT_REMOVED};

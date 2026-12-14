@@ -1,13 +1,14 @@
 // The Rows view: the toolbar, the chips, the grid of rows and its footer,
 // their dialogs, and the Files menu.
-import {$, h, openMenu, query, redraw} from './dom.js';
+import {$, closeMenus, h, openMenu, query, redraw, toast} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
 import {act, download, request} from './server.js';
-import {NOT_REMOVED, clearOutputs, confirmedUpload, loadRow, reduceSettingsChanged, renderPlot, replaceChanges, showTab} from './pane.js';
+import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderPane, replaceChanges, showTab} from './pane.js';
 
 let rows; // the Grid of the rows
+let columnsShown = ''; // the notes and the columns that the grid shows, as JSON
 
 // The function of the page object of app.js that this module calls (see
 // `wireRows`).
@@ -19,7 +20,7 @@ function wireRows(page) {
   $('reduce-more').onclick = () => openMenu($('reduce-split'));
   document.querySelectorAll('[data-reduce]').forEach((item) => {
     item.onclick = () => {
-      $('reduce-split').querySelector('.menu-items').hidden = true;
+      closeMenus();
       const which = item.dataset.reduce;
       if (which === 'settings changed') reduceSettingsChanged();
       else if (confirmedUpload(toReduce(which))) act('reduce', {which, keys: view.selected});
@@ -37,7 +38,7 @@ function wireRows(page) {
 
   const addMenu = $('add-menu');
   addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
-  addMenu.querySelector('.menu-items').addEventListener('click', () => (addMenu.querySelector('.menu-items').hidden = true));
+  addMenu.querySelector('.menu-items').addEventListener('click', closeMenus);
   const addForm = $('add-form');
   $('add-row').onclick = () => {
     addForm.hidden = false;
@@ -69,7 +70,7 @@ function wireRows(page) {
   };
   files.querySelectorAll('[data-file]').forEach((item) => {
     item.onclick = () => {
-      files.querySelector('.menu-items').hidden = true;
+      closeMenus();
       actions[item.dataset.file]();
     };
   });
@@ -86,8 +87,29 @@ function wireRows(page) {
 
 const hasGrid = () => rows !== undefined;
 
-function updateRows(list, start) {
-  rows.update(list, start);
+// Draws the Rows view for `state`; `old` is the state before, null at the
+// first state of a batch.
+function renderRows(state, old) {
+  if (!rows) build(state);
+  renderAction(state.action);
+  renderChips(state.counts);
+  if (old?.action.running && !state.action.running) {
+    const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
+    toast(`${VERBING[state.action.verb]} ended: ${ended.join(', ')}.`);
+  }
+  showColumns(state);
+  // The first state of a batch replaces the rows of the batch before.
+  rows.update(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
+  renderFollow(state.follow);
+  $('files-problem').hidden = !state.files_problem;
+  $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
+  // The button that may end the problem shows its label beside it.
+  $('relist').querySelector('.label').hidden = !state.files_problem;
+  // The file holds the settings in force, so it waits for Apply or Discard.
+  const settingsFile = document.querySelector('[data-file="settings.yaml"]');
+  settingsFile.disabled = state.settings_unapplied;
+  settingsFile.title = state.settings_unapplied ? `${state.action.blocked} first.` : '';
+  renderSelection();
 }
 
 function redrawGrid() {
@@ -134,9 +156,9 @@ function showColumns(state) {
       columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source]),
     ),
   );
-  if (shown === view.columns) return;
-  const first = view.columns === '';
-  view.columns = shown;
+  if (shown === columnsShown) return;
+  const first = columnsShown === '';
+  columnsShown = shown;
   if (first) return;
   const {columns, edits} = gridColumns(state);
   rows.setColumns(columns, edits);
@@ -153,7 +175,7 @@ function build(state) {
       view.selected = keys;
       remember();
       renderSelection();
-      if (view.tab === 'row') loadRow();
+      renderPane(view.state);
     },
     sorted: (sort) => {
       view.sort = sort;
@@ -228,15 +250,15 @@ async function makeSetting(column) {
   dialog.showModal();
 }
 
-// The reduce button, its menu, and the badges of the Settings tab.
-function renderAction(action, settingsChanged) {
+// The reduce button and its menu.
+function renderAction(action) {
   const button = $('reduce');
   const running = action.progress !== null;
   const [finished, started] = action.progress ?? [0, 0];
   button.querySelector('.label').textContent = running
     ? `${VERBING[action.verb]}: ${finished} of ${started} done`
     : action.label;
-  document.querySelectorAll('.verb').forEach((word) => (word.textContent = action.verb));
+  $('reduce-split').querySelectorAll('.verb').forEach((word) => (word.textContent = action.verb));
   button.querySelector('.bar').style.width = running ? `${(100 * finished) / started}%` : '0';
   button.classList.toggle('running', running);
   button.disabled = running || action.remaining === 0 || Boolean(action.blocked);
@@ -244,18 +266,13 @@ function renderAction(action, settingsChanged) {
   $('cancel').hidden = action.running === 0;
   $('n-remaining').textContent = action.remaining;
   $('n-again').textContent = action.again;
-  $('n-settings-changed').textContent = settingsChanged;
-  const counted = {remaining: action.remaining, 'settings changed': settingsChanged, all: action.again};
+  $('n-settings-changed').textContent = action.settings_changed;
+  const counted = {remaining: action.remaining, 'settings changed': action.settings_changed, all: action.again};
   for (const [which, n] of Object.entries(counted)) {
     document.querySelector(`[data-reduce="${which}"]`).disabled = Boolean(action.blocked) || n === 0;
   }
   $('reduce-more').disabled = Boolean(action.blocked);
-  for (const id of ['reduce-more', 'reduce-settings-changed']) $(id).title = action.blocked ?? '';
-  $('settings-badge').hidden = !action.blocked;
-  $('settings-badge').title = action.blocked ?? '';
-  $('settings-changed-badge').hidden = settingsChanged === 0;
-  $('settings-changed-badge').textContent = settingsChanged;
-  $('settings-changed-badge').title = `${count(settingsChanged)} with changed settings`;
+  $('reduce-more').title = action.blocked ?? '';
 }
 
 // The chip of a status, made once, so that a chip keeps the keyboard focus
@@ -341,7 +358,6 @@ function renderSelection() {
   $('n-selected').textContent = n;
   document.querySelector('[data-reduce="selected"]').disabled = n === 0 || Boolean(view.state.action.blocked);
   renderResultFiles();
-  renderPlot();
 }
 
 // The entries "Download results as ..." of the menu Files, one per format:
@@ -368,7 +384,7 @@ function drawResultFiles(el, {formats, said, none}) {
           title: format.description,
           disabled: none,
           onclick: () => {
-            $('files').querySelector('.menu-items').hidden = true;
+            closeMenus();
             downloadResults(resultRows(), format.name);
           },
         },
@@ -390,4 +406,4 @@ function toReduce(which) {
   return {remaining: action.remaining, all: action.again, selected: view.selected.length}[which];
 }
 
-export {wireRows, hasGrid, build, showColumns, updateRows, redrawGrid, renderAction, renderChips, renderFollow, renderSelection, closeAdd};
+export {wireRows, hasGrid, renderRows, redrawGrid, closeAdd};

@@ -28,14 +28,8 @@ const view = {
   expanded: false,
   ...remembered(new URL(root()).pathname, WORKSPACE),
   ...batchView(),
-  plotted: null, // what the plot shows, to fetch it again only on a change
-  zoom: 1, // a new value forgets the zoom of the plot; Plotly ignores 0
-  legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
-  dismissed: '', // the submit errors whose message was closed
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted
-  node: null, // the key of the node selected in the network
-  columns: '', // the notes and the columns that the grid of the rows shows
 };
 
 function remembered(path, names) {
@@ -97,6 +91,15 @@ function readsOf(batch, batches) {
   };
 }
 
+// The labels of the batch `label` and of the batches it is placed under,
+// directly or through others, the nearest first.
+function placedPath(label, batches) {
+  const above = new Map(batches.map((b) => [b.label, b.placed_under]));
+  const path = [label];
+  for (let at = above.get(label); at; at = above.get(at)) path.push(at);
+  return path;
+}
+
 // The export method of the batch shown; none if it is no export batch.
 const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
 
@@ -106,4 +109,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, placedPath, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};

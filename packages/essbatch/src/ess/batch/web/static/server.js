@@ -14,7 +14,7 @@ function connect(given) {
 }
 
 // The page shown, whose API the requests go to, and the count of changes of
-// batch (see `show`). A state that arrives after a change belongs to the
+// batch (see `show` in app.js). A state that arrives after a change belongs to the
 // batch before and is not drawn.
 let here = location.href;
 let changes = 0;
@@ -32,7 +32,7 @@ function queued(task) {
 // Requests `url` of the page at `page`, a POST if `body` is given. Returns the
 // parsed body, or null after `say` showed what went wrong. The response is
 // also dropped, with no message, if a newer request of its `kind` was sent
-// meanwhile or the batch changed (see `show`), or if `fresh()` returns false.
+// meanwhile or the batch changed (see `show` in app.js), or if `fresh()` returns false.
 const sent = {};
 async function request(url, {body, kind, fresh = () => true, say = showMessage, page = here} = {}) {
   const asked = kind && (sent[kind] = (sent[kind] ?? 0) + 1);

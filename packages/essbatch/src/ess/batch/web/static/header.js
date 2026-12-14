@@ -1,10 +1,11 @@
-// The header: the texts and clicks of the network (drawn by network.js), the
-// panel of the node selected, and "+ Export".
-import {$, h, openMenu, redraw} from './dom.js';
+// The header: the link to the workspaces, the application, the texts and
+// clicks of the network (drawn by network.js), the panel of the node
+// selected, and "+ Export"; and the title of the browser tab.
+import {$, closeMenus, get, h, openMenu, redraw} from './dom.js';
 import {EXPORT, collapsedHeight, drawNetwork, expandedHeight, layout, markNetwork} from './network.js';
-import {batchUrl, countsOf, readsOf, remember, shownLabel, totalOf, view} from './view.js';
+import {batchUrl, countsOf, placedPath, readsOf, remember, root, totalOf, view} from './view.js';
 import {pageUrl, queued, request} from './server.js';
-import {newBatchOf, pills, rowsFrom, unmetLines} from './batches.js';
+import {openNewBatch, pills, rowsFrom, unmetLines} from './batches.js';
 import {showTab} from './pane.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -16,17 +17,42 @@ function wireHeader(page) {
   ({choose, show} = page);
 }
 
+// The link to the page that lists the workspaces, if the server names one.
+async function linkHome() {
+  const {ok, body} = await get('home', root()).catch(() => ({ok: false}));
+  if (!ok || body.url === null) return;
+  $('home').href = new URL(body.url, root()).href;
+  $('home').hidden = false;
+}
+
+// The application in the header, and the workspace and the application in the
+// browser tab, as the list of batches `listed` states them; blank if null.
+function showNames(listed) {
+  const {application = '', workspace = ''} = listed ?? {};
+  if (application || !listed) $('title').textContent = application;
+  document.title = [workspace, application].filter(Boolean).join(' · ');
+}
+
 // At most this many labels of batches shown are stored, the latest first.
 const RECENT = 50;
+
+let selectedNode = null; // the key of the node selected in the network
+
+// Draws the header for `state`. The `first` state of a batch selects the
+// batch shown and scrolls its pill into view.
+function renderHeader(state, first) {
+  if (first) selectedNode = state.label;
+  shownNow(state.label, state.batches);
+  renderNetwork();
+  if (first) revealShown();
+}
 
 // Stores that the batch `label` is shown, and the batches that it is placed
 // under, directly or through others, as shown just before it. Forgets the
 // batches that are no longer among `batches`.
 function shownNow(label, batches) {
-  const above = new Map(batches.map((b) => [b.label, b.placed_under]));
-  const path = [label];
-  for (let at = above.get(label); at; at = above.get(at)) path.push(at);
-  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && above.has(l))].slice(0, RECENT);
+  const path = placedPath(label, batches);
+  const recent = [...path, ...view.recent.filter((l) => !path.includes(l) && batches.some((b) => b.label === l))].slice(0, RECENT);
   if (JSON.stringify(recent) === JSON.stringify(view.recent)) return;
   view.recent = recent;
   remember();
@@ -34,8 +60,7 @@ function shownNow(label, batches) {
 
 // The network in the header (network.js). Collapsed, the header shows the
 // rows of the chain; expanded, it drops down over the page with every row and
-// the panel of the node selected. A change of the batch shown scrolls its pill
-// into view.
+// the panel of the node selected.
 function renderNetwork() {
   const {state} = view;
   if (!state) return;
@@ -48,19 +73,15 @@ function renderNetwork() {
     recent: view.recent,
     exportable: state.export_methods.length > 0,
   });
-  if (!net.nodes.some((n) => n.key === view.node)) view.node = state.label;
+  if (!net.nodes.some((n) => n.key === selectedNode)) selectedNode = state.label;
   const texts = Object.fromEntries(net.nodes.map((n) => [n.key, nodeText(n)]));
   const box = $('network');
   redraw(box, {net, texts}, (el, drawn) => drawNetwork(el, drawn.net, {text: (n) => drawn.texts[n.key], click: clickNode, open: openNode}));
-  markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded, opens: view.page === 'rows'});
-  if (box.revealed !== state.label) {
-    box.revealed = state.label;
-    revealShown();
-  }
+  markNetwork(box, {shown: state.label, selected: selectedNode, expanded: view.expanded, opens: view.page === 'rows'});
   document.body.style.setProperty('--header', `${collapsedHeight(net)}px`);
   document.querySelector('header.top').style.height = view.expanded ? `${expandedHeight(net)}px` : '';
   if (!view.expanded) box.scrollTop = 0; // the rows of the chain, also after a scroll down while expanded
-  drawPanel(net.nodes.find((n) => n.key === view.node));
+  drawPanel(net.nodes.find((n) => n.key === selectedNode));
 }
 
 // Scrolls the network sideways, if needed, so that the pill of the batch
@@ -117,10 +138,10 @@ let collapsedByClick = false; // whether the last click on a node collapsed the 
 function clickNode(node, event) {
   if (event.detail > 1) return; // the second click of a double click: see `openNode`
   const shown = node.key === view.state.label;
-  collapsedByClick = view.expanded && shown && view.node === node.key;
+  collapsedByClick = view.expanded && shown && selectedNode === node.key;
   if (collapsedByClick) return expand(false);
   if (!view.expanded && node.batch && (!shown || view.page === 'batches')) return choose(node.key);
-  view.node = node.key;
+  selectedNode = node.key;
   expand(true);
 }
 
@@ -128,7 +149,7 @@ function clickNode(node, event) {
 // the batch shown it leaves the network expanded, also where its first click
 // collapsed it.
 function openNode(node) {
-  if (node.key === shownLabel()) return collapsedByClick && expand(true);
+  if (node.key === view.state.label) return collapsedByClick && expand(true);
   if (view.expanded && node.batch) choose(node.key);
 }
 
@@ -211,10 +232,12 @@ function drawActions(el, a) {
 
 // "New batch…" of the placeholder of `spec` after `after`, as the latest
 // count states it: the server may choose another source or read with each
-// count.
-function newBatch(spec, after) {
+// count. The network stays open until the form shows or the sources failed
+// to load, so that the click has a visible effect at once.
+async function newBatch(spec, after) {
+  const {source, read} = view.counts.placeholders.find((p) => p.spec === spec && p.after === after);
+  await openNewBatch(spec, {source, upstream: read ? {[read]: after} : {}}, true);
   expand(false);
-  newBatchOf(view.counts.placeholders.find((p) => p.spec === spec && p.after === after));
 }
 
 function drawPanel(node) {
@@ -243,7 +266,7 @@ function exportMenu(methods) {
 // Makes the export batch of the batch shown by `method`, and shows it: in
 // the tab Settings if its settings are rejected, such as without an owner.
 async function makeExport(method) {
-  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  closeMenus();
   expand(false);
   const page = pageUrl();
   const made = await queued(() => request('exports', {body: {method}, page}));
@@ -251,4 +274,4 @@ async function makeExport(method) {
   if ((await show(batchUrl(made.label), 'rows', 'pushState')) && view.state.settings_problem) showTab('settings');
 }
 
-export {wireHeader, shownNow, renderNetwork, expand, revealShown};
+export {wireHeader, linkHome, showNames, renderHeader, renderNetwork, expand, revealShown};
