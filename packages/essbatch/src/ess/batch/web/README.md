@@ -185,10 +185,38 @@ Each module starts with its rule; a module imports only modules below it in this
 | `tables.js` | Tabulator grids |
 | `form.js` | the settings form |
 | `list.js` | rows of a list drawn as a table: a batch, a workspace, or a row of a row source; the fields Title and Description |
-| `dom.js` | helpers that know the browser and nothing of batches: elements (`h`, `s`, `$`), menus, the calls of the API, files, the toast |
+| `dom.js` | helpers that know the browser and nothing of batches: elements (`h`, `s`, `$`), `redraw`, menus, the calls of the API, files, the toast |
 
 The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
 To change the batch or the view shown, a region calls `choose`, `show` or `showPage` of the page object that `app.js` hands to its `wire*` function once.
+
+Each state that arrives, after an action or at a poll that finds a change, is drawn in every region; while rows run, that is once a second.
+A region with elements that a person may focus, select or open first computes its *data*: a plain JSON value of everything it shows, computed without touching an element, such as `panelOf` in `header.js`.
+It then draws through `redraw` of `dom.js`:
+
+```js
+redraw(el, data, draw);
+// JSON of data equal to what redraw drew into el last: nothing happens
+// otherwise: draw(el, data); if the focus was on an element in el with a
+//   data-key, it moves to the element of that key that draw made
+```
+
+So a state that changes nothing that a region shows keeps the focus, an open menu and a text selection in the region, and a state that changes something keeps the focus on the element of the same key.
+The rule that keeps this correct: `draw` shows nothing but `data`, and only `redraw` writes the children of `el`.
+A handler that `draw` attaches may read the state when it runs.
+A value that a region shows and leaves out of its data stays stale after a poll.
+A link to a batch has the label of the batch as its key; two links to one batch in a region share it, and the focus goes to the first.
+
+These parts keep their own protection, since a draw by `redraw` would lose it:
+
+| Part | Protects | How |
+|---|---|---|
+| the pills (`drawNetwork`) | a double click, whose two clicks must reach one button | keeps the button of each pill by key |
+| `markNetwork` | a click that selects a pill without drawing the network | sets classes and `aria-*` on the pills, no children |
+| the chips | a click while the counts change | made once; each state sets their counts |
+| the grid (`tables.js`) | an editor open in a cell, the scroll position | updates only the rows that changed |
+| the plots | their zoom; one request per poll | `api/plot` is asked only when the rows or choices drawn change |
+| the settings form (`form.js`) | a value typed and not sent yet | waits; returns the focus by `data-path` |
 
 The launch page is `launch.html` with `launch.js`, which shares `list.js` and `dom.js`.
 

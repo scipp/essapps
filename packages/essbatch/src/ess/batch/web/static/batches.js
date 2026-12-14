@@ -1,10 +1,10 @@
 // The Batches view: the list of batches and the form "New batch"; and what
 // the page says of a batch in several regions: where its rows come from, its
 // unmet needs, its counts as pills.
-import {$, h, query, toast} from './dom.js';
+import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
-import {CHIPS, EXPORTS, REDUCED_AGAIN, batchUrl, count, shownLabel, view} from './view.js';
+import {REDUCED_AGAIN, batchUrl, count, countsOf, readsOf, shownLabel, totalOf, view} from './view.js';
 import {pageUrl, queued, refresh, request} from './server.js';
 
 // The functions of the page object of app.js that this module calls (see
@@ -55,23 +55,21 @@ function showNames({application, workspace}) {
   document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
-// Where the rows of `batch` come from, as nodes: the name of its row source
-// and a link to each batch of `batches` that the source reads, or with
+// Where the rows of a batch come from, `from` as `readsOf` returns it, as
+// nodes: the name of its row source and a link to each batch read, or with
 // `linked` false its title. None for a batch made without a row source.
-function rowsFrom(batch, batches, linked = true) {
-  if (!batch?.row_source) return [];
-  const source = batch.export ? EXPORTS[batch.export] : batch.row_source;
-  const read = Object.values(batch.upstream).map((label) => {
-    const upstream = batches.find((b) => b.label === label);
+function rowsFrom(from, linked = true) {
+  if (!from) return [];
+  const read = from.reads.map((upstream) => {
     if (!upstream) return 'a removed batch';
     if (!linked) return upstream.title;
     const open = (event) => {
       event.stopPropagation(); // a click on the row would show the batch of the row
       onChoose(() => choose(upstream.label))(event);
     };
-    return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
+    return h('a', {href: batchUrl(upstream.label), 'data-key': upstream.label, text: upstream.title, onclick: open});
   });
-  return [source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+  return [from.source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
 // Opens the form "New batch" for `placeholder`, with its source and the batch
@@ -88,12 +86,12 @@ function newBatchOf({spec, source, read, after}) {
 // The list of batches, with their counts or why a count failed.
 // The server lists the batches in the order of the list; each row is indented
 // one step for each batch that it is placed under, directly or through others.
-// The rows are rebuilt only when the list changes. A count updates the cells
-// in place, so that the keyboard focus, a text selection and a click are not
-// lost.
+// A count draws only the two cells of the counts of each row, so that it does
+// not take the keyboard focus, a text selection or a click on a title.
 function drawBatches() {
   if (!view.batchData) return;
-  const above = new Map(view.batchData.rows.map((b) => [b.label, b.placed_under]));
+  const {rows} = view.batchData;
+  const above = new Map(rows.map((b) => [b.label, b.placed_under]));
   const rowOf = (batch) => {
     const row = listRow(
       {name: batch.label, title: batch.title, description: batch.description},
@@ -101,7 +99,7 @@ function drawBatches() {
       () => choose(batch.label),
       h('td', {class: 'n'}),
       h('td'),
-      h('td', {class: 'rows-from'}, ...rowsFrom(batch, view.batchData.rows)),
+      h('td', {class: 'rows-from'}, ...rowsFrom(readsOf(batch, rows))),
       h('td', {class: 'follows', text: batch.follows ? 'follows' : ''}),
     );
     let depth = 0;
@@ -110,31 +108,30 @@ function drawBatches() {
     row.style.setProperty('--depth', depth);
     return row;
   };
-  for (const row of fillList($('batches'), view.batchData.rows, rowOf, 'No batch yet.')) {
+  for (const row of fillList($('batches'), rows, rowOf, 'No batch yet.')) {
     const {name: label} = row.dataset;
     if (label === shownLabel()) row.setAttribute('aria-current', 'page');
     else row.removeAttribute('aria-current');
-    const n = view.counts?.rows[label];
-    const failed = view.counts?.failed[label];
-    const counted = JSON.stringify([n, failed]);
-    if (counted === row.counted) continue;
-    row.counted = counted;
+    const n = countsOf(label);
     const [, number, status] = row.cells;
-    number.textContent = n ? count(Object.values(n).reduce((a, b) => a + b, 0)) : '';
-    status.className = failed ? 'bad' : '';
-    status.replaceChildren(failed ?? '', ...pills(n ?? {}));
+    redraw(number, n ? count(totalOf(n)) : '', (td, text) => (td.textContent = text));
+    redraw(status, {failed: view.counts?.failed[label] ?? null, n}, (td, {failed, n}) => {
+      td.className = failed ? 'bad' : '';
+      td.replaceChildren(failed ?? '', ...pills(n ?? {}));
+    });
   }
 }
 
-const pills = (n) => CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => h('span', {class: `pill ${statusClass(s)}`, text: `${n[s]} ${s}`}));
+// The counts `n`, as `countsOf` returns them, as a pill each.
+const pills = (n) => Object.entries(n).map(([s, k]) => h('span', {class: `pill ${statusClass(s)}`, text: `${k} ${s}`}));
 
-// The unmet needs of the workflow `spec` (`BatchCounts.unmet`), a list item
-// each, such as "Masks: needs a batch of Pixel masks or Create mask." A batch
-// named links to its page.
-function unmetLines(spec) {
-  const link = (b) => h('a', {href: batchUrl(b.label), text: b.title, onclick: onChoose(() => choose(b.label))});
+// The unmet needs of a workflow (`BatchCounts.unmet`), a list item each, such
+// as "Masks: needs a batch of Pixel masks or Create mask." A batch named links
+// to its page.
+function unmetLines(needs) {
+  const link = (b) => h('a', {href: batchUrl(b.label), 'data-key': b.label, text: b.title, onclick: onChoose(() => choose(b.label))});
   const either = (items) => items.map((item, i) => [i > 0 && ' or ', item]);
-  return (view.counts?.unmet[spec] ?? []).map((need) => {
+  return needs.map((need) => {
     const said =
       need.givers.length === 0
         ? 'no workflow here gives it.'
@@ -145,13 +142,9 @@ function unmetLines(spec) {
   });
 }
 
-// The unmet needs of the workflow chosen in "New batch", under its select;
-// drawn again only on a change, so that the focus on a link stays.
-function drawFormUnmet() {
-  const box = $('new-unmet');
-  const drawn = h('ul', {class: 'unmet', id: 'new-unmet'}, unmetLines($('new-batch').elements.spec.value));
-  if (drawn.outerHTML !== box.outerHTML) box.replaceWith(drawn);
-}
+// The unmet needs of the workflow chosen in "New batch", under its select.
+const drawFormUnmet = () =>
+  redraw($('new-unmet'), view.counts?.unmet[$('new-batch').elements.spec.value] ?? [], (ul, needs) => ul.replaceChildren(...unmetLines(needs)));
 
 // The form "New batch". api/sources lists what a batch can be made from, by
 // row source; the form asks for the workflow first, and offers the sources

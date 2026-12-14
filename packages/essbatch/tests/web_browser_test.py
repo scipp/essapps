@@ -328,6 +328,17 @@ def test_the_selection_and_the_plot_stay_put_while_rows_run(
     page.wait_for_selector('.chip.st-done')
 
 
+def test_removing_the_row_whose_checkbox_has_the_focus_raises_no_error(
+    page: Any, batch: Batch
+) -> None:
+    select(page, 'oil')
+
+    batch.set_table(batch.table().drop(index=['3']))
+
+    page.locator('#rows .tabulator-row', has_text='oil').wait_for(state='detached')
+    assert page.errors == []
+
+
 def add_rows(page: Any, item: str) -> None:
     """Click ``item`` of the menu "Add rows" of the footer of the rows."""
     page.click('#add-menu .menu-button')
@@ -588,6 +599,19 @@ def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
     page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
     assert page.evaluate('document.activeElement.id') == 'plot-view'
     assert page.input_value('#plot-view') == 'By label'
+
+
+def test_the_choice_of_the_view_offers_the_views_of_the_batch_shown(
+    page: Any, manager: BatchManager
+) -> None:
+    manager.create(PLAIN.name, title='Plain', label='plain')
+    options = page.locator('#plot-view option')
+    staged = options.all_inner_texts()
+
+    to_batch(page, 'Plain')
+
+    assert staged == ['Total', 'By label', 'Image', 'Banks']
+    assert options.count() == 0
 
 
 def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
@@ -1380,6 +1404,24 @@ def test_a_button_of_the_row_tab_keeps_the_focus_when_the_row_changes(
     )
 
 
+def test_the_row_tab_states_the_status_and_the_record_that_a_poll_brings(
+    page: Any, url: str, client: Client
+) -> None:
+    page.click('[data-tab=row]')
+    select(page, 'water')
+    page.wait_for_selector('#tab-row .hint:text-is("Not reduced yet.")')
+
+    reduce_rows(page, url, client, '1')
+    page.wait_for_selector('#tab-row h3:has-text("Reduced on")')
+    change = {'path': ['binning', 'bins'], 'op': 'set', 'value': 5}
+    assert page.request.post(f'{url}api/settings', data=change).ok
+    assert page.request.post(f'{url}api/settings/apply').ok
+
+    page.wait_for_selector('#tab-row .differs')
+    assert page.inner_text('#tab-row .row-head .pill') == 'settings changed'
+    assert page.inner_text('#tab-row .differs').endswith(' in Binning.')
+
+
 # The list of batches
 
 
@@ -1398,21 +1440,34 @@ def test_the_rows_are_counted_every_two_seconds_in_each_view(
 
 
 def test_a_count_that_fails_says_why_in_the_batches_view_and_shows_no_counts(
-    page: Any,
+    page: Any, second: str
 ) -> None:
     page.click('[data-view=batches]')
-    page.wait_for_selector('#batches .pill')
+    other = '#batches tr:not([aria-current]) .pill'
+    page.wait_for_selector(other)
 
     refused = {'message': 'Cannot count.'}
     page.route('**/api/batches/counts', lambda r: r.fulfill(status=422, json=refused))
 
     page.wait_for_selector('#message:has-text("Cannot count.")')
+    page.wait_for_selector(other, state='detached')
     assert page.is_visible('#message')
-    assert page.locator('#batches .pill').count() == 0
+    assert page.locator('#batches tr[aria-current] .pill').count() > 0
     page.unroute('**/api/batches/counts')
-    page.wait_for_selector('#batches .pill')
+    page.wait_for_selector(other)
     assert all('status of 422' in e for e in page.errors)
     page.errors.clear()
+
+
+def test_the_pill_of_the_batch_shown_states_its_count_before_the_first_count(
+    browser: Any, url: str
+) -> None:
+    page = watched(browser)
+    stop(page, 'batches/counts')
+    page.goto(url)
+
+    page.wait_for_selector('#network .shown .n:text-is("3")')
+    page.close()
 
 
 def test_a_batch_that_could_not_be_counted_shows_why_in_its_row(page: Any) -> None:
@@ -2053,6 +2108,43 @@ def test_a_focused_link_of_the_panel_keeps_the_focus_when_the_facts_change(
         assert page.evaluate('document.activeElement.textContent') == 'Runs'
 
 
+def test_the_panel_states_what_the_latest_state_and_count_state(
+    browser: Any, chain_pages: Pages
+) -> None:
+    need = {'params': ['Masks'], 'givers': [], 'batches': []}
+    answer = {
+        'rows': {'shifted': {'done': 5}},
+        'failed': {},
+        'summaries': {'shifted': 'runs 1 to 5'},
+        'placeholders': [],
+        'unmet': {PLAIN.name: [need]},
+    }
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        pill(page, 'Shifted').click()
+        page.wait_for_selector('#network-panel h2:text-is("Shifted")')
+
+        page.route('**/api/batches/counts', lambda r: r.fulfill(json=answer))
+        chain_pages.intake.manager.change('runs', title='Morning')
+        chain_pages.intake.manager.change('shifted', title='Moved', description='Later')
+
+        page.wait_for_selector('#network-panel .pill:text-is("5 done")')
+        page.wait_for_selector('#network-panel .description:text-is("Later")')
+        facts = page.inner_text('#network-panel .panel-info').split('\n')
+    assert facts == [
+        'Moved',
+        'Plain',
+        'Rows from',
+        'shifted of Morning and Again',
+        'Summary',
+        'runs 1 to 5',
+        '5 done',
+        'Masks: no workflow here gives it.',
+        '',
+        'Later',
+    ]
+
+
 def test_escape_collapses_the_network_and_the_focus_goes_to_the_batch_shown(
     browser: Any, chain_pages: Pages
 ) -> None:
@@ -2523,6 +2615,35 @@ def test_the_focus_on_a_title_in_the_list_stays_while_it_counts(
     shows(page, 'Other')
 
 
+def test_the_focus_on_a_title_in_the_list_stays_when_a_batch_is_made_elsewhere(
+    second: str, page: Any, intake: Intake
+) -> None:
+    page.click('[data-view=batches]')
+    page.focus('#batches a:text-is("Other")')
+
+    toys.from_pairs(intake, STAGED.name, title='Third', label='third')
+
+    page.wait_for_selector('#batches a:text-is("Third")')
+    assert page.evaluate('document.activeElement.textContent') == 'Other'
+
+
+def test_the_list_states_the_title_and_the_counts_that_a_poll_brings(
+    page: Any, batch: Batch, sample: Measure, client: Client, manager: BatchManager
+) -> None:
+    page.click('[data-view=batches]')
+    listed = page.locator('#batches tr[aria-current=page]')
+    listed.locator('.pill:text-is("3 ready")').wait_for()
+
+    manager.change('scan', title='Morning', description='Changed')
+    sample(4, 'r4')
+    batch.set_table(toys.rows(client))
+
+    listed.locator('.pill:text-is("4 ready")').wait_for()
+    assert listed.locator('td.n').inner_text() == '4 rows'
+    assert listed.locator('a').inner_text() == 'Morning'
+    assert listed.locator('.description').inner_text() == 'Changed'
+
+
 def test_selecting_the_text_of_a_batch_in_the_list_does_not_show_it(
     second: str, page: Any
 ) -> None:
@@ -2649,7 +2770,7 @@ def test_a_change_while_rows_run_ends_with_the_counts_of_both_batches_right(
     shows(page, 'Scan')
     rows_view(page)
     page.wait_for_selector('.chip.st-done .n:text-is("3")')
-    assert page.locator('.chip.st-running').count() == 0
+    assert page.is_hidden('.chip.st-running')
 
 
 # Making a batch
@@ -3706,6 +3827,17 @@ def test_a_title_typed_and_not_saved_stays_while_rows_arrive(
     assert page.input_value('#batch-title') == 'Typed'
 
 
+def test_the_tab_batch_states_a_header_changed_elsewhere(
+    page: Any, manager: BatchManager
+) -> None:
+    page.click('[data-tab=batch]')
+
+    manager.change('scan', title='Morning', description='Changed')
+
+    page.wait_for_function("document.querySelector('#batch-title').value === 'Morning'")
+    assert page.input_value('#batch-description') == 'Changed'
+
+
 def test_a_refused_header_shows_at_the_form_and_changes_nothing(
     page: Any, manager: BatchManager
 ) -> None:
@@ -4166,6 +4298,22 @@ def test_the_files_menu_downloads_the_results_of_the_rows_selected(
     first.locator('input').click()
 
     assert downloaded(page, 'scipp HDF5') == [key]
+
+
+def test_the_focus_on_a_download_stays_while_a_state_changes_its_count(
+    page: Any, batch: Batch, client: Client
+) -> None:
+    client.wait(batch.reduce(['1']))
+    page.click('#files .menu-button')
+    button = '#results-downloads button'
+    page.wait_for_selector(f'{button}:not([disabled]) small:text-is("1 all")')
+    page.focus(button)
+
+    client.wait(batch.reduce(['2']))
+
+    page.wait_for_selector(f'{button} small:text-is("2 all")')
+    assert page.is_visible('#files .menu-items')
+    assert page.evaluate(f'document.activeElement.matches("{button}")')
 
 
 def test_the_files_menu_of_an_export_batch_offers_no_download_of_results(

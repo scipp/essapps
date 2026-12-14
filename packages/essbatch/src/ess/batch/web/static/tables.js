@@ -398,7 +398,8 @@ export class Grid {
     const at = [...row.getElement().querySelectorAll('.tabulator-cell')].indexOf(cell);
     await work();
     if (document.activeElement === active) return;
-    const again = this.table.getRow(key)?.getElement().querySelectorAll('.tabulator-cell')[at];
+    // `getRow` returns false for a row no longer in the table.
+    const again = (this.table.getRow(key) || null)?.getElement().querySelectorAll('.tabulator-cell')[at];
     again?.querySelector(active.tagName)?.focus({preventScroll: true});
   }
 

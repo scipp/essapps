@@ -1,7 +1,25 @@
 // Helpers that know the browser and nothing of batches: elements (`h`, `s`,
-// `$`), menus, the calls of the API, files, the toast.
+// `$`), `redraw`, menus, the calls of the API, files, the toast.
 
 const $ = (id) => document.getElementById(id);
+
+// The data that each element drawn by `redraw` shows, as JSON.
+const drawn = new WeakMap();
+
+// Draws `data` into `el` by `draw(el, data)`, unless `el` shows equal data
+// already, and moves the focus to the element of the same `data-key` that
+// `draw` made. The rule for `draw`: README.md, section "The browser".
+export function redraw(el, data, draw) {
+  const json = JSON.stringify(data);
+  if (drawn.get(el) === json) return;
+  const focused = document.activeElement;
+  const key = el.contains(focused) ? focused.dataset.key : undefined;
+  draw(el, data);
+  drawn.set(el, json);
+  if (key !== undefined && document.activeElement !== focused) {
+    el.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({preventScroll: true});
+  }
+}
 
 // h('button', {class: 'primary', onclick: f}, 'Reduce') returns a button.
 // A prop that starts with "on" adds an event handler. `class` and `text` set

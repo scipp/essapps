@@ -31,7 +31,6 @@ const view = {
   plotted: null, // what the plot shows, to fetch it again only on a change
   zoom: 1, // a new value forgets the zoom of the plot; Plotly ignores 0
   legend: {colors: {}, row: null}, // the colours of the curves drawn, as `api/plot` answers
-  detail: '', // what the row tab shows, to draw it again only on a change
   dismissed: '', // the submit errors whose message was closed
   batchData: null, // the list of batches last shown
   counts: null, // the counts of the rows of each batch, once counted
@@ -72,6 +71,32 @@ const verbed = () => ({Reduce: 'reduced', Export: 'exported'})[view.state.action
 
 const CHIPS = ['all', 'ready', 'running', 'done', 'settings changed', 'outdated', 'failed', 'incomplete', 'cancelled', 'cleared'];
 
+// The rows of the batch `label` by status, in the order of `CHIPS`, without
+// 'all' and without statuses of no row. They come from the state for the
+// batch shown, which is newer, else from the last count of the batches. Null
+// for another batch while that count failed or could not count it.
+function countsOf(label) {
+  const n = label === view.state?.label ? view.state.counts : view.counts?.rows[label];
+  return n ? Object.fromEntries(CHIPS.filter((s) => s !== 'all' && n[s]).map((s) => [s, n[s]])) : null;
+}
+
+// The number of rows of the counts `n` of `countsOf`; 0 for null.
+const totalOf = (n) => Object.values(n ?? {}).reduce((sum, k) => sum + k, 0);
+
+// Where the rows of `batch` come from, as data: the name of its row source,
+// and the label and title of the batch of each read, null for a removed one.
+// Null for a batch made without a row source.
+function readsOf(batch, batches) {
+  if (!batch?.row_source) return null;
+  return {
+    source: batch.export ? EXPORTS[batch.export] : batch.row_source,
+    reads: Object.values(batch.upstream).map((label) => {
+      const read = batches.find((b) => b.label === label);
+      return read ? {label, title: read.title} : null;
+    }),
+  };
+}
+
 // The export method of the batch shown; none if it is no export batch.
 const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
 
@@ -81,4 +106,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};

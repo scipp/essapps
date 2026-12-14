@@ -1,6 +1,6 @@
 // The Rows view: the toolbar, the chips, the grid of rows and its footer,
 // their dialogs, and the Files menu.
-import {$, h, openMenu, query} from './dom.js';
+import {$, h, openMenu, query, redraw} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
@@ -33,6 +33,7 @@ function wireRows(page) {
   $('replace-rows-open').onclick = openReplaceRows;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);
+  $('chips').replaceChildren(...CHIPS.map(chip));
 
   const addMenu = $('add-menu');
   addMenu.querySelector('.menu-button').onclick = () => openMenu(addMenu);
@@ -257,45 +258,32 @@ function renderAction(action, settingsChanged) {
   $('settings-changed-badge').title = `${count(settingsChanged)} with changed settings`;
 }
 
-// The chip of each status is made once and updated in place, so that a chip
-// with the keyboard focus does not lose it.
-const chips = new Map();
-
+// The chip of a status, made once, so that a chip keeps the keyboard focus
+// and a click while the counts change.
 function chip(status) {
-  if (!chips.has(status)) {
-    chips.set(
-      status,
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `chip ${statusClass(status)}`,
-          onclick: () => {
-            view.filter = view.filter === status ? 'all' : status;
-            remember();
-            rows.filter(view.filter);
-            renderChips(view.state.counts);
-          },
-        },
-        h('span', {class: 'dot'}),
-        h('span', {text: status}),
-        h('span', {class: 'n'}),
-      ),
-    );
-  }
-  return chips.get(status);
+  const toggle = () => {
+    view.filter = view.filter === status ? 'all' : status;
+    remember();
+    rows.filter(view.filter);
+    renderChips(view.state.counts);
+  };
+  return h(
+    'button',
+    {type: 'button', class: `chip ${statusClass(status)}`, 'data-status': status, hidden: true, onclick: toggle},
+    h('span', {class: 'dot'}),
+    h('span', {text: status}),
+    h('span', {class: 'n'}),
+  );
 }
 
+// A chip shows for all rows, for each status of a row, and for the filter.
 function renderChips(counts) {
-  const box = $('chips');
-  const shown = CHIPS.filter((s) => s === 'all' || counts[s] > 0 || s === view.filter);
-  shown.forEach((status, i) => {
-    const element = chip(status);
+  for (const element of $('chips').children) {
+    const {status} = element.dataset;
+    element.hidden = !(status === 'all' || counts[status] > 0 || status === view.filter);
     element.setAttribute('aria-pressed', String(view.filter === status));
     element.querySelector('.n').textContent = counts[status];
-    if (box.children[i] !== element) box.insertBefore(element, box.children[i] ?? null);
-  });
-  [...box.children].slice(shown.length).forEach((element) => element.remove());
+  }
 }
 
 function renderFollow(follow) {
@@ -359,25 +347,29 @@ function renderSelection() {
 // The entries "Download results as ..." of the menu Files, one per format:
 // the results of the rows selected, else of all rows.
 function renderResultFiles() {
-  const rows = view.selected.length ? selectedRows() : view.state.rows;
-  const done = rows.filter((row) => row.result);
+  const done = resultRows().filter((row) => row.result);
   const old = done.filter((row) => row.result === 'outdated').length;
   const which = view.selected.length ? 'selected' : 'all';
-  const said = `${done.length} ${which}${old ? `, ${old} outdated` : ''}`;
   const formats = view.state.downloads;
   $('results-heading').hidden = !formats.length;
-  $('results-downloads').replaceChildren(
+  redraw($('results-downloads'), {formats, said: `${done.length} ${which}${old ? `, ${old} outdated` : ''}`, none: done.length === 0}, drawResultFiles);
+}
+
+const resultRows = () => (view.selected.length ? selectedRows() : view.state.rows);
+
+function drawResultFiles(el, {formats, said, none}) {
+  el.replaceChildren(
     ...formats.map((format) =>
       h(
         'button',
         {
           type: 'button',
-          'data-format': format.name,
+          'data-key': format.name,
           title: format.description,
-          disabled: done.length === 0,
+          disabled: none,
           onclick: () => {
             $('files').querySelector('.menu-items').hidden = true;
-            downloadResults(rows, format.name);
+            downloadResults(resultRows(), format.name);
           },
         },
         `Download results as ${format.title} `,
