@@ -1546,17 +1546,35 @@ def test_a_click_on_the_batch_shown_opens_its_rows_and_back_returns_to_the_list(
     page.wait_for_selector('#view-rows')
 
 
-def test_the_files_menu_names_the_workspace_first(
+def test_the_browser_tab_names_the_workspace_and_the_batches_view_has_it_as_heading(
     browser: Any, chain_pages: Pages
 ) -> None:
-    named = Pages(chain_pages.intake, interval=0.2, workspace='Beamtime 42')
+    named = Pages(
+        chain_pages.intake, interval=0.2, title='Toy', workspace='Beamtime 42'
+    )
 
     with chain_page(browser, named, 'again') as page:
-        page.click('#files .menu-button')
+        tab = page.title()
+        page.click('[data-view=batches]')
 
-        first = page.locator('#files .menu-items > *').first
-        assert first.inner_text() == 'Workspace: Beamtime 42'
-        assert first.evaluate('e => e.tagName') == 'DIV'
+        assert page.inner_text('#view-batches h2') == 'Beamtime 42'
+        assert page.title() == tab == 'Beamtime 42 · Toy'
+
+
+def test_the_page_without_a_batch_names_the_workspace(
+    browser: Any, intake: Intake
+) -> None:
+    named = Pages(intake, interval=0.2, title='Toy', workspace='Beamtime 42')
+
+    with serve(create_app(named)) as url:
+        page = watched(browser)
+        page.goto(url)
+        page.wait_for_selector('#new-batch:not([hidden])')
+
+        assert page.inner_text('#view-batches h2') == 'Beamtime 42'
+        assert page.title() == 'Beamtime 42 · Toy'
+        page.close()
+    assert page.errors == []
 
 
 def test_the_batches_view_hides_the_pane_and_the_files_menu_of_the_batch(
@@ -1584,7 +1602,6 @@ def test_the_header_names_the_application_then_the_batch_shown_with_its_rows(
     demo_page.wait_for_selector(f'{SHOWN}:text-is("I(Q)")')
     assert demo_page.inner_text('#title') == 'I(Q) demo'
     assert demo_page.inner_text('#network .shown .n') == '3'
-    assert demo_page.title() == 'I(Q) · I(Q) demo'
 
 
 def test_a_long_title_of_the_batch_is_cut_in_the_header_and_whole_in_its_tooltip(
@@ -1898,6 +1915,18 @@ def test_in_the_batches_view_a_click_on_the_batch_shown_shows_its_rows(
         assert page.is_visible('#network:not(.expanded)')
 
 
+def test_in_the_batches_view_the_batch_shown_has_no_caret_of_a_drop_down(
+    browser: Any, chain_pages: Pages
+) -> None:
+    caret = '#network .net-node.shown .caret'
+    with chain_page(browser, chain_pages, 'again') as page:
+        rows = page.inner_text(caret)
+
+        page.click('[data-view=batches]')
+
+        assert (rows, page.inner_text(caret)) == ('▾', '')
+
+
 def test_a_press_outside_the_header_collapses_the_network(
     browser: Any, chain_pages: Pages
 ) -> None:
@@ -1948,6 +1977,19 @@ def test_a_focused_button_of_the_panel_keeps_the_focus_when_the_facts_change(
 
         page.wait_for_selector('#network-panel .description:text-is("Changed")')
         assert page.evaluate('document.activeElement.textContent') == 'Show rows'
+
+
+def test_a_focused_link_of_the_panel_keeps_the_focus_when_the_facts_change(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'again') as page:
+        expand(page)
+        page.focus('#network-panel .panel-info a:text-is("Runs")')
+
+        chain_pages.intake.manager.change('again', description='Changed')
+
+        page.wait_for_selector('#network-panel .description:text-is("Changed")')
+        assert page.evaluate('document.activeElement.textContent') == 'Runs'
 
 
 def test_escape_collapses_the_network_and_the_focus_goes_to_the_batch_shown(
@@ -2033,6 +2075,20 @@ def test_in_a_narrow_window_a_change_of_batch_scrolls_the_batch_shown_into_view(
 
         to_batch(page, 'Shifted')
 
+        assert page.eval_on_selector('#network', IN_VIEW)
+
+
+def test_collapsing_after_a_sideways_scroll_brings_the_batch_shown_into_view(
+    browser: Any, chain_pages: Pages
+) -> None:
+    with chain_page(browser, chain_pages, 'shifted') as page:
+        page.set_viewport_size({'width': 700, 'height': 700})
+        expand(page)
+        page.eval_on_selector('#network', 'e => (e.scrollLeft = 0)')
+
+        page.keyboard.press('Escape')
+
+        page.wait_for_selector('#network:not(.expanded)')
         assert page.eval_on_selector('#network', IN_VIEW)
 
 
@@ -2955,6 +3011,31 @@ def test_new_batch_of_a_placeholder_chooses_the_batch_that_the_placeholder_reads
     )
 
 
+def test_new_batch_of_a_placeholder_opens_with_the_source_that_it_states_now(
+    chained: Any,
+) -> None:
+    page = chained
+    expand(page)
+    pill(page, '+ Plain').click()
+    page.wait_for_selector('#network-panel .fact:has-text("offset-by")')
+
+    # The server chooses the source anew with each count.
+    def other_source(route: Any) -> None:
+        response = route.fetch()
+        counts = response.json()
+        for placeholder in counts['placeholders']:
+            placeholder.update(source='pairs', read=None)
+        route.fulfill(response=response, json=counts)
+
+    page.route('**/api/batches/counts', other_source)
+    page.wait_for_selector('#network-panel .fact:has-text("pairs")')
+    page.click('#network-panel button:text-is("New batch…")')
+
+    page.wait_for_selector('#new-batch:not([hidden])')
+    assert page.inner_text('#new-source option:checked') == 'from pairs'
+    page.unroute('**/api/batches/counts')
+
+
 def test_a_placeholder_states_below_its_workflow_the_batch_that_it_would_read(
     chained: Any,
 ) -> None:
@@ -2994,6 +3075,21 @@ def test_back_after_new_batch_of_a_placeholder_returns_to_the_rows(
     chained.wait_for_selector('#view-rows')
     assert chained.url.endswith('/batches/find/')
     assert chained.is_hidden('#new-batch')
+
+
+def test_back_from_a_batch_made_from_a_placeholder_returns_to_the_rows(
+    chained: Any,
+) -> None:
+    new_batch_of_placeholder(chained)
+    chained.fill('#new-title', 'Chain')
+    chained.click('#new-batch [type=submit]')
+    shows(chained, 'Chain')
+
+    chained.go_back()
+
+    shows(chained, 'Find')
+    assert chained.url.endswith('/batches/find/')
+    assert chained.is_visible('#view-rows')
 
 
 def test_the_form_offers_the_settings_of_the_batch_shown_only_for_its_workflow(
@@ -3750,6 +3846,24 @@ def test_an_export_batch_is_no_step_of_the_chain_downstream(exporting: Any) -> N
 
     pill(page, 'Files export').wait_for(state='attached')
     assert seen(page) == ['Runs', 'I(Q)', 'Subtracted', '+ Export']
+
+
+def test_collapsed_an_export_batch_shows_its_arrow_past_columns_without_a_pill_there(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'files')
+    shows(page, 'Files export')
+
+    # Between Runs and Files export lie the columns of I(Q) and Subtracted,
+    # whose pills are in the rows below.
+    arrow = page.locator('#network path.chain')
+    bottom = arrow.evaluate('p => p.getBBox().y + p.getBBox().height')
+    height = page.locator('#network').bounding_box()['height']
+
+    assert seen(page) == ['Runs', 'Files export']
+    assert arrow.evaluate('p => getComputedStyle(p).visibility') == 'visible'
+    assert bottom < height
 
 
 def test_the_dashed_arrow_to_export_starts_at_the_batch_shown(exporting: Any) -> None:

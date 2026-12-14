@@ -196,12 +196,16 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu, whose first line names the workspace (`State.workspace`).
+The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu.
+The browser tab shows the title of the workspace (`State.workspace`) and the application, such as `Beamtime 42 · LoKI`, or the application alone in a workspace without a title.
+The Batches view has the title of the workspace as its heading.
 
 The network draws each batch that can be loaded as a pill in the column of its workflow, as the map of the workflows places them (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
 A column without a pill takes no room.
 An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`).
-Within one column it goes from the bottom of one pill to the top of the other; within one row of pills, past other columns, it passes under the row.
+Within one column it goes from the bottom of one pill to the top of the other.
+Within one row of pills it passes under the row if a pill between the two would hide it.
+The collapsed header does not show such an arrow.
 
 A pill has two lines.
 The first states the title of its batch, its failed rows in red, and its count of rows.
@@ -216,13 +220,13 @@ In each column the batches of the chain come first, in list order.
 The other batches start in the row of pills after the chain, by workflow, each workflow in list order; the placeholders come last.
 
 Collapsed, the header is as tall as the rows of pills of the chain, normally one row of 48 px, and shows only them and the arrows between them.
-In a narrow window the network scrolls sideways, to the batch shown whenever it changes or the window narrows, and the Files menu stays.
+In a narrow window the network scrolls sideways, to the batch shown whenever it changes, the window narrows or the network collapses, and the Files menu stays.
 Expanded, the header drops down over the page with every row of pills, without moving the page, and a panel under the left part of the header shows the pill selected.
 The header is then at most the height of the window less 32 px, and the network and the panel scroll inside it.
 
 | Click on | Collapsed | Expanded |
 |---|---|---|
-| the batch shown | Rows view: expands, selects it; Batches view: shows its rows | selects it; once selected, collapses |
+| the batch shown | Rows view: expands, selects it (caret ▾); Batches view: shows its rows | selects it; once selected, collapses (caret ▴) |
 | another batch | shows its rows | selects it |
 | "+ Export" | expands, selects it | selects it |
 | a batch, double-click | — | collapses, shows its rows; the batch shown: stays expanded |
@@ -234,6 +238,7 @@ The panel of a batch states its title, workflow, "Rows from" as the list does, p
 The panel of the batch shown also has **+ Export** if it offers a method.
 The panel of a placeholder states the row source and the batch that it would read.
 **New batch…** opens the form "New batch" of the Batches view with the workflow, the source and the batch read chosen, in a new entry of the history: Cancel and Back return to the view before.
+**Make** replaces that entry with the new batch, so Back from the new batch also returns to the view before.
 The panel of "+ Export" has **+ Export**.
 
 The batches that a batch reads are those of `Intake.upstream`.

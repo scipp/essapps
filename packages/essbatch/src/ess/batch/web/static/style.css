@@ -271,13 +271,6 @@ header.top:has(.network) #files { margin-top: 10px; }
   text-transform: uppercase;
 }
 .menu-heading:first-child { padding-top: 4px; }
-.menu-note {
-  max-width: 320px;
-  padding: 4px 12px 6px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
 
 /* Main regions */
 
@@ -312,6 +305,7 @@ main {
   min-height: 48px;
   padding: 8px 12px;
 }
+.view-title { margin-right: 8px; font-size: 16px; overflow-wrap: anywhere; }
 /* A toolbar whose every action is hidden leaves no empty band. */
 .toolbar:not(:has(> :not([hidden]))) { display: none; }
 .split { display: flex; }

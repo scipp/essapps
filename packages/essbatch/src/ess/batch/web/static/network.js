@@ -62,7 +62,9 @@ function chainOf(shown, batches, recent) {
 // Returns
 //   nodes: {key, column, row, chain, batch | placeholder}, `column` counting
 //     only the columns that hold a node
-//   edges: {from, to, chain, dashed} between the keys of two nodes
+//   edges: {from, to, chain, dashed, under} between the keys of two nodes;
+//     `under` if a node between them in their row would hide a straight arrow,
+//     so that the arrow passes under the row
 //   rows: the rows of the chain; columns: the workflows of each column; size
 // In each column the batches of the chain come first. The other batches start
 // below the rows of the chain, by workflow; each group is in list order. The
@@ -103,11 +105,20 @@ export function layout({batches, columns, exportColumn, placeholders, shown, rec
   });
 
   const byKey = new Map(nodes.map((n) => [n.key, n]));
+  const taken = new Set(nodes.map((n) => `${n.column} ${n.row}`));
+  const under = (a, b) => {
+    if (a.row !== b.row) return false;
+    for (let c = Math.min(a.column, b.column) + 1; c < Math.max(a.column, b.column); c++) {
+      if (taken.has(`${c} ${a.row}`)) return true;
+    }
+    return false;
+  };
   const edges = [];
   for (const n of nodes) {
     const read = n.batch ? Object.values(n.batch.upstream) : [n.placeholder.after];
     for (const from of read.filter((l) => byKey.has(l))) {
-      edges.push({from, to: n.key, chain: n.chain && byKey.get(from).chain, dashed: !n.batch});
+      const a = byKey.get(from);
+      edges.push({from, to: n.key, chain: n.chain && a.chain, dashed: !n.batch, under: under(a, n)});
     }
   }
   return {nodes, edges, rows: chainRows, columns: titles, size: {columns: byColumn.length, rows}};
@@ -121,22 +132,18 @@ const at = (n) => ({x: n.column * COLUMN, y: TOP + n.row * ROW});
 export const collapsedHeight = (net) => TOP + (net.rows - 1) * ROW + NODE.height + TOP;
 export const expandedHeight = (net) => TOP + net.size.rows * ROW + LABELS;
 
-// Whether the arrow from node `a` to node `b` passes under its row, since
-// pills of the columns between would hide it.
-const passesUnder = (a, b) => a.row === b.row && Math.abs(b.column - a.column) > 1;
-
 // The path of an arrow from node `a` to node `b`: in one column, from the
-// bottom of one to the top of the other; under the row (`passesUnder`), from
-// the bottom of one to the bottom of the other; else from the right of one to
-// the left of the other.
-function path(a, b) {
+// bottom of one to the top of the other; `under` the row, from the bottom of
+// one to the bottom of the other; else from the right of one to the left of
+// the other.
+function path(a, b, under) {
   const [p, q] = [at(a), at(b)];
   if (a.column === b.column) {
     const x = p.x + NODE.width / 2;
     const [y1, y2] = q.y > p.y ? [p.y + NODE.height, q.y - 2] : [p.y, q.y + NODE.height + 2];
     return `M${x},${y1} L${x},${y2}`;
   }
-  if (passesUnder(a, b)) {
+  if (under) {
     const [x1, x2, y] = [p.x + NODE.width / 2, q.x + NODE.width / 2, p.y + NODE.height];
     return `M${x1},${y} C${x1},${y + DIP} ${x2},${y + DIP} ${x2},${y + 2}`;
   }
@@ -165,8 +172,8 @@ export function drawNetwork(box, net, {text, click, open}) {
   const byKey = new Map(net.nodes.map((n) => [n.key, n]));
   for (const e of net.edges) {
     const [from, to] = [byKey.get(e.from), byKey.get(e.to)];
-    const classes = [e.chain && 'chain', e.dashed && 'dashed', (beyond(from) || beyond(to) || passesUnder(from, to)) && 'beyond'].filter(Boolean);
-    arrows.append(s('path', {d: path(from, to), class: classes.join(' '), 'marker-end': `url(#net-arrow${e.chain ? '-chain' : ''})`}));
+    const classes = [e.chain && 'chain', e.dashed && 'dashed', (beyond(from) || beyond(to) || e.under) && 'beyond'].filter(Boolean);
+    arrows.append(s('path', {d: path(from, to, e.under), class: classes.join(' '), 'marker-end': `url(#net-arrow${e.chain ? '-chain' : ''})`}));
   }
 
   const buttons = net.nodes.map((n) => {
@@ -200,22 +207,22 @@ export function drawNetwork(box, net, {text, click, open}) {
   if (focused !== document.activeElement && drawing.contains(focused)) focused.focus({preventScroll: true});
 }
 
-// Marks the nodes in `box` for the batch `shown`, the node `selected` and
-// whether the network is `expanded`.
-export function markNetwork(box, {shown, selected, expanded}) {
+// Marks the nodes in `box` for the batch `shown`, the node `selected`,
+// whether the network is `expanded`, and whether a click on the batch shown
+// `opens` the network while collapsed.
+export function markNetwork(box, {shown, selected, expanded, opens}) {
   box.classList.toggle('expanded', expanded);
   for (const button of box.querySelectorAll('.net-node')) {
     const {key} = button.dataset;
     const isShown = key === shown;
     button.classList.toggle('shown', isShown);
     button.setAttribute('aria-pressed', String(expanded && key === selected));
+    const toggles = isShown && (expanded || opens);
+    if (toggles) button.setAttribute('aria-expanded', String(expanded));
+    else button.removeAttribute('aria-expanded');
     if (isShown) {
       button.setAttribute('aria-current', 'page');
-      button.setAttribute('aria-expanded', String(expanded));
-      button.querySelector('.caret').textContent = !expanded ? '▾' : key === selected ? '▴' : '';
-    } else {
-      button.removeAttribute('aria-current');
-      button.removeAttribute('aria-expanded');
-    }
+      button.querySelector('.caret').textContent = !toggles ? '' : !expanded ? '▾' : key === selected ? '▴' : '';
+    } else button.removeAttribute('aria-current');
   }
 }

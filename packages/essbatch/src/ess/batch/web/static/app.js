@@ -192,7 +192,8 @@ async function poll(at = changes) {
         document.body.inert = false;
         document.body.classList.add('no-batch');
         showPage('batches', false);
-        document.title = $('title').textContent = view.batchData?.application ?? '';
+        if (view.batchData) showNames(view.batchData);
+        else document.title = $('title').textContent = '';
       }
     } else throw error;
   } finally {
@@ -238,11 +239,6 @@ function render(state) {
       if (state.settings_problem) showTab('settings');
     }
   }
-  const named = [state.title, state.application].filter(Boolean);
-  document.title = named.join(' · ');
-  if (state.application) $('title').textContent = state.application;
-  $('workspace').hidden = !state.workspace;
-  $('workspace').textContent = `Workspace: ${state.workspace}`;
   shownNow(state.label, state.batches);
   renderNetwork();
   renderAction(state.action, state.action.settings_changed);
@@ -254,7 +250,7 @@ function render(state) {
   showColumns(state);
   // The first state of a batch replaces the rows of the batch before.
   rows.update(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
-  showBatches({application: state.application, rows: state.batches});
+  showBatches({application: state.application, workspace: state.workspace, rows: state.batches});
   renderSubmitErrors(state.submit_errors);
   renderFollow(state.follow);
   $('files-problem').hidden = !state.files_problem;
@@ -351,9 +347,19 @@ function downloadResults(rows, format) {
 // batch.
 function showBatches(listed) {
   view.batchData = listed;
+  showNames(listed);
   $('n-batches').textContent = listed.rows.length;
   drawBatches();
   drawFollowChoice();
+}
+
+// Shows the application in the header, the workspace as the heading of the
+// Batches view, and both in the browser tab.
+function showNames({application, workspace}) {
+  if (application) $('title').textContent = application;
+  $('workspace-title').textContent = workspace;
+  $('workspace-title').hidden = !workspace;
+  document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 
 // Counts the rows of each batch, for the network and the list, and in the
@@ -446,7 +452,7 @@ function renderNetwork() {
     box.drawn = drawn;
     drawNetwork(box, net, {text: (n) => texts.get(n.key), click: clickNode, open: openNode});
   }
-  markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded});
+  markNetwork(box, {shown: state.label, selected: view.node, expanded: view.expanded, opens: view.page === 'rows'});
   if (box.revealed !== state.label) {
     box.revealed = state.label;
     revealShown();
@@ -533,14 +539,17 @@ function showRows(label) {
   choose(label);
 }
 
-// Expands or collapses the network. A focus in what collapsing hides goes to
-// the batch shown.
+// Expands or collapses the network. Collapsing brings the pill of the batch
+// shown into view, also after a sideways scroll while expanded, and moves a
+// focus in what it hides to that pill.
 function expand(open) {
   const focus = document.activeElement;
   view.expanded = open;
   remember();
   renderNetwork();
-  if (!open && focus?.closest('#network-panel, .net-node.beyond')) $('network').querySelector('.net-node.shown')?.focus();
+  if (open) return;
+  revealShown();
+  if (focus?.closest('#network-panel, .net-node.beyond')) $('network').querySelector('.net-node.shown')?.focus();
 }
 
 // The panel of `node` beside the expanded network: for a batch, what the list
@@ -578,14 +587,22 @@ function drawPanel(node) {
       h('div', {class: 'panel-head'}, h('h2', {text: `+ ${placeholder.workflow}`}), h('span', {class: 'workflow', text: 'not made yet'})),
       node.key === EXPORT ? fact('Of', after.title) : fact('Rows from', placeholder.source, after ? ` of ${after.title}` : ''),
     ];
-    actions = node.key === EXPORT ? exportMenu(state.export_methods) : [h('button', {type: 'button', class: 'primary', text: 'New batch…', onclick: () => newBatchOf(placeholder)})];
+    // The server may choose another source or read with each count, so the
+    // button reads the placeholder when clicked.
+    const now = () => view.counts.placeholders.find((p) => p.spec === placeholder.spec && p.after === placeholder.after);
+    actions = node.key === EXPORT ? exportMenu(state.export_methods) : [h('button', {type: 'button', class: 'primary', text: 'New batch…', onclick: () => newBatchOf(now())})];
   }
   // The facts and the buttons are each drawn again only on a change of their
-  // own, so that the focus on a button and an open menu stay.
+  // own, so that the focus on a button and an open menu stay. A focus on a
+  // link of the facts goes to the same link of the facts drawn again.
   if (!panel.firstElementChild) panel.replaceChildren(h('div', {class: 'panel-info'}), h('div', {class: 'panel-actions'}));
   const [said, buttons] = panel.children;
   const facts = h('div', {class: 'panel-info'}, info);
-  if (facts.outerHTML !== said.outerHTML) said.replaceWith(facts);
+  if (facts.outerHTML !== said.outerHTML) {
+    const focused = [...said.querySelectorAll('a')].indexOf(document.activeElement);
+    said.replaceWith(facts);
+    if (focused >= 0) facts.querySelectorAll('a')[focused]?.focus({preventScroll: true});
+  }
   const acts = JSON.stringify([node.key, view.page, state.label, state.export_methods]);
   if (acts !== panel.drawn) {
     panel.drawn = acts;
@@ -1062,7 +1079,9 @@ async function makeBatch(event) {
       ];
   const page = here;
   const made = await queued(() => request(url, {body, say, page}));
-  if (made) show(batchUrl(made.label), 'rows', 'pushState');
+  // The form's own entry of the history gives way to the new batch, so that
+  // Back returns to the rows left.
+  if (made) show(batchUrl(made.label), 'rows', newBatchEntry ? 'replaceState' : 'pushState');
   else button.disabled = false;
 }
 
@@ -1935,8 +1954,6 @@ async function showWorkspace(why = '') {
   if (!listed) return;
   showBatches(listed);
   if (!view.batchData.rows.length) openNewBatch();
-  const {application} = view.batchData;
-  if (application) document.title = $('title').textContent = application;
 }
 
 // The link of the header to the page that lists the workspaces, if the

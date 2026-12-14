@@ -130,7 +130,7 @@ class Pages:
         The views of results (:class:`~ess.apps.plotting.View`), by spec name.
         The first is the default.
     workspace:
-        The title of the workspace, shown in the menu Files.
+        The title of the workspace, shown in the browser tab and the Batches view.
     writers:
         The writers by which a page downloads results, by spec name, in
         addition to :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
@@ -330,7 +330,7 @@ class Pages:
                 )
                 for label in in_list_order(placed)
             ]
-            return Batches(application=self.title, rows=rows)
+            return Batches(application=self.title, workspace=self.workspace, rows=rows)
 
     def _made_from(self, label: str) -> dict[str, Any]:
         """The row source of the batch of ``label`` and the batches that it reads."""

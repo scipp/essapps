@@ -26,7 +26,6 @@
     <div class="menu" id="files">
       <button type="button" class="menu-button" aria-haspopup="true">Files <span class="caret">▾</span></button>
       <div class="menu-items" role="menu" hidden>
-        <div class="menu-note" id="workspace" hidden></div>
         <div class="menu-heading">Table</div>
         <button type="button" data-file="load-table">Load table… <small>CSV, XLSX</small></button>
         <button type="button" data-file="table.csv">Download as CSV</button>
@@ -94,6 +93,7 @@
 
       <div class="view" id="view-batches" hidden>
         <div class="toolbar">
+          <h2 class="view-title" id="workspace-title" hidden></h2>
           <button type="button" id="new-batch-open">+ New batch</button>
           <span class="spacer"></span>
           <button type="button" class="quiet" id="clear-all" title="Delete the outputs of every batch, removed ones too, to free disk space.">Clear all outputs</button>

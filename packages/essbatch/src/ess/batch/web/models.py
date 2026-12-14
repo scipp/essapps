@@ -342,10 +342,12 @@ class BatchRow(BaseModel):
 class Batches(BaseModel):
     """
     The batches of the workspace in the order of the list, with
-    ``application`` as in :class:`State`, for the page without a batch.
+    ``application`` and ``workspace`` as in :class:`State`, for the page
+    without a batch.
     """
 
     application: str
+    workspace: str
     rows: list[BatchRow]
 
 
