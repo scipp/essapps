@@ -182,22 +182,33 @@ function cellTooltip(column) {
   };
 }
 
+// The width in pixels of `title` as the header of a column draws it, measured
+// in the page, since it depends on the fonts of the machine.
+function titleWidth(title) {
+  const ruler = h('span', {class: 'header-ruler', 'aria-hidden': 'true', text: title});
+  document.body.append(ruler);
+  const width = Math.ceil(ruler.getBoundingClientRect().width);
+  ruler.remove();
+  return width;
+}
+
 // Tabulator columns for the columns {name, title, description, editor,
 // default, default_full_text} that the server sends. `current()` returns the
 // columns of the state shown, whose options an editor lists. `menu(column)`, if given, returns the
 // items of the header menu, in the form of Tabulator's `headerMenu`.
-// A column gets a share of the free width by the width of its header, so
-// that the title shows whole where the grid has room.
+// A column is at least as wide as its header, so that the title shows whole,
+// and gets a share of the free width by that width. Where the columns do not
+// fit, the grid scrolls.
 export function cellColumns(columns, {current, say, menu}) {
   const options = (column) => () => current().find((c) => c.name === column.name).editor.options;
   return columns.map((column) => {
     const items = menu?.(column) ?? [];
-    const header = 7 * column.title.length + (items.length ? 52 : 16); // px, about
+    const header = titleWidth(column.title) + (items.length ? 52 : 16);
     return {
       title: column.title,
       headerTooltip: [column.title, column.description].filter(Boolean).join('\n'),
       field: `cells.${column.name}.value`,
-      minWidth: 96,
+      minWidth: Math.max(96, header),
       widthGrow: Math.max(1, header / 96),
       headerSort: false,
       cssClass: column.editor ? `editable ${column.editor.type}` : '',

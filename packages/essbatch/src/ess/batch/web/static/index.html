@@ -23,6 +23,7 @@
       <ol>
         <li class="step" id="chain-shown"><span class="arrow" aria-hidden="true">→</span><div class="split placed-with" id="shown-placed-with"><button type="button" class="batch" data-view="rows" aria-pressed="true" aria-current="page"><span class="batch-title" id="shown-batch"></span> <span class="proposal" id="shown-proposal"></span> <span class="n"><span id="n-rows"></span> <span id="n-rows-unit"></span></span></button></div></li>
       </ol>
+      <div class="exports" id="exports" hidden></div>
     </nav>
     <span class="spacer"></span>
     <span class="folder" id="folder" title="Data folder"></span>
@@ -33,6 +34,8 @@
         <button type="button" data-file="load-table">Load table… <small>CSV, XLSX</small></button>
         <button type="button" data-file="table.csv">Download as CSV</button>
         <button type="button" data-file="table.xlsx">Download as XLSX</button>
+        <div class="menu-heading" id="results-heading" hidden>Results</div>
+        <div id="results-downloads"></div>
         <div class="menu-heading">Settings</div>
         <button type="button" data-file="load-settings">Load settings… <small>YAML</small></button>
         <button type="button" data-file="settings.yaml">Download settings</button>
@@ -52,12 +55,12 @@
         <div class="toolbar">
           <div class="split" id="reduce-split">
             <button type="button" class="primary" id="reduce"><span class="label">Reduce</span><span class="bar"></span></button>
-            <button type="button" class="primary more" id="reduce-more" aria-haspopup="true" aria-label="Other ways to reduce">▾</button>
+            <button type="button" class="primary more" id="reduce-more" aria-haspopup="true" aria-label="Other ways to reduce or export">▾</button>
             <div class="menu-items" role="menu" hidden>
-              <button type="button" data-reduce="remaining">Reduce remaining <small id="n-remaining"></small></button>
-              <button type="button" data-reduce="settings changed">Reduce rows with changed settings <small id="n-settings-changed"></small></button>
-              <button type="button" data-reduce="all">Reduce all again <small id="n-again"></small></button>
-              <button type="button" data-reduce="selected">Reduce selected <small id="n-selected"></small></button>
+              <button type="button" data-reduce="remaining"><span><span class="verb">Reduce</span> remaining</span> <small id="n-remaining"></small></button>
+              <button type="button" data-reduce="settings changed"><span><span class="verb">Reduce</span> rows with changed settings</span> <small id="n-settings-changed"></small></button>
+              <button type="button" data-reduce="all"><span><span class="verb">Reduce</span> all again</span> <small id="n-again"></small></button>
+              <button type="button" data-reduce="selected"><span><span class="verb">Reduce</span> selected</span> <small id="n-selected"></small></button>
             </div>
           </div>
           <button type="button" class="danger" id="cancel" hidden>Cancel</button>
@@ -149,7 +152,6 @@
         <button type="button" role="tab" data-tab="settings" aria-selected="false">Settings <span class="badge" id="settings-badge" hidden>!</span><span class="badge settings-changed" id="settings-changed-badge" hidden></span></button>
         <button type="button" role="tab" data-tab="result" aria-selected="true">Result</button>
         <button type="button" role="tab" data-tab="row" aria-selected="false" id="tab-row-label">Row</button>
-        <button type="button" role="tab" data-tab="export" aria-selected="false">Export</button>
         <button type="button" role="tab" data-tab="batch" aria-selected="false">Batch</button>
       </div>
       <div class="tab" id="tab-result">
@@ -165,6 +167,7 @@
         <p class="note" id="plot-note"></p>
         <div id="plot"></div>
         <div class="empty" id="plot-empty" hidden></div>
+        <dl class="outputs" id="plot-outputs" hidden></dl>
         <div class="legend-summary" id="legend-summary"></div>
         <ul class="legend" id="legend" aria-label="Legend"></ul>
       </div>
@@ -172,7 +175,7 @@
         <p class="hint" id="settings-hint" title="At a column, a row may give its own value in its cell. A change is in force for the rows not reduced yet.">Shared by every row. A change is in force after Apply.</p>
         <div class="settings-bar settings-changed" id="settings-changed" hidden>
           <span class="settings-bar-state" id="settings-changed-state"></span>
-          <button type="button" id="reduce-settings-changed">Reduce them again</button>
+          <button type="button" id="reduce-settings-changed"><span class="verb">Reduce</span> them again</button>
         </div>
         <div class="settings-bar draft" id="draft">
           <span class="settings-bar-state" id="draft-state"></span>
@@ -194,48 +197,14 @@
         </section>
         <section class="param">
           <h3>Outputs</h3>
-          <p class="hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
+          <p class="hint" id="clear-hint">Deletes the outputs of every row, to free disk space. The rows stay.</p>
           <button type="button" id="clear-batch">Clear outputs</button>
         </section>
         <section class="param">
           <h3>Remove</h3>
-          <p class="hint" title="Removes the title, description, settings, export options and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
-          <p><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
+          <p class="hint" id="remove-hint" title="Removes the title, description, settings and batch table of the batch, and whether it follows.">The results of the batch stay in the workspace, unless you clear them too.</p>
+          <p id="remove-clear-choice"><label><input type="checkbox" id="remove-clear"> Clear its outputs too</label></p>
           <button type="button" id="remove-batch">Remove this batch</button>
-        </section>
-      </div>
-      <div class="tab" id="tab-export" hidden>
-        <div class="settings-bar draft" id="export-draft">
-          <span class="settings-bar-state"></span>
-          <button type="submit" form="export-form" class="primary">Apply</button>
-          <button type="button" id="export-discard">Discard</button>
-        </div>
-        <form class="param header-form" id="export-form">
-          <h3>The results of this batch</h3>
-          <div class="field"><label for="export-format">Format</label><select id="export-format" name="format"></select><small class="hint" id="export-format-description"></small></div>
-          <fieldset class="field" id="export-outputs-field"><legend>Outputs</legend><div id="export-outputs"></div></fieldset>
-          <div class="field"><label for="export-name">Name</label><input type="text" id="export-name" name="name"><small class="hint">{title}: the batch's title, {name}: the row's name, {key}: its key</small></div>
-          <div class="field" id="export-template-field" hidden><label for="export-template">Description template</label><textarea id="export-template" rows="2" readonly></textarea><small class="hint">Given by the application, filled per row from {title}, {name}, {key} and the row's columns. The description below follows it.</small></div>
-          <div class="field"><label for="export-description">Description</label><textarea id="export-description" name="description" rows="3"></textarea></div>
-          <div class="field"><label for="export-keywords">Keywords</label><input type="text" id="export-keywords" name="keywords"><small class="hint">Separated by commas</small></div>
-          <div class="field"><label for="export-owner">Owner</label><input type="text" id="export-owner" name="owner"></div>
-          <div class="field"><label for="export-email">Contact email</label><input type="email" id="export-email" name="contact_email"></div>
-          <p class="problem" id="export-problem"></p>
-        </form>
-        <section class="param" id="results-download">
-          <h3>Download</h3>
-          <p class="hint">A zip file with each row's result in the format above, in a folder named by its key.</p>
-          <div class="buttons">
-            <button type="button" data-file="results-selected">Download selected <small id="n-results-selected"></small></button>
-            <button type="button" data-file="results-all">Download all <small id="n-results-all"></small></button>
-          </div>
-          <p class="hint" id="download-hint" hidden></p>
-        </section>
-        <section class="param" id="publishing" hidden>
-          <h3>Publish</h3>
-          <p class="hint" title="With the files that the export options specify. Its inputs, proposal and software are filled in from its result.">Each row is published as one derived dataset of the catalogue.</p>
-          <p class="hint" id="publish-hint"></p>
-          <button type="button" class="primary" id="publish">Publish</button>
         </section>
       </div>
     </aside>

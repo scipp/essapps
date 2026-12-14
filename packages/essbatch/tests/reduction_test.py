@@ -16,7 +16,6 @@ from ess.batch import (
     RowState,
     definition,
     left_to_reduce,
-    publishable,
     ready,
     rows_of,
     with_changed_settings,
@@ -1286,7 +1285,6 @@ def test_a_row_whose_record_read_has_a_newer_result_names_it_and_stays_done(
     assert states['1'].newer == (Newer(('offset',), again['1']),)
     assert states['1'].status == 'done'
     assert '1' not in left_to_reduce(states)
-    assert publishable(states) == ['1']
 
 
 def test_a_newer_record_that_runs_or_whose_outputs_are_cleared_is_no_newer_result(

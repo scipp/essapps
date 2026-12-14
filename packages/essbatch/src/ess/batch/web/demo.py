@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import functools
+import importlib.util
 import json
 import sys
 import tempfile
@@ -539,7 +540,7 @@ def open_demo(
 def fake_catalogue(proposal: str) -> Catalogue:
     """
     A SciCat in memory, from scitacean's fakes, with ``proposal`` and its
-    principal investigator. It forgets the published datasets at a restart.
+    principal investigator. It forgets the exported datasets at a restart.
     """
     from scitacean import model
     from scitacean.testing.client import FakeClient
@@ -593,9 +594,10 @@ def main() -> None:
         help='a step of Follow every SECONDS (5)',
     )
     parser.add_argument(
-        '--fake-catalogue',
+        '--no-catalogue',
         action='store_true',
-        help='publish to a SciCat in memory (needs the extra scicat)',
+        help='offer no export to SciCat; else the demo exports to a SciCat in '
+        'memory if the extra scicat is installed',
     )
     args = parser.parse_args()
     if args.start is not None and args.arrive is None:
@@ -625,7 +627,9 @@ def main() -> None:
 
         plan = [partial(arrive, g) for g in groups[start:]]
     # One fake SciCat per proposal, which the page and the exports share.
-    catalogue = functools.cache(fake_catalogue) if args.fake_catalogue else None
+    catalogue = None
+    if not args.no_catalogue and importlib.util.find_spec('scitacean') is not None:
+        catalogue = functools.cache(fake_catalogue)
     try:
         client, definitions, header = open_demo(
             directory, samples=args.samples, catalogue=catalogue

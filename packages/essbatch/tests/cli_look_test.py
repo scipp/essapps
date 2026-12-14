@@ -532,12 +532,13 @@ def test_an_export_batch_made_with_the_command_writes_a_folder_per_row(
     assert find(mapping, folder, '1') == 0
     template = folder / 'exported.yaml'
     template.write_text(
-        'spec: {name: export-files-cli-find, version: 1}\nblanks: [result, row]\n'
+        'spec: {name: export-files-cli-find, version: 1}\nblanks: [result, name]\n'
     )
     capsys.readouterr()
 
     reduce = ['--source', 'export-cli-find', '--upstream', 'results=find']
     assert main([*mapping, 'reduce', str(template), *reduce, '-l', 'out']) == 0
+    capsys.readouterr()
 
     written = folder / 'exports' / 'out' / 'row-0'
     assert sorted(p.name for p in written.iterdir()) == ['_record.json', 'offset.h5']

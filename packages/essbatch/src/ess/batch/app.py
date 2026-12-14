@@ -74,9 +74,10 @@ class App:
     it that the source can read (:func:`~.source.unreadable`), a spec named in
     ``first``, ``staged``, ``views``, ``writers`` or ``description_templates``
     is not bound in ``bindings``, a spec in ``views`` has no view or two
-    views of one title, a description template holds a placeholder that is
-    not a name or is a column of an export batch, or a source has the name of
-    an export source.
+    views of one title, a writer reads an output that its spec lacks or two
+    writers of a spec have one format, a description template holds a
+    placeholder that is not a name or is a column of an export batch, or a
+    source has the name of an export source.
 
     The batch layer derives an export spec per export method for each spec
     bound that can be exported, and its export row source
@@ -108,8 +109,8 @@ class App:
     """
     description_templates: Mapping[str, str] = field(default_factory=dict)
     """
-    The description template of the results of a spec, by spec name
-    (:meth:`~.writing.Writing.description_template`).
+    The description template of the results of a spec, by spec name: the
+    ``about`` of each row of an export batch (:func:`~.export.export_source`).
     """
 
     def __post_init__(self) -> None:
@@ -124,6 +125,20 @@ class App:
         for given, specs in named.items():
             if unbound := sorted(set(specs) - bound):
                 raise ValueError(f'{given}: no binding of {", ".join(unbound)}')
+        specs = {binding.spec.name: binding.spec for binding in self.bindings}
+        for name, given in self.writers.items():
+            outputs = specs[name].outputs.model_fields
+            for writer in given:
+                if unknown := sorted(set(writer.outputs or ()) - outputs.keys()):
+                    raise ValueError(
+                        f'writers: {writer.name} reads {", ".join(unknown)}, '
+                        f'which {name} does not output'
+                    )
+            formats = [w.name for w in (*given, SCIPP_HDF5)]
+            if twice := sorted({f for f in formats if formats.count(f) > 1}):
+                raise ValueError(
+                    f'writers: two writers of {name} have the format {", ".join(twice)}'
+                )
         for name, views in self.views.items():
             titles = [view.title for view in views]
             if not titles:

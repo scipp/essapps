@@ -143,6 +143,10 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
   padding: 0;
   list-style: none;
 }
+/* Where the steps cannot shrink further, their list cuts off its end rather
+   than draw it over the chips of the export batches. */
+.chain ol { overflow-x: clip; overflow-clip-margin: 3px; }
+.chain ol:has(.menu-items:not([hidden])) { overflow-x: visible; }
 .chain .level { gap: 4px; }
 .chain .step { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; }
 /* The batch shown shortens its title only once the other steps can shrink
@@ -196,6 +200,30 @@ header.top h1 { font-size: 15px; white-space: nowrap; }
 .chain .menu-items .link { height: 28px; min-width: 0; border: 0; border-radius: var(--radius); color: var(--text); }
 .chain .menu-items .batch-title { max-width: 48ch; }
 .chain .menu-items .link:hover { background: var(--accent-soft); }
+/* The chips of the export batches of the batch shown give way before the
+   batches of the chain: they shrink first, and once one is cut the page folds
+   them into the menu "Exports n", which, as "+ Export", does not shrink. */
+.chain .exports {
+  display: flex;
+  flex: 0 1000000 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.chain .exports[hidden] { display: none; }
+.chain .exports.folded, .chain .exports:not(:has(.export-chips)) { flex-shrink: 0; }
+.chain .export-chips { display: flex; flex: 0 1 auto; gap: 4px; min-width: 0; overflow: clip; overflow-clip-margin: 3px; }
+.chain .export-chips > .link { flex: none; }
+.chain .exports .link .n { flex: none; margin-left: 6px; font-size: 12px; }
+.chain :is(.export-menu, .exports-menu) { flex: none; }
+.chain .export-menu > .menu-button { border-style: dashed; }
+.chain :is(.export-menu, .exports-menu) .caret { margin-left: 4px; }
+.chain :is(.export-menu, .exports-menu) .menu-items { left: auto; right: 0; }
+.chain .exports-menu .menu-items .link { justify-content: space-between; }
+.menu-separator { margin: 4px 0; border-top: 1px solid var(--line); }
 .chain .proposal { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; text-overflow: ellipsis; }
 .chain .proposal:empty { display: none; }
 /* The proposal shortens before the title. */
@@ -439,6 +467,8 @@ main {
   background: #f7f8fa;
 }
 .tabulator .tabulator-header .tabulator-col .tabulator-col-content { padding: 6px 8px; }
+/* Measures the title of a header: the font of `.tabulator-header`. */
+.header-ruler { position: absolute; visibility: hidden; font-weight: 600; white-space: nowrap; }
 .tabulator .tabulator-tableholder { background: var(--panel); }
 .tabulator-row {
   min-height: 30px;
@@ -809,6 +839,10 @@ main.wide .right { display: none; }
   text-align: center;
 }
 .note { margin: 0; color: var(--muted); font-size: 12px; }
+.outputs { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; overflow-y: auto; }
+.outputs[hidden] { display: none; }
+.outputs dt { color: var(--muted); }
+.outputs dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .legend-summary { display: flex; flex: none; flex-direction: column; margin: 0; color: var(--muted); }
 .legend-summary:empty { display: none; }
 .legend {
@@ -902,8 +936,6 @@ legend { padding: 0 4px; color: var(--muted); font-weight: 600; }
 .reduced-with { display: flex; flex-direction: column; gap: 8px; }
 .reduced-with h3 { font-size: 13px; }
 .reduced-with button, #tab-batch .param > button { align-self: flex-start; }
-#results-download .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-#results-download small { margin-left: 4px; }
 #tab-batch { gap: 20px; }
 #tab-batch .summary { grid-template-columns: 150px minmax(0, 1fr); }
 .summary {

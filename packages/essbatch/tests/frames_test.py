@@ -8,8 +8,9 @@ import pandas as pd
 import pydantic
 import pytest
 from ess.batch import Batch
+from ess.batch.export import plain_outputs
 from ess.batch.frames import RESULT, reduce_batch, reduce_table, with_results
-from ess.batch.table import KEY
+from ess.batch.table import KEY, read_table, write_table
 
 from ess.apps import Client, SubmitError, Template, file
 from ess.apps.folder import open_folder
@@ -44,9 +45,43 @@ def test_a_table_with_results_has_what_came_of_each_row(
 
     table = with_results(batch, batch.state())
 
-    assert list(table.columns) == ['run', 'name', *toys.COLUMNS, *RESULT]
+    assert list(table.columns) == ['run', 'name', *toys.COLUMNS, *RESULT, 'total']
     assert list(table['status']) == ['done', 'ready']
     assert table.loc['2', 'record'] == ''
+    assert table.loc['1', 'total'] != ''
+    assert table.loc['2', 'total'] == ''
+
+
+@pytest.mark.parametrize('suffix', ['csv', 'xlsx'])
+def test_a_table_file_of_the_results_reads_back_as_the_batch_table(
+    batch: Batch, client: Client, sample: toys.Measure, tmp_path: Path, suffix: str
+) -> None:
+    sample(1, 'water')
+    sample(2, 'sds')
+    batch.set_table(toys.rows(client))
+    client.wait(batch.reduce(['1']))
+    path = tmp_path / f'results.{suffix}'
+    write_table(with_results(batch, batch.state()), path)
+
+    read = read_table(path, batch.spec.params, plain_outputs(batch.spec))
+    batch.set_table(read)
+
+    assert list(read.columns) == list(batch.table().columns)
+    assert read['name'].tolist() == ['water', 'sds']
+    assert batch.state()['1'].status == 'done'
+
+
+def test_a_note_with_the_name_of_an_output_is_refused(
+    batch: Batch, client: Client, sample: toys.Measure
+) -> None:
+    sample(1, 'water')
+    table = toys.rows(client)
+
+    with pytest.raises(
+        ValueError,
+        match='total: a note with the name of an output of staged; rename the note',
+    ):
+        batch.set_table(table.assign(total='mine'))
 
 
 def test_reduce_batch_reduces_the_rows_of_keys_and_returns_them_in_order(
@@ -77,7 +112,7 @@ def test_each_row_completes_as_a_record_labelled_and_keyed_by_the_row(
         {r.member: r.id for r in records}[k] for k in 'ab'
     ]
     pd.testing.assert_frame_equal(
-        result.drop(columns=list(RESULT)),
+        result.drop(columns=[*RESULT, 'total']),
         table,
         check_dtype=False,
         check_index_type=False,

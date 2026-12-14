@@ -11,13 +11,14 @@ skip, except where the environment variable ``CI`` is set (GitHub Actions sets
 it): there they fail, so that a broken install step cannot turn them off.
 """
 
+import functools
 import os
 import shutil
 import socket
 import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NoReturn
@@ -38,6 +39,7 @@ from ess.batch import (
     workspaces,
 )
 from ess.batch.definition import TABLE
+from ess.batch.export import exports_root
 from ess.batch.web import (
     Launcher,
     Pages,
@@ -47,13 +49,12 @@ from ess.batch.web import (
     pages_of,
 )
 from ess.batch.web.api import STATIC
-from ess.batch.writing import Writing
+from ess.batch.web.models import NewBatch
 from fastapi import FastAPI
 
 from ess.apps import Client
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
 from ess.apps.testing import FakeFiles
-from ess.apps.writers import SCIPP_HDF5
 
 from . import toys
 from .toys import (
@@ -63,7 +64,6 @@ from .toys import (
     READ_AGAIN,
     SOURCES,
     STAGED,
-    TEXT,
     Gate,
     Measure,
     Refusing,
@@ -336,7 +336,7 @@ def test_the_tabs_of_the_right_pane_are_in_the_order_of_the_work(page: Any) -> N
         '.tabs [data-tab]', 'tabs => tabs.map((tab) => tab.dataset.tab)'
     )
 
-    assert tabs == ['settings', 'result', 'row', 'export', 'batch']
+    assert tabs == ['settings', 'result', 'row', 'batch']
     assert page.get_attribute('[data-tab=result]', 'aria-selected') == 'true'
 
 
@@ -456,6 +456,30 @@ def test_the_headers_of_the_rows_show_whole_and_the_status_takes_a_pill(
 
     assert cut == 0
     assert status == 144
+
+
+def test_the_headers_of_the_rows_show_whole_in_a_wider_font(
+    browser: Any, url: str
+) -> None:
+    # The width of a title depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = watched(browser)
+    page.add_init_script(
+        "addEventListener('DOMContentLoaded', () => document.head.append("
+        "Object.assign(document.createElement('style'),"
+        " {textContent: '* { letter-spacing: 1.5px !important; }'})))"
+    )
+    page.goto(url)
+    page.wait_for_selector('#rows .tabulator-row')
+
+    cut = page.eval_on_selector_all(
+        '#rows .tabulator-col-title',
+        'titles => titles.filter((t) => t.scrollWidth > t.clientWidth).length',
+    )
+    page.close()
+
+    assert cut == 0
+    assert page.errors == []
 
 
 def test_a_row_is_added_by_typing_its_name(page: Any, batch: Batch) -> None:
@@ -1165,9 +1189,12 @@ def test_stop_following_asks_once_and_follow_asks_and_follows_again(
 
 
 def test_a_batch_that_does_not_follow_offers_follow_and_no_stop(
-    page: Any, intake: Intake
+    page: Any, intake: Intake, pages: Pages
 ) -> None:
-    toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
+    # Under the lock, as the pages make a batch, so that a step of Follow does
+    # not read the batches while it is made.
+    with pages.lock:
+        toys.from_pairs(intake, STAGED.name, title='Other', follow=True)
 
     page.click('[data-view=batches]')
 
@@ -1828,7 +1855,8 @@ def test_a_chain_of_five_long_titles_leaves_the_files_menu_in_a_narrow_window(
 VISIBLE_ENDS = """() => {
   const clips = (box) => getComputedStyle(box).overflowX === 'clip';
   const chain = document.querySelector('#chain');
-  const edge = clips(chain) ? chain.getBoundingClientRect().right : Infinity;
+  const right = (box) => (clips(box) ? box.getBoundingClientRect().right : Infinity);
+  const edge = Math.min(right(chain), right(chain.querySelector('ol')));
   return [...document.querySelectorAll('#chain ol > li')].map((step) => {
     const shown = ':is(.link, .batch, .caret-button):not(.menu-items *)';
     const drawn = [...step.querySelectorAll(shown)].map(
@@ -1840,7 +1868,7 @@ VISIBLE_ENDS = """() => {
 }"""
 """
 The right edge of what each step of the chain shows, in pixels: a step clips
-what it holds, and the chain clips its steps.
+what it holds, and the list of steps and the chain clip the steps.
 """
 
 
@@ -3341,219 +3369,459 @@ def test_another_page_of_a_removed_batch_shows_why_and_the_list(
     page.errors.clear()
 
 
+# Export batches
+
+
 @contextmanager
-def export_tab(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
-    """The page of ``label`` of ``pages``, at the tab "Export"."""
-    with serve(create_app(pages)) as root:
-        page = watched(browser)
-        page.goto(f'{root}batches/{label}/')
-        page.wait_for_selector('#rows .tabulator-row')
-        page.click('[data-tab=export]')
-        yield page
-        page.close()
-        assert page.errors == []
+def exporting_demo(
+    browser: Any, folder: Path, catalogue: Callable[[str], Any] | None
+) -> Iterator[Any]:
+    """
+    The page of the batch "Runs" of the demo in ``folder``, its rows done, with
+    the catalogue ``catalogue`` for the page. ``page.pages`` are its pages.
+    """
+    client, definitions, header = demo.open_demo(
+        folder, samples=2, catalogue=functools.cache(demo.fake_catalogue)
+    )
+    with client:
+        pages = pages_of(
+            demo.DEMO_APP,
+            client,
+            definitions,
+            header,
+            catalogue=catalogue,
+            exports=exports_root(folder),
+        )
+        runs = next(
+            label
+            for label, h in pages.intake.manager.headers().items()
+            if h.title == 'Runs'
+        )
+        batch = pages.intake.manager.batch(runs)
+        client.wait(list(batch.reduce(list(batch.table().index)).values()))
+        with serve(create_app(pages)) as root:
+            page = watched(browser)
+            page.pages = pages
+            page.goto(f'{root}batches/{runs}/')
+            page.wait_for_selector('#rows .tabulator-row')
+            yield page
+            page.close()
+    assert page.errors == []
 
 
 @pytest.fixture
-def export(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
-) -> Iterator[Any]:
-    """
-    The page of ``url`` with the format ``text`` and no catalogue, rows 1 and
-    2 reduced, at the tab "Export".
-    """
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    pages = Pages(intake, writers={STAGED.name: [TEXT]})
-    with export_tab(browser, pages, batch.label) as page:
+def exporting(browser: Any, tmp_path: Path) -> Iterator[Any]:
+    """The page of "Runs" of the demo, with a fake catalogue that knows the PI."""
+    with exporting_demo(
+        browser, tmp_path, functools.cache(demo.fake_catalogue)
+    ) as page:
         yield page
 
 
-def test_outputs_hide_for_a_format_of_its_own_and_publishing_without_a_catalogue(
-    export: Any,
+def export_by_menu(page: Any, method: str) -> None:
+    """Make an export batch of the batch shown by "+ Export", by ``method``."""
+    page.click('#exports .export-menu .menu-button')
+    page.click(f'#exports [data-export={method}]')
+
+
+def test_export_in_the_header_makes_an_export_batch_and_shows_it(
+    exporting: Any,
 ) -> None:
-    page = export
-    fixed = page.is_hidden('#export-outputs-field')
+    page = exporting
+    export_by_menu(page, 'files')
 
-    page.select_option('#export-format', 'scipp-hdf5')
-
-    page.wait_for_selector('#export-outputs-field', state='visible')
-    assert fixed
-    assert page.is_hidden('#publishing')
-    assert page.locator('#rows [tabulator-field=published]').count() == 0
+    shows(page, 'Files export')
+    assert chain_texts(page)[-2:] == ['Runs', 'Files export']
+    assert page.is_hidden('#exports')
+    assert page.inner_text('[data-tab=result][aria-selected=true]') == 'Result'
 
 
-def test_the_format_select_shows_titles_and_the_description_of_the_format_picked(
-    export: Any,
+def test_the_button_of_an_export_batch_and_its_menu_say_export(
+    exporting: Any,
 ) -> None:
-    page = export
-    titles = page.locator('#export-format option').all_inner_texts()
-    first = page.inner_text('#export-format-description')
+    page = exporting
+    export_by_menu(page, 'files')
+    shows(page, 'Files export')
+    page.wait_for_selector('#reduce:not([disabled])')
+    button = page.inner_text('#reduce .label')
+    page.click('#reduce-more')
+    entries = page.locator('#reduce-split [data-reduce]').all_inner_texts()
+    page.click('#reduce-more')
+    page.click('[data-tab=row]')
+    hint = page.inner_text('#tab-row')
 
-    page.select_option('#export-format', 'scipp-hdf5')
-
-    assert titles == [TEXT.title, SCIPP_HDF5.title]
-    assert first == TEXT.description
-    assert page.inner_text('#export-format-description') == SCIPP_HDF5.description
+    assert button.startswith('Export ')
+    assert [entry.split(' ')[0] for entry in entries] == ['Export'] * 4
+    assert hint == 'Select a row to see what it was exported with, or why it failed.'
 
 
-def test_the_description_template_shows_read_only_and_only_if_the_app_gives_one(
-    browser: Any, intake: Intake, url: str, batch: Batch, export: Any
+def exported_by_menu(page: Any, method: str) -> None:
+    """
+    Make an export batch of the batch shown by ``method``, and export its rows,
+    with a yes to the question before an export to SciCat.
+    """
+    export_by_menu(page, method)
+    page.wait_for_selector('#exports', state='hidden')
+    page.wait_for_selector('#reduce:not([disabled])')
+    if method == 'catalogue':
+        page.once('dialog', lambda dialog: dialog.accept())
+    page.click('#reduce')
+    page.wait_for_selector('#reduce .label:has-text("Nothing left to export")')
+
+
+def test_a_catalogue_export_shows_the_dataset_of_each_row_after_its_status(
+    exporting: Any,
 ) -> None:
-    hidden = export.is_hidden('#export-template-field')
-    pages = Pages(intake, description_templates={STAGED.name: 'Run {key}'})
+    page = exporting
+    exported_by_menu(page, 'catalogue')
+    page.wait_for_selector('#rows .tabulator-cell[tabulator-field="outputs.pid"]')
 
-    with export_tab(browser, pages, batch.label) as page:
-        shown = page.input_value('#export-template')
-        editable = page.is_editable('#export-template')
+    titles = page.locator('#rows .tabulator-col-title').all_inner_texts()
+    pids = page.locator(
+        '#rows .tabulator-cell[tabulator-field="outputs.pid"]'
+    ).all_inner_texts()
 
-    assert hidden
-    assert shown == 'Run {key}'
-    assert not editable
+    assert titles[titles.index('Status') + 1] == 'Dataset'
+    assert 'Name' in titles
+    assert 'Row' not in titles
+    assert pids
+    assert all(pid.startswith('pid:') for pid in pids)
 
 
-def test_a_download_of_results_waits_for_the_export_form_and_writes_by_it(
-    export: Any,
+def test_an_export_to_scicat_asks_first_and_exports_nothing_without_a_yes(
+    exporting: Any,
 ) -> None:
-    page = export
-    page.select_option('#export-format', 'scipp-hdf5')
-    page.wait_for_selector('#export-draft.changed')
-    held = page.is_disabled('[data-file="results-all"]')
+    page = exporting
+    export_by_menu(page, 'catalogue')
+    shows(page, 'SciCat export')
+    page.wait_for_selector('#reduce:not([disabled])')
+    remaining = page.inner_text('#n-remaining')
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
 
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
+    page.click('#reduce')
+    page.click('#reduce-more')
+    page.click('[data-reduce=remaining]')
+    page.click('#follow')
+
+    assert (
+        asked[:2]
+        == [
+            f'Export {remaining} rows to SciCat? A dataset cannot be removed from this '
+            'page.'
+        ]
+        * 2
+    )
+    assert asked[2].endswith(
+        'its rows not exported yet and the rows that arrive are exported to SciCat. '
+        'A dataset cannot be removed from this page.'
+    )
+    assert page.inner_text('#reduce .label').startswith('Export ')
+    assert page.pages.intake.manager.client.records(label=page_label(page)) == []
+
+
+def test_a_files_export_asks_nothing_before_it_exports(exporting: Any) -> None:
+    page = exporting
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+
+    exported_by_menu(page, 'files')
+
+    assert asked == []
+
+
+def page_label(page: Any) -> str:
+    """The label of the batch shown, from the URL."""
+    return page.url.rstrip('/').rsplit('/', 1)[-1]
+
+
+def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exported_by_menu(page, 'files')
+    first = page.locator('#rows .tabulator-row').first
+    said = first.locator('.tabulator-cell[tabulator-field=name]').inner_text()
+    first.locator('input').click()
+    page.wait_for_selector(f'#plot-title:text-is("{said}")')
+
+    terms = page.locator('#plot-outputs dt').all_inner_texts()
+    files = page.locator('#plot-outputs dd').nth(1).inner_text().split('\n')
+
+    assert page.inner_text('#plot-title') == said
+    assert terms == ['Folder', 'Files']
+    assert '_record.json' in files
+
+
+def downloaded(page: Any, entry: str) -> list[str]:
+    """The folders in the zip that the entry ``entry`` of the menu Files saves."""
+    page.click('#files .menu-button')
     with page.expect_download() as saved:
-        page.click('[data-file="results-all"]')
+        page.click(f'#results-downloads button:has-text("{entry}")')
+    names = zipfile.ZipFile(saved.value.path()).namelist()
+    return sorted({n.split('/')[1] for n in names} - {'results.csv'})
 
-    assert held
-    assert sorted(zipfile.ZipFile(saved.value.path()).namelist()) == [
-        'results/1/_record.json',
-        'results/1/total.h5',
-        'results/2/_record.json',
-        'results/2/total.h5',
-        'results/results.csv',
+
+def test_the_files_menu_downloads_the_results_of_every_row_done(
+    exporting: Any,
+) -> None:
+    page = exporting
+    keys = page.locator('#rows .tabulator-cell[tabulator-field=name]').all_inner_texts()
+    page.click('#files .menu-button')
+    entries = page.locator('#results-downloads button').all_inner_texts()
+    page.click('#files .menu-button')
+
+    assert entries == [f'Download results as scipp HDF5\n{len(keys)} all']
+    assert downloaded(page, 'scipp HDF5') == sorted(keys)
+
+
+def test_the_files_menu_downloads_the_results_of_the_rows_selected(
+    exporting: Any,
+) -> None:
+    page = exporting
+    first = page.locator('#rows .tabulator-row').first
+    key = first.locator('.tabulator-cell[tabulator-field=name]').inner_text()
+    first.locator('input').click()
+
+    assert downloaded(page, 'scipp HDF5') == [key]
+
+
+def test_the_files_menu_of_an_export_batch_offers_no_download_of_results(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exported_by_menu(page, 'files')
+    page.click('#files .menu-button')
+
+    assert page.is_hidden('#results-heading')
+    assert page.locator('#results-downloads button').count() == 0
+
+
+def test_a_files_export_offers_no_clear_and_its_removal_says_the_files_go(
+    exporting: Any, tmp_path: Path
+) -> None:
+    page = exporting
+    page.click('#chain a.link:has-text("I(Q)")')
+    shows(page, 'I(Q)')
+    page.wait_for_selector('#reduce:not([disabled])')
+    page.click('#reduce')
+    page.wait_for_selector('#reduce .label:has-text("Nothing left to reduce")')
+    exported_by_menu(page, 'files')
+    label = page_label(page)
+    asked: list[str] = []
+    page.on('dialog', lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    page.click('[data-tab=batch]')
+    offered = page.is_visible('#clear-batch'), page.is_visible('#remove-clear')
+    hint = page.inner_text('#remove-hint')
+
+    page.click('#remove-batch')
+
+    shows(page, 'I(Q)')
+    page.wait_for_selector(f'#toast:has-text("in exports/{label}.")')
+    assert offered == (False, False)
+    assert hint == f'The files it exported, in exports/{label}, are deleted.'
+    assert f'The files it exported, in exports/{label}, are deleted.' in asked[0]
+    assert not (exports_root(tmp_path) / label).exists()
+
+
+def test_the_chip_of_the_batch_read_returns_and_its_export_chip_goes_back(
+    exporting: Any,
+) -> None:
+    page = exporting
+    export_by_menu(page, 'catalogue')
+    shows(page, 'SciCat export')
+
+    page.click('#chain a.link:has-text("Runs")')
+    shows(page, 'Runs')
+    chip = page.locator('#exports a.link.export')
+    said = chip.inner_text()
+    chip.click()
+    shows(page, 'SciCat export')
+    page.go_back()
+    shows(page, 'Runs')
+
+    assert said.split('\n')[0] == 'SciCat export'
+
+
+def test_export_offers_scicat_once_a_batch_has_no_export_to_it(
+    exporting: Any,
+) -> None:
+    page = exporting
+    page.click('#exports .export-menu .menu-button')
+    first = page.locator('#exports [data-export]').all_inner_texts()
+    page.click('#exports [data-export=catalogue]')
+    shows(page, 'SciCat export')
+
+    page.click('#chain a.link:has-text("Runs")')
+    shows(page, 'Runs')
+    page.click('#exports .export-menu .menu-button')
+    then = page.locator('#exports [data-export]').all_inner_texts()
+
+    assert first == ['Files on the server', 'SciCat']
+    assert then == ['Files on the server']
+
+
+def test_without_a_catalogue_export_offers_files_only(
+    browser: Any, tmp_path: Path
+) -> None:
+    with exporting_demo(browser, tmp_path, None) as page:
+        page.click('#exports .export-menu .menu-button')
+        offered = page.locator('#exports [data-export]').all_inner_texts()
+
+    assert offered == ['Files on the server']
+
+
+def exports_of_iofq(page: Any, methods: Sequence[str]) -> None:
+    """Show I(Q), with an export batch of it by each of ``methods``."""
+    labels = {
+        h.title: label for label, h in page.pages.intake.manager.headers().items()
+    }
+    for method in methods:
+        page.pages.export(labels['I(Q)'], method)
+    page.click('#chain a.link:has-text("I(Q)")')
+    shows(page, 'I(Q)')
+
+
+def test_in_a_narrow_window_the_chips_fold_into_one_menu_and_come_back(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exports_of_iofq(page, ['catalogue', 'files', 'files'])
+    wide = page.locator('#exports .export-chips > a').all_inner_texts()
+
+    page.set_viewport_size({'width': 900, 'height': 700})
+    page.wait_for_selector('#exports.folded')
+    folded = page.inner_text('#exports .exports-menu > .menu-button')
+    chips = page.locator('#exports .export-chips > a').count()
+    files = page.locator('#files').bounding_box()
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.wait_for_selector('#exports:not(.folded) .export-chips')
+
+    assert [w.split('\n')[0] for w in wide] == [
+        'SciCat export',
+        'Files export',
+        'Files export 2',
+    ]
+    assert folded.split('\n')[0].strip() == 'Exports 3'
+    assert chips == 0
+    assert files['x'] + files['width'] <= 900
+
+
+def test_more_than_three_exports_fold_into_a_menu_of_each_and_of_export(
+    exporting: Any,
+) -> None:
+    page = exporting
+    exports_of_iofq(page, ['files'] * 4)
+    page.click('#exports .exports-menu > .menu-button')
+
+    items = page.locator('#exports .exports-menu .menu-items > *').all_inner_texts()
+
+    assert [i.split('\n')[0] for i in items] == [
+        'Files export',
+        'Files export 2',
+        'Files export 3',
+        'Files export 4',
+        '',
+        '+ Files on the server',
+        '+ SciCat',
+    ]
+    page.click('#exports .exports-menu a:has-text("Files export 3")')
+    shows(page, 'Files export 3')
+
+
+def second_iofq(page: Any) -> None:
+    """Make a second batch of I(Q) of "Runs", titled "I(Q) 2"."""
+    labels = {
+        h.title: label for label, h in page.pages.intake.manager.headers().items()
+    }
+    page.pages.create(
+        NewBatch(
+            title='I(Q) 2',
+            source='measured-runs',
+            spec='demo-iofq',
+            upstream={'runs': labels['Runs']},
+        )
+    )
+
+
+def test_the_list_places_an_export_batch_first_under_its_batch_read(
+    exporting: Any,
+) -> None:
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['files'])
+    page.click('[data-view=batches]')
+    page.wait_for_selector('#batches tr.item:has-text("Files export")')
+
+    listed = page.eval_on_selector_all('#batches tr.item', LISTED)
+
+    assert listed == [
+        ['Runs', '8px'],
+        ['I(Q)', '28px'],
+        ['I(Q): Files export', '48px'],
+        ['Subtracted', '48px'],
+        ['I(Q) 2', '28px'],
     ]
 
 
-def test_the_tab_export_offers_the_downloads_of_results_and_the_files_menu_none(
-    export: Any,
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_the_chips_of_exports_fold_before_they_cover_the_caret_of_the_batch_shown(
+    exporting: Any, spacing: str
 ) -> None:
-    page = export
-    offered = page.locator('#tab-export [data-file^="results-"]:visible').count()
-    in_menu = page.locator('#files [data-file^="results-"]').count()
-    counted = page.inner_text('#n-results-all')
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['catalogue', 'files', 'files'])
+    page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+    page.set_viewport_size({'width': 900, 'height': 700})
+    page.wait_for_selector('#exports.folded')
 
-    assert offered == 2
-    assert in_menu == 0
-    assert counted == '2'
+    caret = page.locator('#chain-shown .caret-button').bounding_box()
+    exports = page.locator('#exports').bounding_box()
+    files = page.locator('#files').bounding_box()
+    page.click('#chain-shown .caret-button')
+    items = menu_entries(page, '#chain-shown')
+
+    assert caret['x'] + caret['width'] <= exports['x']
+    assert files['x'] + files['width'] <= 900
+    assert items == [('I(Q)', None, 'true'), ('I(Q) 2', None, None)]
 
 
-def test_the_downloads_of_results_say_why_only_while_they_are_held(
-    export: Any,
+@pytest.mark.parametrize('spacing', ['0', '1px'])
+def test_in_a_window_of_600_px_the_chain_cuts_its_end_before_the_exports(
+    exporting: Any, spacing: str
 ) -> None:
-    page = export
-    idle = page.is_hidden('#download-hint')
+    # The width of the text depends on the fonts of the machine: a letter
+    # spacing stands for a wider font.
+    page = exporting
+    second_iofq(page)
+    exports_of_iofq(page, ['files'])
+    page.add_style_tag(content=f'* {{ letter-spacing: {spacing} !important; }}')
+    page.set_viewport_size({'width': 600, 'height': 700})
+    page.wait_for_selector('#chain-shown ~ li', state='attached')
 
-    page.select_option('#export-format', 'scipp-hdf5')
-    page.wait_for_selector('#download-hint:visible')
-    said = page.inner_text('#download-hint')
-    page.click('#export-discard')
-    page.wait_for_selector('#download-hint', state='hidden')
+    ends = page.evaluate(VISIBLE_ENDS)
+    exports = page.locator('#exports').bounding_box()
+    caret = page.locator('#chain-shown .caret-button').bounding_box()
+    files = page.locator('#files').bounding_box()
 
-    assert idle
-    assert said == 'Apply or discard the changes of the form first.'
+    assert max(ends) <= exports['x']
+    assert caret['x'] + caret['width'] <= exports['x']
+    assert files['x'] + files['width'] <= 600
 
 
-def test_a_kept_format_the_page_lacks_says_why_until_a_format_is_applied(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
+def test_an_export_to_scicat_without_an_owner_opens_at_its_settings(
+    browser: Any, tmp_path: Path
 ) -> None:
-    writing = Writing(intake.manager, {STAGED.name: [TEXT]})
-    writing.set_options(batch.label, writing.options(batch.label))
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    with export_tab(browser, Pages(intake), batch.label) as page:
-        said = page.inner_text('#export-draft .settings-bar-state')
-        held = page.is_disabled('[data-file="results-all"]')
-        unchanged = page.locator('#export-draft.changed').count() == 0
+    unknown = functools.cache(lambda _: demo.fake_catalogue('another'))
+    with exporting_demo(browser, tmp_path, unknown) as page:
+        export_by_menu(page, 'catalogue')
+        shows(page, 'SciCat export')
+        page.wait_for_selector('[data-tab=settings][aria-selected=true]')
+        marked = page.inner_text('#draft .settings-bar-state')
 
-        page.select_option('#export-format', 'scipp-hdf5')
-        page.click('#export-draft button.primary')
-        page.wait_for_selector('[data-file="results-all"]:enabled', state='attached')
-
-    assert 'no writer of the format text' in said
-    assert held
-    assert unchanged
-
-
-@pytest.fixture
-def publishing(
-    browser: Any, intake: Intake, url: str, batch: Batch, client: Client
-) -> Iterator[Any]:
-    """The page of ``url`` with a catalogue in memory, every row reduced."""
-    from scitacean.testing.client import FakeClient
-    from scitacean.testing.transfer import FakeFileTransfer
-
-    from ess.apps.scicat import Catalogue
-
-    scicat = FakeClient.without_login(
-        url='https://scicat.invalid/api/v3', file_transfer=FakeFileTransfer()
-    )
-    catalogue = Catalogue(client=scicat, instrument='loki')
-    client.wait(list(batch.reduce(['1', '2']).values()))
-    with export_tab(browser, Pages(intake, catalogue=catalogue), batch.label) as page:
-        yield page
-
-
-def test_the_export_form_is_in_force_after_apply_and_holds_publishing_back_till_then(
-    publishing: Any,
-) -> None:
-    page = publishing
-    select(page, 'water')
-    page.wait_for_selector('#publish:disabled')
-    unfilled = page.inner_text('#publish-hint')
-    page.check('#export-outputs input[value=total]')
-    page.fill('#export-owner', 'Anna')
-    page.fill('#export-email', 'anna@example.org')
-    page.wait_for_selector('#export-draft.changed')
-    held = page.is_disabled('#publish')
-
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    page.fill('#export-owner', 'Bob')
-    page.wait_for_selector('#export-draft.changed')
-    page.click('#export-discard')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    owner = page.input_value('#export-owner')
-    page.once('dialog', lambda dialog: dialog.accept())
-    page.click('#publish')
-    published = page.locator('#rows .tabulator-row', has_text='water').locator(
-        '[tabulator-field=published]'
-    )
-    published.filter(has_text='pid:').wait_for()
-
-    assert unfilled.startswith('The export options name no owner, no contact email')
-    assert held
-    assert owner == 'Anna'
-
-
-def test_publish_is_disabled_while_a_publication_runs(publishing: Any) -> None:
-    page = publishing
-    page.check('#export-outputs input[value=total]')
-    page.fill('#export-owner', 'Anna')
-    page.fill('#export-email', 'anna@example.org')
-    page.click('#export-draft button.primary')
-    page.wait_for_selector('#export-draft:not(.changed)')
-    select(page, 'water')
-    kept = stop(page, 'publish')
-    page.once('dialog', lambda dialog: dialog.accept())
-
-    page.click('#publish')
-    page.wait_for_selector('#publish:disabled')
-    hint = page.inner_text('#publish-hint')
-    send(page, kept)
-
-    page.locator('#rows .tabulator-row', has_text='water').locator(
-        '[tabulator-field=published]'
-    ).filter(has_text='pid:').wait_for()
-    assert hint == 'Publishing…'
+    assert 'Owner' in marked
 
 
 # The launch page

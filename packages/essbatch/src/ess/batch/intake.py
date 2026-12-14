@@ -400,6 +400,10 @@ class Intake:
             with suppress(DefinitionWriteError):  # the first error is what to say
                 self.manager.remove(batch.label)
             raise
+        finally:
+            # A read of following between create and the save above cached
+            # the new revision without this batch.
+            self._read = None
         return batch
 
     def _from(self, label: str) -> SourceEntry | None:

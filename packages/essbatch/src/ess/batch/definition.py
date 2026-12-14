@@ -29,13 +29,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypedDict
 from urllib.parse import quote, unquote
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    TypeAdapter,
-    ValidationError,
-    field_validator,
-)
+from pydantic import ConfigDict, TypeAdapter, ValidationError
 from pydantic_core import from_json, to_json
 
 from ess.apps.records import Template
@@ -265,8 +259,9 @@ class SourceEntry:
 
 PLACEHOLDERS = ('title', 'name', 'key')
 """
-The placeholders of the name of a result: the title of the batch, and the name
-(:func:`~.table.row_names`) and the key of the row.
+The placeholders of a description template (:func:`~.export.export_source`):
+the title of the batch read, and the name (:func:`~.table.row_names`) and the
+key of the row.
 """
 
 
@@ -294,66 +289,6 @@ def placeholders(text: str) -> list[str]:
                 f'a placeholder is a name in braces, such as {{key}}, not {{{written}}}'
             )
     return [field for field, _, _ in parsed]
-
-
-class ExportOptions(BaseModel, frozen=True):
-    """
-    How the results of a batch are written (:mod:`.writing`).
-
-    ``format`` names a writer (:class:`ess.apps.writers.Writer`). ``outputs``
-    are the outputs of the spec to write; a writer of fixed outputs ignores
-    them. ``name`` names the result of a row, with the placeholders
-    :data:`PLACEHOLDERS`. The other fields are those of
-    :class:`ess.apps.writers.DatasetMetadata`.
-    """
-
-    model_config = ConfigDict(extra='forbid')
-
-    format: str
-    outputs: tuple[str, ...] = ()
-    name: str = '{title} {name}'
-    description: str = ''
-    keywords: tuple[str, ...] = ()
-    owner: str = ''
-    contact_email: str = ''
-
-    @field_validator('name')
-    @classmethod
-    def _name(cls, name: str) -> str:
-        if bad := [p for p in placeholders(name) if p not in PLACEHOLDERS]:
-            raise ValueError(
-                f'a name may hold {{title}}, {{name}} and {{key}}, not {{{bad[0]}}}'
-            )
-        if not name.strip():
-            raise ValueError('a name is not empty')
-        return name
-
-    @property
-    def lacking(self) -> list[str]:
-        """
-        What publishing needs that these options lack: ``'owner'``,
-        ``'contact email'``, or neither.
-        """
-        given = [('owner', self.owner), ('contact email', self.contact_email)]
-        return [what for what, text in given if not text]
-
-
-class Published(BaseModel, frozen=True):
-    """One upload: the row, its result record, and the dataset's identifier."""
-
-    model_config = ConfigDict(extra='forbid')
-
-    key: str
-    record: str
-    pid: str
-
-
-class Publishing(BaseModel, frozen=True):
-    """What a batch stores of the catalogue: each upload, in order."""
-
-    model_config = ConfigDict(extra='forbid')
-
-    published: tuple[Published, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -390,6 +325,11 @@ def _adapted[T](part: str, kind: type[T]) -> Entry[T]:
     )
 
 
+def _as_is(data: Any) -> Any:
+    """``data`` unchanged: an entry that nothing reads."""
+    return data
+
+
 _TEMPLATE = TypeAdapter(Template)
 
 
@@ -418,21 +358,9 @@ SETTINGS = Entry('settings', template_data, template_of)
 TABLE = Entry('table', data_of, table_of)
 """Read as stored; :meth:`.manager.BatchManager.batch` types it for the spec."""
 SOURCE = Entry('source', _source_data, partial(_checked, TypeAdapter(SourceEntry)))
-# Folders of format 2 hold this file as output_options.json.
-EXPORT_OPTIONS = _adapted('output_options', ExportOptions)
-PUBLISH = _adapted('publish', Publishing)
+# What earlier versions stored of a batch, as output_options.json and
+# publish.json: nothing reads them, and removing the batch deletes them.
+_LEGACY = tuple(Entry(part, _as_is, _as_is) for part in ('output_options', 'publish'))
 
-LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, EXPORT_OPTIONS, PUBLISH)
-"""Every entry of a label, the header first."""
-
-
-def published(definitions: DefinitionStore, label: str) -> dict[str, str]:
-    """
-    The catalogue identifier of each published result of ``label``, by record
-    ID.
-
-    Defined here, not in :mod:`.publish`, so that reading it needs no
-    catalogue package.
-    """
-    kept = PUBLISH.load(definitions, label)
-    return {} if kept is None else {p.record: p.pid for p in kept.published}
+LABEL_ENTRIES = (HEADER, SOURCE, TABLE, SETTINGS, *_LEGACY)
+"""Every entry of a label, the header first, which removing a batch deletes."""

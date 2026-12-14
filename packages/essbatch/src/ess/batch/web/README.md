@@ -14,7 +14,7 @@ How to work with batches in code: [the batch guide](../../../../docs/batch.md).
 ```sh
 sh packages/essbatch/src/ess/batch/web/static/vendor.sh   # once: the page's libraries into static/vendor/ (needs npm)
 
-python -m ess.batch.web.demo [FOLDER] --port 8000              # fake runs, fake I(Q) and subtraction; needs essbatch[web]
+python -m ess.batch.web.demo [FOLDER] --port 8000              # fake runs, fake I(Q) and subtraction, a SciCat in memory; needs essbatch[web]
 python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --port 8000            # LoKI's I(Q) on the workspaces of ROOT; needs essinstruments[loki-app]
 python -m ess.batch.web ess.instruments.loki.app:LOKI ROOT --scicat staging.ess   # also the raw datasets of SciCat staging; needs essbatch[scicat] too
 python -m ess.instruments.loki.arrivals [FOLDER] --arrive 15    # LoKI's I(Q), samples arriving in a new folder
@@ -40,7 +40,6 @@ flowchart TD
     last_step["LastStep: the outcome of the last step of Follow"]
     page["Page, one per batch: the settings draft, submit errors, revision"]
     intake["Intake: row sources, Follow"]
-    writing["Writing, Publisher: export options, publishing"]
     manager["BatchManager"]
     batch["Batch"]
     browser -->|HTTP| api
@@ -49,13 +48,11 @@ flowchart TD
     pages --> intake
     pages --> manager
     pages --> last_step
-    pages --> writing
     page --> pages
     page --> last_step
     page --> intake
     page --> manager
     page --> batch
-    page --> writing
     intake --> manager
     manager -->|one per label| batch
 ```
@@ -64,15 +61,13 @@ Each piece of state has one owner, and only the owner writes it:
 
 | Owner | State | Lost when the server stops |
 |---|---|---|
-| the batch layer | batch tables, settings, headers, the batches that follow, export options, what was published | no: in the definitions |
+| the batch layer | batch tables, settings, headers, the batches that follow | no: in the definitions |
 | `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
-| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision | yes |
-| the browser | view, tab, selection, filter, sort, plot axes, the view of the results, the draft of the export options | yes |
+| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision, the outputs of each completed record as text | yes |
+| the browser | view, tab, selection, filter, sort, plot axes, the view of the results | yes |
 
-The browser holds the draft of the export options, but the server holds the settings draft.
-A partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
-A draft of the export options is lost at a reload or a change of batch.
+The server holds the settings draft: a partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
 
 ## How a request reaches the batch layer
 
@@ -224,7 +219,7 @@ So a click on a batch of the chain changes which batch is shown and keeps the ch
 The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
 The server sends the batches placed under each batch downstream of the batch shown (`Chain.placed`), and the page picks the path, so the chain is right when the page loads.
 An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
-It is no step of the chain downstream, has no caret and is in no menu of a caret, since it is no alternative to the batches placed with it.
+It is no step of the chain downstream, has no caret and is in no menu of a caret, since it is no alternative to the batches placed with it: the header shows it as a chip after its batch read (below).
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
@@ -232,11 +227,27 @@ The chain stays in the Batches view, so that a click returns to the batch, and i
 A title before a caret shortens to 3em and no further, so that the caret stays whole. The batches downstream go from the end of the chain. The batch shown shortens last: first its count of rows goes, then its title shortens.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
 A click on a batch, in the list, on the map or in the chain, shows its rows.
+After the chain, the header has a chip per export batch of the batch shown, with the count of its rows done, such as 5/9, and the control **+ Export**.
+A chip shows the title of its batch without the title of the batch read before it, such as "Files export 2" for "I(Q): Files export 2", and the whole title otherwise; so does the header of the export batch.
+**+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
+An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.
+The levels and the path downstream of the chain leave out export batches; an export batch shows the chain of its batch read, then its own chip, and no **+ Export**.
+More than three chips, or chips that do not fit beside the chain, fold into one menu **Exports n**: each export batch with its count, then the entries of **+ Export**, each after a "+". A chip ends its title in an ellipsis and keeps its count.
+In the list of batches, "Rows from" of an export batch states its method, such as "Files export of I(Q)".
+
+The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
+A row exported to SciCat has status `done` and is never exported again.
+Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
+A plain output (`export.plain_outputs`), of text, a number, or true or false, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
+For a spec without a view, the tab Result lists the outputs of the row selected, or of the newest, such as the files that an export wrote.
+The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
+
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
 The form "New batch" offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
 
 The document loads once.
 A change of batch (a click on a batch, a new batch, a removal, Back and Forward) runs `show` in `app.js`: it records the URL with `history.pushState` (after a removal `replaceState`; at Back and Forward the browser changed it), drops the state, and polls the new batch at once.
+After the removal of an export batch the page shows the batch it read, if that is still listed, else the root.
 `showPage` stores the view in the state of the entry of the history, so that Back after a click on a batch returns to the view left. A click on the batch shown adds an entry with the same URL.
 The grids stay and receive the rows and columns of the new batch.
 Two counters drop answers that arrive late: `changes` counts the changes of batch, and `sent[kind]` counts the requests of each kind, such as `api/plot`.
@@ -407,7 +418,7 @@ What blocks, opening a workspace, the end of the timer and the close of the clie
 - A server logs in to SciCat once, when it starts. Once the login expires, the file source of a SciCat workspace raises, and its pages say so, until the server starts again.
 - One `Batch` object per label. Another `Batch` of the page's label writes its whole batch table at each change, over that of the page.
 - One user. Two open pages of one batch show and edit the same state.
-- One lock for all pages. A request waits while a step of Follow runs on another batch, and while results are published, uploads included.
+- One lock for all pages. A request waits while a step of Follow runs on another batch.
 - A batch that cannot be shown, such as one whose table cannot be read, has no tab **Batch**, so the page cannot remove it. `essbatch remove` can, once the workspace is closed or the server is stopped.
 - The confirmations are the browser's dialogs (`confirm`).
 

@@ -59,9 +59,9 @@ class Writer:
     Parameters
     ----------
     name:
-        The name of the format, such as ``'nxcansas'``. Stored export options
-        (``ess.batch.definition.ExportOptions``) refer to the writer by this
-        name, so that the title may change.
+        The name of the format, such as ``'nxcansas'``. The stored settings of
+        an export batch refer to the writer by this name, so that the title
+        may change.
     title:
         The name of the format shown to a person, such as ``'NXcanSAS'``.
     description:
@@ -71,8 +71,8 @@ class Writer:
         picks them.
     write:
         Writes the files from the outputs by name and the metadata into a
-        folder. It must not create a folder inside it, since the publisher
-        uploads the files of the folder.
+        folder. It must not create a folder inside it, since an export to the
+        catalogue uploads the files of the folder.
     """
 
     name: str

@@ -49,10 +49,11 @@ A local workspace also gets a chain of two batches:
 - "Subtracted": a row per sample run whose I(Q) is done in "I(Q)", minus the I(Q)
   of the can that its cell can in "Runs" holds (:func:`~.batch.subtracted`).
 
-The tab "Export" writes I(Q) as NXcanSAS (:mod:`.writers`), and any output as
-scipp HDF5. The description of a result of "Subtracted" starts with
-``Sample 70004, can subtracted 70001``: the run of the sample and the run of its
-can.
+An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
+export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the
+download of results in the menu Files. The description of an export of
+"Subtracted" starts with ``Sample 70004, can subtracted 70001``: the run of the
+sample and the run of its can.
 
 ``essbatch`` makes the same batches on the workspace, and a beam centre for I(Q)
 to use. With runs of the folder, write two templates::

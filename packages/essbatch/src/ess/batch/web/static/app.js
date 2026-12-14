@@ -48,7 +48,6 @@ const view = {
   counts: null, // the counts of the rows of each batch, once counted
   map: null, // the map of the workflows, as last loaded
   columns: '', // the notes and the columns that the grid of the rows shows
-  publishing: false, // whether a publish request is in flight
 };
 let rows; // the Grid of the rows
 
@@ -230,6 +229,10 @@ function render(state) {
     }
     document.body.classList.remove('no-batch');
     document.body.inert = false;
+    if (settingsIfRejected === changes) {
+      settingsIfRejected = -1;
+      if (state.settings_problem) showTab('settings');
+    }
   }
   const named = [state.title, state.application].filter(Boolean);
   document.title = named.join(' · ');
@@ -242,7 +245,7 @@ function render(state) {
   renderChips(state.counts);
   if (old?.action.running && !state.action.running) {
     const ended = ['done', 'settings changed', 'failed', 'cancelled'].filter((s) => state.counts[s]).map((s) => `${state.counts[s]} ${s}`);
-    toast(`Reducing ended: ${ended.join(', ')}.`);
+    toast(`${VERBING[state.action.verb]} ended: ${ended.join(', ')}.`);
   }
   showColumns(state);
   // The first state of a batch replaces the rows of the batch before.
@@ -256,7 +259,7 @@ function render(state) {
   $('relist').querySelector('.label').hidden = !state.files_problem;
   renderSettings(state);
   renderBatch(state);
-  renderExport(state);
+  renderOutputsOf(state);
   renderSelection();
   if (view.tab === 'row') loadRow();
 }
@@ -277,8 +280,17 @@ function gridColumns(state) {
     // A column that the source fills stays a column: its rows are incomplete until their runs arrive.
     menu: (column) => (column.from_source ? [] : [{label: 'Make this a setting', action: () => makeSetting(column)}]),
   });
+  // An output of text or a number, such as the identity of a dataset that an export made.
+  const outputs = state.output_columns.map((column) => ({
+    title: column.title,
+    field: `outputs.${column.name}`,
+    minWidth: 120,
+    headerSort: false,
+    headerTooltip: column.description ?? '',
+    tooltip: (event, cell) => cell.getValue(),
+  }));
   return {
-    columns: [named, ...notes, ...cells, statusColumn, ...(state.export.catalogue ? [publishedColumn] : [])],
+    columns: [named, ...notes, ...cells, statusColumn, ...outputs],
     edits: Object.fromEntries([...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c])),
   };
 }
@@ -288,7 +300,9 @@ function gridColumns(state) {
 function showColumns(state) {
   // Options are not compared: an editor reads them when it opens (`current`).
   const shown = JSON.stringify(
-    [state.notes, state.columns].map((columns) => columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source])),
+    [state.notes, state.columns, state.output_columns].map((columns) =>
+      columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source]),
+    ),
   );
   if (shown === view.columns) return;
   const first = view.columns === '';
@@ -319,14 +333,14 @@ function build(state) {
   showTab(view.tab);
 }
 
-// Downloads the results of `rows` as a zip, after a confirmation if some are
-// outdated.
-function downloadResults(rows, name) {
+// Downloads the results of `rows` in `format` as a zip, after a confirmation
+// if some are outdated.
+function downloadResults(rows, format) {
   const done = rows.filter((row) => row.result);
   const old = done.filter((row) => row.result === 'outdated').length;
   const question = `${old} of the ${done.length} results are outdated: they may not match the settings, the cells or the workflow now. Download them anyway?`;
   if (old && !confirm(question)) return;
-  download('results.zip', name, {keys: done.map((row) => row.key)});
+  download('results.zip', `results-${format}.zip`, {keys: done.map((row) => row.key), format});
 }
 
 // `listed` comes with each state, or from api/batches on the page without a
@@ -364,6 +378,7 @@ async function countBatches() {
 // batch made without a row source.
 function rowsFrom(batch, batches) {
   if (!batch?.row_source) return [];
+  const source = batch.export ? EXPORTS[batch.export] : batch.row_source;
   const read = Object.values(batch.upstream).map((label) => {
     const upstream = batches.find((b) => b.label === label);
     if (!upstream) return 'a removed batch';
@@ -373,8 +388,11 @@ function rowsFrom(batch, batches) {
     };
     return h('a', {href: batchUrl(upstream.label), text: upstream.title, onclick: open});
   });
-  return [batch.row_source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
+  return [source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
+
+// What an export batch is, by its method, where its batch read is named.
+const EXPORTS = {files: 'Files export', catalogue: 'SciCat export'};
 
 // At most this many labels of batches shown are stored, the latest first.
 const RECENT = 50;
@@ -402,13 +420,13 @@ function latest(placed) {
   return placed.reduce((best, linked) => (rank(linked) < rank(best) ? linked : best));
 }
 
-// Drawn again only when the chain, a batch or the batches shown change, so
-// that a focused link stays. Downstream, each step is the batch placed under
-// the step before it that was shown latest.
+// Drawn again only when the chain, a batch, the batches shown or the export
+// methods change, so that a focused link stays. Downstream, each step is the
+// batch placed under the step before it that was shown latest.
 function renderChain(state) {
   const {chain, batches} = state;
   shownNow(state.label, batches);
-  const drawn = JSON.stringify([chain, batches, view.recent]);
+  const drawn = JSON.stringify([chain, batches, view.recent, state.export_methods]);
   if (drawn === $('chain').drawn) return;
   $('chain').drawn = drawn;
   const step = (...nodes) => h('li', {class: 'step'}, h('span', {class: 'arrow', 'aria-hidden': 'true', text: '→'}), ...nodes);
@@ -430,13 +448,96 @@ function renderChain(state) {
   shown.parentElement.querySelectorAll(':scope > li:not(#chain-shown)').forEach((li) => li.remove());
   shown.before(...upstream);
   shown.after(...downstream);
-  $('shown-batch').textContent = state.title;
+  $('shown-batch').textContent = chain.shown.chip || state.title;
   $('shown-proposal').replaceChildren(...proposalOf(chain.shown));
   const batch = batches.find((b) => b.label === state.label) ?? {title: state.title};
   shown.querySelector('button').title = chainTitle(batch, chain.shown, batches);
   const placedWith = $('shown-placed-with');
   placedWith.querySelectorAll(':scope > :not(.batch)').forEach((e) => e.remove());
   if (chain.shown.placed_with.length) placedWith.append(...placedWithMenu(placedWith, chain.shown, batches, state.title));
+  $('exports').drawn = {exports: chain.exports, methods: state.export_methods, batches};
+  drawExports();
+}
+
+// At most this many chips of export batches show in the header; more fold
+// into the menu "Exports n".
+const MAX_CHIPS = 3;
+
+// The export batches of the batch shown, and "+ Export": a chip per export
+// batch, unless there are more than MAX_CHIPS or the chips do not fit, which
+// fold into one menu. Drawn again when the window changes width, since the
+// chips may fit then.
+function drawExports() {
+  const box = $('exports');
+  if (!box.drawn) return;
+  const {exports, methods, batches} = box.drawn;
+  box.hidden = !exports.length && !methods.length;
+  box.classList.remove('folded');
+  if (exports.length > MAX_CHIPS || !drawChips(box, exports, methods, batches)) {
+    box.classList.add('folded');
+    box.replaceChildren(foldedExports(exports, methods, batches));
+  }
+}
+
+// Draws a chip per export batch and "+ Export" in `box`; whether every chip
+// fits whole.
+function drawChips(box, exports, methods, batches) {
+  const chips = exports.map((linked) => chainLink(linked, batches));
+  box.replaceChildren(...(chips.length ? [h('div', {class: 'export-chips'}, chips)] : []), ...exportMenu(methods));
+  const row = box.querySelector('.export-chips');
+  return !row || row.scrollWidth <= row.clientWidth + 1;
+}
+
+// The entries of "+ Export": a button per export method offered. `mark`
+// goes before each title where the menu holds other entries too.
+const exportEntries = (methods, mark = '') =>
+  methods.map(({method, title}) => h('button', {type: 'button', role: 'menuitem', 'data-export': method, text: mark + title, onclick: () => makeExport(method)}));
+
+// A control of the header that opens a menu of `items`.
+function headerMenu(className, label, items) {
+  const menu = h(
+    'div',
+    {class: `menu ${className}`},
+    h('button', {type: 'button', class: 'link menu-button', 'aria-haspopup': 'true', onclick: () => openMenu(menu)}, label, h('span', {class: 'caret', 'aria-hidden': 'true', text: '▾'})),
+    h('div', {class: 'menu-items', role: 'menu', hidden: true}, items),
+  );
+  return menu;
+}
+
+// The control "+ Export ▾": a menu of the export methods offered, none if
+// there is none.
+const exportMenu = (methods) => (methods.length ? [headerMenu('export-menu', '+ Export', exportEntries(methods))] : []);
+
+// The control "Exports n ▾": a menu of every export batch, its title and how
+// many of its rows are done, then the entries of "+ Export".
+function foldedExports(exports, methods, batches) {
+  const links = exports.map((linked) => {
+    const link = chainLink(linked, batches);
+    link.setAttribute('role', 'menuitem');
+    return link;
+  });
+  const entries = exportEntries(methods, '+ ');
+  const separator = links.length && entries.length ? [h('div', {class: 'menu-separator', role: 'separator'})] : [];
+  return headerMenu('exports-menu', `Exports ${exports.length} `, [...links, ...separator, ...entries]);
+}
+
+window.addEventListener('resize', () => {
+  const box = $('exports');
+  // An open menu stays as it is until it closes.
+  if (!box.querySelector('.menu-items:not([hidden])')) drawExports();
+});
+
+// Makes the export batch of the batch shown by `method`, and shows it: in
+// the tab Settings if its settings are rejected, such as without an owner.
+let settingsIfRejected = -1; // the change of batch after which to check
+async function makeExport(method) {
+  document.querySelectorAll('.menu-items').forEach((m) => (m.hidden = true));
+  const page = here;
+  const made = await queued(() => request('exports', {body: {method}, page}));
+  if (!made || page !== here) return;
+  const shown = show(batchUrl(made.label), 'rows', 'pushState');
+  settingsIfRejected = changes;
+  await shown;
 }
 
 // The tooltip of a batch of the chain: its title, workflow and row source.
@@ -451,14 +552,17 @@ const proposalOf = (linked) => (linked.proposal ? [h('span', {'aria-hidden': 'tr
 
 // A link of the chain that shows the batch, as a click in the list does; a
 // label without a batch is a batch read that was removed, and no link.
+// An export batch shows its chip, and how many of its rows are done.
 function chainLink(linked, batches) {
   const batch = batches.find((b) => b.label === linked.label);
   if (!batch) return h('span', {class: 'link removed', text: 'a removed batch', title: `The batch ${linked.label} was removed.`});
   const proposal = proposalOf(linked);
+  const exported = linked.exported && h('span', {class: 'n', text: `${linked.exported[0]}/${linked.exported[1]}`, title: `${linked.exported[0]} of ${count(linked.exported[1])} exported`});
   return h(
     'a',
-    {class: 'link', href: batchUrl(batch.label), title: chainTitle(batch, linked, batches), onclick: onChoose(() => choose(batch.label))},
-    h('span', {class: 'batch-title', text: batch.title}),
+    {class: `link${linked.export ? ' export' : ''}`, href: batchUrl(batch.label), title: chainTitle(batch, linked, batches), onclick: onChoose(() => choose(batch.label))},
+    h('span', {class: 'batch-title', text: linked.chip || batch.title}),
+    exported,
     proposal.length > 0 && h('span', {class: 'proposal'}, ' ', proposal),
   );
 }
@@ -597,8 +701,6 @@ async function show(url, page, how) {
   $('toast').hidden = true;
   $('batch-form').shown = null;
   $('batch-problem').textContent = '';
-  $('export-form').shown = null;
-  $('export-problem').textContent = '';
   showPage(page ?? view.page);
   drawBatches();
   if (shownLabel()) poll();
@@ -977,14 +1079,22 @@ async function makeSetting(column) {
   dialog.showModal();
 }
 
+// The verb of the primary button, as a running action shows it.
+const VERBING = {Reduce: 'Reducing', Export: 'Exporting'};
+
+// The verb of the primary button of the batch shown as the page says that a
+// row went through it: "reduced" or "exported".
+const verbed = () => ({Reduce: 'reduced', Export: 'exported'})[view.state.action.verb];
+
 // The reduce button, its menu, and the badges of the Settings tab.
 function renderAction(action, settingsChanged) {
   const button = $('reduce');
   const running = action.progress !== null;
   const [finished, started] = action.progress ?? [0, 0];
   button.querySelector('.label').textContent = running
-    ? `Reducing: ${finished} of ${started} done`
+    ? `${VERBING[action.verb]}: ${finished} of ${started} done`
     : action.label;
+  document.querySelectorAll('.verb').forEach((word) => (word.textContent = action.verb));
   button.querySelector('.bar').style.width = running ? `${(100 * finished) / started}%` : '0';
   button.classList.toggle('running', running);
   button.disabled = running || action.remaining === 0 || Boolean(action.blocked);
@@ -1058,7 +1168,7 @@ function renderSubmitErrors(errors) {
     return;
   }
   if (key === view.dismissed || key === shownMessage) return;
-  showMessage('Nothing was reduced.', errors.map((e) => e.text), key);
+  showMessage(`Nothing was ${verbed()}.`, errors.map((e) => e.text), key);
 }
 
 function renderFollow(follow) {
@@ -1096,9 +1206,18 @@ function showAddRow() {
 
 function startFollowing() {
   const {title, follow} = view.state;
-  const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and its rows not reduced yet are reduced.`;
+  const done = exportMethodOf(view.state) === 'catalogue'
+    ? `its rows not exported yet and the rows that arrive are exported to SciCat. ${NOT_REMOVED}`
+    : `its rows not ${verbed()} yet are ${verbed()}.`;
+  const question = `Follow? Every ${follow.interval} s, the rows of the source that arrive are added to "${title}", and ${done}`;
   if (confirm(question)) act('follow');
 }
+
+const NOT_REMOVED = 'A dataset cannot be removed from this page.';
+
+// Whether to go on with an action that reduces `n` rows: always, except on an
+// export batch to SciCat, which asks first, since a dataset stays.
+const confirmedUpload = (n) => exportMethodOf(view.state) !== 'catalogue' || confirm(`Export ${count(n)} to SciCat? ${NOT_REMOVED}`);
 
 function stopFollowing() {
   const question = `Stop following? Rows that arrive later are then added to "${view.state.title}" only when it follows again, or with "Add rows from the source".`;
@@ -1164,6 +1283,31 @@ function renderBatch(state) {
   form.elements.description.value = header.description;
 }
 
+// What the tab "Batch" says of the outputs of the batch shown: an export
+// batch offers no "Clear outputs", since its outputs are what it exported.
+function renderOutputsOf(state) {
+  const method = exportMethodOf(state);
+  $('clear-batch').hidden = Boolean(method);
+  $('remove-clear-choice').hidden = Boolean(method);
+  $('clear-hint').textContent = method ? `Its outputs are not cleared: ${KEPT[method](state.label)}.` : 'Deletes the outputs of every row, to free disk space. The rows stay.';
+  $('remove-hint').textContent = method ? REMOVED[method](state.label) : 'The results of the batch stay in the workspace, unless you clear them too.';
+}
+
+// The export method of the batch shown; none if it is no export batch.
+const exportMethodOf = (state) => state.batches.find((b) => b.label === state.label)?.export;
+
+// Why the outputs of an export batch are not cleared, by its method.
+const KEPT = {
+  files: (label) => `they are the files it exported, in exports/${label}; removing the batch deletes them`,
+  catalogue: () => 'they are the datasets it exported, which stay in SciCat',
+};
+
+// What removing an export batch does to what it exported, by its method.
+const REMOVED = {
+  files: (label) => `The files it exported, in exports/${label}, are deleted.`,
+  catalogue: () => 'The datasets it exported stay in SciCat.',
+};
+
 function saveBatch(event) {
   event.preventDefault();
   const say = (text) => ($('batch-problem').textContent = text);
@@ -1171,19 +1315,25 @@ function saveBatch(event) {
   act('batch', headerOf($('batch-form')), say);
 }
 
-// Removes this batch, and its outputs if ticked, then shows the root in its
-// place in the history.
+// Removes this batch, and its outputs if ticked, then shows in its place in
+// the history the batch it read if it is an export batch, else the root.
 async function removeBatch() {
-  const clear = $('remove-clear').checked;
-  const results = clear
-    ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
-    : 'Its results stay in the workspace.';
-  const question = `Remove the batch "${view.state.title}"? Its title, description, settings, export options and table are removed. ${results}`;
+  const {state} = view;
+  const method = exportMethodOf(state);
+  const clear = !method && $('remove-clear').checked;
+  const results = method
+    ? REMOVED[method](state.label)
+    : clear
+      ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
+      : 'Its results stay in the workspace.';
+  const question = `Remove the batch "${state.title}"? Its title, description, settings and table are removed. ${results}`;
   if (!confirm(question)) return;
+  const read = method && Object.values(state.batches.find((b) => b.label === state.label).upstream)[0];
+  const next = read && state.batches.some((b) => b.label === read) ? batchUrl(read) : root();
   const [page, at] = [here, changes];
   const done = await queued(() => request('batch/remove', {body: {clear}, page}));
   if (!done || at !== changes) return;
-  await show(root(), null, 'replaceState');
+  await show(next, null, 'replaceState');
   toast(done.notice);
 }
 
@@ -1198,7 +1348,7 @@ function clearOutputs(keys) {
 // Clears the outputs of every batch of the workspace, an action of the
 // workspace. The page of a batch then refreshes its state.
 function clearAll() {
-  if (!confirm(`Clear the outputs of every batch, removed ones too, to free disk space? ${REDUCED_AGAIN}`)) return;
+  if (!confirm(`Clear the outputs of every batch, removed ones too, to free disk space? The outputs of an export batch stay, since they are what it exported. ${REDUCED_AGAIN}`)) return;
   queued(async () => {
     const done = await request('outputs/clear', {body: {}});
     if (!done) return;
@@ -1219,190 +1369,49 @@ function renderSelection() {
   const n = view.selected.length;
   $('selection').textContent = n ? `${n} selected` : '';
   $('remove').hidden = n === 0;
-  $('clear').hidden = n === 0;
+  $('clear').hidden = n === 0 || Boolean(exportMethodOf(view.state));
   $('n-selected').textContent = n;
   document.querySelector('[data-reduce="selected"]').disabled = n === 0 || Boolean(view.state.action.blocked);
   renderResultFiles();
-  renderPublishButton();
   renderPlot();
 }
 
-// The downloads of results use the export options in force, so they are
-// disabled while the Export form holds a change.
+// The entries "Download results as ..." of the menu Files, one per format:
+// the results of the rows selected, else of all rows.
 function renderResultFiles() {
-  const done = view.state.rows.filter((row) => row.result);
-  const doneSelected = selectedRows().filter((row) => row.result);
-  const said = (rows) => {
-    const old = rows.filter((row) => row.result === 'outdated').length;
-    return old ? `${rows.length}, ${old} outdated` : String(rows.length);
-  };
-  $('n-results-selected').textContent = said(doneSelected);
-  $('n-results-all').textContent = said(done);
-  const held = exportChanged() ? 'Apply or discard the changes of the form first.' : view.state.export.problem;
-  for (const [name, results] of [['results-selected', doneSelected], ['results-all', done]]) {
-    document.querySelector(`[data-file="${name}"]`).disabled = Boolean(held) || results.length === 0;
-  }
-  $('download-hint').textContent = held || (done.length ? '' : 'No row has a result yet.');
-  $('download-hint').hidden = !$('download-hint').textContent;
-}
-
-// The export
-
-const publishedColumn = {
-  title: 'Published',
-  field: 'published',
-  width: 100,
-  headerSort: false,
-  tooltip: (event, cell) => cell.getValue(),
-};
-
-// The tab "Export": the options by which results are downloaded and, with a
-// catalogue, published. The form holds changes until Apply, as the settings
-// form does, but in the browser: the server holds one page per batch for
-// every browser, so a draft on the server would be shared. New options from the server refill
-// the inputs only if they hold no change, so that typed values stay.
-function renderExport(state) {
-  $('publishing').hidden = !state.export.catalogue;
-  $('export-template-field').hidden = !state.export.description_template;
-  $('export-template').value = state.export.description_template;
-  const form = $('export-form');
-  const shown = JSON.stringify(state.export);
-  if (shown === form.shown) {
-    renderExportDraft();
-    return;
-  }
-  const held = form.shown != null && exportChanged(JSON.parse(form.shown).options);
-  form.shown = shown;
-  if (!held) fillExport(state.export);
-  else renderExportDraft();
-}
-
-function fillExport({options: given, formats, outputs}) {
-  $('export-format').replaceChildren(...formats.map((f) => h('option', {value: f.name}, f.title)));
-  $('export-outputs').replaceChildren(
-    ...outputs.map((o) => h('label', {}, h('input', {type: 'checkbox', name: 'outputs', value: o.name, checked: given.outputs.includes(o.name)}), ` ${o.title}`)),
+  const rows = view.selected.length ? selectedRows() : view.state.rows;
+  const done = rows.filter((row) => row.result);
+  const old = done.filter((row) => row.result === 'outdated').length;
+  const which = view.selected.length ? 'selected' : 'all';
+  const said = `${done.length} ${which}${old ? `, ${old} outdated` : ''}`;
+  const formats = view.state.downloads;
+  $('results-heading').hidden = !formats.length;
+  $('results-downloads').replaceChildren(
+    ...formats.map((format) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          'data-format': format.name,
+          title: format.description,
+          disabled: done.length === 0,
+          onclick: () => {
+            $('files').querySelector('.menu-items').hidden = true;
+            downloadResults(rows, format.name);
+          },
+        },
+        `Download results as ${format.title} `,
+        h('small', {text: said}),
+      ),
+    ),
   );
-  const {elements} = $('export-form');
-  elements.format.value = given.format;
-  elements.name.value = given.name;
-  elements.description.value = given.description;
-  elements.keywords.value = given.keywords.join(', ');
-  elements.owner.value = given.owner;
-  elements.contact_email.value = given.contact_email;
-  renderExportDraft();
 }
 
-// The inputs of the Export form, as the body of export/form.
-function exportForm() {
-  const {elements} = $('export-form');
-  return {
-    format: elements.format.value,
-    outputs: [...document.querySelectorAll('#export-outputs input:checked')].map((i) => i.value),
-    name: elements.name.value,
-    description: elements.description.value,
-    keywords: elements.keywords.value.split(','),
-    owner: elements.owner.value,
-    contact_email: elements.contact_email.value,
-  };
-}
-
-// A form in a canonical text, the same from the server and from the inputs:
-// without the spaces around each text, the line ends of a textarea, empty
-// keywords, or the order of the outputs.
-function normal(form) {
-  const text = (value) => value.replace(/\r\n/g, '\n').trim();
-  return JSON.stringify([
-    form.format,
-    [...form.outputs].sort(),
-    text(form.name),
-    text(form.description),
-    form.keywords.map(text).filter(Boolean),
-    text(form.owner),
-    text(form.contact_email),
-  ]);
-}
-
-// Whether the inputs differ from `form`, by default the export options in
-// force. A format missing from the select compares as none, as the select
-// shows it.
-function exportChanged(form = view.state?.export.options) {
-  if (!form) return false;
-  const known = view.state.export.formats.some((f) => f.name === form.format);
-  return normal(exportForm()) !== normal(known ? form : {...form, format: ''});
-}
-
-// A format with outputs of its own (`format.outputs`) ignores the outputs
-// chosen, so the choice is hidden.
-function renderExportDraft() {
-  renderDraft($('export-draft'), exportChanged(), view.state.export.problem);
-  const format = view.state.export.formats.find((f) => f.name === $('export-format').value);
-  $('export-outputs-field').hidden = format?.outputs != null;
-  $('export-format-description').textContent = format?.description ?? '';
-  renderResultFiles();
-  renderPublishButton();
-}
-
-// The bar above the Settings and the Export form: whether the form holds a
-// change not applied, and `said`, such as why the form is invalid.
+// The bar above the Settings: whether the form holds a change not applied,
+// and `said`, such as why the form is invalid.
 function renderDraft(bar, changed, said) {
   bar.classList.toggle('changed', changed);
   bar.querySelector('.settings-bar-state').textContent = changed ? `Changed, not applied yet. ${said}`.trim() : said || 'No change to apply.';
-}
-
-function toPublish() {
-  return selectedRows().filter((row) => row.publishable);
-}
-
-// Why Publish is disabled, or '' if it is enabled.
-function publishBlocked() {
-  const {problem, unpublishable} = view.state.export;
-  if (view.publishing) return 'Publishing…';
-  if (exportChanged()) return 'Apply or discard the changes of the form first.';
-  if (problem) return problem;
-  if (unpublishable) return unpublishable;
-  if (!toPublish().length) return 'Select rows that are done or settings changed and not published.';
-  return '';
-}
-
-function renderPublishButton() {
-  if (!view.state.export.catalogue) return;
-  const n = toPublish().length;
-  const blocked = publishBlocked();
-  $('publish').disabled = Boolean(blocked);
-  $('publish').textContent = n ? `Publish ${n} selected` : 'Publish';
-  const skipped = view.selected.length - n;
-  $('publish-hint').textContent = blocked || (skipped ? `Leaves out ${count(skipped)} selected: a row is published once, and only if it is done or settings changed.` : '');
-  $('publish-hint').hidden = !$('publish-hint').textContent;
-}
-
-function sayExport(text) {
-  $('export-problem').textContent = text;
-}
-
-function applyExport(event) {
-  event.preventDefault();
-  sayExport('');
-  act('export/form', exportForm(), sayExport);
-}
-
-function discardExport() {
-  sayExport('');
-  fillExport(view.state.export);
-}
-
-// The button stays disabled until the response, so that a second click does
-// not publish a result twice.
-async function publish() {
-  const keys = toPublish().map((row) => row.key);
-  if (!confirm(`Publish ${keys.length} result${keys.length === 1 ? '' : 's'} to the catalogue? A dataset cannot be removed from this page.`)) return;
-  view.publishing = true;
-  renderPublishButton();
-  try {
-    await act('publish', {keys});
-  } finally {
-    view.publishing = false;
-    if (view.state) renderPublishButton();
-  }
 }
 
 // The result
@@ -1494,11 +1503,12 @@ async function renderPlot() {
   view.plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, kind, colors, row} = answer;
+  const {figures, note, kind, colors, row, outputs} = answer;
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
-  view.legend = {colors, row};
+  // The outputs of a row name it in the title, not in a legend.
+  view.legend = {colors, row: outputs.length ? null : row};
   renderLegend();
   const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
@@ -1508,10 +1518,11 @@ async function renderPlot() {
     : n
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
-  if (!first) $('plot-title').textContent = 'Results';
+  if (!first) $('plot-title').textContent = one && outputs.length ? one.name : 'Results';
+  renderOutputs(outputs);
   document.querySelector('.axes').hidden = !first || !curves;
   $('plot-note').textContent = first ? note : '';
-  $('plot-empty').hidden = Boolean(first);
+  $('plot-empty').hidden = Boolean(first) || outputs.length > 0;
   $('plot').hidden = !first;
   if (!first) {
     $('plot-empty').textContent = note;
@@ -1531,6 +1542,19 @@ async function renderPlot() {
     xaxis: axis(figure.layout.xaxis, scale(figure, 'x')),
     yaxis: axis(figure.layout.yaxis, scale(figure, 'y')),
   }));
+}
+
+// The outputs of one row of a spec without a view, such as the files that an
+// export wrote: a term per output, a line per item of a list.
+function renderOutputs(outputs) {
+  const list = $('plot-outputs');
+  list.hidden = !outputs.length;
+  list.replaceChildren(
+    ...outputs.flatMap(([title, text]) => [
+      h('dt', {text: title}),
+      h('dd', {}, ...text.split('\n').map((line) => h('div', {text: line}))),
+    ]),
+  );
 }
 
 // The legend. For a view that draws a curve per row: a line per row, with the
@@ -1585,7 +1609,7 @@ async function loadRow() {
     view.detail = '';
     const text = view.selected.length > 1
       ? 'Select only one row to see its details.'
-      : 'Select a row to see what it was reduced with, or why it failed.';
+      : `Select a row to see what it was ${verbed()} with, or why it failed.`;
     pane.replaceChildren(h('div', {class: 'empty', text}));
     return;
   }
@@ -1621,14 +1645,14 @@ function renderRow(detail) {
       ? h(
           'section',
           {class: 'reduced-with'},
-          h('h3', {text: `${tried ? 'Tried' : 'Reduced'} on ${when(detail.created)} with`}),
+          h('h3', {text: `${tried ? 'Tried' : capitalized(verbed())} on ${when(detail.created)} with`}),
           detail.differs.length > 0 &&
             h('p', {class: 'hint differs', text: `Differs from what the row takes now in ${detail.differs.map((n) => settingsNames[n] ?? n).join(', ')}.`}),
           summary(detail.reduced_with, detail.differs),
           detail.differs.length > 0 &&
             h('button', {type: 'button', text: 'Put these settings in the form', onclick: useSettings}),
         )
-      : !row.record && h('p', {class: 'hint', text: 'Not reduced yet.'}),
+      : !row.record && h('p', {class: 'hint', text: `Not ${verbed()} yet.`}),
   ];
   const pane = $('tab-row');
   const focused = pane.contains(document.activeElement) && document.activeElement.textContent;
@@ -1677,7 +1701,7 @@ function showPage(page, chosen = true) {
   else rows?.built.then(() => rows.table.redraw());
 }
 
-const TABS = ['settings', 'result', 'row', 'export', 'batch'];
+const TABS = ['settings', 'result', 'row', 'batch'];
 
 function showTab(name) {
   // A tab stored before a rename, such as `output`, has no pane.
@@ -1692,18 +1716,25 @@ function showTab(name) {
 
 function reduceSettingsChanged() {
   const n = view.state.action.settings_changed;
-  const question = `Reduce the ${count(n)} with changed settings again, with the settings now?`;
-  if (confirm(question)) act('reduce', {which: 'settings changed'});
+  const question = `${view.state.action.verb} the ${count(n)} with changed settings again, with the settings now?`;
+  if (exportMethodOf(view.state) === 'catalogue' ? confirmedUpload(n) : confirm(question)) act('reduce', {which: 'settings changed'});
+}
+
+// The number of rows that each entry of the menu of the primary button reduces.
+function toReduce(which) {
+  const {action} = view.state;
+  return {remaining: action.remaining, all: action.again, selected: view.selected.length}[which];
 }
 
 function wire() {
-  $('reduce').onclick = () => act('reduce', {which: 'remaining'});
+  $('reduce').onclick = () => confirmedUpload(view.state.action.remaining) && act('reduce', {which: 'remaining'});
   $('reduce-more').onclick = () => openMenu($('reduce-split'));
   document.querySelectorAll('[data-reduce]').forEach((item) => {
     item.onclick = () => {
       $('reduce-split').querySelector('.menu-items').hidden = true;
-      if (item.dataset.reduce === 'settings changed') reduceSettingsChanged();
-      else act('reduce', {which: item.dataset.reduce, keys: view.selected});
+      const which = item.dataset.reduce;
+      if (which === 'settings changed') reduceSettingsChanged();
+      else if (confirmedUpload(toReduce(which))) act('reduce', {which, keys: view.selected});
     };
   });
   $('cancel').onclick = () => act('cancel');
@@ -1735,15 +1766,6 @@ function wire() {
   newBatch.querySelector('[data-cancel]').onclick = closeNewBatch;
   newBatch.addEventListener('keydown', (event) => event.key === 'Escape' && closeNewBatch());
   $('batch-form').onsubmit = saveBatch;
-  $('export-form').onsubmit = applyExport;
-  $('export-form').oninput = () => {
-    sayExport('');
-    renderExportDraft();
-  };
-  $('export-discard').onclick = discardExport;
-  $('publish').onclick = publish;
-  document.querySelector('[data-file="results-selected"]').onclick = () => downloadResults(selectedRows(), 'results-selected.zip');
-  document.querySelector('[data-file="results-all"]').onclick = () => downloadResults(view.state.rows, 'results-all.zip');
   $('remove-batch').onclick = removeBatch;
   $('remove').onclick = () => act('rows/remove', {keys: view.selected});
   $('clear').onclick = () => clearOutputs(view.selected);

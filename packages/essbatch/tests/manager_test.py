@@ -360,6 +360,20 @@ def test_a_batch_removed_is_gone_with_its_definitions_and_its_records_stay(
         manager.batch(label)
 
 
+def test_removing_a_batch_deletes_what_earlier_versions_stored_of_it(
+    manager: BatchManager, definitions: FolderDefinitions
+) -> None:
+    label = manager.create('plain', title='Morning').label
+    for part in ('output_options', 'publish'):
+        definitions.save(('labels', label, part), {'from': 'an earlier version'})
+
+    manager.remove(label)
+
+    assert definitions.labels() == []
+    for part in ('output_options', 'publish'):
+        assert definitions.load(('labels', label, part), dict) is None
+
+
 def test_clearing_the_workspace_takes_the_records_of_a_removed_batch(
     intake: Intake, client: Client, sample: Measure
 ) -> None:

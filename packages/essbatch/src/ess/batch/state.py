@@ -124,10 +124,13 @@ class RowState:
         changed since: the row needs reducing either way, and so does a
         cleared one. A completed result
         that was not compared, as while the settings are rejected, shows
-        ``outdated``: it cannot be told to match them.
+        ``outdated``: it cannot be told to match them. A :attr:`final` row
+        is ``done``, whatever changed since.
         """
         if self.record_status is Status.PENDING:
             return 'running'
+        if self.final:
+            return 'done'
         if self.problems:
             return 'incomplete'
         if self.record_status is None:
@@ -409,12 +412,3 @@ def not_reduced(states: Mapping[str, RowState]) -> list[str]:
     ``changed`` is not read, so ``states`` may be compared or not.
     """
     return [k for k in ready(states) if states[k].record is None]
-
-
-def publishable(states: Mapping[str, RowState]) -> list[str]:
-    """The rows whose result may be published: ``done`` or ``settings changed``."""
-    return [
-        k
-        for k, s in states.items()
-        if s.status in ('done', 'settings changed') and s.record is not None
-    ]

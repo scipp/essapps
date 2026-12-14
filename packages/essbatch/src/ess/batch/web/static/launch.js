@@ -83,7 +83,7 @@ async function removeWorkspace(event, {name, title}) {
   event.stopPropagation(); // not a click on the row
   const question =
     `Remove the workspace "${title}"? Its folder is deleted: the batches, the history and the stored outputs, ` +
-    'including the history of the datasets published to SciCat. The datasets stay in SciCat.';
+    'including the history of the datasets exported to SciCat. The datasets stay in SciCat.';
   if (confirm(question)) await act(name, 'remove');
 }
 

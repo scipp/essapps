@@ -9,9 +9,9 @@ results of a batch (:func:`export_source`), and a binding per method that
 receives its record (:class:`FilesExport`, :class:`CatalogueExport`).
 :func:`create_export` makes an export batch.
 
-:func:`export_table` writes a folder per row by a :data:`RowWriter`, by the
-export options of the batch (:meth:`.writing.Writing.by_options`), or with one
-writer (:func:`by_writer`), such as scipp HDF5 for a table of no batch.
+:func:`export_table` writes a folder per row by a :data:`RowWriter`, such as
+one writer (:func:`by_writer`): what the page downloads and ``essbatch export``
+writes, outside any export batch.
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ import re
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args, get_origin
 
 import pandas as pd
 import scipp as sc
@@ -133,27 +133,27 @@ type ExportMethod = Literal['files', 'catalogue']
 
 EXPORT_METHODS: tuple[ExportMethod, ...] = ('files', 'catalogue')
 
-ROW_PLACEHOLDERS = ('row', 'key')
-"""The placeholders of the dataset name of an export: the row and its key."""
+ROW_PLACEHOLDERS = ('name', 'key')
+"""The placeholders of the dataset name of an export: the row's name and key."""
 
 
 class FilesExported(BaseModel):
     """The outputs of a files export: the folder, and the names of its files."""
 
-    folder: str
-    files: list[str]
+    folder: str = Field(title='Folder')
+    files: list[str] = Field(title='Files')
 
 
 class CatalogueExported(BaseModel):
     """The output of a catalogue export: the identity of the dataset."""
 
-    pid: str
+    pid: str = Field(title='Dataset')
 
 
 def _dataset_name(name: str) -> str:
     """``name`` if its placeholders are those of :data:`ROW_PLACEHOLDERS`."""
     if bad := [p for p in placeholders(name) if p not in ROW_PLACEHOLDERS]:
-        raise ValueError(f'a name may hold {{row}} and {{key}}, not {{{bad[0]}}}')
+        raise ValueError(f'a name may hold {{name}} and {{key}}, not {{{bad[0]}}}')
     if not name.strip():
         raise ValueError('a name is not empty')
     return name
@@ -177,16 +177,36 @@ def export_method(spec: WorkflowSpec[Any, Any]) -> ExportMethod | None:
 
 
 def is_export_spec(spec: WorkflowSpec[Any, Any]) -> bool:
-    """Whether ``spec`` is an export spec, which an application does not write."""
+    """
+    Whether ``spec`` is an export spec, which an application does not write.
+
+    The records of an export spec are never cleared: their outputs are what
+    was exported (:func:`not_cleared`).
+    """
     return export_method(spec) is not None
 
 
 def runs_once(spec: WorkflowSpec[Any, Any]) -> bool:
     """
-    Whether a row of a batch of ``spec`` is reduced once, and its records are
-    never cleared: a catalogue export spec, since a dataset is not replaced.
+    Whether a row of a batch of ``spec`` is reduced once: a catalogue export
+    spec, since a dataset is not replaced.
     """
     return export_method(spec) == 'catalogue'
+
+
+def not_cleared(method: ExportMethod, label: str) -> str:
+    """
+    Why the outputs of the export batch ``label`` are not cleared::
+
+        its outputs are the files it exported, in exports/x; removing the batch
+        deletes them
+    """
+    if method == 'files':
+        return (
+            f'its outputs are the files it exported, in exports/{label}; '
+            'removing the batch deletes them'
+        )
+    return 'its outputs are the datasets it exported, which stay in SciCat'
 
 
 def exported_output(spec: WorkflowSpec[Any, Any]) -> str | None:
@@ -241,9 +261,9 @@ def export_spec(
     contact: Any = (Annotated[str, Field(min_length=1)], ...) if required else (str, '')
     fields: dict[str, Any] = {
         'result': (Referenced[tp], Field(title='Result')),
-        'row': (str, Field(title='Row')),
+        'name': (str, Field(default='', title='Name')),
         'about': (str, Field(default='', title='About')),
-        'dataset_name': (DatasetName, Field(default='{row}', title='Dataset name')),
+        'dataset_name': (DatasetName, Field(default='{name}', title='Dataset name')),
         'description': (str, ''),
         'format': (Annotated[str, OneOf(tuple(formats))], formats[0]),
         'outputs': (list[Annotated[str, OneOf(outputs)]], list(outputs)),
@@ -274,13 +294,14 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     keyed alike, which refers to the result of the row if its status is
     ``done`` or ``settings changed``.
 
-    It fills ``result``, ``row``, the note ``name`` of the row read or else
-    its key, and ``about``: ``template`` filled per row with ``{title}``, the
-    title of the batch read, ``{name}``, ``{key}``, and the columns of the
-    batch read, each cell as text. Without ``template``, ``about`` is empty.
-    A batch that lacks a column of ``template`` cannot be read
-    (:func:`~.source.unreadable`). ``{title}`` is empty where the frame of the
-    batch read has no title, as outside :class:`~.intake.Intake`.
+    It fills ``result``; ``name``, the note ``name`` of the row read, empty
+    if it has none; and ``about``: ``template`` filled per row with
+    ``{title}``, the title of the batch read, ``{name}``, the name of the row
+    read or else its key, ``{key}``, and the columns of the batch read, each
+    cell as text. Without ``template``, ``about`` is empty. A batch that lacks
+    a column of ``template`` cannot be read (:func:`~.source.unreadable`).
+    ``{title}`` is empty where the frame of the batch read has no title, as
+    outside :class:`~.intake.Intake`.
 
     Raises ``ValueError`` if ``spec`` cannot be exported
     (:func:`exported_output`), or if ``template`` has a placeholder that is
@@ -305,25 +326,22 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     )
     fills: dict[str, Any] = {
         'result': (Referenced[tp], ...),
-        'row': (str, ...),
+        'name': (str, ...),
         'about': (str, ...),
     }
 
     def rows(results: pd.DataFrame) -> pd.DataFrame:
-        names = [
-            key if pd.isna(name) or not str(name) else str(name)
-            for key, name in results['name'].items()
-        ]
+        names = ['' if pd.isna(name) else str(name) for name in results['name']]
         title = results.attrs.get('title', '')
         about = [
             template.format_map(
                 {c: cell_text(results.at[key, c]) for c in columns}
-                | {'title': title, 'name': name, 'key': key}
+                | {'title': title, 'name': name or key, 'key': key}
             )
             for key, name in zip(results.index, names, strict=True)
         ]
         return pd.DataFrame(
-            {'result': results['result'], 'row': names, 'about': about},
+            {'result': results['result'], 'name': names, 'about': about},
             index=results.index,
         )
 
@@ -338,7 +356,7 @@ def export_source(spec: WorkflowSpec[Any, Any], template: str = '') -> RowSource
     )
 
 
-_FILLED = ('result', 'row', 'about')
+_FILLED = ('result', 'name', 'about')
 """The parameters of an export spec that its row source fills."""
 
 
@@ -370,7 +388,9 @@ def _write_result(
     key = record.member or result.member or result.id
     texts = (params['about'], params['description'])
     metadata = DatasetMetadata(
-        name=params['dataset_name'].format_map({'row': params['row'], 'key': key}),
+        name=params['dataset_name'].format_map(
+            {'name': params['name'] or key, 'key': key}
+        ),
         owner=params['owner'],
         contact_email=params['contact_email'],
         description='\n\n'.join(t for t in texts if t),
@@ -518,7 +538,7 @@ def _published(record: Record, client: Client, result: str) -> str | None:
         if status is Status.COMPLETED:
             if 'pid' not in client.readable([other])[0]:
                 return 'a dataset'
-            return _plain(client.output(other, 'pid'))
+            return output_text(client.output(other, 'pid'))
     return None
 
 
@@ -529,14 +549,49 @@ def _record_of(reference: Any) -> str | None:
     return getattr(reference, 'record', None)
 
 
-def _plain(value: Any) -> str:
+def output_text(value: Any) -> str:
     """
-    ``value`` as text. An output of a record of a spec no longer bound reads
-    as a ``DataGroup`` of its value.
+    An output ``value`` as text: a list as one item per line. An output of a
+    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
     """
     if isinstance(value, sc.DataGroup) and 'value' in value:
-        return str(value['value'])
+        value = value['value']
+    if isinstance(value, list | tuple):
+        return '\n'.join(str(v) for v in value)
     return str(value)
+
+
+_PLAIN = (str, int, float, bool)
+
+
+def plain_outputs(
+    spec: WorkflowSpec[Any, Any], *, lists: bool = False
+) -> tuple[str, ...]:
+    """
+    The plain outputs of ``spec``: its outputs of text, a number, or true or
+    false, such as the ``pid`` of a catalogue export, which a column can show.
+    With ``lists``, also those of a list of such, such as the ``files`` of a
+    files export.
+    """
+    names = []
+    for name, info in spec.outputs.model_fields.items():
+        tp, _ = field_types.optional(info.annotation)
+        if tp in _PLAIN or (
+            lists and get_origin(tp) is list and get_args(tp)[0] in _PLAIN
+        ):
+            names.append(name)
+    return tuple(names)
+
+
+def output_texts(
+    client: Client, record: Record, names: Sequence[str]
+) -> dict[str, str]:
+    """
+    The outputs ``names`` that the completed ``record`` returned, by name,
+    each as :func:`output_text`.
+    """
+    readable = client.readable([record])[0]
+    return {n: output_text(client.output(record, n)) for n in names if n in readable}
 
 
 def export_settings(
@@ -544,19 +599,38 @@ def export_settings(
 ) -> dict[str, Any]:
     """
     The first settings of an export batch of the batch ``label``: the title of
-    the batch before ``{row}`` as the dataset name, its description, and
+    the batch before ``{name}`` as the dataset name, its description, and
     ``contact`` as owner and contact, such as the principal investigator.
     """
     header = manager.headers()[label]
     title = header.title.replace('{', '{{').replace('}', '}}')
-    settings = {'dataset_name': f'{title} {{row}}', 'description': header.description}
+    settings = {'dataset_name': f'{title} {{name}}', 'description': header.description}
     if contact is not None:
         settings |= {'owner': contact.name, 'contact_email': contact.email}
     return settings
 
 
-_TITLES: dict[ExportMethod, str] = {'files': 'files', 'catalogue': 'SciCat'}
+_TITLES: dict[ExportMethod, str] = {
+    'files': 'Files export',
+    'catalogue': 'SciCat export',
+}
 """The end of the title of an export batch, by its method."""
+
+
+def export_title(title: str, method: ExportMethod, taken: Collection[str] = ()) -> str:
+    """
+    The title of an export batch by ``method`` of a batch titled ``title``,
+    with the first number that no title of ``taken`` has with it::
+
+        export_title('I(Q)', 'files', ['I(Q): Files export'])
+        # 'I(Q): Files export 2'
+    """
+    first = f'{title}: {_TITLES[method]}'
+    n, free = 1, first
+    while free in taken:
+        n += 1
+        free = f'{first} {n}'
+    return free
 
 
 def create_export(
@@ -566,28 +640,42 @@ def create_export(
     *,
     contact: Person | None = None,
     title: str | None = None,
+    settings: Mapping[str, Any] | None = None,
     follow: bool = False,
     export_label: str | None = None,
 ) -> Batch:
     """
     Make an export batch of the batch ``label`` by ``method``, with every row
-    that has a result now and the first settings of :func:`export_settings`;
-    its ``Batch``. The title is ``'<title of the batch>: files'`` or
-    ``'<title of the batch>: SciCat'`` unless given.
+    that has a result now and the first settings of :func:`export_settings`,
+    ``settings`` on top; its ``Batch``. The title is that of
+    :func:`export_title` unless given.
 
     Raises ``KeyError`` if no batch has ``label``, and ``ValueError`` if its
-    spec cannot be exported, ``intake`` lacks its export source, or as
-    :meth:`.intake.Intake.create` raises.
+    spec cannot be exported, ``intake`` lacks its export source, ``method`` is
+    the catalogue and an export batch of ``label`` exports to it already, or
+    as :meth:`.intake.Intake.create` raises.
     """
     manager = intake.manager
-    header = manager.headers()[label]
+    headers = manager.headers()
+    header = headers[label]
     spec = manager.batch(label).spec.name
+    if method == 'catalogue':
+        for other, its in manager.exports().items():
+            if its == method and label in intake.upstream(other).values():
+                raise ValueError(
+                    f'{header.title} has an export batch to SciCat already: '
+                    f'{headers[other].title}'
+                )
     return intake.create(
         export_spec_name(spec, method),
-        title=f'{header.title}: {_TITLES[method]}' if title is None else title,
+        title=(
+            export_title(header.title, method, [h.title for h in headers.values()])
+            if title is None
+            else title
+        ),
         source=export_source_name(spec),
         upstream={'results': label},
-        settings=export_settings(manager, label, contact),
+        settings={**export_settings(manager, label, contact), **(settings or {})},
         follow=follow,
         label=export_label,
     )

@@ -88,7 +88,7 @@ class LastStep:
         if (step := self._step(label)) is None:
             return {}
         return {
-            key: f'Follow could not reduce it: {forms.message(step.submit_errors[key])}'
+            key: f'Follow could not submit it: {forms.message(step.submit_errors[key])}'
             for key in not_reduced(states)
             if key in step.submit_errors
         }

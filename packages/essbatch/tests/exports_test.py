@@ -20,6 +20,8 @@ from ess.batch.export import (
     FilesExport,
     create_export,
     export_settings,
+    export_source_name,
+    export_spec_name,
     exports_root,
     is_export_spec,
     runs_once,
@@ -37,7 +39,7 @@ from ess.apps.folder import FolderStore
 from ess.apps.log import Log
 from ess.apps.protocol import RecordBinding
 from ess.apps.records import Status
-from ess.apps.scicat import Catalogue
+from ess.apps.scicat import Catalogue, principal_investigator
 from ess.apps.testing import FakeFiles, FakeStore
 from ess.apps.writers import SCIPP_HDF5, Person
 from ess.spec import Binding, function_binding
@@ -120,6 +122,20 @@ class World:
 
     def export(self, method: str, **options: Any) -> Batch:
         return create_export(self.intake, 'scaled', method, contact=ADA, **options)  # type: ignore[arg-type]
+
+    def another(self, label: str) -> Batch:
+        """
+        A second catalogue export batch of ``scaled``, made by the intake,
+        since :func:`create_export` refuses one.
+        """
+        return self.intake.create(
+            export_spec_name(SCALE.name, 'catalogue'),
+            title='Again',
+            source=export_source_name(SCALE.name),
+            upstream={'results': 'scaled'},
+            settings=export_settings(self.manager, 'scaled', ADA),
+            label=label,
+        )
 
     def run(self, batch: Batch, keys: list[str] | None = None) -> dict[str, str]:
         """Reduce the rows of ``keys``, or all, and wait; the status of each row."""
@@ -248,7 +264,7 @@ def test_a_description_template_added_later_changes_no_export_spec() -> None:
     }
 
 
-@pytest.mark.parametrize('column', ['row', 'about', 'result'])
+@pytest.mark.parametrize('column', ['about', 'result'])
 def test_a_description_template_may_not_name_a_column_of_the_export_batch(
     column: str,
 ) -> None:
@@ -272,7 +288,7 @@ def test_an_export_batch_has_a_row_per_row_with_a_result_keyed_alike(
     assert table['result'].to_dict() == {
         k: str(s.record.ref('offset')) for k, s in scaled.items() if s.record
     }
-    assert table['row'].to_dict() == {'1': 'water', '2': 'sample A'}
+    assert table['name'].to_dict() == {'1': 'water', '2': 'sample A'}
     assert table['about'].to_dict() == {
         '1': 'Morning, run 1: water',
         '2': 'Morning, run 2: sample A',
@@ -291,11 +307,11 @@ def test_an_export_batch_of_a_batch_without_a_template_column_is_refused(
         assert list(world.manager.headers()) == ['scaled']
 
 
-def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_row(
+def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_the_row(
     world: World,
 ) -> None:
     assert export_settings(world.manager, 'scaled', ADA) == {
-        'dataset_name': 'Morning {row}',
+        'dataset_name': 'Morning {name}',
         'description': '',
         'owner': 'Ada Lovelace',
         'contact_email': 'ada@example.org',
@@ -307,8 +323,11 @@ def test_the_first_settings_of_an_export_name_the_dataset_by_the_batch_and_row(
         for label in (batch.label, to_catalogue.label)
     }
 
-    assert batch.settings['dataset_name'] == 'Morning {row}'
-    assert sorted(titles.values()) == ['Morning: SciCat', 'Morning: files']
+    assert batch.settings['dataset_name'] == 'Morning {name}'
+    assert sorted(titles.values()) == [
+        'Morning: Files export',
+        'Morning: SciCat export',
+    ]
 
 
 def test_the_settings_offer_the_formats_as_a_picker_and_the_outputs_as_boxes(
@@ -341,6 +360,17 @@ def test_a_files_export_writes_a_folder_per_row_under_the_exports_root(
     assert (folder / 'offset.txt').read_text() == (
         'Morning water: 1.0\nMorning, run 1: water'
     )
+
+
+def test_title_in_the_about_is_the_title_of_the_batch_even_beside_a_column_title(
+    world: World,
+) -> None:
+    scaled = world.manager.batch('scaled')
+    scaled.set_table(scaled.table().assign(title=['Night', 'Night']))
+
+    batch = world.export('files')
+
+    assert batch.table().loc['1', 'about'] == 'Morning, run 1: water'
 
 
 def test_a_files_export_without_a_template_has_no_about(tmp_path: Path) -> None:
@@ -411,11 +441,63 @@ def test_a_catalogue_export_publishes_the_result_of_each_row(
     dataset = scicat.get_dataset(pid.removeprefix('pid:'))
     result = world.manager.batch('scaled').state()['1'].record
     assert dataset.meta['record'] == result.id
+    assert dataset.type == 'derived'
     assert [str(p) for p in dataset.input_datasets] == ['20.500/s1']
+    assert dataset.meta['other_inputs'] == []  # every input is in the catalogue
+    assert dataset.proposal_ids == ['p1']
+    assert dataset.owner_group == 'p1'
+    assert dataset.meta['format'] == 'offset-text'
+    assert any(s.startswith('scitacean==') for s in dataset.used_software)
+    assert sorted(
+        f.remote_access_path(dataset.source_folder).name for f in dataset.files
+    ) == ['_record.json', 'offset.txt']
     assert dataset.name == 'Morning water'
     assert dataset.description == 'Morning, run 1: water'
     assert dataset.owner == 'Ada Lovelace'
     assert len(scicat.datasets) == 2
+
+
+def test_an_input_that_the_catalogue_lacks_is_named_among_the_other_inputs(
+    world: World, scicat: FakeClient
+) -> None:
+    batch = world.export('catalogue')
+
+    assert world.run(batch, ['2'])['2'] == 'done'
+
+    pid = world.output(batch, '2', 'pid')
+    dataset = scicat.get_dataset(pid.removeprefix('pid:'))
+    assert dataset.input_datasets == []
+    assert dataset.meta['other_inputs'] == ['uuid:run-2']
+
+
+def test_the_principal_investigator_is_the_one_the_catalogue_names(
+    scicat: FakeClient,
+) -> None:
+    assert principal_investigator(_catalogue(scicat)('p1'), 'p1') == ADA
+
+
+@pytest.mark.parametrize('unknown', ['proposal', 'catalogue'])
+def test_a_pi_the_catalogue_cannot_name_is_none(
+    scicat: FakeClient, unknown: str
+) -> None:
+    if unknown == 'proposal':
+        del scicat.proposals['p1']
+    else:  # as one that cannot be reached
+        scicat.disabled['get_proposal_model'] = OSError('unreachable')
+
+    assert principal_investigator(_catalogue(scicat)('p1'), 'p1') is None
+
+
+def test_a_row_without_a_name_names_its_dataset_by_its_key(
+    world: World, scicat: FakeClient
+) -> None:
+    batch = world.export('catalogue')
+    edit(batch, '1', name='')
+
+    world.run(batch)
+
+    pid = world.output(batch, '1', 'pid')
+    assert scicat.get_dataset(pid.removeprefix('pid:')).name == 'Morning 1'
 
 
 def test_a_row_exported_to_the_catalogue_is_not_exported_again(
@@ -440,7 +522,7 @@ def test_a_row_whose_settings_changed_is_not_exported_again(
 
     states = batch.state()
 
-    assert states['1'].status == 'settings changed'
+    assert states['1'].status == 'done'
     assert states['1'].final
     assert ready(states) == []
     with pytest.raises(ValueError, match='it ran already'):
@@ -465,7 +547,7 @@ def test_a_row_whose_dataset_name_cell_changed_is_not_exported_again(
 
     states = batch.state()
 
-    assert states['1'].status == 'outdated'
+    assert states['1'].status == 'done'
     assert states['1'].final
     assert left_to_reduce(states) == []
     with pytest.raises(ValueError, match='runs once'):
@@ -538,6 +620,7 @@ def test_a_row_exported_stays_final_while_the_settings_are_rejected(
     assert ready(states) == []
 
 
+@pytest.mark.parametrize('method', ['files', 'catalogue'])
 @pytest.mark.parametrize(
     'clear',
     [
@@ -546,11 +629,12 @@ def test_a_row_exported_stays_final_while_the_settings_are_rejected(
     ],
     ids=['batch', 'manager'],
 )
-def test_clearing_a_catalogue_export_keeps_what_says_it_was_exported(
-    world: World, clear: Callable[[World, Batch], None]
+def test_clearing_an_export_batch_leaves_what_it_exported(
+    world: World, clear: Callable[[World, Batch], None], method: str
 ) -> None:
-    batch = world.export('catalogue')
+    batch = world.export(method, export_label='exported')
     world.run(batch)
+    records = [s.record for s in batch.state().values()]
 
     clear(world, batch)
 
@@ -558,7 +642,21 @@ def test_clearing_a_catalogue_export_keeps_what_says_it_was_exported(
         '1': 'done',
         '2': 'done',
     }
-    assert world.output(batch, '1', 'pid').startswith('pid:')
+    assert world.client.cleared(records) == [False, False]
+    if method == 'files':
+        folders = (world.exports / 'exported').iterdir()
+        assert sorted(f.name for f in folders) == ['1', '2']
+
+
+def test_clearing_every_record_clears_the_batch_that_an_export_reads(
+    world: World,
+) -> None:
+    world.run(world.export('files'))
+
+    world.manager.clear()
+
+    states = world.manager.batch('scaled').state()
+    assert {s.status for s in states.values()} == {'cleared'}
 
 
 def test_removing_a_catalogue_export_with_clear_keeps_its_outputs(
@@ -572,6 +670,21 @@ def test_removing_a_catalogue_export_with_clear_keeps_its_outputs(
 
     assert world.client.cleared([record]) == [False]
     assert world.client.output(record, 'pid').startswith('pid:')
+
+
+def test_a_second_export_batch_to_the_catalogue_is_refused_naming_the_first(
+    world: World,
+) -> None:
+    first = world.export('catalogue')
+    title = world.manager.headers()[first.label].title
+
+    with pytest.raises(ValueError, match='already') as refused:
+        world.export('catalogue', export_label='second')
+
+    assert str(refused.value) == (
+        f'Morning has an export batch to SciCat already: {title}'
+    )
+    assert 'second' not in world.manager.headers()
 
 
 def test_a_newer_result_is_exported_as_a_new_dataset(
@@ -599,7 +712,7 @@ def test_a_second_export_batch_of_the_same_batch_does_not_export_it_again(
     first = world.export('catalogue')
     world.run(first)
     pid = world.output(first, '1', 'pid')
-    second = world.export('catalogue', export_label='again')
+    second = world.another('again')
 
     assert world.run(second) == {'1': 'failed', '2': 'failed'}
 
@@ -613,7 +726,7 @@ def test_two_export_batches_running_at_once_export_a_result_once(
     held = _Held(scicat)
     with _world(tmp_path, _catalogue(held)) as world:
         first = world.export('catalogue')
-        second = world.export('catalogue', export_label='again')
+        second = world.another('again')
         (one,) = first.reduce(['1']).values()
         assert held.uploading.wait(10)
         (two,) = second.reduce(['1']).values()
@@ -646,7 +759,7 @@ def test_the_refusal_of_a_result_exported_by_another_version_names_its_dataset(
         ]
 
     with _world(tmp_path, _catalogue(scicat), on_disk=True, bind=bound) as world:
-        again = world.export('catalogue', export_label='again')
+        again = world.another('again')
 
         assert world.run(again, ['1']) == {'1': 'failed', '2': 'ready'}
         assert f'in the catalogue already, as {pid};' in world.failure(again, '1')
