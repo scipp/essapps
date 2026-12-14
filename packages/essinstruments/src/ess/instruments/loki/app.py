@@ -116,7 +116,7 @@ to the NXcanSAS file.
 
 from ess.batch import App, FirstBatch
 
-from .batch import SOURCES, STAGED
+from .batch import SOURCES, STAGED, run_range
 from .bindings import BINDINGS
 from .specs import IOFQ, RUN_SUMMARY, SUBTRACT
 from .views import VIEWS
@@ -147,4 +147,6 @@ LOKI = App(
     views=VIEWS,
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
+    # The sources key every row by its run, the sample run for a subtraction.
+    summaries={binding.spec.name: run_range for binding in BINDINGS},
 )

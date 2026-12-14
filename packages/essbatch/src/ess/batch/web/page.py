@@ -384,7 +384,7 @@ class Page:
             revision=self.revision,
             start=self.start,
             batches=listed,
-            chain=self.pages.chain(self.label, listed),
+            network=self.pages.network(listed),
             label=self.label,
             title=header.title,
             header=HeaderShown(

@@ -32,7 +32,7 @@ Five problems followed:
 - **A row source may read a column of a batch that the batch table lacks, as empty, and may state the statuses of the rows whose results it reads.** The export row source reads the results of rows with status `done` or `settings changed`. This amends a bullet of [ADR 0016](0016-the-runs-are-a-batch.md).
 - **The export specs are bound wherever a workspace opens**, the catalogue export specs also without a catalogue. Their records then fail and say that there is no catalogue.
 - **Whatever lists the specs and the row sources for a person to choose leaves out the export specs and the export sources**: the form "New batch", the map of the workflows, and `essbatch specs`, `sources` and `map`.
-- **The page makes an export batch from the batch shown**, shows the export batches of a batch after it in the header chain, and shows the plain outputs of a result, such as a PID, as columns.
+- **The page makes an export batch from the batch shown**, shows the export batches of a batch in the header network, and shows the plain outputs of a result, such as a PID, as columns.
 - **Download stays one click and makes no export batch.** Every batch except an export batch offers a zip of the rows selected, in a format of the spec.
 - **The export options go**, with the tab "Export", the stored PIDs, and the commands `essbatch export-options` and `publish`.
 - **Exports share the queue of the workspace** with the other batches.

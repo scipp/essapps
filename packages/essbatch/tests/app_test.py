@@ -151,6 +151,7 @@ VIEW = View(title='Total', function=unused, returns=Curve)
             {'description_templates': {'nope': 'A'}},
             'description_templates: no binding of nope',
         ),
+        ({'summaries': {'nope': str}}, 'summaries: no binding of nope'),
     ],
 )
 def test_an_app_is_refused_where_its_parts_do_not_fit(

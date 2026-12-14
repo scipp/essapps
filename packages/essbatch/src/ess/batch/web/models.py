@@ -213,61 +213,14 @@ class HeaderShown(BaseModel):
     description: str
 
 
-class Linked(BaseModel):
-    """One batch of a :class:`Chain`. A removed batch has only its ``label``."""
-
-    label: str
-    workflow: str = ''
-    """The title of its spec; empty if the batch cannot be loaded."""
-    proposal: str | None = None
+class Network(BaseModel):
     """
-    The proposal of the workspace if the row source of the batch reads the
-    files table; ``None`` otherwise, or if the workspace has none.
-    """
-    export: ExportMethod | None = None
-    """The export method of an export batch; ``None`` for any other batch."""
-    chip: str = ''
-    """
-    What the chain shows of an export batch after its batch read:
-    ``'SciCat export'`` or ``'Files export'``, or its title where another
-    export batch of that batch read has the same method.
-    """
-    exported: tuple[int, int] | None = None
-    """The rows of an export batch with status ``done``, and all its rows."""
-    placed_with: list[Linked] = []
-    """
-    The batches placed under the batch that this one is placed under, this one
-    among them, in the order of the list of batches. Empty if there is no
-    other, within this list, and in :attr:`Chain.placed`, whose lists are
-    such menus.
+    The column of each spec bound in the header of the page, by spec name
+    (:meth:`~.pages.Pages.network`). The export specs share the column after
+    all others.
     """
 
-
-class Chain(BaseModel):
-    """
-    The batch shown, the batches that it reads, by level, and the batches
-    placed under it and under those in turn. Levels and the path downstream:
-    ``web/README.md``, "The browser".
-
-    With ``Runs``; ``I(Q)``, which reads ``Runs``; and ``Subtracted``, which
-    reads both::
-
-        # chain of Subtracted: upstream [[Runs], [I(Q)]], placed {}
-        # chain of Runs:       upstream [], placed {Runs: [I(Q)], I(Q): [Subtracted]}
-
-    ``placed`` holds, by label, the batches placed under each batch that has
-    any (:func:`~.chain.placed_downstream`). The page picks one of each list
-    as the next step of the chain.
-    """
-
-    upstream: list[list[Linked]]
-    shown: Linked
-    placed: dict[str, list[Linked]] = {}
-    exports: list[Linked] = []
-    """
-    The export batches of the batch shown. An export batch is in no level:
-    the chain of an export batch ends with it, after its batch read.
-    """
+    columns: dict[str, int]
 
 
 class ExportChoice(BaseModel):
@@ -309,7 +262,7 @@ class State(BaseModel):
     revision: int
     start: str
     batches: list[BatchRow]
-    chain: Chain
+    network: Network
     label: str
     title: str
     header: HeaderShown
@@ -352,6 +305,10 @@ class BatchRow(BaseModel):
     """
     A batch of the workspace, and whether it follows its row source.
 
+    ``spec`` and ``workflow`` are the name and the title of its spec, empty
+    if the batch cannot be loaded. ``proposal`` is the proposal of the
+    workspace if the row source of the batch reads the files table; ``None``
+    otherwise, or if the workspace has none.
     ``row_source`` is the name of the row source that it was made from,
     ``None`` if it has none or its ``source.json`` cannot be read.
     ``upstream`` holds the label of each batch that the source reads, by its
@@ -365,6 +322,9 @@ class BatchRow(BaseModel):
     title: str
     description: str
     follows: bool
+    spec: str
+    workflow: str
+    proposal: str | None
     row_source: str | None = None
     upstream: dict[str, str] = {}
     placed_under: str | None = None
@@ -432,14 +392,40 @@ class SourceRows(BaseModel):
     rows: list[SourceRow]
 
 
+class Placeholder(BaseModel):
+    """
+    A batch that the page offers to make: of the spec ``spec``, titled
+    ``workflow``, from the row source ``source``, which reads the batch
+    ``after`` as ``read``.
+
+    A placeholder follows a batch B for a spec W if a source that can fill W
+    can read B, and no batch of W reads B. Of several such sources and
+    reads, it has the first. A spec without a batch and without a
+    placeholder after a batch has one placeholder with ``after`` and
+    ``read`` ``None``, of the first source that can fill it and reads no
+    batch, if there is one. No export spec or export batch has a
+    placeholder.
+    """
+
+    spec: str
+    workflow: str
+    after: str | None
+    source: str
+    read: str | None
+
+
 class BatchCounts(BaseModel):
     """
-    By batch label: ``rows`` counts the rows by status, and ``failed`` is why
-    a batch could not be counted.
+    By batch label: ``rows`` counts the rows by status, ``failed`` is why a
+    batch could not be counted, and ``summaries`` holds the summary line of
+    each batch whose spec has one (:attr:`~ess.batch.App.summaries`).
+    ``placeholders`` are the batches that the page offers to make.
     """
 
     rows: dict[str, dict[str, int]]
     failed: dict[str, str]
+    summaries: dict[str, str]
+    placeholders: list[Placeholder]
 
 
 class Plot(BaseModel):

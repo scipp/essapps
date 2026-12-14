@@ -132,6 +132,28 @@ def test_a_local_workspace_opens_with_the_runs_a_batch_of_iofq_and_one_subtracte
     }
 
 
+def test_the_header_summarizes_each_batch_by_its_run_range(tmp_path: Path) -> None:
+    folder = create_workspace(tmp_path, 'loki', LOCAL)
+    register(
+        folder,
+        (1, 'background', 'can'),
+        (2, 'transmission', 'can'),
+        (3, 'sample', 'a'),
+        (4, 'transmission', 'a'),
+    )
+    client, definitions = opened(folder)
+    with client:
+        pages = build(client, definitions)
+        titles = {b.label: b.title for b in pages.batches().rows}
+        summaries = pages.counts().summaries
+
+    assert {titles[label]: s for label, s in summaries.items()} == {
+        'Runs': 'runs 1\N{EN DASH}4',
+        'I(Q)': 'runs 1\N{EN DASH}3',
+        'Subtracted': 'no runs',
+    }
+
+
 def test_the_runs_follow_and_the_other_batches_only_if_asked(tmp_path: Path) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))

@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,18 +45,15 @@ from ..workflow_map import (
     Param,
     WorkflowMap,
     batch_choices,
+    columns,
+    readable,
+    spec_links,
     workflow_map,
     workspace_map,
 )
 from ..workspaces import WorkspaceHeader
 from . import forms, view
-from .chain import (
-    in_list_order,
-    levels,
-    placed_downstream,
-    placed_together,
-    placed_under,
-)
+from .chain import in_list_order, placed_under
 from .errors import (
     NotFound,
     Rejected,
@@ -67,12 +65,12 @@ from .models import (
     BatchCounts,
     Batches,
     BatchRow,
-    Chain,
     ExportChoice,
-    Linked,
     Made,
+    Network,
     NewBatch,
     Notice,
+    Placeholder,
     SourceChoice,
     SourceRows,
     SpecChoice,
@@ -81,6 +79,8 @@ from .page import Page
 from .tempfiles import read_file
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from ess.apps.plotting import View
     from ess.apps.scicat import Catalogue
     from ess.apps.writers import Person, Writer
@@ -138,6 +138,9 @@ class Pages:
         The catalogue of the proposal. With it, "+ Export" offers SciCat, and
         an export batch made there has the principal investigator of the
         proposal as owner and contact, read from the catalogue once, here.
+    summaries:
+        The summary line of a batch of a spec, from its batch table, by spec
+        name (:attr:`~ess.batch.App.summaries`).
 
     Attributes
     ----------
@@ -159,8 +162,10 @@ class Pages:
         folder: str = '',
         writers: Mapping[str, Sequence[Writer]] | None = None,
         catalogue: Catalogue | None = None,
+        summaries: Mapping[str, Callable[[pd.DataFrame], str]] | None = None,
     ) -> None:
         self.intake = intake
+        self._summaries = {} if summaries is None else summaries
         self._writers = {} if writers is None else writers
         self.has_catalogue = catalogue is not None
         self.contact: Person | None = None
@@ -297,7 +302,11 @@ class Pages:
         """
         with self.lock:
             headers = self.intake.manager.headers()
-            exports = {label: self._export_method(label) for label in headers}
+            specs = {label: self._spec(label) for label in headers}
+            exports = {
+                label: None if spec is None else export_method(spec)
+                for label, spec in specs.items()
+            }
             first = sorted(headers, key=lambda label: exports[label] is None)
             made = {label: self._made_from(label) for label in first}
             placed = placed_under(
@@ -312,6 +321,9 @@ class Pages:
                     title=headers[label].title,
                     description=headers[label].description,
                     follows=label in self.intake.following,
+                    spec='' if (spec := specs[label]) is None else spec.name,
+                    workflow='' if spec is None else spec.title,
+                    proposal=self._proposal(made[label].get('row_source')),
                     placed_under=placed[label],
                     export=exports[label],
                     **made[label],
@@ -332,97 +344,57 @@ class Pages:
         except ValueError:
             return {}
 
-    def _export_method(self, label: str) -> ExportMethod | None:
-        """The export method of the batch ``label``; ``None`` if it is no export."""
+    def _spec(self, label: str) -> WorkflowSpec[Any, Any] | None:
+        """The spec of the batch ``label``; ``None`` if it cannot be loaded."""
         try:
-            return export_method(self.intake.manager.batch(label).spec)
+            return self.intake.manager.batch(label).spec
         except (ValueError, OSError):  # the page of the batch shows why
             return None
 
-    def chain(self, label: str, batches: Sequence[BatchRow]) -> Chain:
-        """
-        The chain of the batch ``label`` among ``batches``, as :meth:`batches`
-        lists them.
+    @cached_property
+    def _specs(self) -> list[WorkflowSpec[Any, Any]]:
+        """The specs bound, except the export specs."""
+        return [s for s in self.intake.manager.specs() if not is_export_spec(s)]
 
-        The levels leave out the export batches, except ``label``, and so
-        does :attr:`.Chain.placed`: an export batch is no step downstream.
-        The export batches of ``label`` follow in :attr:`.Chain.exports`. An
-        export batch has no menu of the batches placed with it, and is in
-        none.
+    @cached_property
+    def _spec_links(self) -> list[tuple[str, str]]:
+        """:func:`~ess.batch.workflow_map.spec_links` of :attr:`_specs`."""
+        return spec_links(self._specs)
+
+    @cached_property
+    def _fitting(self) -> dict[str, list[str]]:
+        """The row sources that can fill each of :attr:`_specs`, by spec name."""
+        sources = self.intake.sources
+        return {
+            spec.name: [n for n, source in sources.items() if can_fill(source, spec)]
+            for spec in self._specs
+        }
+
+    def network(self, batches: Sequence[BatchRow]) -> Network:
+        """
+        The columns of the specs bound, with ``batches`` as :meth:`batches`
+        lists them: those of the map of the workflows
+        (:func:`~ess.batch.workflow_map.columns`), linked by the batches that
+        each batch reads, then by the edges of the specs.
         """
         with self.lock:
-            reads = {
-                b.label: list(b.upstream.values())
-                for b in batches
-                if b.export is None or b.label == label
-            }
-            placed = {b.label: b.placed_under for b in batches if b.export is None}
-            together = placed_together(placed)
-            shown = next((b for b in batches if b.label == label), None)
-            exports = (
-                []
-                if shown is None or shown.export is not None
-                else _exports_of(label, batches)
+            spec = {b.label: b.spec for b in batches if b.spec}
+            # In the order of the labels, as the map reads the batches.
+            reads = [
+                (spec[read], b.spec)
+                for b in sorted(batches, key=lambda b: b.label)
+                for read in b.upstream.values()
+                if b.spec and read in spec
+            ]
+            names = [s.name for s in self._specs]
+            column = columns(names, [*reads, *self._spec_links])
+            exports = 1 + max(column.values(), default=-1)
+            return Network(
+                columns={
+                    s.name: column.get(s.name, exports)
+                    for s in self.intake.manager.specs()
+                }
             )
-
-            def linked(name: str) -> Linked:
-                return self._linked(name, batches)
-
-            def chip(name: str) -> Linked:
-                if name not in placed:
-                    return linked(name)
-                placed_with = together[placed[name]]
-                if len(placed_with) == 1:
-                    return linked(name)
-                return linked(name).model_copy(
-                    update={'placed_with': [linked(n) for n in placed_with]}
-                )
-
-            return Chain(
-                upstream=[[chip(n) for n in level] for level in levels(label, reads)],
-                shown=chip(label),
-                placed={
-                    above: [linked(n) for n in under]
-                    for above, under in placed_downstream(label, placed).items()
-                },
-                exports=[linked(b.label) for b in exports],
-            )
-
-    def _linked(self, label: str, batches: Sequence[BatchRow]) -> Linked:
-        """
-        The batch ``label`` of a chain, as ``batches`` lists it; only its
-        label for a removed batch.
-        """
-        manager = self.intake.manager
-        listed = next((b for b in batches if b.label == label), None)
-        if listed is None:
-            return Linked(label=label)
-        try:
-            workflow = manager.batch(label).spec.title
-        except (ValueError, OSError):  # the page of the batch shows why
-            workflow = ''
-        proposal = manager.client.proposal
-        if not self._reads_files(listed.row_source) or proposal == _NO_PROPOSAL:
-            proposal = None
-        if listed.export is None:
-            return Linked(label=label, workflow=workflow, proposal=proposal)
-        return Linked(
-            label=label,
-            workflow=workflow,
-            proposal=proposal,
-            export=listed.export,
-            chip=_chip(listed, batches),
-            exported=self._exported(label),
-        )
-
-    def _exported(self, label: str) -> tuple[int, int] | None:
-        """The rows of the export batch ``label`` that are done, and all its rows."""
-        try:
-            states, _ = self.intake.manager.batch(label).shown()
-        except (KeyError, ValueError, OSError):  # the page of the batch shows why
-            return None
-        done = sum(s.status == 'done' for s in states.values())
-        return done, len(states)
 
     def export_methods(
         self, label: str, batches: Sequence[BatchRow]
@@ -435,7 +407,11 @@ class Pages:
         batch.
         """
         with self.lock:
-            taken = {b.export for b in _exports_of(label, batches)}
+            taken = {
+                b.export
+                for b in batches
+                if b.export is not None and label in b.upstream.values()
+            }
             return [
                 ExportChoice(method=method, title=_METHODS[method])
                 for method in self._methods(label)
@@ -491,12 +467,17 @@ class Pages:
                 )
             return Made(label=batch.label)
 
-    def _reads_files(self, name: str | None) -> bool:
-        """Whether the row source ``name`` reads the files table."""
+    def _proposal(self, name: str | None) -> str | None:
+        """
+        The proposal of the workspace if the row source ``name`` reads the
+        files table; ``None`` otherwise, or if the workspace has none.
+        """
         source = None if name is None else self.intake.sources.get(name)
-        return source is not None and any(
-            isinstance(read, FilesTable) for read in source.reads.values()
-        )
+        proposal = self.intake.manager.client.proposal
+        if source is None or proposal == _NO_PROPOSAL:
+            return None
+        reads_files = any(isinstance(r, FilesTable) for r in source.reads.values())
+        return proposal if reads_files else None
 
     def sources(self) -> list[SourceChoice]:
         """
@@ -678,7 +659,8 @@ class Pages:
             self.check(label)
             manager = self.intake.manager
             title = manager.headers()[label].title
-            method = self._export_method(label)
+            spec = self._spec(label)
+            method = None if spec is None else export_method(spec)
             with reject_on_error('The batch was not removed'):
                 manager.remove(label, clear=clear)
             self._pages.pop(label, None)
@@ -744,22 +726,84 @@ class Pages:
 
     def counts(self) -> BatchCounts:
         """
-        The number of rows of each batch by status.
+        The number of rows of each batch by status, the summary line of each
+        batch whose spec has one, and the placeholders.
 
         The state of each batch is read as its page reads it
         (:meth:`~ess.batch.Batch.shown`), without asking its row source. A
         batch that cannot be loaded, such as one whose batch table cannot be
-        read, has its reason in ``failed``.
+        read, has its reason in ``failed``. An exception of a summary function
+        propagates.
         """
         with self.lock:
-            read, failed = self.intake.manager.read_each(lambda batch: batch.shown()[0])
+            read, failed = self.intake.manager.read_each(
+                lambda batch: (batch.shown()[0], batch.spec, batch.table())
+            )
+            summaries = self._summaries
+            # A summary is computed outside read_each, which would take its
+            # ValueError for a batch that cannot be loaded.
             return BatchCounts(
                 rows={
                     label: dict(Counter(s.status for s in states.values()))
-                    for label, states in read.items()
+                    for label, (states, _, _) in read.items()
                 },
                 failed=failed,
+                summaries={
+                    label: summaries[spec.name](table)
+                    for label, (_, spec, table) in read.items()
+                    if spec.name in summaries
+                },
+                placeholders=self._placeholders(
+                    {
+                        label: (spec, table.columns)
+                        for label, (_, spec, table) in read.items()
+                        if not is_export_spec(spec)
+                    }
+                ),
             )
+
+    def _placeholders(
+        self, batches: Mapping[str, tuple[WorkflowSpec[Any, Any], Collection[str]]]
+    ) -> list[Placeholder]:
+        """
+        The placeholders (:class:`~.models.Placeholder`) of ``batches``, which
+        holds the spec and the columns of the batch table of each batch that
+        is no export batch, by label.
+        """
+        sources = self.intake.sources
+        fitting_any = {n for names in self._fitting.values() for n in names}
+        can_read = readable({n: sources[n] for n in fitting_any}, batches)
+        read_by: dict[str, set[str]] = {
+            spec.name: set() for spec, _ in batches.values()
+        }
+        for label, (spec, _) in batches.items():
+            with suppress(ValueError):  # the page of the batch shows why
+                read_by[spec.name].update(self.intake.upstream(label).values())
+        found: dict[tuple[str, str | None], Placeholder] = {}
+        for spec in self._specs:
+            fitting = self._fitting[spec.name]
+            places: list[tuple[str | None, str, str | None]] = [
+                (label, name, read)
+                for name in fitting
+                for read, labels in can_read[name].items()
+                for label in labels
+                if label not in read_by.get(spec.name, ())
+            ]
+            if not places and spec.name not in read_by:
+                roots = [n for n in fitting if not sources[n].batches_read]
+                places = [(None, name, None) for name in roots[:1]]
+            for after, name, read in places:
+                found.setdefault(
+                    (spec.name, after),
+                    Placeholder(
+                        spec=spec.name,
+                        workflow=spec.title,
+                        after=after,
+                        source=name,
+                        read=read,
+                    ),
+                )
+        return list(found.values())
 
 
 _METHODS: dict[ExportMethod, str] = {
@@ -767,27 +811,6 @@ _METHODS: dict[ExportMethod, str] = {
     'catalogue': 'SciCat',
 }
 """The title of each export method in the menu "+ Export"."""
-
-
-def _exports_of(label: str, batches: Sequence[BatchRow]) -> list[BatchRow]:
-    """The export batches among ``batches`` that read the batch ``label``."""
-    return [b for b in batches if b.export is not None and label in b.upstream.values()]
-
-
-def _chip(export: BatchRow, batches: Sequence[BatchRow]) -> str:
-    """
-    The text of the chip of ``export``, an export batch (:attr:`.Linked.chip`):
-    its title without the title of the batch read before it, if it has that::
-
-        'I(Q): Files export 2'  # chip 'Files export 2'
-        'Published set'         # chip 'Published set'
-    """
-    titles = {b.label: b.title for b in batches}
-    for label in export.upstream.values():
-        prefix = f'{titles.get(label, label)}: '
-        if export.title.startswith(prefix) and export.title != prefix:
-            return export.title.removeprefix(prefix)
-    return export.title
 
 
 def pages_of(
@@ -840,6 +863,7 @@ def pages_of(
         folder=header.header.title,
         writers=app.writers,
         catalogue=None if catalogue is None else catalogue(client.proposal),
+        summaries=app.summaries,
     )
 
 

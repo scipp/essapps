@@ -406,6 +406,20 @@ def _counts(outputs: RunOutputs) -> Curve:
     return Curve(outputs.summary.counts, quantity='Counts')
 
 
+def run_range(table: pd.DataFrame) -> str:
+    """
+    The first and the last run of ``table``, a batch table keyed by run
+    number, such as ``'runs 1\N{EN DASH}12'``. Keys that are no run number
+    are left out.
+    """
+    runs = sorted(int(key) for key in table.index if key.isdigit())
+    if not runs:
+        return 'no runs'
+    return (
+        f'run {runs[0]}' if len(runs) == 1 else f'runs {runs[0]}\N{EN DASH}{runs[-1]}'
+    )
+
+
 _IOFQ = View(title='I(Q)', function=_iofq, returns=Curve)
 
 DEMO_APP = App(
@@ -470,13 +484,16 @@ DEMO_APP = App(
             ),
         ],
     },
+    summaries={RUN_SUMMARY.name: run_range, IOFQ.name: run_range},
 )
 """
 The demo. A workspace opened with no batch gets the batch "Runs" of every run,
 which follows; the batch "I(Q)" of the sample and can runs with a
 transmission run, with a column of thickness; and the batch "Subtracted". A
 result of "Subtracted" has a second view, of the sample, the can and their
-difference, which draws one row at a time.
+difference, which draws one row at a time. The header summarizes a batch of
+runs or of I(Q) by its run range, and a batch of "Subtracted" by the statuses
+of its rows.
 """
 
 

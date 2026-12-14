@@ -31,6 +31,7 @@ from ess.instruments.loki.batch import (
     SamplesRead,
     pair_by_sample,
     per_run,
+    run_range,
     subtracted,
 )
 from ess.instruments.loki.bindings import BINDINGS
@@ -94,6 +95,17 @@ def test_a_run_of_two_files_is_a_row_per_file_keyed_by_the_file() -> None:
     ]
 
     assert runs_of(files).index.tolist() == ['pid:p/a', 'pid:p/b', '2']
+
+
+def test_the_run_range_of_a_batch_leaves_out_the_rows_keyed_by_a_file() -> None:
+    files = [
+        (FileRef(file=f'pid:p/{f}'), {'run': run})
+        for f, run in zip('abcd', '1123', strict=True)
+    ]
+
+    assert run_range(runs_of(files)) == 'runs 2\N{EN DASH}3'
+    assert run_range(runs_of(files[:3])) == 'run 2'
+    assert run_range(runs_of(files[:2])) == 'no runs'
 
 
 def test_a_file_without_a_run_number_comes_last_keyed_by_the_file() -> None:

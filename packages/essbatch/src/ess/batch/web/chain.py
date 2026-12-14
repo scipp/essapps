@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-The levels of a :class:`~.models.Chain`, and the batch that each batch is
-placed under, from the batches that each batch reads. The rules:
-``web/README.md``, "The browser".
+The batch that each batch is placed under, from the batches that each batch
+reads, and the order of the list of batches. The rules: ``web/README.md``,
+"The browser".
 """
 
 from __future__ import annotations
@@ -13,8 +13,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 
 def levels(label: str, reads: Mapping[str, Collection[str]]) -> list[list[str]]:
     """
-    The labels upstream of ``label``, by level, as :class:`~.models.Chain`
-    holds them.
+    The labels upstream of ``label``, by level.
 
     ``reads`` holds the labels that each batch reads, by label, ``label``
     among them. A label that is read and is not a key of ``reads``, such as
@@ -91,27 +90,6 @@ def in_list_order(placed: Mapping[str, str | None]) -> list[str]:
     for label in together.get(None, ()):
         add(label)
     return listed
-
-
-def placed_downstream(
-    label: str, placed: Mapping[str, str | None]
-) -> dict[str, list[str]]:
-    """
-    The labels placed under ``label``, and under each of them in turn, by the
-    label that they are placed under, in the order of ``placed``; a label
-    with none placed under it is no key::
-
-        placed_downstream('runs', {'runs': None, 'iofq': 'runs', 'sub': 'iofq'})
-        # {'runs': ['iofq'], 'iofq': ['sub']}
-    """
-    together = placed_together(placed)
-    downstream: dict[str, list[str]] = {}
-    todo = [label]
-    while todo:
-        if under := together.get(above := todo.pop()):
-            downstream[above] = under
-            todo.extend(under)
-    return downstream
 
 
 def _reached(start: str, next_of: Callable[[str], Iterable[str]]) -> set[str]:

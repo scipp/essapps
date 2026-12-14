@@ -141,7 +141,7 @@ sequenceDiagram
     end
     loop 2 s after each answer, while the Batches view is shown and the browser tab is visible
         page->>server: GET api/batches/counts
-        server-->>page: the rows of each batch by status, or why they cannot be counted
+        server-->>page: the rows of each batch by status, or why they cannot be counted; summaries; placeholders
         page->>server: GET api/map, in the Batches view only
         server-->>page: the workflows, their batches, unmet needs, and the edges
     end
@@ -196,12 +196,12 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown (`State.chain`).
+The header follows the hierarchy: the link to the launch page, the application, the view of the workspace (**Batches**), then the chain of the batch shown, in the header network (`State.network`).
 The chain holds the batches that the batch shown reads, directly or through others, by level, the batch shown, as the button of the Rows view, and the batches placed under it (below).
 A batch reads those of `Intake.upstream`.
 It is one level after the last level of the batches of the chain that it reads, so a batch upstream that reads none of them is on the first level.
 A read that would close a cycle does not count.
-The server computes the levels (`chain.levels`); the page draws them.
+The page computes the levels from `BatchRow.upstream` and draws them.
 An arrow states that a batch of the next level reads one of the level before, not that each read has an arrow: "Subtracted" reads "Runs" too, and the chain is `Runs → I(Q) → Subtracted`.
 The batches of one level upstream show side by side without an arrow, since neither reads the other.
 
@@ -217,7 +217,7 @@ The server computes where each batch is placed (`chain.placed_under`), and the l
 
 So a click on a batch of the chain changes which batch is shown and keeps the chain: from `Runs → I(Q) 2 → Subtracted 2`, a click on Runs keeps the three, and a click on I(Q) 2 returns to the start.
 The page remembers, per tab and workspace in session storage, the last 50 batches shown, a batch with the batches that it is placed under, directly or through others; it forgets a removed batch.
-The server sends the batches placed under each batch downstream of the batch shown (`Chain.placed`), and the page picks the path, so the chain is right when the page loads.
+The page picks the path from `BatchRow.placed_under`, so the chain is right when the page loads.
 An export batch (`ess.batch.export`) is placed by the same rule, and comes first among the batches placed under its batch read.
 It is no step of the chain downstream, has no caret and is in no menu of a caret, since it is no alternative to the batches placed with it: the header shows it as a chip after its batch read (below).
 A batch that reads the batch shown is not always in its chain downstream: a batch placed under another batch that it reads shows in the chain of that one only, and "Rows from" names both.
