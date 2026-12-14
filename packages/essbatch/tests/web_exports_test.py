@@ -30,18 +30,11 @@ def catalogue() -> functools._lru_cache_wrapper:  # type: ignore[type-arg]
 @pytest.fixture
 def pages(tmp_path: Path, catalogue: functools._lru_cache_wrapper) -> Iterator[Pages]:  # type: ignore[type-arg]
     """The pages of the demo with two samples, with the runs reduced."""
-    client, definitions, header = demo.open_demo(
+    client, definitions, header, bound = demo.open_demo(
         tmp_path, samples=2, catalogue=catalogue
     )
     with client:
-        made = pages_of(
-            demo.DEMO_APP,
-            client,
-            definitions,
-            header,
-            catalogue=catalogue,
-            exports=exports_root(tmp_path),
-        )
+        made = pages_of(demo.DEMO_APP, client, definitions, header, bound)
         runs = page_of(made, 'Runs')
         reduce(runs, client)
         assert set(statuses(runs).values()) == {'done'}
@@ -167,8 +160,8 @@ def test_clear_outputs_on_a_files_export_says_why_nothing_was_cleared(
 
     assert set(statuses(page).values()) == {'done'}
     assert cleared['notice'] == (
-        f'Nothing was cleared: its outputs are the files it exported, in '
-        f'exports/{batch.label}; removing the batch deletes them.'
+        'Nothing was cleared: its outputs are the files it exported; removing '
+        'the batch deletes them.'
     )
 
 
@@ -193,11 +186,11 @@ def test_removing_a_files_export_says_that_its_files_are_deleted(
 
     removed = pages.remove(batch.label, clear=False)
 
+    folder = exports_root(tmp_path) / batch.label
     assert removed.notice == (
-        f'Removed Runs: Files export and the files it exported, in '
-        f'exports/{batch.label}.'
+        f'Removed Runs: Files export and the files it exported, in {folder}.'
     )
-    assert not (exports_root(tmp_path) / batch.label).exists()
+    assert not folder.exists()
 
 
 def test_two_files_exports_of_one_batch_are_numbered(pages: Pages) -> None:

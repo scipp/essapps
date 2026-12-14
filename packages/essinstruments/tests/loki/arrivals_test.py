@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 from ess.batch import (
+    Bound,
     FolderDefinitions,
     Header,
     WorkspaceHeader,
@@ -17,9 +18,10 @@ from ess.batch import (
     open_workspace,
 )
 from ess.batch.demo_experiment import measurements
+from ess.batch.export import exports_root
 from ess.batch.web import create_app
+from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.arrivals import Instrument, pages
-from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.files import read_metadata
 from fastapi.testclient import TestClient
 
@@ -31,9 +33,13 @@ CAN, SAMPLE = measurements(2)[:2]
 """The runs of the can D2O buffer, and those of a sample in it."""
 
 
-def opened(folder: Path) -> tuple[Client, FolderDefinitions]:
-    """The local workspace in ``folder``, opened with LoKI's bindings."""
-    return open_workspace(folder, HEADER, BINDINGS, allowed=file_sources(['local']))
+def opened(folder: Path) -> tuple[Client, FolderDefinitions, Bound]:
+    """The local workspace in ``folder``, opened with LoKI bound to it."""
+    bound = LOKI.bind(exports=exports_root(folder))
+    client, definitions = open_workspace(
+        folder, HEADER, bound.bindings, allowed=file_sources(['local'])
+    )
+    return client, definitions, bound
 
 
 @pytest.fixture
@@ -41,10 +47,16 @@ def page(tmp_path: Path) -> Iterator[tuple[TestClient, Instrument, Client]]:
     folder = create_workspace(tmp_path, 'arrivals', HEADER)
     instrument = Instrument(folder)
     instrument.measure(CAN)
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
         made = pages(
-            client, definitions, HEADER, instrument, banks=ONE_BANK, follow=True
+            client,
+            definitions,
+            HEADER,
+            bound,
+            instrument,
+            banks=ONE_BANK,
+            follow=True,
         )
         yield TestClient(create_app(made)), instrument, client
 

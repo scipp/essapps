@@ -150,8 +150,8 @@ def test_clear_on_an_export_batch_to_files_clears_nothing_and_says_why(
 
     assert code == 0
     assert capsys.readouterr().err == (
-        'cleared nothing in find-files: its outputs are the files it exported, in '
-        'exports/find-files; removing the batch deletes them\n'
+        'cleared nothing in find-files: its outputs are the files it exported; '
+        'removing the batch deletes them\n'
     )
     assert (folder / 'exports' / 'find-files' / 'row-0').is_dir()
 
@@ -166,7 +166,8 @@ def test_removing_an_export_batch_to_files_deletes_its_folder_and_says_so(
 
     assert code == 0
     assert capsys.readouterr().err.startswith(
-        'removed find-files and the files it exported, in exports/find-files; '
+        'removed find-files and the files it exported, in '
+        f'{folder / "exports" / "find-files"}; '
     )
     assert not (folder / 'exports' / 'find-files').exists()
 

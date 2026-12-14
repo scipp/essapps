@@ -588,7 +588,7 @@ In a batch made from a source, replace the row as the source makes it now ([Foll
 ### Clearing outputs
 
 Clearing frees the disk space of stored outputs, which a reduction computes again from the raw files.
-What is exported is not cleared: `batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of an export batch, whose outputs are the PID of a dataset or the folder of the files written ([Exports](#exports)).
+What is exported is not cleared: `batch.clear`, `manager.clear` and `manager.remove(label, clear=True)` skip the records of an export spec, also of one no longer bound, whose outputs are the PID of a dataset or the folder of the files written ([Exports](#exports)).
 Removing an export batch to files deletes those files.
 `batch.clear(keys=None)` deletes the outputs of every record of the rows `keys`, or of every member of the batch, also of older records and of members no longer rows (`ess.apps.Client.clear`):
 
@@ -793,7 +793,7 @@ key,run,thickness,binning,name
 - `table.write_table(table, path)` writes a table file, and `table.read_table(path, spec.params)` reads it as a batch table. `table.read_text(path)` reads a table file as text, without a spec.
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
 - `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `newer`, which `frames.with_results` adds.
-- `frames.with_results` also adds a column per plain output of the spec (`export.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
+- `frames.with_results` also adds a column per plain output of the spec (`table.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
@@ -915,7 +915,7 @@ A cell that refers to an output or a file fills as that reference: `{sample}` of
 A local workspace gets "Runs" first, and it follows, so that each run listed gets a row.
 The `reads` of a first batch gives, for each batch that its source reads, the title of a first batch made before it in the same list: "Subtracted" reads "Runs" as `runs` and "I(Q)" as `iofq`.
 A demo or a test changes a field with `dataclasses.replace`, such as whether a first batch follows.
-What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and the catalogue to export to (`pages_of(..., catalogue=...)`, `essbatch -c`).
+What depends on the workspace or the deployment is not in the `App`: the settings that a new batch starts with, which refer to records, and where the exports go (`App.bind(exports=..., catalogue=...)`, `essbatch -c`).
 `essbatch` runs the rows of the specs in `staged` through a stage, as the page does.
 
 `views` holds what the tab Result offers for the results of a spec, by spec name; the first view is the default.
@@ -974,6 +974,7 @@ export.reduce(['60339', '60340'])                  # one dataset per row
 ```
 
 The batch layer makes an export spec per export method of each spec bound with an output of a group type that no other output of it has, such as `loki-iofq` with `iofq`: `export-files-loki-iofq` and `export-catalogue-loki-iofq`.
+`App` raises `ValueError` for a binding whose spec name starts with `export-files-` or `export-catalogue-`.
 Its row source `export-loki-iofq` reads the batch exported as `results`, and makes a row per row with status `done` or `settings changed`, keyed alike.
 It fills `result`, a reference to the result; `name`, the note `name` of the row read, or empty; and `about`, the description template of the spec filled per row, or empty.
 The parameter `name` names the row on the page (`table.row_names`), so the grid shows it as Name and not as a column; an empty `name` names a row by its key.
@@ -1001,7 +1002,8 @@ A failed upload is a failed row.
 If the catalogue rejects the dataset, the files are removed, and reducing the row again uploads again.
 If it fails otherwise after the transfer, the files stay, and reducing the row again fails and names the record to look for in the catalogue.
 A files export writes a row into `<exports root>/<label>/<key>/`, and replaces that folder whole, so it can be repeated.
-The exports root is `exports` in the workspace folder, and removing an export batch to files deletes its folder.
+The exports root is `exports` in the workspace folder, and removing an export batch to files deletes its folder: `manager.remove` returns the folder it deleted, which the page and `essbatch remove` name.
+While a record of the batch is pending, `manager.remove` raises `ValueError`, since that record would write the folder again.
 `essbatch files` skips `exports` when it scans the workspace folder for data files.
 
 A result is exported to the catalogue once, since a dataset is not replaced.
@@ -1013,7 +1015,14 @@ In one process the uploads run one at a time, and the binding also refuses a res
 A row of the afternoon that is reduced again gives a newer result; replacing the row of the export batch from its source makes it `outdated` and not final, and it is exported as a new dataset.
 Cancel does not stop an upload that has started: the dataset exists, the row is `cancelled`, and the log of the server names the PID in a warning.
 
-Every place where the workspace is opened binds the export specs: `App.bind(exports=..., catalogue=...)` returns the bindings of the application and of its export specs.
+Every place where the workspace is opened binds the export specs. The exports root and the catalogue are given once, to `App.bind`:
+
+```python
+bound = app.bind(exports=exports_root(folder), catalogue=catalogue)   # Bound
+client, definitions = open_workspace(folder, header, bound.bindings, allowed=...)
+pages = pages_of(app, client, definitions, header, bound)   # the manager deletes in bound.exports
+```
+
 The catalogue export specs are bound also without a catalogue, and each of their records fails and says so.
 The `Intake` registers `App.row_sources`, the row sources and the export sources.
 The form "New batch", the unmet needs on the page, and `essbatch specs`, `sources` and `map` leave out the export specs and sources (`ess.batch.export.is_export_spec`).

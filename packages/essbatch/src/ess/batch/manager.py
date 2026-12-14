@@ -26,7 +26,7 @@ import pandas as pd
 
 from ess.apps.client import Client
 from ess.apps.errors import error_text
-from ess.apps.records import Record
+from ess.apps.records import Record, Status
 from ess.spec import WorkflowSpec
 
 from .definition import (
@@ -39,7 +39,7 @@ from .definition import (
     Header,
     check_label,
 )
-from .export import ExportMethod, export_method, is_export_spec
+from .export import ExportMethod, export_method
 from .reduction import Batch, clear_records
 from .table import typed
 
@@ -66,8 +66,9 @@ class BatchManager:
         Read each time the manager makes a ``Batch``, so it applies to batches
         made before too.
     exports:
-        The exports root of the workspace. :meth:`remove` deletes the folder
-        of the label in it, which an export batch to files wrote.
+        The exports root of the workspace (:attr:`.app.Bound.exports`).
+        :meth:`remove` deletes the folder of the label in it, which an export
+        batch to files wrote. Without it, :meth:`remove` deletes no folder.
     """
 
     def __init__(
@@ -298,14 +299,12 @@ class BatchManager:
         Raises ``ValueError``, and clears nothing, if a record is running or
         another reads it, worded by :func:`~.reduction.clear_refusal`. The
         records of an export spec are not cleared
-        (:func:`~.export.is_export_spec`).
+        (:func:`~.reduction.clear_records`).
         """
         self._clear(self.client.records())
 
     def _clear(self, records: list[Record]) -> None:
         """Clear ``records``, naming the stage of each batch in a refusal."""
-        exports = {spec.name for spec in self.specs() if is_export_spec(spec)}
-        records = [r for r in records if r.spec.name not in exports]
         stages = {b.stage: label for label, b in self._batches.items() if b.stage}
         clear_records(self.client, records, self.definitions, stages)
 
@@ -322,29 +321,44 @@ class BatchManager:
         self._headers[label] = header
         self._revision += 1
 
-    def remove(self, label: str, *, clear: bool = False) -> None:
+    def remove(self, label: str, *, clear: bool = False) -> Path | None:
         """
-        Remove the batch of ``label`` and every entry of the label. Its records
-        stay, and running ones keep running.
+        Remove the batch of ``label`` and every entry of the label. Returns
+        the folder of the files that it exported if it deleted one, else
+        ``None``.
 
-        A ``Batch`` of the label returned before must not be used after: it
-        would write its definitions again. A label with entries and no header,
-        as an interrupted :meth:`create` or :meth:`remove` leaves it, is
-        removed too. Raises ``KeyError`` if the label has neither a batch nor
-        an entry.
+        Its records stay, and running ones keep running. A ``Batch`` of the
+        label returned before must not be used after: it would write its
+        definitions again. A label with entries and no header, as an
+        interrupted :meth:`create` or :meth:`remove` leaves it, is removed
+        too. Raises ``KeyError`` if the label has neither a batch nor an
+        entry.
 
         With ``clear``, the outputs of the records of the label are cleared
         first, as :meth:`clear` clears them. If that raises, nothing is
         removed. The folder of an export batch to files in ``exports`` is
         deleted next; if that raises, the batch stays.
+
+        Raises ``ValueError``, and removes nothing, if the batch is an export
+        batch to files and a record of it is pending, since that record would
+        write into the folder again. An export that was cancelled after its
+        write started still writes its folder.
         """
         if label not in self._headers and label not in self.definitions.labels():
             raise KeyError(label)
-        to_files = self._exports_to_files(label)
+        folder = self._exports_to_files(label)
+        if folder is not None:
+            records = self.client.records(label=label)
+            if Status.PENDING in self.client.status(records):
+                raise ValueError(
+                    f'{label}: an export of the batch has not ended; '
+                    'remove the batch once it ends'
+                )
         if clear:
             self._clear(self.client.records(label=label))
-        if to_files and (folder := to_files / label).is_dir():
-            shutil.rmtree(folder)
+        deleted = folder if folder is not None and folder.is_dir() else None
+        if deleted is not None:
+            shutil.rmtree(deleted)
         header, *parts = LABEL_ENTRIES
         self.definitions.delete(header.key(label))
         self._headers.pop(label, None)
@@ -353,15 +367,20 @@ class BatchManager:
             batch.close()
         for entry in parts:
             self.definitions.delete(entry.key(label))
+        return deleted
 
     def _exports_to_files(self, label: str) -> Path | None:
-        """The exports root if ``label`` is an export batch to files, else ``None``."""
+        """
+        The folder in ``exports`` of ``label`` if it is an export batch to
+        files, else ``None``.
+        """
         if self._exports is None:
             return None
         try:  # a batch that cannot be read is removed all the same
+            check_label(label)
             template = SETTINGS.load(self.definitions, label)
             spec = None if template is None else self.spec_named(template.spec.name)
         except ValueError:
             return None
         to_files = spec is not None and export_method(spec) == 'files'
-        return self._exports if to_files else None
+        return self._exports / label if to_files else None

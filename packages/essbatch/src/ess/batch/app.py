@@ -25,6 +25,7 @@ from ess.spec import Binding, WorkflowSpec
 
 from .export import (
     EXPORT_METHODS,
+    EXPORT_SPEC_PREFIXES,
     CatalogueExport,
     ExportMethod,
     FilesExport,
@@ -58,6 +59,22 @@ class FirstBatch:
     The title of the first batch that the row source reads, made before this
     one in the same list, by its name in :attr:`~.source.RowSource.reads`.
     """
+
+
+@dataclass(frozen=True, kw_only=True)
+class Bound:
+    """
+    An application bound for one workspace (:meth:`App.bind`): the bindings
+    that the workspace runs, and where its export batches export to.
+    """
+
+    bindings: list[Binding[Any, Any] | RecordBinding]
+    exports: Path
+    """
+    The exports root (batch.md, "Exports").
+    """
+    catalogue: Callable[[str], Catalogue] | None
+    """Returns the catalogue of a proposal; ``None``: no export to the catalogue."""
 
 
 FILE_SOURCE_KINDS = ('local', 'scicat')
@@ -186,6 +203,13 @@ class App:
             exported = self.export_sources
         except ValueError as error:
             raise ValueError(f'description_templates: {error}') from None
+        for binding in self.bindings:
+            if binding.spec.name.startswith(EXPORT_SPEC_PREFIXES):
+                raise ValueError(
+                    f'bindings: {binding.spec.name} starts like the name of an '
+                    'export spec, which the batch layer makes; name the spec '
+                    'otherwise'
+                )
         if taken := sorted(set(self.sources) & set(exported)):
             raise ValueError(
                 f'sources: {", ".join(taken)} is the name of an export source, '
@@ -244,26 +268,21 @@ class App:
         *,
         exports: Path,
         catalogue: Callable[[str], Catalogue] | None = None,
-    ) -> list[Binding[Any, Any] | RecordBinding]:
+    ) -> Bound:
         """
-        :attr:`bindings`, and a binding of each export spec.
+        :attr:`bindings` and a binding of each export spec, with where they
+        export to.
 
-        Parameters
-        ----------
-        exports:
-            The exports root: a files export writes a row into
-            ``exports/<label>/<key>``.
-        catalogue:
-            Returns the catalogue of a proposal. Without it, the catalogue
-            export specs are bound all the same, and each record of them fails
-            and says that the server has no catalogue.
+        Without ``catalogue``, the catalogue export specs are bound all the
+        same, and each record of them fails and says that the server has no
+        catalogue.
         """
         made: list[Binding[Any, Any] | RecordBinding] = list(self.bindings)
         for name, specs in self.export_specs.items():
             formats = self.formats(name)
             made.append(FilesExport(specs['files'], formats, exports))
             made.append(CatalogueExport(specs['catalogue'], formats, catalogue))
-        return made
+        return Bound(bindings=made, exports=exports, catalogue=catalogue)
 
     def _check_first(self, batch: FirstBatch, before: Sequence[FirstBatch]) -> None:
         """

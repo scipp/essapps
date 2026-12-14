@@ -22,13 +22,12 @@ from collections.abc import Callable, Mapping, Sequence
 import pandas as pd
 
 from ess.apps.client import Client
-from ess.apps.records import Status, Template
+from ess.apps.records import Record, Status, Template
 from ess.spec.refs import loc_text
 
-from .export import output_texts, plain_outputs
 from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
-from .table import RESULT
+from .table import RESULT, output_text, plain_outputs
 from .templates import checked_settings
 
 
@@ -149,7 +148,7 @@ def with_results(
     """
     The rows of ``keys`` of the batch table, or all rows, with the columns of
     :data:`RESULT` set from ``states``, then a column per plain output of the
-    spec (:func:`~.export.plain_outputs`), except one named like a column of
+    spec (:func:`~.table.plain_outputs`), except one named like a column of
     :data:`RESULT`.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
@@ -187,6 +186,17 @@ def with_results(
         newer=[newer_text(states[key], title) for key in keys],
         **{n: [t.get(n, '') for t in texts] for n in names},
     )
+
+
+def output_texts(
+    client: Client, record: Record, names: Sequence[str]
+) -> dict[str, str]:
+    """
+    The outputs ``names`` that the completed ``record`` returned, by name,
+    each as :func:`~.table.output_text`.
+    """
+    readable = client.readable([record])[0]
+    return {n: output_text(client.output(record, n)) for n in names if n in readable}
 
 
 def newer_text(state: RowState, title: Callable[[str], str]) -> str:

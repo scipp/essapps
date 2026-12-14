@@ -161,6 +161,12 @@ def test_an_app_is_refused_where_its_parts_do_not_fit(
         App(**{'title': 'Toy', 'bindings': BINDINGS, 'sources': SOURCES, **given})
 
 
+def test_an_app_is_refused_a_spec_named_like_an_export_spec() -> None:
+    named = FIND.model_copy(update={'name': 'export-files-mine'})
+    with pytest.raises(ValueError, match='export-files-mine starts like'):
+        App(title='Toy', bindings=[function_binding(named, unused)])
+
+
 def test_a_first_batch_reads_a_parameter_column_of_the_first_batch_read() -> None:
     class Thick(BaseModel):
         thickness: float | None

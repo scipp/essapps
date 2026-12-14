@@ -1362,8 +1362,8 @@ function renderOutputsOf(state) {
   const method = exportMethodOf(state);
   $('clear-batch').hidden = Boolean(method);
   $('remove-clear-choice').hidden = Boolean(method);
-  $('clear-hint').textContent = method ? `Its outputs are not cleared: ${KEPT[method](state.label)}.` : 'Deletes the outputs of every row, to free disk space. The rows stay.';
-  $('remove-hint').textContent = method ? REMOVED[method](state.label) : 'The results of the batch stay in the workspace, unless you clear them too.';
+  $('clear-hint').textContent = method ? `Its outputs are not cleared: ${KEPT[method]}.` : 'Deletes the outputs of every row, to free disk space. The rows stay.';
+  $('remove-hint').textContent = method ? REMOVED[method] : 'The results of the batch stay in the workspace, unless you clear them too.';
 }
 
 // The export method of the batch shown; none if it is no export batch.
@@ -1371,14 +1371,14 @@ const exportMethodOf = (state) => state.batches.find((b) => b.label === state.la
 
 // Why the outputs of an export batch are not cleared, by its method.
 const KEPT = {
-  files: (label) => `they are the files it exported, in exports/${label}; removing the batch deletes them`,
-  catalogue: () => 'they are the datasets it exported, which stay in SciCat',
+  files: 'they are the files it exported; removing the batch deletes them',
+  catalogue: 'they are the datasets it exported, which stay in SciCat',
 };
 
 // What removing an export batch does to what it exported, by its method.
 const REMOVED = {
-  files: (label) => `The files it exported, in exports/${label}, are deleted.`,
-  catalogue: () => 'The datasets it exported stay in SciCat.',
+  files: 'The files it exported are deleted.',
+  catalogue: 'The datasets it exported stay in SciCat.',
 };
 
 function saveBatch(event) {
@@ -1395,7 +1395,7 @@ async function removeBatch() {
   const method = exportMethodOf(state);
   const clear = !method && $('remove-clear').checked;
   const results = method
-    ? REMOVED[method](state.label)
+    ? REMOVED[method]
     : clear
       ? `Its outputs are deleted too. ${REDUCED_AGAIN}`
       : 'Its results stay in the workspace.';

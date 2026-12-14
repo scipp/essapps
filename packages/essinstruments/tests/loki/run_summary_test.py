@@ -18,6 +18,7 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
+from ess.batch.export import exports_root
 from ess.batch.web import create_app, pages_of
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.bindings import TIME_BINS, run_summary_binding
@@ -190,11 +191,12 @@ def test_the_batch_runs_of_a_new_workspace_draws_the_events_of_each_run(
     write_files_table(
         folder, [{'file': f'raw/{r}.hdf', 'run': r, 'kind': 'raw'} for r in (1, 2)]
     )
+    bound = LOKI.bind(exports=exports_root(folder))
     client, definitions = open_workspace(
-        folder, header, LOKI.bindings, allowed=file_sources(['local'])
+        folder, header, bound.bindings, allowed=file_sources(['local'])
     )
     with client:
-        pages = pages_of(LOKI, client, definitions, header)
+        pages = pages_of(LOKI, client, definitions, header, bound)
         (label,) = [b.label for b in pages.batches().rows if b.title == 'Runs']
         app = create_app(pages)
         http = TestClient(app, base_url=f'http://testserver/batches/{label}/')

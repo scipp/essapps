@@ -59,8 +59,6 @@ from ..export import (
     export_table,
     is_export_spec,
     not_cleared,
-    output_texts,
-    plain_outputs,
 )
 from ..plots import Shown
 from ..reduction import Batch
@@ -71,6 +69,7 @@ from ..table import (
     NAME,
     as_request,
     cell_of,
+    plain_outputs,
     read_table,
     row_names,
     write_table,
@@ -451,7 +450,7 @@ class Page:
     def _output_texts(self, state: RowState) -> dict[str, str]:
         """
         The outputs of the result of a row that a column or the tab Result
-        shows, by name (:func:`~..export.plain_outputs` with lists); none
+        shows, by name (:func:`~..table.plain_outputs` with lists); none
         unless the result completed and is not cleared.
         """
         record = state.record
@@ -464,7 +463,7 @@ class Page:
         if record.id not in self._outputs:
             names = plain_outputs(self.batch.spec, lists=True)
             self._outputs[record.id] = (
-                output_texts(self.batch.client, record, names) if names else {}
+                frames.output_texts(self.batch.client, record, names) if names else {}
             )
         return self._outputs[record.id]
 
@@ -803,7 +802,7 @@ class Page:
         """
         self._table(keys)
         if (method := export_method(self.batch.spec)) is not None:
-            return f'Nothing was cleared: {not_cleared(method, self.label)}.'
+            return f'Nothing was cleared: {not_cleared(method)}.'
         with reject_on_error('Nothing was cleared'):
             self.batch.clear(keys or None)
         cleared = _rows(len(keys)) if keys else 'the batch'

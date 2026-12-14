@@ -21,6 +21,7 @@ import yaml
 from ess.batch import (
     Batch,
     BatchManager,
+    Bound,
     DefinitionStore,
     FolderDefinitions,
     Header,
@@ -164,17 +165,23 @@ def home(app: FastAPI) -> TestClient:
 
 
 def demo_pages(
-    client: Client, definitions: FolderDefinitions, header: WorkspaceHeader
+    client: Client,
+    definitions: FolderDefinitions,
+    header: WorkspaceHeader,
+    bound: Bound,
 ) -> Pages:
     """The pages of the demo on a workspace that :func:`demo.open_demo` opened."""
-    return pages_of(demo.DEMO_APP, client, definitions, header)
+    return pages_of(demo.DEMO_APP, client, definitions, header, bound)
 
 
 def demo_app(
-    client: Client, definitions: FolderDefinitions, header: WorkspaceHeader
+    client: Client,
+    definitions: FolderDefinitions,
+    header: WorkspaceHeader,
+    bound: Bound,
 ) -> FastAPI:
     """The app of the demo on a workspace that :func:`demo.open_demo` opened."""
-    return create_app(demo_pages(client, definitions, header))
+    return create_app(demo_pages(client, definitions, header, bound))
 
 
 def labelled(app: FastAPI, title: str) -> str:
@@ -432,9 +439,9 @@ def runs(tmp_path: Path) -> Iterator[tuple[FastAPI, Client]]:
         for r in groups[0] + groups[1]
     ]
     demo.measure(tmp_path, measured)
-    client, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header, bound = demo.open_demo(tmp_path)
     with client:
-        yield demo_app(client, definitions, header), client
+        yield demo_app(client, definitions, header, bound), client
 
 
 def run_notes(app: FastAPI) -> pd.DataFrame:
@@ -1338,12 +1345,12 @@ def kept_settings(store: DefinitionStore, label: str, params: dict[str, Any]) ->
 def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
     tmp_path: Path,
 ) -> None:
-    client, store, header = demo.open_demo(tmp_path)
+    client, store, header, bound = demo.open_demo(tmp_path)
 
     with client:
-        label = labelled(demo_app(client, store, header), 'I(Q)')
+        label = labelled(demo_app(client, store, header, bound), 'I(Q)')
         kept_settings(store, label, {'gone': 1})
-        shown = state(opened(demo_pages(client, store, header), label))
+        shown = state(opened(demo_pages(client, store, header, bound), label))
 
     assert shown['settings_problem'] == (
         'Settings that this form cannot show: gone = 1: not a setting here; '
@@ -1354,13 +1361,13 @@ def test_a_page_on_settings_kept_for_another_version_starts_and_names_them(
 def test_settings_kept_that_the_form_cannot_show_are_named_and_kept_until_apply(
     tmp_path: Path,
 ) -> None:
-    client, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header, bound = demo.open_demo(tmp_path)
     params = {'wavelength': 5.0, 'corrections': {'banks': 3, 'solid_angle': False}}
 
     with client:
-        label = labelled(demo_app(client, definitions, header), 'I(Q)')
+        label = labelled(demo_app(client, definitions, header, bound), 'I(Q)')
         kept_settings(definitions, label, params)
-        page = opened(demo_pages(client, definitions, header), label)
+        page = opened(demo_pages(client, definitions, header, bound), label)
         shown = state(page)
         still = definitions.load(SETTINGS.key(label), lambda d: d['params'])
         after = page.post('/api/settings/apply').json()
@@ -2509,7 +2516,7 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
     groups = demo_experiment.measurements()
     # The can D2O buffer, a sample in it, and Silica 20 nm, whose can is late.
     demo.measure(tmp_path, groups[0] + groups[1] + groups[4])
-    client, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header, bound = demo.open_demo(tmp_path)
 
     def step() -> dict[str, dict[str, Any]]:
         app.state.pages.tick()
@@ -2519,7 +2526,7 @@ def test_the_demo_subtracts_the_can_of_a_sample_once_the_can_arrives(
         return {r['key']: r for r in state(subtracted)['rows']}
 
     with client:
-        app = demo_app(client, definitions, header)
+        app = demo_app(client, definitions, header, bound)
         iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
         for page in (iofq, subtracted):
             page.post('/api/follow')
@@ -2551,10 +2558,10 @@ def test_the_demo_draws_the_sample_the_can_and_their_difference_of_one_row(
     groups = demo_experiment.measurements()
     # The can D2O buffer and a sample in it.
     demo.measure(tmp_path, groups[0] + groups[1])
-    client, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header, bound = demo.open_demo(tmp_path)
 
     with client:
-        app = demo_app(client, definitions, header)
+        app = demo_app(client, definitions, header, bound)
         iofq, subtracted = batch_page(app, 'I(Q)'), batch_page(app, 'Subtracted')
         for page in (iofq, subtracted):
             page.post('/api/follow')
@@ -2838,10 +2845,10 @@ def test_a_batch_that_cannot_be_counted_has_its_reason(
 def test_the_counts_give_the_unmet_needs_of_each_workflow_by_title(
     tmp_path: Path,
 ) -> None:
-    client, definitions, header = demo.open_demo(tmp_path)
+    client, definitions, header, bound = demo.open_demo(tmp_path)
 
     with client:
-        app = demo_app(client, definitions, header)
+        app = demo_app(client, definitions, header, bound)
         counted = TestClient(app).get('/api/batches/counts').json()
         iofq = labelled(app, 'I(Q)')
 
@@ -4001,9 +4008,9 @@ def test_without_export_specs_the_network_has_no_export_column(
 @pytest.fixture
 def demo_subtracted(tmp_path: Path) -> dict[str, Any]:
     """The state of the page of Subtracted of the demo."""
-    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+    client, definitions, header, bound = demo.open_demo(tmp_path, samples=2)
     with client:
-        app = demo_app(client, definitions, header)
+        app = demo_app(client, definitions, header, bound)
         return state(batch_page(app, 'Subtracted'))
 
 

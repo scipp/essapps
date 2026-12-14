@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from ess.batch import (
+    Bound,
     FileSources,
     FolderDefinitions,
     Header,
@@ -17,6 +18,7 @@ from ess.batch import (
     file_sources,
     open_workspace,
 )
+from ess.batch.export import exports_root
 from ess.batch.web import Launcher, Pages, create_app, create_launch_app, pages_of
 from ess.instruments.loki.app import LOKI
 from fastapi.testclient import TestClient
@@ -28,13 +30,21 @@ from ess.apps.folder import write_files_table
 LOCAL = WorkspaceHeader(Header('LoKI'))
 
 
-def opened(folder: Path) -> tuple[Client, FolderDefinitions]:
-    """The local workspace in ``folder``, opened with LoKI's bindings."""
-    return open_workspace(folder, LOCAL, LOKI.bindings, allowed=file_sources(['local']))
+def opened(folder: Path) -> tuple[Client, FolderDefinitions, Bound]:
+    """The local workspace in ``folder``, opened with LoKI bound to it."""
+    bound = LOKI.bind(exports=exports_root(folder))
+    client, definitions = open_workspace(
+        folder, LOCAL, bound.bindings, allowed=file_sources(['local'])
+    )
+    return client, definitions, bound
 
 
 def build(
-    client: Client, definitions: FolderDefinitions, *, follow: bool = False
+    client: Client,
+    definitions: FolderDefinitions,
+    bound: Bound,
+    *,
+    follow: bool = False,
 ) -> Pages:
     """
     The pages of :data:`LOKI` on a local workspace; with ``follow``, every
@@ -44,7 +54,7 @@ def build(
         dataclasses.replace(b, follow=b.follow or follow) for b in LOKI.first['local']
     ]
     app = dataclasses.replace(LOKI, first={'local': first})
-    return pages_of(app, client, definitions, LOCAL)
+    return pages_of(app, client, definitions, LOCAL, bound)
 
 
 def register(
@@ -78,10 +88,10 @@ def test_the_role_of_a_run_is_chosen_among_the_roles_on_the_page_of_the_runs(
 ) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'))
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
         notes = (
-            page_of(build(client, definitions), 'Runs')
+            page_of(build(client, definitions, bound), 'Runs')
             .get('/api/state')
             .json()['notes']
         )
@@ -106,9 +116,9 @@ def test_a_local_workspace_opens_with_the_runs_a_batch_of_iofq_and_one_subtracte
         (4, 'transmission', 'a'),
         cans={3: 1},
     )
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
-        pages = build(client, definitions)
+        pages = build(client, definitions, bound)
         runs = page_of(pages, 'Runs').get('/api/state').json()
         iofq = page_of(pages, 'I(Q)').get('/api/state').json()
         subtracted = page_of(pages, 'Subtracted').get('/api/state').json()
@@ -141,9 +151,9 @@ def test_the_header_summarizes_each_batch_by_its_run_range(tmp_path: Path) -> No
         (3, 'sample', 'a'),
         (4, 'transmission', 'a'),
     )
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
-        pages = build(client, definitions)
+        pages = build(client, definitions, bound)
         titles = {b.label: b.title for b in pages.batches().rows}
         summaries = pages.counts().summaries
 
@@ -157,13 +167,13 @@ def test_the_header_summarizes_each_batch_by_its_run_range(tmp_path: Path) -> No
 def test_the_runs_follow_and_the_other_batches_only_if_asked(tmp_path: Path) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
-        intake = build(client, definitions).intake
+        intake = build(client, definitions, bound).intake
         assert [intake.row_source(label) for label in intake.following] == ['runs']
         for label in intake.manager.headers():
             intake.manager.remove(label)
-        intake = build(client, definitions, follow=True).intake
+        intake = build(client, definitions, bound, follow=True).intake
         assert [intake.row_source(label) for label in intake.following] == [
             'runs',
             'measured-runs',
@@ -180,9 +190,9 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
     first = [(1, 'sample', 'a'), (2, 'transmission', 'a')]
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, *first)
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
-        pages = build(client, definitions, follow=True)
+        pages = build(client, definitions, bound, follow=True)
         http = page_of(pages, 'I(Q)')
         before = names(http.get('/api/state').json())
         register(folder, *first, (3, 'sample', 'b'), (4, 'transmission', 'b'))
@@ -197,9 +207,9 @@ def test_a_run_registered_while_the_page_runs_is_added_by_a_step_of_follow(
 def test_downloads_and_exports_offer_nxcansas_first(tmp_path: Path, title: str) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
     register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
-    client, definitions = opened(folder)
+    client, definitions, bound = opened(folder)
     with client:
-        http = page_of(build(client, definitions), title)
+        http = page_of(build(client, definitions, bound), title)
         shown = http.get('/api/state').json()
     spec = shown['header']['spec']
     exports = LOKI.export_specs[spec].values()

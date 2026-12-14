@@ -3330,9 +3330,9 @@ def test_the_root_without_a_batch_shows_the_batches_and_makes_one(
 @pytest.fixture
 def demo_page(browser: Any, tmp_path: Path) -> Iterator[Any]:
     """The Batches view of the demo's workspace, with its three first batches."""
-    client, definitions, header = demo.open_demo(tmp_path, samples=2)
+    client, definitions, header, bound = demo.open_demo(tmp_path, samples=2)
     with client:
-        pages = pages_of(demo.DEMO_APP, client, definitions, header)
+        pages = pages_of(demo.DEMO_APP, client, definitions, header, bound)
         with serve(create_app(pages)) as url:
             page = watched(browser)
             page.goto(url)
@@ -3786,20 +3786,13 @@ def exporting_demo(
 ) -> Iterator[Any]:
     """
     The page of the batch "Runs" of the demo in ``folder``, its rows done, with
-    the catalogue ``catalogue`` for the page. ``page.pages`` are its pages.
+    the catalogue ``catalogue``. ``page.pages`` are its pages.
     """
-    client, definitions, header = demo.open_demo(
-        folder, samples=2, catalogue=functools.cache(demo.fake_catalogue)
+    client, definitions, header, bound = demo.open_demo(
+        folder, samples=2, catalogue=catalogue
     )
     with client:
-        pages = pages_of(
-            demo.DEMO_APP,
-            client,
-            definitions,
-            header,
-            catalogue=catalogue,
-            exports=exports_root(folder),
-        )
+        pages = pages_of(demo.DEMO_APP, client, definitions, header, bound)
         runs = label_of(pages, 'Runs')
         batch = pages.intake.manager.batch(runs)
         client.wait(list(batch.reduce(list(batch.table().index)).values()))
@@ -4130,12 +4123,13 @@ def test_a_files_export_offers_no_clear_and_its_removal_says_the_files_go(
 
     page.click('#remove-batch')
 
+    folder = exports_root(tmp_path) / label
     shows(page, 'I(Q)')
-    page.wait_for_selector(f'#toast:has-text("in exports/{label}.")')
+    page.wait_for_selector(f'#toast:has-text("in {folder}.")')
     assert offered == (False, False)
-    assert hint == f'The files it exported, in exports/{label}, are deleted.'
-    assert f'The files it exported, in exports/{label}, are deleted.' in asked[0]
-    assert not (exports_root(tmp_path) / label).exists()
+    assert hint == 'The files it exported are deleted.'
+    assert 'The files it exported are deleted.' in asked[0]
+    assert not folder.exists()
 
 
 def test_export_offers_scicat_once_a_batch_has_no_export_to_it(

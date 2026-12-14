@@ -51,6 +51,7 @@ from ess.spec import (
 
 from .. import (
     App,
+    Bound,
     FilesTable,
     FirstBatch,
     FolderDefinitions,
@@ -531,13 +532,14 @@ def open_demo(
     *,
     samples: int = len(SAMPLES),
     catalogue: Callable[[str], Catalogue] | None = None,
-) -> tuple[Client, FolderDefinitions, WorkspaceHeader]:
+) -> tuple[Client, FolderDefinitions, WorkspaceHeader, Bound]:
     """
     A client of the demo's workspace in ``directory``, the folder's
-    definitions, and its header. A folder without ``files.csv`` gets
-    the runs of ``samples`` samples, and one without ``workspace.json`` a local
-    workspace of the proposal ``local``. The exports go to the catalogue of
-    ``catalogue``, and to files under ``directory / 'exports'``.
+    definitions, its header, and the application as bound. A folder without
+    ``files.csv`` gets the runs of ``samples`` samples, and one without
+    ``workspace.json`` a local workspace of the proposal ``local``. The
+    exports go to the catalogue of ``catalogue``, and to files under
+    ``directory / 'exports'``.
     """
     if not (directory / 'files.csv').exists():
         runs = [run for group in measurements(samples) for run in group]
@@ -545,13 +547,11 @@ def open_demo(
     if not (directory / WORKSPACE_FILE).exists():
         write_workspace_header(directory, WorkspaceHeader(Header('Demo')))
     header = read_workspace_header(directory)
+    bound = DEMO_APP.bind(exports=exports_root(directory), catalogue=catalogue)
     opened = open_workspace(
-        directory,
-        header,
-        DEMO_APP.bind(exports=exports_root(directory), catalogue=catalogue),
-        allowed=file_sources(['local']),
+        directory, header, bound.bindings, allowed=file_sources(['local'])
     )
-    return *opened, header
+    return *opened, header, bound
 
 
 def fake_catalogue(proposal: str) -> Catalogue:
@@ -648,20 +648,14 @@ def main() -> None:
     if not args.no_catalogue and importlib.util.find_spec('scitacean') is not None:
         catalogue = functools.cache(fake_catalogue)
     try:
-        client, definitions, header = open_demo(
+        client, definitions, header, bound = open_demo(
             directory, samples=args.samples, catalogue=catalogue
         )
     except ValueError as error:  # such as definitions of another format
         raise SystemExit(str(error)) from None
     with client, every(args.arrive or 0, plan):
         pages = pages_of(
-            app,
-            client,
-            definitions,
-            header,
-            interval=args.interval,
-            catalogue=catalogue,
-            exports=exports_root(directory),
+            app, client, definitions, header, bound, interval=args.interval
         )
         serve(create_app(pages), port=args.port)
 

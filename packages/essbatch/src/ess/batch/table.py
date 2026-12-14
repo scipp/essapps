@@ -31,13 +31,14 @@ from pathlib import Path
 from typing import Any, Literal, TextIO, get_args, get_origin
 
 import pandas as pd
+import scipp as sc
 from pandas.io.json import build_table_schema
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pydantic_core import to_json, to_jsonable_python
 
 from ess.apps.files import file, replace_at_once
-from ess.spec import FileRef, OutputRef, field_types
+from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
 
 KEY = 'key'
@@ -154,6 +155,40 @@ def cell_text(cell: Any) -> str:
     if isinstance(cell, list | dict):
         return to_json(cell).decode()
     return str(cell)
+
+
+def output_text(value: Any) -> str:
+    """
+    An output ``value`` as text: a list as one item per line. An output of a
+    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
+    """
+    if isinstance(value, sc.DataGroup) and 'value' in value:
+        value = value['value']
+    if isinstance(value, list | tuple):
+        return '\n'.join(str(v) for v in value)
+    return str(value)
+
+
+_PLAIN_TYPES = (str, int, float, bool)
+
+
+def plain_outputs(
+    spec: WorkflowSpec[Any, Any], *, lists: bool = False
+) -> tuple[str, ...]:
+    """
+    The plain outputs of ``spec``: its outputs of text, a number, or true or
+    false, such as the ``pid`` of a catalogue export, which a column can show.
+    With ``lists``, also those of a list of such, such as the ``files`` of a
+    files export.
+    """
+    names = []
+    for name, info in spec.outputs.model_fields.items():
+        tp, _ = field_types.optional(info.annotation)
+        if tp in _PLAIN_TYPES or (
+            lists and get_origin(tp) is list and get_args(tp)[0] in _PLAIN_TYPES
+        ):
+            names.append(name)
+    return tuple(names)
 
 
 def _plain(value: Any) -> bool:
