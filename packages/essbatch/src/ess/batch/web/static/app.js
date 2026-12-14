@@ -136,9 +136,11 @@ function choose(label) {
 // saved. Nothing of the batch before stays: the selection, the filter and the
 // sort are those stored for the batch; forms, menus, dialogs and messages
 // close; a response that would draw the batch before is dropped
-// (`changeBatch` in server.js). The page ignores clicks (`inert`) until the
-// first state is drawn. Resolves once the first state is drawn, to whether
-// the page shows it: false after a later change of batch, or without a batch.
+// (`changeBatch` in server.js); each region drops what it holds of the batch
+// before when it draws the first state (`render`). The page ignores clicks
+// (`inert`) until then. Resolves after the first poll, to whether its state is
+// drawn: false after a later change of batch, without a batch, or when the
+// server does not answer.
 async function show(url, page, how) {
   document.activeElement?.blur();
   const at = changeBatch();
