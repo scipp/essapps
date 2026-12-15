@@ -1,7 +1,9 @@
 // A table of rows by `key`, on Tabulator. The boxes at the left select rows.
 // One of the rows selected is active, none if none is selected: the row that
-// a view of one row shows. A row selected by its box becomes active. If the
-// active row is no longer selected, the row selected latest among those left
+// a view of one row shows. A row selected by its box becomes active. Rows
+// selected at once, as by the box in the header, leave the active row as it
+// is, or make the top row shown active if none was selected. If the active
+// row is no longer selected, the row selected latest among those left
 // becomes active. A click on a cell with no editor, outside a control in it:
 //
 // | rows selected | click on            | effect                          |
@@ -343,10 +345,11 @@ export class Grid {
     const kept = this.order.filter((key) => keys.includes(key));
     const added = keys.filter((key) => !kept.includes(key));
     this.order = [...kept, ...added];
-    // Several rows selected at once, as by the box in the header, leave the
-    // active row as it is.
     if (added.length === 1) this.active = added[0];
-    else if (!keys.includes(this.active)) this.active = this.order.at(-1) ?? null;
+    else if (!keys.includes(this.active)) {
+      const top = this.table.getRows('active').find((row) => added.includes(row.getData().key));
+      this.active = kept.at(-1) ?? top?.getData().key ?? added[0] ?? null;
+    }
     this.markActive();
     const announced = JSON.stringify([this.order, this.active]);
     if (announced === this.announced) return;
@@ -359,9 +362,11 @@ export class Grid {
   // active.
   markActive() {
     this.marked?.classList.remove('active-row');
+    this.marked?.removeAttribute('aria-current');
     const row = this.table.getSelectedRows().find((r) => r.getData().key === this.active);
     this.marked = row?.getElement() ?? null;
     this.marked?.classList.add('active-row');
+    this.marked?.setAttribute('aria-current', 'true');
     this.element.classList.toggle('several-selected', this.order.length > 1);
   }
 
@@ -435,6 +440,9 @@ export class Grid {
             this.table.setSort(start.sort.filter((s) => fields.includes(s.column)));
             this.table.deselectRow();
             [this.order, this.active] = [selected, start.active];
+            // `select` is called if the rows drawn differ from what `start`
+            // holds, not from what the batch before announced.
+            this.announced = JSON.stringify([start.selected, start.active ?? null]);
             await this.table.setData(rows);
           } else await this.table.replaceData(rows);
           if (selected.length) this.table.selectRow(selected);

@@ -5,14 +5,23 @@
 from typing import Any
 
 import pandas as pd
-from ess.batch import Batch, BatchManager
+from ess.batch import Batch, BatchManager, Intake
 
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
 
 from .. import toys
-from ..toys import PLAIN, Gate, Measure
-from .conftest import SHOWN, add_rows, cell, editor, select, to_batch, watched
+from ..toys import PLAIN, STAGED, Gate, Measure
+from .conftest import (
+    SHOWN,
+    add_rows,
+    cell,
+    editor,
+    reduce_rows,
+    select,
+    to_batch,
+    watched,
+)
 
 PLOT = "document.querySelector('#plot .figure-plot')"
 """The first plot of the tab Result, in JavaScript."""
@@ -160,6 +169,102 @@ def test_a_removed_active_row_gives_way_to_the_latest_selected_left(
 
     page.wait_for_selector(f'{ACTIVE}:text-is("water")')
     assert page.inner_text('#selection') == '1 selected'
+
+
+def test_a_filter_that_hides_the_active_row_gives_way_to_the_latest_selected_left(
+    page: Any, url: str, client: Client
+) -> None:
+    reduce_rows(page, url, client, '1')
+    select(page, 'water')
+    select(page, 'sds')
+    page.wait_for_selector(f'{ACTIVE}:text-is("sds")')
+
+    page.click('.chip.st-done')
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    assert page.inner_text('#selection') == '1 selected'
+
+
+def test_the_box_in_the_header_selects_all_rows_and_makes_the_top_row_active(
+    page: Any,
+) -> None:
+    page.click('#rows .tabulator-header input[type=checkbox]')
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    assert page.inner_text('#selection') == '3 selected'
+
+
+def test_the_active_row_is_marked_current(page: Any) -> None:
+    select(page, 'water')
+    select(page, 'sds')
+    page.wait_for_selector(f'{ACTIVE}:text-is("sds")')
+
+    name_of(page, 'water').click()
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    current = page.locator('#rows .tabulator-row[aria-current=true]')
+    assert current.locator('[tabulator-field=name]').all_inner_texts() == ['water']
+
+
+def same_rows_again(intake: Intake) -> None:
+    """A batch ``Other`` of all rows of the source, as the batch ``Scan``."""
+    intake.create(
+        STAGED.name,
+        title='Other',
+        description='All rows again',
+        source='pairs',
+        choose=lambda given: given.assign(thickness=5.0),
+        label='other',
+    )
+
+
+def test_a_batch_shown_again_selects_only_its_rows_left(
+    page: Any, intake: Intake, manager: BatchManager
+) -> None:
+    same_rows_again(intake)
+    to_batch(page, 'Other')
+    select(page, 'water')
+    select(page, 'oil')
+    page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
+    to_batch(page, 'Scan')
+    select(page, 'water')
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    other = manager.batch('other')
+    other.set_table(other.table().drop(index=['3']))
+    page.click('[data-tab=row]')
+
+    to_batch(page, 'Other')
+
+    page.wait_for_selector('#tab-row .row-head h2:text-is("water")')
+    assert page.inner_text('#selection') == '1 selected'
+
+
+FORGET_ACTIVE = """() => {
+  for (const key of Object.keys(sessionStorage)) {
+    if (!key.endsWith('/other/')) continue;
+    const {active, ...rest} = JSON.parse(sessionStorage[key]);
+    sessionStorage[key] = JSON.stringify(rest);
+  }
+}"""
+"""Drops the active row from the stored view of the batch ``other``."""
+
+
+def test_a_batch_shown_again_with_no_active_row_stored_makes_one_active(
+    page: Any, intake: Intake
+) -> None:
+    same_rows_again(intake)
+    to_batch(page, 'Other')
+    select(page, 'water')
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    to_batch(page, 'Scan')
+    select(page, 'water')
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    page.evaluate(FORGET_ACTIVE)
+    page.click('[data-tab=row]')
+
+    to_batch(page, 'Other')
+
+    page.wait_for_selector('#tab-row .row-head h2:text-is("water")')
 
 
 def test_the_row_tab_shows_the_active_row(page: Any) -> None:
@@ -530,6 +635,27 @@ def test_a_one_row_view_shows_the_active_row_and_how_to_show_another(
     )
     page.wait_for_timeout(300)
     assert len(plots) == 1
+
+
+def test_a_curve_view_asks_no_plot_when_another_selected_row_becomes_active(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
+    choose_view(page, 'Total')
+    select(page, 'water')
+    select(page, 'sds')
+    page.wait_for_function(f'{PLOT}?.data?.length === 2')
+    page.wait_for_timeout(300)
+    plots: list[str] = []
+    page.on('request', lambda r: plots.append(r.url) if '/api/plot' in r.url else None)
+
+    name_of(page, 'water').click()
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    page.wait_for_timeout(300)
+    assert plots == []
 
 
 def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(

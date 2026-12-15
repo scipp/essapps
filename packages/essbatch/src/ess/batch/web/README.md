@@ -231,7 +231,7 @@ A note whose field holds no text, number, `bool`, enum or `Literal`, such as a f
 A note of no such field, such as one of a table file, is a text.
 A note is not part of a request, so its edit changes the status of no row.
 
-The boxes at the left of the grid select rows, and one of the rows selected is active (`Grid` in `tables.js` states the rules of a click).
+The boxes at the left of the grid select rows, and one of the rows selected is active (the top comment of `tables.js` states the rules of a click).
 The actions on rows (**Reduce selected**, **Remove selected**, **Clear outputs**) and a view that draws a curve per row use the rows selected.
 The tab **Row** and a view of one row show the active row.
 

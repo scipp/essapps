@@ -289,13 +289,17 @@ async function renderPlot() {
   const shown = shownView();
   // The zoom of the plots stays until the batch, the view or a scale changes.
   const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
-  const what = JSON.stringify([view.selected, view.active, drawn, revision]);
+  // The active row matters only to a view that draws one row, which the last
+  // answer tells by its `row`; a change of view changes `revision`.
+  const whatOf = (one) => JSON.stringify([view.selected, one ? view.active : null, drawn, revision]);
+  const asked = [whatOf(false), whatOf(true)];
   renderLegend();
-  if (what === plotted) return;
-  plotted = what;
+  if (asked[+(legend.row !== null)] === plotted) return;
+  plotted = asked[+(legend.row !== null)];
   const answer = await request('plot', {body: {keys: view.selected, active: view.active, view: shown}, kind: 'plot'});
   if (!answer) return;
   const {figures, note, kind, colors, row, values} = answer;
+  plotted = asked[+(row !== null)];
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);

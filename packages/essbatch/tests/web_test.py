@@ -1764,6 +1764,19 @@ def test_a_view_of_one_row_draws_the_only_row_selected_or_the_newest_or_no_resul
     )
 
 
+def test_a_view_of_one_row_draws_the_first_row_selected_if_active_is_not_selected(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    plot = http.post(
+        '/api/plot',
+        json={'keys': ['2', '1'], 'active': '3', 'view': 'Total and twice'},
+    ).json()
+
+    assert plot['row'] == '1'
+
+
 def test_an_image_view_draws_one_row_with_its_markers_in_the_legend(
     http: TestClient, client: Client
 ) -> None:
