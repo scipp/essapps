@@ -26,7 +26,7 @@ Open `http://localhost:8000/`.
 `ROOT` is a folder of workspace folders ([the batch guide](../../../../docs/batch.md), "Workspaces of a root folder").
 Both `loki.arrivals` and the fake demo write the runs of the experiment in `ess.batch.demo_experiment`.
 The fake demo makes three batches: "Runs", a row per run, which follows; "I(Q)", of each sample run and can run, whose row source reads "Runs"; and "Subtracted", of each sample run minus its can, whose row source reads "Runs" and "I(Q)".
-`/` shows the batch that follows if only one does, else lists the batches; with `--arrive` all three follow.
+With `--arrive` all three follow.
 
 ## The objects and their state
 
@@ -341,6 +341,7 @@ A batch that reads the batch shown is not always in its chain downstream: a batc
 
 A batch whose row source reads the files table states the proposal of the workspace, except the proposal `local` of a workspace without one, such as the demo's.
 The Batches view uses the full width. The right pane and the Files menu belong to the batch and show in the Rows view only.
+`/` shows the Batches view with a batch shown in the header: the batch that follows if only one does, else the first of the list (`Pages.home`). It redirects to the page of that batch with the query `view=batches`, which the page drops from the address; a link to the page of a batch shows the view last chosen. A workspace without a batch shows the page without a batch.
 A click on a batch in the list shows its rows.
 **+ Export** offers "Files on the server", and "SciCat" if the pages have a catalogue and no export batch of the batch shown exports to it; a choice makes the export batch (`api/exports`) and shows it.
 An export batch whose settings are rejected, such as one to SciCat without a known PI, opens at the tab Settings.

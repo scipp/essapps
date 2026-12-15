@@ -11,7 +11,7 @@
 // root without a batch, and the page of a batch that cannot be shown, show
 // the workspace instead (see `showWorkspace`).
 import {$, closeMenus, h, toast} from './dom.js';
-import {batchUrl, batchView, remember, shownLabel, verbed, view} from './view.js';
+import {batchUrl, batchView, landed, remember, shownLabel, verbed, view} from './view.js';
 import {closeNewBatch, drawBatches, drawFormUnmet, openNewBatch, showBatches, wireBatches} from './batches.js';
 import {expand, linkHome, renderHeader, renderNetwork, revealShown, showNames, wireHeader} from './header.js';
 import {renderPane, wirePane} from './pane.js';
@@ -129,8 +129,8 @@ function choose(label) {
 // shown, in the view `page`, or the view shown if none. `how` is the
 // `history` method that records it; none for Back and Forward, which show the
 // view of their entry of the history. The root
-// shows the batch that the server redirects it to, else the page without a
-// batch. The grids stay and get the rows of the batch, as `render` draws a
+// shows the batch that the server redirects it to, in the Batches view, else
+// the page without a batch. The grids stay and get the rows of the batch, as `render` draws a
 // first state. An action sent before goes to the batch it was made for,
 // including a typed value that the blur sends, and a requested file is still
 // saved. Nothing of the batch before stays: the selection, the filter and the
@@ -150,6 +150,7 @@ async function show(url, page, how) {
     const home = await fetch(location.href).catch(() => null);
     if (at !== changeCount()) return false;
     if (home?.redirected) history.replaceState(null, '', home.url);
+    if (landed()) page = 'batches';
   }
   setPage(location.href);
   Object.assign(view, batchView(), {state: null});
@@ -275,6 +276,7 @@ connect({
 });
 wire();
 linkHome();
+if (landed()) view.page = 'batches';
 countBatches();
 if (shownLabel()) poll();
 else showWorkspace();

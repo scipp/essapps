@@ -63,6 +63,8 @@ from .page import Page
 from .pages import Pages
 
 STATIC = Path(__file__).parent / 'static'
+LANDED = 'view=batches'
+"""The query of the URL to which ``/`` redirects: the page shows the Batches view."""
 
 
 class Static(StaticFiles):
@@ -190,7 +192,10 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
         label, kept = pages.home(), {'Cache-Control': 'no-store'}
         if label is None:
             return FileResponse(STATIC / 'index.html', headers=kept)
-        return RedirectResponse(f'batches/{quote(label, safe="")}/', headers=kept)
+        # The page shows the Batches view and drops the query (`landed` in
+        # view.js).
+        url = f'batches/{quote(label, safe="")}/?{LANDED}'
+        return RedirectResponse(url, headers=kept)
 
     # The routes of the page of one batch, by its label. FastAPI evaluates the
     # annotation PageOfLabel, a local name of this function, so this module

@@ -33,6 +33,7 @@ from .conftest import (
     expand,
     pill,
     reduce_rows,
+    rows_view,
     select,
     serve,
     shows,
@@ -395,7 +396,10 @@ def test_remove_goes_to_another_batch_then_to_the_root_without_one(
 
     page.click('#remove-batch')
     page.wait_for_selector(f'{SHOWN}:has-text("Other")')
+    # The root shows its first batch in the Batches view.
     assert page.url.endswith('/batches/other/')
+    assert page.is_visible('#view-batches')
+    rows_view(page)
     page.click('[data-tab=batch]')
     page.click('#remove-batch')
 
@@ -553,7 +557,7 @@ def test_a_workspace_made_on_the_launch_page_opens_at_its_batch_page(
     assert workspaces(launcher.root) == ['test']
 
 
-def test_a_click_on_a_workspace_opens_its_batch_page(
+def test_a_click_on_a_workspace_opens_the_list_with_its_first_batch_shown(
     launch: Any, launcher: Launcher, sample: Measure
 ) -> None:
     sample(1, 'water')
@@ -563,6 +567,10 @@ def test_a_click_on_a_workspace_opens_its_batch_page(
     launch.click('#workspaces a:text-is("Commissioning")')
 
     launch.wait_for_url(f'{launch.root}workspaces/commissioning/batches/*/')
+    launch.wait_for_selector('#batches tr[aria-current=page]:has-text("Pairs")')
+    launch.wait_for_selector(f'{SHOWN}:text-is("Pairs")')
+    assert '?' not in launch.url
+    rows_view(launch)
     launch.wait_for_selector('#rows .tabulator-row:has-text("water")')
 
 

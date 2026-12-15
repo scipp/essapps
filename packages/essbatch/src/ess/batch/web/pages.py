@@ -264,13 +264,14 @@ class Pages:
 
     def home(self) -> str | None:
         """
-        The label of the only batch that follows, else of the only batch.
-
-        ``None`` otherwise, so that ``/`` lists the batches.
+        The label of the only batch that follows, else of the first batch of
+        the list (:meth:`batches`); ``None`` in a workspace without a batch.
         """
         with self.lock:
-            labels = self.intake.following or tuple(self.intake.manager.headers())
-            return labels[0] if len(labels) == 1 else None
+            if len(self.intake.following) == 1:
+                return self.intake.following[0]
+            rows = self.batches().rows
+            return rows[0].label if rows else None
 
     def tick(self) -> None:
         """

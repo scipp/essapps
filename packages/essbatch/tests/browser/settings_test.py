@@ -25,6 +25,7 @@ from .conftest import (
     pills,
     reduce_rows,
     release,
+    rows_view,
     select,
     send,
     serve,
@@ -126,6 +127,7 @@ def test_the_page_loads_its_rows_under_a_path_prefix(
         )
         page.on('pageerror', lambda e: errors.append(str(e)))
         page.goto(f'{url}batch/')
+        rows_view(page)
 
         page.wait_for_selector('#rows .tabulator-row:has-text("water")')
         page.close()
