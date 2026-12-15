@@ -38,7 +38,7 @@ def following(browser: Any, pages: Pages, intake: Intake) -> Iterator[Any]:
         page = browser.new_page(viewport={'width': 1440, 'height': 900})
         errors: list[str] = []
         page.on('pageerror', lambda e: errors.append(str(e)))
-        page.goto(url)
+        page.goto(f'{url}batches/scan/')
         page.wait_for_selector('#stop-follow:not([hidden])')
         yield page
         page.close()

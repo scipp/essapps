@@ -168,7 +168,7 @@ def home(app: FastAPI) -> TestClient:
     """A client of the page that ``/`` of ``app`` redirects to."""
     page = TestClient(app).get('/')
     assert page.status_code == 200
-    return TestClient(app, base_url=str(page.url))
+    return TestClient(app, base_url=str(page.url.copy_with(query=None)))
 
 
 def demo_pages(
@@ -2710,7 +2710,7 @@ def test_the_page_and_the_files_it_names_are_served_under_a_path_prefix(
     names = re.findall(r'(?:src|href)="([^"]+)"', page.text)
     local = [n for n in names if not n.startswith('data:') and 'vendor' not in n]
 
-    assert page.url == 'http://testserver/batch/batches/scan/'
+    assert page.url == 'http://testserver/batch/batches/scan/?view=batches'
     assert local
     for name in local:
         assert not name.startswith(('/', 'http')), name
@@ -2765,32 +2765,25 @@ def test_the_root_redirects_to_the_only_batch_that_follows(
 
     page = http.get('/')
 
-    assert (page.status_code, page.headers['location']) == (307, 'batches/b/')
-
-
-def test_the_root_redirects_to_the_only_batch(pages: Pages, intake: Intake) -> None:
-    http = TestClient(create_app(pages), follow_redirects=False)
-    intake.create(STAGED.name, title='a', source='pairs', label='a')
-
-    page = http.get('/')
-
-    assert (page.status_code, page.headers['location']) == (307, 'batches/a/')
+    assert page.status_code == 307
+    assert page.headers['location'] == 'batches/b/?view=batches'
 
 
 @pytest.mark.parametrize('follow', [False, True])
-def test_the_root_lists_several_batches_if_none_or_several_follow(
+def test_the_root_redirects_to_the_first_listed_if_none_or_several_follow(
     pages: Pages, intake: Intake, follow: bool
 ) -> None:
     http = TestClient(create_app(pages), follow_redirects=False)
-    for label in ('a', 'b'):
+    for label in ('b', 'a'):
         intake.create(
             STAGED.name, title=label, source='pairs', label=label, follow=follow
         )
+    (first, *_) = [b.label for b in pages.batches().rows]
 
     page = http.get('/')
 
-    assert page.status_code == 200
-    assert page.headers['content-type'].startswith('text/html')
+    assert page.status_code == 307
+    assert page.headers['location'] == f'batches/{first}/?view=batches'
 
 
 def test_a_label_that_is_no_batch_answers_404_and_its_page_says_so(

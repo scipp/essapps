@@ -7,6 +7,16 @@ function shownLabel() {
   return found ? decodeURIComponent(found[1]) : undefined;
 }
 const root = () => new URL(shownLabel() ? '../../' : './', location.href).href;
+
+// Whether the page landed from the root, which redirects to its batch with
+// the query `view=batches` (LANDED of api.py); drops the query from the
+// address.
+function landed() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('view') !== 'batches') return false;
+  history.replaceState(history.state, '', url.pathname);
+  return true;
+}
 const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, root()).href;
 
 // What the page stores in `sessionStorage`, so that a reload, or a return to
@@ -110,4 +120,4 @@ function selectedRows() {
   return view.state.rows.filter((row) => view.selected.includes(row.key));
 }
 
-export {view, remember, batchView, shownLabel, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, placedPath, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};
+export {view, remember, batchView, shownLabel, landed, root, batchUrl, count, CHIPS, countsOf, totalOf, readsOf, placedPath, VERBING, verbed, EXPORTS, exportMethodOf, selectedRows, REDUCED_AGAIN};

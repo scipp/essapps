@@ -47,7 +47,7 @@ def http(launcher: Launcher, gate: toys.Gate) -> Iterator[TestClient]:
 def opened(http: TestClient, name: str) -> TestClient:
     """A client of the batch page of the workspace ``name``, opened."""
     assert http.post(f'/api/workspaces/{name}/open').status_code == 200
-    page = http.get(f'/workspaces/{name}/').url
+    page = http.get(f'/workspaces/{name}/').url.copy_with(query=None)
     return TestClient(http.app, base_url=str(page))
 
 
