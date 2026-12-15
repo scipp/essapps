@@ -226,7 +226,8 @@ function axis(given, scale) {
 }
 
 // The title of the view of the results shown: the one chosen, if the
-// batch's spec still has it, else the first; null if the spec has no view.
+// batch's spec still has it, else the first. Every spec has a view, at least
+// "Outputs"; null only before the state has loaded.
 function shownView() {
   const views = view.state.views;
   return views.includes(view.resultView) ? view.resultView : (views[0] ?? null);

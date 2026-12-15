@@ -3,6 +3,8 @@
 """
 Plain values as text, the same in every GUI and in table files: a value of
 :class:`~ess.apps.plotting.Values`, and a column of plain outputs.
+
+It needs scipp.
 """
 
 from __future__ import annotations
@@ -21,24 +23,36 @@ def text(value: PlainValue, *, unit: bool = True, digits: int | None = 6) -> str
     ``value`` as text, with the unit of a ``Variable`` unless ``unit`` is false::
 
         text(sc.scalar(5000.0, unit='mm'))                   # '5000 mm'
+        text(sc.scalar(1.5, variance=0.25, unit='m'))        # '1.5 ± 0.5 m'
         text(sc.datetime('2026-11-30T10:02:11', unit='ns'))  # '2026-11-30 10:02:11 UTC'
         text(0.1 + 0.2)                                      # '0.3'
         text(None)                                           # ''
 
     A float has ``digits`` significant digits, or all with ``digits=None``, as
-    a file needs. A datetime of scipp carries no time zone. It is shown as UTC,
+    a file needs; so has the standard deviation of a ``Variable`` with
+    variances. A datetime of scipp carries no time zone. It is shown as UTC,
     since ESS files state times in UTC.
+
+    Raises ``TypeError`` for any other value, such as a list, a ``DataArray``,
+    or a ``Variable`` that is not 0-d.
     """
-    if isinstance(value, sc.Variable):
+    if isinstance(value, sc.Variable) and value.ndim == 0:
         if value.dtype == sc.DType.datetime64:
             return _datetime(value.value)
         shown = text(value.value, digits=digits)
+        if value.variance is not None:
+            shown += f' ± {text(float(np.sqrt(value.variance)), digits=digits)}'
         return f'{shown} {_unit(value)}' if unit and _unit(value) else shown
     if value is None:
         return ''
     if isinstance(value, float | np.floating) and digits is not None:
         return f'{value:.{digits}g}'
-    return str(value)
+    if isinstance(value, str | int | float | np.generic):
+        return str(value)
+    raise TypeError(
+        f'a {type(value).__name__} has no text: a value to show as text is text, '
+        'a number, true or false, or a 0-d Variable'
+    )
 
 
 def _datetime(value: np.datetime64) -> str:

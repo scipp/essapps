@@ -9,6 +9,7 @@ An output should be a group, so that its type shows what it is, such as
 from __future__ import annotations
 
 import functools
+import html
 import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -16,12 +17,14 @@ from typing import Any
 import pandas as pd
 import panel as pn
 import plopp as pp
+import scipp as sc
 from pydantic.fields import FieldInfo
 
 from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status
 from ess.apps.plotting import Values, Views, evaluate, slider_dims
 from ess.apps.protocol import Selection
 from ess.apps.selection import selected
+from ess.apps.texts import text
 from ess.spec import field_types
 
 from .figures import Drawn, figure
@@ -209,7 +212,7 @@ class Outputs:
             model = self._listing.specs[record.id].outputs
             shown = evaluate(view, self._client, record, model)
             if isinstance(shown, Values):
-                return _values_pane(shown)
+                return _values_pane(shown, self._listing.labels[record.id])
             return _figure_pane(figure(shown))
         except Exception as error:  # a view is code of the application
             return pn.pane.Markdown(
@@ -372,16 +375,18 @@ def _summary(fields: Mapping[str, Any], indent: str = '') -> str:
 
 
 def _brief(value: Any) -> str:
-    """An array by its sizes, unit and coordinates, a 0-D value with its unit."""
+    """An array by its sizes, unit and coordinates, a plain value as its text."""
     if isinstance(value, ArrayInfo):
         unit = '' if value.unit is None else f' [{value.unit}]'
         sizes = ', '.join(f'{d}: {n}' for d, n in value.sizes.items())
         names = f', coordinates {", ".join(value.coords)}' if value.coords else ''
         return f'array ({sizes}){unit}{names}'
-    if hasattr(value, 'dims'):  # 0-D
-        unit = '' if getattr(value, 'unit', None) is None else f' [{value.unit}]'
-        return f'{value.value}{unit}'
-    return repr(value)
+    if isinstance(value, sc.DataArray):  # 0-D: describe gives ArrayInfo for others
+        value = value.data
+    try:
+        return text(value)
+    except TypeError:  # not plain, such as a list or a file
+        return repr(value)
 
 
 def _figure_pane(drawn: Drawn) -> Any:
@@ -391,11 +396,16 @@ def _figure_pane(drawn: Drawn) -> Any:
     )
 
 
-def _values_pane(values: Values) -> Any:
-    """A Panel pane of ``values``: a row per label, with the text of its value."""
-    texts = values.texts()
-    frame = pd.DataFrame({'': list(texts.values())}, index=list(texts))
-    return pn.pane.DataFrame(frame, header=False)
+def _values_pane(values: Values, record: str) -> Any:
+    """
+    A Panel pane of ``values`` of the record labelled ``record``: a row per
+    label, with the text of its value, a line per line of the text.
+    """
+    if not (texts := values.texts()):
+        return pn.pane.Markdown(f'{record} has no output to show.')
+    lines = [html.escape(t).replace('\n', '<br>') for t in texts.values()]
+    frame = pd.DataFrame({'': lines}, index=[html.escape(label) for label in texts])
+    return pn.pane.DataFrame(frame, header=False, escape=False)
 
 
 def _figure(title: str, array: Any) -> Any:

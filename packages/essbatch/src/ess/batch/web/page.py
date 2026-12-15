@@ -1061,7 +1061,7 @@ class Page:
                 figures, colors = plots.drawn(shown)
         except Exception as error:  # a view is code of the application
             return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
-        if shown_as.returns is Values and not texts:
+        if isinstance(value, Values) and not texts:
             return Plot(figures=[], note=f'{shown[0].name} has no output to show.')
         row = None if shown_as.returns.overlay else shown[0].key
         kind = shown_as.returns.__name__

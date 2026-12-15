@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """Plain values as text."""
 
+import numpy as np
+import pytest
 import scipp as sc
 
 from ess.apps.texts import column, text
@@ -14,6 +16,30 @@ def test_a_value_is_text_with_the_unit_of_a_variable() -> None:
     assert text(0.123456789, digits=None) == '0.123456789'
     assert text(123456789) == '123456789'
     assert text(None) == ''
+    assert text(np.int64(3)) == '3'
+
+
+def test_a_variance_shows_as_a_standard_deviation() -> None:
+    value = sc.scalar(1.5, variance=0.25, unit='m')
+
+    assert text(value) == '1.5 ± 0.5 m'
+    assert text(sc.scalar(1 / 3, variance=1 / 9), digits=3) == '0.333 ± 0.333'
+    assert column('Length', [value]) == ('Length [m]', ['1.5 ± 0.5'])
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        sc.array(dims=['x'], values=[1.0]),
+        sc.DataArray(sc.scalar(1.0)),
+        {'a': 1},
+        [1, 2],
+    ],
+    ids=['1-d Variable', 'DataArray', 'dict', 'list'],
+)
+def test_a_value_that_is_not_plain_has_no_text(value: object) -> None:
+    with pytest.raises(TypeError, match='has no text'):
+        text(value)  # type: ignore[arg-type]
 
 
 def test_a_time_is_text_in_utc_without_trailing_zeros() -> None:

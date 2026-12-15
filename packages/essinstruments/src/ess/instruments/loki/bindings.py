@@ -474,7 +474,7 @@ def _text(entry: h5py.Group, path: str) -> str | None:
     if not isinstance(data, h5py.Dataset) or data.shape != ():
         return None
     value = data[()]
-    return value.decode() if isinstance(value, bytes) else str(value)
+    return value.decode(errors='replace') if isinstance(value, bytes) else str(value)
 
 
 def _time(entry: h5py.Group, path: str) -> sc.Variable | None:

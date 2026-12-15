@@ -172,14 +172,6 @@ def plain_value(value: Any) -> PlainValue:
     return value
 
 
-def output_text(value: Any) -> str:
-    """
-    A plain output ``value`` as text (:func:`plain_value`), with the unit of a
-    ``Variable``: ``'5000.0 mm'``. A float has all its digits, as a file needs.
-    """
-    return text(plain_value(value), digits=None)
-
-
 def plain_outputs(
     spec: WorkflowSpec[Any, Any], *, lists: bool = False
 ) -> tuple[str, ...]:

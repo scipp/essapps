@@ -352,7 +352,7 @@ No name is both a parameter and an output.
 
 An output is typed `X`, `X | None`, `list[X]` or `dict[str, X]` (also `| None`).
 `X` is any type except a union, arrays included.
-A scalar, such as a time, is typed `ScalarVariable` (`ess.spec.scipp_types`), which rejects a `Variable` that is not 0-d. A client may show it as text.
+A scalar, such as a time, is typed `ScalarVariable` (`ess.spec.scipp_types`), which rejects a `Variable` that is not 0-d. The batch page shows a `ScalarVariable` output as a column, with its unit in the header.
 An output that another spec accepts by reference is a group, such as `IofQ` above.
 No output holds a `Path` at any depth, so that every file a workflow receives comes from the file source, which checks it.
 No output holds `Referenced[...]`, which marks a field of the params.

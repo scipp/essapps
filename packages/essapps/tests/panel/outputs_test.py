@@ -9,7 +9,7 @@ a 4-D array, whose value tells its position, and a 1-D array, and a 3-D array.
 """
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -277,7 +277,7 @@ def test_the_output_selected_shows_what_it_is_and_its_value(
     assert 'The total is' not in detail  # only the first paragraph
     assert f'**Record** Curve ({at(curve)})' in detail
     assert '- counts: array (x: 3) [dimensionless], coordinates x' in detail
-    assert '- total: 6.0 [dimensionless]' in detail
+    assert '- total: 6' in detail
     assert '- bins: 3' in detail
 
     outputs.select(curve, 'image')
@@ -306,7 +306,7 @@ def test_an_output_without_an_array_is_shown_but_not_plotted(
     outputs = outputs_of(client, curve)
     outputs.select(curve, 'used')
 
-    assert '- scale: 2.0' in outputs.detail.object
+    assert '- scale: 2' in outputs.detail.object
     assert outputs.view.objects == []
 
 
@@ -869,6 +869,42 @@ def test_a_values_view_shows_a_row_per_label(client: Client, file: FileRef) -> N
         'Total [counts]': '6',
         'Bins': '3',
     }
+
+
+def shown_values(
+    client: Client, file: FileRef, function: Callable[..., plotting.Values]
+) -> Any:
+    """The pane of a view ``function`` that returns values, of a curve."""
+    curve = client.submit(CURVE, params={'run': file})
+    client.wait(curve)
+    view = plotting.View(title='Values', function=function, returns=plotting.Values)
+    outputs = Outputs(client, Listing(client), views={CURVE.name: [view]})
+    outputs.select(curve, 'curve')
+    outputs.views.value = 'Values'
+    (pane,) = outputs.view.objects
+    return pane
+
+
+def test_a_values_view_of_an_array_shows_why_it_fails(
+    client: Client, file: FileRef
+) -> None:
+    pane = shown_values(client, file, plotting.fields('curve'))
+
+    assert pane.object.startswith('Values failed: `TypeError: a DataArray has no')
+
+
+def test_a_values_view_with_no_values_says_so(client: Client, file: FileRef) -> None:
+    pane = shown_values(client, file, plotting.fields('extra'))
+
+    assert pane.object.endswith('has no output to show.')
+
+
+def test_a_value_of_several_lines_shows_each_line(
+    client: Client, file: FileRef
+) -> None:
+    pane = shown_values(client, file, lambda _: plotting.Values({'Files': 'a\nb'}))
+
+    assert pane.object.iloc[0, 0] == 'a<br>b'
 
 
 def picture(out: ScaleOutputs, *, picture: Image) -> plotting.Image:

@@ -95,9 +95,9 @@ VIEWS: Views = {
     ],
     SUBTRACT.name: [_IOFQ],
     RUN_SUMMARY.name: [
-        View(title='Run info', function=fields('info'), returns=Values),
         View(title='Events by bank', function=events_by_bank, returns=Curve),
         View(title='Events over the run', function=events_by_time, returns=Curve),
+        View(title='Run info', function=fields('info'), returns=Values),
     ],
     BANK_HISTOGRAM.name: [View(title='Counts', function=counts, returns=Curve)],
     BEAM_CENTRE.name: [

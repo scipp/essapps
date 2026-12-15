@@ -179,11 +179,20 @@ TEMPERATURES = ['Sample temperature min', 'Sample temperature max']
         ('entry/start_time', 'yesterday', None, ['Start time']),
         ('entry/start_time', '', None, ['Start time']),
         ('entry/end_time', 'NaT', None, ['End time']),
+        ('entry/start_time', np.bytes_(b'\xff'), None, ['Start time']),
         (CARRIAGE, [5000.0], 'not a unit', ['Detector carriage']),
         (TEMPERATURE, [b'cold', b'warm'], 'K', TEMPERATURES),
         (TEMPERATURE, [np.nan, np.nan], 'K', TEMPERATURES),
     ],
-    ids=['malformed time', 'empty time', 'NaT', 'unknown unit', 'text log', 'NaN log'],
+    ids=[
+        'malformed time',
+        'empty time',
+        'NaT',
+        'not UTF-8',
+        'unknown unit',
+        'text log',
+        'NaN log',
+    ],
 )
 def test_a_field_that_the_file_cannot_state_is_empty(
     tmp_path: Path, path: str, data: object, units: str | None, fields: list[str]
