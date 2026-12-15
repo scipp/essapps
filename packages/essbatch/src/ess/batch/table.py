@@ -38,7 +38,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import to_json, to_jsonable_python
 
 from ess.apps.files import file, replace_at_once
-from ess.apps.texts import PlainValue, text
+from ess.apps.texts import PlainValue, lines
 from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
 from ess.spec.scipp_types import ScalarVariable
@@ -168,7 +168,7 @@ def plain_value(value: Any) -> PlainValue:
     if isinstance(value, sc.DataGroup) and 'value' in value:
         value = value['value']
     if isinstance(value, list | tuple):
-        return '\n'.join(text(v) for v in value)
+        return lines(value)
     return value
 
 

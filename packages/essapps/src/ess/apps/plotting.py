@@ -251,21 +251,29 @@ def fields(name: str) -> Callable[[RecordOutputs], Values]:
 
         View(title='Run', function=fields('info'), returns=Values)
 
+    A list field is one text, a line per item (:func:`~ess.apps.texts.lines`).
     An output that the record lacks has no values. An output read as stored, a
     ``DataGroup``, as of a record of a spec no longer bound, is labelled by its
     keys.
     """
 
     def values(outputs: RecordOutputs) -> Values:
+        from .texts import lines  # only here, since it needs scipp
+
         group = getattr(outputs, name)
         if group is None:
             return Values({})
         if isinstance(group, Mapping):
-            return Values(dict(group))
-        return Values(
-            {
+            shown = dict(group)
+        else:
+            shown = {
                 info.title or field: getattr(group, field)
                 for field, info in type(group).model_fields.items()
+            }
+        return Values(
+            {
+                label: lines(value) if isinstance(value, list | tuple) else value
+                for label, value in shown.items()
             }
         )
 

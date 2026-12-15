@@ -24,8 +24,10 @@ function wirePane(page) {
   $('remove-batch').onclick = removeBatch;
   $('clear-batch').onclick = () => clearOutputs([]);
   document.querySelectorAll('[data-tab]').forEach((button) => (button.onclick = () => showTab(button.dataset.tab)));
-  $('plot-view').onchange = (event) => {
-    view.resultView = event.target.value;
+  $('plot-views').onclick = (event) => {
+    const button = event.target.closest('[data-key]');
+    if (!button) return;
+    view.resultView = button.dataset.key;
     remember();
     renderPlot();
   };
@@ -233,13 +235,17 @@ function shownView() {
   return views.includes(view.resultView) ? view.resultView : (views[0] ?? null);
 }
 
-// The choice of the view of the results, if the spec has more than one.
+// The choice of the view of the results, a tab per view, if the spec has more
+// than one.
 function renderViewChoice() {
-  const choice = $('plot-view');
+  const choice = $('plot-views');
   const views = view.state.views;
   choice.hidden = views.length < 2;
-  redraw(choice, views, (select, titles) => select.replaceChildren(...titles.map((title) => h('option', {value: title, text: title}))));
-  choice.value = shownView() ?? '';
+  redraw(choice, views, (tabs, titles) =>
+    tabs.replaceChildren(...titles.map((title) => h('button', {type: 'button', role: 'tab', 'data-key': title, text: title}))),
+  );
+  const shown = shownView();
+  for (const button of choice.children) button.setAttribute('aria-selected', String(button.dataset.key === shown));
 }
 
 // The Plotly plots of the figures shown, in order.
@@ -345,8 +351,9 @@ function renderValues(values) {
 
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
-// view that draws one row: that row with its status, then a line per label
-// with the colour of its curve, or of its marker on the images. Above it, a
+// view that draws one row: that row with its status unless done, since the
+// title names it, then a line per label with the colour of its curve, or of
+// its marker on the images. Above it, a
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
@@ -368,8 +375,9 @@ function renderLegend() {
   const swatch = (color, dashed) =>
     h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
   const outdated = (row) => row.result === 'outdated';
+  const lines = one === null ? shown : shown.filter((row) => row.status !== 'done');
   $('legend').replaceChildren(
-    ...shown.map((row) =>
+    ...lines.map((row) =>
       h(
         'li',
         {title: [row.name, row.reason].filter(Boolean).join(': ')},

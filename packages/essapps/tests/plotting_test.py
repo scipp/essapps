@@ -7,6 +7,7 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import scipp as sc
@@ -47,6 +48,11 @@ class Run(BaseModel, arbitrary_types_allowed=True):
     start: ScalarVariable = Field(title='Start time')
     sample: str
     position: ScalarVariable = Field(title='Carriage position')
+
+
+class Export(BaseModel):
+    files: list[str] = Field(title='Files')
+    count: int
 
 
 class InfoOutputs(BaseModel):
@@ -250,6 +256,14 @@ def test_fields_labels_a_group_output_read_as_stored_by_its_keys(
         'sample': 'water',
         'position [m]': '5',
     }
+
+
+def test_fields_joins_a_list_field_into_a_line_per_item() -> None:
+    outputs = SimpleNamespace(export=Export(files=['a.h5', 'b.h5'], count=2))
+
+    shown = fields('export')(outputs)
+
+    assert shown.texts() == {'Files': 'a.h5\nb.h5', 'count': '2'}
 
 
 def test_a_view_input_cannot_be_an_element_of_an_output() -> None:

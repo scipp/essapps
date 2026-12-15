@@ -17,6 +17,13 @@ from .conftest import SHOWN, add_rows, cell, editor, select, to_batch, watched
 PLOT = "document.querySelector('#plot .figure-plot')"
 """The first plot of the tab Result, in JavaScript."""
 
+VIEW = '#plot-views [aria-selected=true]'
+"""The tab of the view of the results shown."""
+
+
+def choose_view(page: Any, title: str) -> None:
+    page.click(f'#plot-views [data-key="{title}"]')
+
 
 def test_a_click_on_a_cell_edits_it(page: Any, batch: Batch) -> None:
     cell(page, 'sds', 'thickness').click()
@@ -41,6 +48,24 @@ def test_an_editor_left_unchanged_writes_nothing_and_the_table_updates_after(
 
     page.wait_for_selector('#rows .tabulator-cell:has-text("7.0")')
     pd.testing.assert_frame_equal(unchanged, before)
+
+
+def test_a_click_on_a_cell_with_no_editor_selects_that_row_alone(page: Any) -> None:
+    select(page, 'water')
+    select(page, 'oil')
+    page.click('[data-tab=row]')
+
+    page.locator('#rows .tabulator-row', has_text='sds').locator(
+        '[tabulator-field=name]'
+    ).click()
+
+    page.wait_for_selector('#selection:text-is("1 selected")')
+    selected = page.locator('#rows .tabulator-selected [tabulator-field=name]')
+    assert selected.all_inner_texts() == ['sds']
+    page.wait_for_selector('#tab-row .row-head h2:text-is("sds")')
+    cell(page, 'water', 'thickness').click()
+    editor(page).wait_for()
+    assert selected.all_inner_texts() == ['sds']
 
 
 def test_an_edit_in_a_row_checked_with_others_writes_each(
@@ -332,7 +357,7 @@ def test_the_zoom_stays_with_a_new_selection_and_goes_with_the_view_scale_or_bat
 
     page.wait_for_function(f'{PLOT}?.data?.length === 1')
     assert page.evaluate(ZOOMED)
-    page.select_option('#plot-view', 'By label')
+    choose_view(page, 'By label')
     page.wait_for_function(f'!({ZOOMED})')
     zoom(page)
     page.click('[data-axis="y"]')
@@ -350,35 +375,51 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
     client.wait(client.records())
     page.wait_for_selector('#plot .main-svg')
 
-    page.select_option('#plot-view', 'By label')
+    choose_view(page, 'By label')
 
     page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
-    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
+    assert page.locator('#legend .name').all_inner_texts() == ['low', 'high']
     assert page.inner_text('#plot-title') == 'Total of oil'
     page.reload()
     page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
-    assert page.input_value('#plot-view') == 'By label'
+    assert page.inner_text(VIEW) == 'By label'
+
+
+def test_a_one_row_view_lists_its_row_in_the_legend_only_unless_done(
+    page: Any, batch: Batch, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
+    choose_view(page, 'By label')
+    page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
+    done = page.locator('#legend .name').all_inner_texts()
+
+    toys.edit(batch, '3', thickness=7.0)
+
+    page.wait_for_selector('#legend .pill')
+    assert done == ['low', 'high']
+    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
 
 
 def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
     page: Any, batch: Batch, sample: Measure, client: Client
 ) -> None:
-    page.select_option('#plot-view', 'By label')
-    page.focus('#plot-view')
+    choose_view(page, 'By label')
 
     sample(4, 'r4')
     batch.set_table(toys.rows(client))
 
     page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
-    assert page.evaluate('document.activeElement.id') == 'plot-view'
-    assert page.input_value('#plot-view') == 'By label'
+    assert page.evaluate('document.activeElement.dataset.key') == 'By label'
+    assert page.inner_text(VIEW) == 'By label'
 
 
 def test_the_choice_of_the_view_offers_the_views_of_the_batch_shown(
     page: Any, manager: BatchManager
 ) -> None:
     manager.create(PLAIN.name, title='Plain', label='plain')
-    options = page.locator('#plot-view option')
+    options = page.locator('#plot-views [role=tab]')
     staged = options.all_inner_texts()
 
     to_batch(page, 'Plain')
@@ -403,7 +444,7 @@ def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     client.wait(client.records())
     page.wait_for_selector('#plot .main-svg')
     assert scales() == [('log', 'true'), ('log', 'true')]
-    page.select_option('#plot-view', 'By label')
+    choose_view(page, 'By label')
     page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert scales() == [('linear', 'false'), ('linear', 'false')]
 
@@ -414,7 +455,7 @@ def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(
     page.reload()
     page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert scales() == [('linear', 'false'), ('log', 'true')]
-    page.select_option('#plot-view', 'Total')
+    choose_view(page, 'Total')
     page.wait_for_function(f"!['low', undefined].includes({PLOT}?.data?.[0]?.name)")
     assert scales() == [('log', 'true'), ('log', 'true')]
 
@@ -427,16 +468,16 @@ def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
     page.wait_for_selector('#plot .main-svg')
     page.click('[data-axis="x"]')
 
-    page.select_option('#plot-view', 'Image')
+    choose_view(page, 'Image')
 
     page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'heatmap'")
     assert page.locator('.axes').is_hidden()
-    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.locator('#legend .name').all_inner_texts() == ['Centre']
     assert page.inner_text('#plot-title') == 'Counts of oil'
     xaxis = page.evaluate(f'{PLOT}.layout.xaxis')
     assert ('exponentformat' in xaxis, xaxis['title']['text']) == (False, 'x [m]')
     assert page.evaluate(f'{PLOT}.layout.yaxis.scaleanchor') == 'x'
-    page.select_option('#plot-view', 'Total')
+    choose_view(page, 'Total')
     page.wait_for_function(f"{PLOT}?.data?.[0]?.type === 'scatter'")
     assert page.locator('.axes').is_visible()
     assert page.evaluate(f'{PLOT}.layout.xaxis.type') == 'linear'
@@ -450,7 +491,7 @@ def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
     client.wait(client.records())
     page.wait_for_selector('#plot .main-svg')
 
-    page.select_option('#plot-view', 'Banks')
+    choose_view(page, 'Banks')
 
     page.wait_for_function(
         "[...document.querySelectorAll('#plot .figure-plot')]"
@@ -467,9 +508,9 @@ def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
     )
     assert tops[0] == tops[1] == tops[2] < tops[3]  # three in a row
     assert page.locator('.axes').is_hidden()
-    assert page.locator('#legend .name').all_inner_texts() == ['oil', 'Centre']
+    assert page.locator('#legend .name').all_inner_texts() == ['Centre']
     assert page.inner_text('#plot-title') == 'Counts of oil'
-    page.select_option('#plot-view', 'By label')
+    choose_view(page, 'By label')
     page.wait_for_function(f"{PLOT}?.data?.[0]?.name === 'low'")
     assert page.locator('#plot .figure-plot').count() == 1
     assert page.locator('#plot .figure-title').is_hidden()

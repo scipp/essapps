@@ -55,6 +55,16 @@ def text(value: PlainValue, *, unit: bool = True, digits: int | None = 6) -> str
     )
 
 
+def lines(values: Sequence[PlainValue]) -> str:
+    """
+    The text of each of ``values`` (:func:`text`), one per line, such as the
+    files that an export wrote::
+
+        lines(['a.h5', 'b.h5'])  # 'a.h5\nb.h5'
+    """
+    return '\n'.join(text(v) for v in values)
+
+
 def _datetime(value: np.datetime64) -> str:
     """``value`` in UTC, without the zeros that end its fraction of a second."""
     shown = np.datetime_as_string(value).replace('T', ' ')

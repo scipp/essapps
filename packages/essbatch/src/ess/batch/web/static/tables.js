@@ -1,7 +1,8 @@
-// A table of rows by `key`, on Tabulator. Only the boxes at the left select
-// rows. A click on an editable cell opens its editor (see `cellEditor`). An
-// edit of a row that is selected along with others writes the value to every
-// selected row.
+// A table of rows by `key`, on Tabulator. The boxes at the left select rows,
+// several if checked. A click on a cell with no editor, outside a control in
+// it, selects that row alone. A click on an editable cell opens its editor
+// (see `cellEditor`). An edit of a row that is selected along with others
+// writes the value to every selected row.
 import {TabulatorFull as Tabulator, EditModule, TooltipModule} from './vendor/tabulator_esm.min.js';
 import {h} from './dom.js';
 
@@ -261,6 +262,11 @@ export class Grid {
     this.table.on('renderComplete', () => this.fit());
     this.built.then(() => new ResizeObserver(() => this.fit()).observe(this.table.rowManager.element));
     this.table.on('rowSelectionChanged', () => this.quiet || this.announce());
+    this.table.on('cellClick', (event, cell) => {
+      if (cell.getColumn().getDefinition().editor) return;
+      if (event.target.closest('a, button, input, select, textarea, .tabulator-row-header')) return;
+      this.selectOnly(cell.getRow());
+    });
     this.table.on('dataSorted', (sorters) =>
       sorted?.(sorters.map((s) => ({column: s.field, dir: s.dir}))),
     );
@@ -295,6 +301,18 @@ export class Grid {
 
   selected() {
     return this.table.getSelectedData().map((row) => row.key);
+  }
+
+  // Selects `row` and deselects every other, with one announcement.
+  selectOnly(row) {
+    this.quiet = true;
+    try {
+      this.table.deselectRow();
+      row.select();
+    } finally {
+      this.quiet = false;
+    }
+    this.announce();
   }
 
   announce() {
