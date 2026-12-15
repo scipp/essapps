@@ -32,15 +32,15 @@ def test_the_collapsed_header_shows_the_batches_read_the_batch_shown_and_its_rea
         titles = seen(page)
         current = page.get_attribute('#network .net-node.shown', 'aria-current')
         tooltip = pill(page, 'Runs').get_attribute('title')
-        arrows = page.locator('#network path.chain').count()
+        lines = page.locator('#network path.chain').count()
         hidden = page.get_attribute('#network svg', 'aria-hidden')
         height = page.locator('header.top').bounding_box()['height']
 
     assert titles == ['Runs', 'Again', 'Shifted']
     assert current == 'page'
     assert tooltip == 'Runs\nWorkflow: Find\nRows from: runs\nProposal: p1'
-    assert (arrows, hidden) == (3, 'true')
-    assert height == 102  # Runs and Again, of one workflow, take two rows
+    assert (lines, hidden) == (3, 'true')
+    assert height == 110  # Runs and Again, of one workflow, take two rows
 
 
 def test_a_click_on_another_batch_of_the_collapsed_network_shows_it_and_back_returns(
@@ -82,6 +82,32 @@ def placed_pages(chain_pages: Pages) -> Pages:
     again_of(intake, 'o-b', 'o-b-a', 'Deep A')
     again_of(intake, 'o-b', 'o-b-b', 'Deep B')
     return chain_pages
+
+
+def test_every_line_leaves_a_pill_on_its_right_and_enters_a_pill_on_its_left(
+    browser: Any, placed_pages: Pages
+) -> None:
+    with chain_page(browser, placed_pages, 'again') as page:
+        expand(page)
+
+        ends = page.eval_on_selector_all('#network path:not(.casing)', ENDS)
+
+    # Again, Other and the batches placed under them are of the workflow of
+    # Runs, in its column: their lines turn back to enter on the left.
+    assert ends
+    assert all(ends)
+
+
+ENDS = """paths => paths.map((path) => {
+  const pills = [...document.querySelectorAll('#network .net-node')];
+  const at = (x, y, side) => pills.some((p) =>
+    Math.abs(x - p.offsetLeft - side * p.offsetWidth) < 1 &&
+    Math.abs(y - p.offsetTop - p.offsetHeight / 2) < 1);
+  const start = path.getPointAtLength(0);
+  const end = path.getPointAtLength(path.getTotalLength());
+  return at(start.x, start.y, 1) && at(end.x, end.y, 0);
+})"""
+"""Whether each path starts on the right of a pill and ends on the left of one."""
 
 
 @pytest.mark.parametrize(
@@ -428,11 +454,14 @@ def test_tab_passes_the_pills_of_the_expanded_network_row_by_row_from_the_left(
     assert tabbed == keys
 
 
-def test_a_collapsed_header_of_one_row_is_as_tall_as_its_lead(page: Any) -> None:
+def test_a_collapsed_header_of_one_row_is_its_lead_and_the_gap_below_the_row(
+    page: Any,
+) -> None:
     header = page.locator('header.top').bounding_box()['height']
     lead = page.locator('.lead').bounding_box()['height']
 
-    assert header == lead
+    # A line that a pill in its row would hide runs in the gap below the row.
+    assert header == lead + 8
 
 
 def test_the_network_stays_expanded_at_a_reload(
@@ -560,7 +589,8 @@ def test_a_column_without_a_pill_takes_no_room_in_the_network(
             '#network .net-node', 'ns => ns.map((n) => n.offsetLeft)'
         )
 
-    assert sorted(set(lefts)) == [0, 214]
+    first, second = sorted(set(lefts))
+    assert second - first == 214
 
 
 def spread(route: Any) -> None:

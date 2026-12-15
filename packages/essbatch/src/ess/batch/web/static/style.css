@@ -15,7 +15,7 @@
   --bad-soft: #fde8e6;
   --radius: 4px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  /* A header of one row of pills: 2 * TOP + NODE.height of network.js. */
+  /* The row of the lead of the header: 2 * TOP + NODE.height of network.js. */
   --header-row: 48px;
 
   --ready: #4b5563;        --ready-bg: #eef0f3;
@@ -150,7 +150,7 @@ header.top:has(.network.expanded) {
 header.top:has(.network) #files { margin-top: 10px; }
 
 /* The network: a pill per batch and per placeholder, at the place that
-   network.js gives it; the arrows below them. Collapsed, the header clips it
+   network.js gives it; the lines below them. Collapsed, the header clips it
    to the rows of the chain, and what is below them is hidden. */
 .network {
   flex: 0 1 auto;
@@ -169,8 +169,7 @@ header.top:has(.network) #files { margin-top: 10px; }
 .net-drawing svg path { fill: none; stroke: var(--line-strong); stroke-width: 1; }
 .net-drawing svg path.chain { stroke: var(--accent); stroke-width: 1.8; }
 .net-drawing svg path.dashed { stroke-dasharray: 4 4; }
-.net-drawing marker path { fill: var(--line-strong); stroke: none; }
-.net-drawing #net-arrow-chain path { fill: var(--accent); }
+.net-drawing svg path.casing { stroke: var(--panel); stroke-width: 5; }
 .network:not(.expanded) .beyond { visibility: hidden; }
 .net-node {
   position: absolute;

@@ -272,24 +272,29 @@ A batch read links the workflow of the batch read to the workflow of the batch t
 These links follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
 Without them, the workflow of the batch of the runs would be joined by no link, and so last.
 
-An arrow goes from each batch to each batch whose row source reads it (`BatchRow.upstream`).
-Within one column it goes from the bottom of one pill to the top of the other.
-Within one row of pills it passes under the row if a pill between the two would hide it.
-The collapsed header does not show such an arrow.
+A line goes from each batch to each batch whose row source reads it (`BatchRow.upstream`), drawn as on a rail map:
+
+- It leaves its pill on the right and enters the other pill on the left, so it needs no arrow head.
+- Between two columns it runs up or down in the gutter; past a column it runs along a row without a pill there, or in the gap between two rows.
+- The lines of one batch to the batches of one column share a track and split in the gutter before that column.
+- In each gutter and on each track the lines of one batch share a lane, and the lanes are side by side in the order with the fewest crossings.
+- Where lines of two batches cross, the one on top has a gap on each side; the lines of the chain are on top.
 
 A pill has two lines.
 The first states the title of its batch, its failed rows in red, and its count of rows.
 The second states why the batch could not be counted, in red; else its summary (`App.summaries`), such as `runs 60301–60344`; else its counts in words, such as `7 done · 2 ready`, or `no rows`.
 The pill of an export batch leaves out the title of its batch read, "Files export 2" for "I(Q): Files export 2", counts its rows done of all its rows, such as `3/9`, and names its batch read on the second line: `of I(Q)`.
 A dashed pill such as "+ Subtract the can" is a placeholder of a batch not made yet, as `api/batches/counts` lists them (`Placeholder`).
-Its second line, such as `after I(Q) 2`, and a dashed arrow name the batch that it would read, if any.
+Its second line, such as `after I(Q) 2`, and a dashed line name the batch that it would read, if any.
 The placeholder "+ Export" comes after the batch shown, in the first row of pills of the column of the export batches, if **+ Export** offers a method (`State.export_methods`).
 
-The *chain* of the batch shown holds the batches that it reads, directly or through others, the batch shown, and the path downstream (below); its arrows have the accent colour.
+The *chain* of the batch shown holds the batches that it reads, directly or through others, the batch shown, and the path downstream (below); its lines have the accent colour.
 In each column the batches of the chain come first, in list order.
 The other batches start in the row of pills after the chain, by workflow, each workflow in list order; the placeholders come last.
+The export batches follow "+ Export" by the row of the batch they read, then from right to left, so that their lines cross less.
 
-Collapsed, the header is as tall as the rows of pills of the chain, normally one row of 48 px, and shows only them and the arrows between them.
+Collapsed, the header is as tall as the rows of pills of the chain and half the gap below them, normally 56 px, and shows only them and the lines between them.
+A line that a pill in its row would hide, such as the one from "Runs" to "Subtracted" past "I(Q)", runs in that half gap.
 In a narrow window the network scrolls sideways, to the batch shown whenever it changes, the window narrows or the network collapses, and the Files menu stays.
 Expanded, the header drops down over the page with every row of pills, without moving the page, and a panel under the left part of the header shows the pill selected.
 The header is then at most the height of the window less 32 px, and the network and the panel scroll inside it.

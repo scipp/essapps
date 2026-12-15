@@ -144,7 +144,7 @@ def test_an_export_batch_is_no_step_of_the_chain_downstream(exporting: Any) -> N
     assert seen(page) == ['Runs', 'I(Q)', 'Subtracted', '+ Export']
 
 
-def test_collapsed_an_export_batch_shows_its_arrow_past_columns_without_a_pill_there(
+def test_collapsed_an_export_batch_shows_its_line_past_columns_without_a_pill_there(
     exporting: Any,
 ) -> None:
     page = exporting
@@ -153,16 +153,34 @@ def test_collapsed_an_export_batch_shows_its_arrow_past_columns_without_a_pill_t
 
     # Between Runs and Files export lie the columns of I(Q) and Subtracted,
     # whose pills are in the rows below.
-    arrow = page.locator('#network path.chain')
-    bottom = arrow.evaluate('p => p.getBBox().y + p.getBBox().height')
+    line = page.locator('#network path.chain')
+    bottom = line.evaluate('p => p.getBBox().y + p.getBBox().height')
     height = page.locator('#network').bounding_box()['height']
 
     assert seen(page) == ['Runs', 'Files export']
-    assert arrow.evaluate('p => getComputedStyle(p).visibility') == 'visible'
+    assert line.evaluate('p => getComputedStyle(p).visibility') == 'visible'
     assert bottom < height
 
 
-def test_the_dashed_arrow_to_export_starts_at_the_batch_shown(exporting: Any) -> None:
+def test_collapsed_the_line_that_skips_a_column_passes_under_the_pill_there(
+    exporting: Any,
+) -> None:
+    page = exporting
+    go_to(page, 'Subtracted')
+
+    # Subtracted reads Runs and I(Q); I(Q) sits between them in the row.
+    lines = page.locator('#network path.chain')
+    bottoms = lines.evaluate_all(
+        'ps => ps.map((p) => p.getBBox().y + p.getBBox().height)'
+    )
+    height = page.locator('#network').bounding_box()['height']
+
+    assert seen(page) == ['Runs', 'I(Q)', 'Subtracted', '+ Export']
+    assert len(bottoms) == 3
+    assert max(bottoms) < height
+
+
+def test_the_dashed_line_to_export_starts_at_the_batch_shown(exporting: Any) -> None:
     page = exporting
     expand(page)
 
@@ -174,10 +192,11 @@ def test_the_dashed_arrow_to_export_starts_at_the_batch_shown(exporting: Any) ->
 STARTS = """paths => paths.map((path) => {
   const {x, y} = path.getPointAtLength(0);
   const shown = document.querySelector('#network .net-node.shown');
-  const [left, bottom] = [shown.offsetLeft, shown.offsetTop + shown.offsetHeight];
-  return left < x && x < left + shown.offsetWidth && Math.abs(y - bottom) < 1;
+  const right = shown.offsetLeft + shown.offsetWidth;
+  const middle = shown.offsetTop + shown.offsetHeight / 2;
+  return Math.abs(x - right) < 1 && Math.abs(y - middle) < 1;
 })"""
-"""Whether each path starts at the bottom of the pill of the batch shown."""
+"""Whether each path starts on the right of the pill of the batch shown."""
 
 
 def test_the_panel_offers_export_for_the_batch_shown_only(exporting: Any) -> None:
@@ -457,6 +476,30 @@ def second_iofq(page: Any) -> None:
             upstream={'runs': label_of(page.pages, 'Runs')},
         )
     )
+
+
+def test_the_network_orders_export_batches_by_the_batch_read_from_right_to_left(
+    exporting: Any,
+) -> None:
+    page = exporting
+    for title in ['Runs', 'I(Q)']:
+        page.pages.export(label_of(page.pages, title), 'files')
+    go_to(page, 'Subtracted')
+    expand(page)
+
+    details = page.eval_on_selector_all('#network .net-node', LAST_COLUMN)
+
+    # Runs and I(Q) are both in the first row; I(Q) is further right.
+    assert details == ['after Subtracted', 'of I(Q)', 'of Runs']
+
+
+LAST_COLUMN = """nodes => {
+  const right = Math.max(...nodes.map((n) => n.offsetLeft));
+  return nodes.filter((n) => n.offsetLeft === right)
+    .toSorted((a, b) => a.offsetTop - b.offsetTop)
+    .map((n) => n.querySelector('.net-detail').textContent);
+}"""
+"""The second line of each pill of the last column of the network, from the top."""
 
 
 def test_the_list_places_an_export_batch_first_under_its_batch_read(
