@@ -123,13 +123,11 @@ header.top {
   background: var(--panel);
 }
 header.top h1 { font-size: 15px; white-space: nowrap; }
-.home { flex: none; color: var(--accent-dark); text-decoration: none; white-space: nowrap; }
-.home::before { content: "\2190  "; }
-/* The batch page: the application and the views, the network of the batches,
+/* The batch page: the workspace, the network of the batches,
    and the Files menu, each in the top --header-row. The header is as tall as
    the rows of the chain of the batch shown (--header, set by header.js); expanded,
    it drops down over the page, with the panel of the node selected under the
-   views, and leaves a strip of the page below it to click. */
+   workspace, and leaves a strip of the page below it to click. */
 header.top:has(.network) { align-items: flex-start; gap: 14px; transition: height 0.18s ease; }
 header.top:has(.network.expanded) {
   min-height: 290px; /* the panel beside the network: 48 + 8 px above, 220 px, 14 px below */
@@ -137,16 +135,45 @@ header.top:has(.network.expanded) {
   border-bottom-color: var(--line-strong);
   box-shadow: 0 6px 12px rgb(31 35 41 / 8%);
 }
-.lead { display: flex; flex: none; align-items: center; gap: 14px; width: var(--lead); height: var(--header-row); }
-.lead h1 { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
-.views { display: flex; flex: none; align-items: center; gap: 0; }
-.views button { flex: none; height: 30px; }
-.views button[aria-pressed="true"] {
+.lead { display: flex; flex: none; align-items: flex-start; gap: 8px; width: var(--lead); height: var(--header-row); }
+.home { flex: none; margin-top: 13px; color: var(--accent-dark); font-size: 16px; text-decoration: none; }
+/* The workspace opens the list of its batches, so it is a stack of three
+   pills of the network, with their colours, top and height (TOP and
+   NODE.height of network.js). The pills behind are elements of their own:
+   offset shadows would not keep the radius. */
+.lead .workspace {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  height: 38px;
+  margin: 5px 8px 0 0;
+  padding: 0 12px;
   border-color: var(--accent);
-  background: var(--accent-soft);
+  border-radius: 10px;
   color: var(--accent-dark);
-  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
 }
+.lead .workspace::before, .lead .workspace::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px -5px -3px 3px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.lead .workspace::after { z-index: -2; inset: 3px -9px -5px 7px; }
+.lead .workspace:hover, .lead .workspace[aria-pressed="true"] { background: var(--accent-soft); }
+.workspace-title { overflow: hidden; max-width: 100%; font-weight: 600; text-overflow: ellipsis; }
+.workspace-line { overflow: hidden; max-width: 100%; color: var(--muted); font-size: 11px; line-height: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-line .see { color: var(--accent-dark); }
+.workspace-line .see::after { content: " \203A"; }
+#proposal:not([hidden]) ~ span::before { content: " · "; color: var(--muted); }
+/* "See all" leads to the list; on the list, the number of its batches. */
+.workspace[aria-pressed="true"] .see, .workspace:not([aria-pressed="true"]) .count { display: none; }
 header.top:has(.network) #files { margin-top: 10px; }
 
 /* The network: a pill per batch and per placeholder, at the place that
@@ -306,7 +333,6 @@ main {
   min-height: 48px;
   padding: 8px 12px;
 }
-.view-title { margin-right: 8px; font-size: 16px; overflow-wrap: anywhere; }
 /* A toolbar whose every action is hidden leaves no empty band. */
 .toolbar:not(:has(> :not([hidden]))) { display: none; }
 .split { display: flex; }

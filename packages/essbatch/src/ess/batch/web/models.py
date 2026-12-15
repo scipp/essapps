@@ -263,6 +263,7 @@ class State(BaseModel):
     batch whose spec cannot be exported and for an export batch. ``views``
     are the titles of the views of the results, the first the default.
     ``notice`` is what the request that returns this state did.
+    ``proposal`` is that of the workspace, ``None`` for a local workspace.
     """
 
     revision: int
@@ -274,6 +275,7 @@ class State(BaseModel):
     header: HeaderShown
     application: str
     workspace: str
+    proposal: str | None
     notes: list[Column]
     columns: list[Column]
     output_columns: list[Column] = []
@@ -340,12 +342,13 @@ class BatchRow(BaseModel):
 class Batches(BaseModel):
     """
     The batches of the workspace in the order of the list, with
-    ``application`` and ``workspace`` as in :class:`State`, for the page
-    without a batch.
+    ``application``, ``workspace`` and ``proposal`` as in :class:`State`,
+    for the page without a batch.
     """
 
     application: str
     workspace: str
+    proposal: str | None
     rows: list[BatchRow]
 
 

@@ -412,6 +412,7 @@ class Page:
             ),
             application=self.pages.title,
             workspace=self.pages.workspace,
+            proposal=self.pages.proposal,
             notes=self._note_columns,
             columns=[
                 Column(

@@ -160,6 +160,18 @@ def test_an_opened_workspace_serves_its_batch_page_under_its_name(
     assert http.get('/api/workspaces').json()['rows'][0]['open'] is True
 
 
+def test_the_state_and_the_list_of_batches_state_the_proposal_of_the_workspace(
+    http: TestClient, launcher: Launcher
+) -> None:
+    create_workspace(launcher.root, 'commissioning', CATALOGUED)
+    page = opened(http, 'commissioning')
+
+    state = page.get('api/state').json()
+    batches = page.get('api/batches').json()
+
+    assert state['proposal'] == batches['proposal'] == CATALOGUED.proposal
+
+
 def test_the_batch_page_of_a_workspace_links_to_the_launch_page(
     http: TestClient, launcher: Launcher
 ) -> None:

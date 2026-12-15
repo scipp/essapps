@@ -48,7 +48,7 @@ def test_an_editor_left_unchanged_writes_nothing_and_the_table_updates_after(
 ) -> None:
     before = batch.table()
     cell(page, 'water', 'transmission').click()
-    page.click('#title')
+    page.click('header.top', position={'x': 4, 'y': 4})  # outside the grid
     cell(page, 'water', 'thickness').click()
     editor(page).press('Escape')
     unchanged = batch.table()
@@ -585,7 +585,7 @@ def test_an_empty_run_cell_left_writes_nothing_and_tab_goes_on(
     page.wait_for_selector('#rows .tabulator-row:has-text("blank")')
 
     cell(page, 'blank', 'transmission').click()
-    page.click('#title')
+    page.click('header.top', position={'x': 4, 'y': 4})  # outside the grid
     cell(page, 'blank', 'transmission').click()
     editor(page).press('Tab')
 

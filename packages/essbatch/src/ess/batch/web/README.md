@@ -175,10 +175,10 @@ Each module starts with its rule; a module imports only modules below it in this
 | Module | Rule |
 |---|---|
 | `app.js` | starts the page, changes the batch and the view shown, polls the state and the counts, shows the message, and hands each state to the regions; draws no region |
-| `header.js` | the header: the link to the workspaces, the application, the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export"; and the title of the browser tab |
+| `header.js` | the header: the link to the workspaces, the workspace, the texts and clicks of the network (drawn by `network.js`), the panel of the node selected, and "+ Export"; and the title of the browser tab |
 | `rows.js` | the Rows view: the toolbar, the chips, the grid of rows and its footer, their dialogs, and the Files menu |
 | `pane.js` | the right pane: its four tabs, each about the batch shown or the rows selected |
-| `batches.js` | the Batches view: the list of batches and their number on its button, and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
+| `batches.js` | the Batches view: the list of batches, and the form "New batch"; and what the page says of a batch in several regions: where its rows come from, its unmet needs, its counts as pills |
 | `view.js` | the state of the page that more than one module reads, what it stores per browser tab, and the URLs of the page; no element of the page |
 | `server.js` | every request to the server: the order in which actions are sent, and which answers are dropped; no element of the page |
 | `network.js` | the network of the header |
@@ -251,9 +251,11 @@ A picker of results that has none to offer names the workflows whose batches giv
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
-The header holds the link to the launch page, the application, the view of the workspace (**Batches**), the network of the batches (`static/network.js`), and the Files menu.
-The browser tab shows the title of the workspace (`State.workspace`) and the application, such as `Beamtime 42 · LoKI`, or the application alone in a workspace without a title.
-The Batches view has the title of the workspace as its heading.
+The header holds the link to the launch page (←), the workspace, the network of the batches (`static/network.js`), and the Files menu.
+The workspace states its title (`State.workspace`), or the application in a workspace without a title, and below it its proposal (`State.proposal`, none in a local workspace) and a link to the Batches view: `Proposal 336349 · See all 5 batches ›`.
+A click on it shows the Batches view, where the link reads `5 batches` and the workspace shows as pressed.
+It is drawn as a stack of three pills of the network, since it stands for all the batches.
+The browser tab shows the title of the workspace and the application, such as `Beamtime 42 · LoKI`, or the application alone in a workspace without a title.
 
 The network draws each batch that can be loaded as a pill in the column of its workflow (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
 A column without a pill takes no room.

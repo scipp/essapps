@@ -1,6 +1,6 @@
-// The Batches view: the list of batches and their number on its button, and
-// the form "New batch"; and what the page says of a batch in several regions:
-// where its rows come from, its unmet needs, its counts as pills.
+// The Batches view: the list of batches, and the form "New batch"; and what
+// the page says of a batch in several regions: where its rows come from, its
+// unmet needs, its counts as pills.
 import {$, h, query, redraw, toast} from './dom.js';
 import {capitalized, statusClass} from './tables.js';
 import {fillList, headerFields, headerOf, listRow, onChoose, sourceTable} from './list.js';
@@ -40,9 +40,6 @@ function wireBatches(page) {
 // batch.
 function showBatches(listed) {
   view.batchData = listed;
-  $('workspace-title').textContent = listed.workspace;
-  $('workspace-title').hidden = !listed.workspace;
-  $('n-batches').textContent = listed.rows.length;
   drawBatches();
   drawFollowChoice();
 }
