@@ -171,6 +171,53 @@ def test_the_run_info_of_a_file_that_states_nothing_of_the_run_is_empty(
     assert all(texts == [''] for texts in run_info(run).values())
 
 
+CARRIAGE = 'entry/instrument/detector_carriage/value/value'
+TEMPERATURE = 'entry/sample/temperature/value'
+TEMPERATURES = ['Sample temperature min', 'Sample temperature max']
+
+
+@pytest.mark.parametrize(
+    ('path', 'data', 'units', 'fields'),
+    [
+        ('entry/start_time', 'yesterday', None, ['Start time']),
+        ('entry/start_time', '', None, ['Start time']),
+        ('entry/end_time', 'NaT', None, ['End time']),
+        (CARRIAGE, [5000.0], 'not a unit', ['Detector carriage']),
+        (TEMPERATURE, [b'cold', b'warm'], 'K', TEMPERATURES),
+        (TEMPERATURE, [np.nan, np.nan], 'K', TEMPERATURES),
+    ],
+    ids=['malformed time', 'empty time', 'NaT', 'unknown unit', 'text log', 'NaN log'],
+)
+def test_a_field_that_the_file_cannot_state_is_empty(
+    tmp_path: Path, path: str, data: object, units: str | None, fields: list[str]
+) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        f['entry/sample/name'] = 'Sample2'
+        dataset = f.create_dataset(path, data=data)
+        if units is not None:
+            dataset.attrs['units'] = units
+
+    info = run_info(run)
+
+    assert info['Sample'] == ['Sample2']
+    assert all(info[field] == [''] for field in fields)
+
+
+def test_the_run_info_skips_nan_in_a_log(tmp_path: Path) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        f.create_dataset(CARRIAGE, data=[8000.0, np.nan]).attrs['units'] = 'mm'
+        temperature = f.create_dataset(TEMPERATURE, data=[np.nan, 290.5, 296.25])
+        temperature.attrs['units'] = 'K'
+
+    info = run_info(run)
+
+    assert info['Detector carriage [mm]'] == ['8000']
+    assert info['Sample temperature min [K]'] == ['290.5']
+    assert info['Sample temperature max [K]'] == ['296.25']
+
+
 @pytest.mark.real_data
 def test_the_run_info_of_a_raw_file_of_loki(coda_file: Path) -> None:
     assert run_info(coda_file) == {
@@ -230,6 +277,15 @@ def test_a_file_without_a_detector_bank_with_events_is_refused(
         f.create_group('entry/instrument')
         for path, values in layout.items():
             f.create_dataset(path, data=values)
+
+    with pytest.raises(ValueError, match=r'run\.hdf has no detector bank with events'):
+        summary(run)
+
+
+def test_a_file_without_an_entry_is_refused(tmp_path: Path) -> None:
+    run = tmp_path / 'run.hdf'
+    with h5py.File(run, 'w') as f:
+        f.create_group('other')
 
     with pytest.raises(ValueError, match=r'run\.hdf has no detector bank with events'):
         summary(run)

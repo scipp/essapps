@@ -454,7 +454,10 @@ def _events_by_time(
 
 
 def _run_info(entry: h5py.Group) -> RunInfo:
-    """What ``entry`` of a raw ESS file states about the run."""
+    """
+    What ``entry`` of a raw ESS file states about the run. A field that it cannot
+    state is None: the summary never fails for its info.
+    """
     carriage = _log(entry, 'instrument/detector_carriage/value/value')
     temperature = _log(entry, 'sample/temperature/value')
     return RunInfo(
@@ -479,18 +482,34 @@ def _time(entry: h5py.Group, path: str) -> sc.Variable | None:
     """A time in ISO 8601, such as ``2026-11-16T07:00:47.952Z``, in UTC."""
     if (text := _text(entry, path)) is None:
         return None
-    # numpy reads no time zone, and ESS files state UTC.
-    return sc.scalar(np.datetime64(text.removesuffix('Z'), 'ns'))
+    try:
+        # numpy reads no time zone, and ESS files state UTC.
+        time = np.datetime64(text.removesuffix('Z'), 'ns')
+    except ValueError:
+        return None
+    return None if np.isnat(time) else sc.scalar(time)
 
 
 def _log(entry: h5py.Group, path: str) -> sc.Variable | None:
-    """The values that a log holds, None if it holds none."""
+    """
+    The numbers that a log holds, but NaN, None if it holds none or its unit is
+    none that scipp knows.
+    """
     data = entry.get(path)
-    if not isinstance(data, h5py.Dataset) or data.ndim != 1 or not data.shape[0]:
+    if not isinstance(data, h5py.Dataset) or data.ndim != 1:
+        return None
+    if data.dtype.kind not in 'iuf':
+        return None
+    values = data[()]
+    values = values[~np.isnan(values)]
+    if not values.size:
         return None
     units = data.attrs.get('units')
     unit = units.decode() if isinstance(units, bytes) else units
-    return sc.array(dims=['time'], values=data[()], unit=unit)
+    try:
+        return sc.array(dims=['time'], values=values, unit=unit)
+    except (sc.UnitError, TypeError):
+        return None
 
 
 def summarize_run(params: RunSummaryParams) -> RunSummaryOutputs:
@@ -505,7 +524,8 @@ def summarize_run(params: RunSummaryParams) -> RunSummaryOutputs:
     """
     path = 'entry/instrument'
     with open_nexus_file(params.run) as f:
-        info = _run_info(f.underlying['entry'])
+        entry = f.underlying.get('entry')
+        info = _run_info(entry) if isinstance(entry, h5py.Group) else RunInfo()
         instrument = f.underlying.get(path)
         banks = _events_of_banks(instrument) if instrument is not None else {}
         counts = {b: n for b, e in banks.items() if (n := _event_count(e)) is not None}

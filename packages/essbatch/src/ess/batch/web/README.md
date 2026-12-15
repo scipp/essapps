@@ -64,7 +64,7 @@ Each piece of state has one owner, and only the owner writes it:
 | the batch layer | batch tables, settings, headers, the batches that follow | no: in the definitions |
 | `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
-| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision, the outputs of each completed record as text | yes |
+| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision, the plain outputs of each completed record | yes |
 | the browser | view, tab, selection, filter, sort, plot axes, the view of the results | yes |
 
 The server holds the settings draft: a partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).

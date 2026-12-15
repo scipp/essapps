@@ -21,7 +21,7 @@ from matplotlib import patheffects
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ess.apps.plotting import Curve, Curves, Image, Images
+from ess.apps.plotting import Curve, Curves, Image, Images, Kind, Table
 
 COLUMNS = 3
 """The number of images of :class:`~ess.apps.plotting.Images` in a row."""
@@ -35,7 +35,7 @@ class Drawn(Protocol):
         """The figure of matplotlib, which the app shows."""
 
 
-def figure(shown: Curve | Curves | Image | Images) -> Drawn:
+def figure(shown: Kind) -> Drawn:
     """
     The figure of ``shown``.
 
@@ -51,7 +51,7 @@ def figure(shown: Curve | Curves | Image | Images) -> Drawn:
     has one colour in all images.
 
     Raises ``ValueError`` for a curve that is not 1-D, an image that is not 2-D,
-    and no curves or images.
+    and no curves or images, and ``TypeError`` for a ``Table``.
     """
     match shown:
         case Curve() | Curves():
@@ -62,6 +62,10 @@ def figure(shown: Curve | Curves | Image | Images) -> Drawn:
             return drawn
         case Images():
             return _tiled(shown.images)
+        case Table():
+            raise TypeError(
+                'a Table is no figure: ess.apps.plotting.table_texts gives its text'
+            )
     assert_never(shown)
 
 

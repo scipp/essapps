@@ -13,6 +13,7 @@ import scipp as sc
 from pydantic import BaseModel, Field
 
 from ess.apps import Client, NotReadable, Record, Request, SpecId, local
+from ess.apps.folder import open_folder
 from ess.apps.plotting import (
     Curve,
     Curves,
@@ -232,6 +233,7 @@ def test_a_value_of_a_table_is_text_with_the_unit_of_a_variable() -> None:
     assert text(sc.datetime('2026-11-30T10:02:11', unit='ns')) == '2026-11-30T10:02:11'
     assert text(sc.datetime('2026-11-30T10:02:11.250', unit='ms')).endswith(':11.25')
     assert text(0.1 + 0.2) == '0.3'
+    assert text(0.123456789, digits=None) == '0.123456789'
     assert text(123456789) == '123456789'
     assert text(None) == ''
 
@@ -272,6 +274,25 @@ def test_fields_tables_a_group_output_by_the_titles_of_its_fields(
         'Start time': ['2026-11-30T10:02:11'],
         'sample': ['water'],
         'Carriage position [m]': ['5'],
+    }
+
+
+def test_fields_tables_a_group_output_read_as_stored_by_its_keys(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / 'files.csv').write_text('file\n')
+    with open_folder(tmp_path, [function_binding(INFO, info)]) as client:
+        client.wait(client.submit(INFO, params={'height': 5.0}, persist=True))
+    view = View(title='Run', function=fields('info'), returns=Table)
+
+    with open_folder(tmp_path, []) as client:
+        (record,) = client.records()
+        shown = evaluate(view, client, record, InfoOutputs)
+
+    assert table_texts([shown]) == {
+        'start': ['2026-11-30T10:02:11'],
+        'sample': ['water'],
+        'position [m]': ['5'],
     }
 
 

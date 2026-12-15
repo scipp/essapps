@@ -1322,7 +1322,8 @@ INFO = WorkflowSpec(
 
 def _info(params: toys.Binning) -> RunInfo:
     start = sc.datetime('2026-11-30T10:02:11', unit='s')
-    return RunInfo(start=start, position=sc.scalar(float(params.bins), unit='mm'))
+    position = sc.scalar(params.bins + 0.123456789, unit='mm')
+    return RunInfo(start=start, position=position)
 
 
 @pytest.fixture
@@ -1347,12 +1348,12 @@ def test_a_scalar_variable_output_is_a_column_titled_with_its_unit(
         'Carriage position [mm]',
     ]
     assert [r['outputs'] for r in shown['rows']] == [
-        {'start': '2026-11-30T10:02:11', 'position': '2'},
-        {'start': '2026-11-30T10:02:11', 'position': '3'},
+        {'start': '2026-11-30T10:02:11', 'position': '2.12346'},
+        {'start': '2026-11-30T10:02:11', 'position': '3.12346'},
     ]
 
 
-def test_a_table_file_holds_a_variable_output_with_its_unit_and_loads_back(
+def test_a_table_file_holds_a_variable_output_with_its_unit_and_digits_and_loads_back(
     info_page: TestClient,
 ) -> None:
     content = info_page.get('/api/table.csv').content
@@ -1361,7 +1362,8 @@ def test_a_table_file_holds_a_variable_output_with_its_unit_and_loads_back(
 
     assert loaded.status_code == 200, loaded.json()
     table = pd.read_csv(io.BytesIO(content), dtype=str, index_col='key')
-    assert table['position'].tolist() == ['2 mm', '3 mm']
+    # A file holds all digits of a float, the page six.
+    assert table['position'].tolist() == ['2.123456789 mm', '3.123456789 mm']
 
 
 def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:

@@ -47,7 +47,7 @@ function wirePane(page) {
 // `first` state of a batch drops what the pane holds of the batch before.
 function renderPane(state, first = false) {
   if (first) {
-    legend = {colors: {}, row: null};
+    legend = {colors: {}, row: null, table: false};
     $('batch-problem').textContent = '';
   }
   renderSettings(state);
@@ -200,7 +200,7 @@ function renderDraft(bar, changed, said) {
 // The result
 
 let plotted = null; // what the plots show, as JSON, to fetch them again only on a change
-let legend = {colors: {}, row: null}; // the colours of the curves drawn, as `api/plot` answers
+let legend = {colors: {}, row: null, table: false}; // the colours of the curves drawn, as `api/plot` answers
 
 const PLOT_LAYOUT = {
   margin: {l: 64, r: 12, t: 8, b: 44},
@@ -293,9 +293,9 @@ async function renderPlot() {
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
   // The header of a table names its rows, so a table has no legend.
-  legend = {colors: table ? {} : colors, row};
+  legend = {colors, row, table: Boolean(table)};
   renderLegend();
-  const quantity = first?.layout?.meta?.quantity ?? 'Results';
+  const quantity = first?.layout?.meta?.quantity ?? 'Result';
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
   // A table of one row is titled by the row's name, as its column is.
@@ -361,11 +361,12 @@ function renderTable(table, colors) {
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
 // view that draws one row: that row with its status, then a line per label
-// with the colour of its curve, or of its marker on the images. Above it, a
+// with the colour of its curve, or of its marker on the images. For a table:
+// no line, as its header names its rows. Above it, a
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
-  const {colors, row: one} = legend;
+  const {colors, row: one, table} = legend;
   const shown = one !== null
     ? view.state.rows.filter((row) => row.key === one)
     : view.selected.length
@@ -382,7 +383,7 @@ function renderLegend() {
   );
   const outdated = (row) => row.result === 'outdated';
   $('legend').replaceChildren(
-    ...shown.map((row) =>
+    ...(table ? [] : shown).map((row) =>
       h(
         'li',
         {title: [row.name, row.reason].filter(Boolean).join(': ')},
@@ -391,7 +392,7 @@ function renderLegend() {
         row.status !== 'done' && h('span', {class: `pill ${statusClass(row.status)}`, text: row.status}),
       ),
     ),
-    ...(one === null || !shown.length
+    ...(table || one === null || !shown.length
       ? []
       : Object.entries(colors).map(([label, color]) =>
           h('li', {title: label}, swatch(color, outdated(shown[0])), h('span', {class: 'name', text: label})),

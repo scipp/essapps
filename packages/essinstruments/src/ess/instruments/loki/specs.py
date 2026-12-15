@@ -159,7 +159,7 @@ class RunSummaryParams(BaseModel):
 class RunInfo(BaseModel, arbitrary_types_allowed=True):
     """
     What the file of a run states about it, as the data acquisition wrote it. A
-    field is None if the file lacks it.
+    field is None if the file lacks it or cannot state it.
     """
 
     start_time: sc.Variable | None = Field(default=None, title='Start time')
@@ -174,12 +174,14 @@ class RunInfo(BaseModel, arbitrary_types_allowed=True):
     temperature_min: sc.Variable | None = Field(
         default=None,
         title='Sample temperature min',
-        description='The lowest temperature of the sample that its log holds.',
+        description='The lowest of the values that the log of the temperature of '
+        'the sample holds, which include the value at the start of the run.',
     )
     temperature_max: sc.Variable | None = Field(
         default=None,
         title='Sample temperature max',
-        description='The highest temperature of the sample that its log holds.',
+        description='The highest of the values that the log of the temperature of '
+        'the sample holds, which include the value at the start of the run.',
     )
 
 

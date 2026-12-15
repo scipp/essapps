@@ -244,13 +244,17 @@ def fields(name: str) -> Callable[[RecordOutputs], Table]:
 
         View(title='Run', function=fields('info'), returns=Table)
 
-    An output that the record lacks is an empty table.
+    An output that the record lacks is an empty table. An output read as
+    stored, a ``DataGroup``, as of a record of a spec no longer bound, is
+    labelled by its keys.
     """
 
     def table(outputs: RecordOutputs) -> Table:
         group = getattr(outputs, name)
         if group is None:
             return Table({})
+        if isinstance(group, Mapping):
+            return Table(dict(group))
         return Table(
             {
                 info.title or field: getattr(group, field)
@@ -261,7 +265,7 @@ def fields(name: str) -> Callable[[RecordOutputs], Table]:
     return table
 
 
-def text(value: TableValue, *, unit: bool = True) -> str:
+def text(value: TableValue, *, unit: bool = True, digits: int | None = 6) -> str:
     """
     ``value`` as text, with the unit of a ``Variable`` unless ``unit`` is false::
 
@@ -270,7 +274,8 @@ def text(value: TableValue, *, unit: bool = True) -> str:
         text(0.1 + 0.2)                                      # '0.3'
         text(None)                                           # ''
 
-    A float has 6 significant digits. A ``Variable`` that is not a scalar is
+    A float has ``digits`` significant digits, or all with ``digits=None``, as
+    a file needs. A ``Variable`` that is not a scalar is
     named by its sizes, ``'array (x: 3)'``, and not shown: a column of the batch
     table shows such a value of a wrong output, and the other cells stay.
     """
@@ -280,12 +285,12 @@ def text(value: TableValue, *, unit: bool = True) -> str:
             return f'array ({sizes})'
         if value.dtype == sc.DType.datetime64:
             return _datetime(value.value)
-        shown = text(value.value)
+        shown = text(value.value, digits=digits)
         return f'{shown} {_unit(value)}' if unit and _unit(value) else shown
     if value is None:
         return ''
-    if isinstance(value, float | np.floating):
-        return f'{value:.6g}'
+    if isinstance(value, float | np.floating) and digits is not None:
+        return f'{value:.{digits}g}'
     return str(value)
 
 

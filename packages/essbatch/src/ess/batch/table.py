@@ -174,9 +174,9 @@ def table_value(value: Any) -> TableValue:
 def output_text(value: Any) -> str:
     """
     A plain output ``value`` as text (:func:`table_value`), with the unit of a
-    ``Variable``: ``'5000 mm'``.
+    ``Variable``: ``'5000.0 mm'``. A float has all its digits, as a file needs.
     """
-    return text(table_value(value))
+    return text(table_value(value), digits=None)
 
 
 _PLAIN_TYPES = (str, int, float, bool, sc.Variable)

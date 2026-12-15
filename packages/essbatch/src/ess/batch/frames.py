@@ -151,8 +151,8 @@ def with_results(
     :data:`RESULT` set from ``states``, then a column per plain output of the
     spec (:func:`~.table.plain_outputs`), except one named like a column of
     :data:`RESULT`. A cell of an output of type ``Variable`` holds its unit,
-    as ``5000 mm``: the column has the name of the output, which
-    :func:`~.table.read_table` drops.
+    as ``5000.0 mm``, and a float has all its digits. The column has the name
+    of the output, which :func:`~.table.read_table` drops.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
     row's result, ``failure`` why that result failed, and ``newer`` the
@@ -187,7 +187,7 @@ def with_results(
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
         newer=[newer_text(states[key], title) for key in keys],
-        **{n: [text(v.get(n)) for v in values] for n in names},
+        **{n: [text(v.get(n), digits=None) for v in values] for n in names},
     )
 
 

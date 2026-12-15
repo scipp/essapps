@@ -328,6 +328,7 @@ def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
     assert page.locator('#plot-table thead th').all_inner_texts() == ['', said]
     assert labels == ['Folder', 'Files']
     assert '_record.json' in files
+    assert page.locator('#legend li').count() == 0
 
 
 def downloaded(page: Any, entry: str) -> list[str]:

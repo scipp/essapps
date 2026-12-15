@@ -15,7 +15,7 @@ import itertools
 import math
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import scipp as sc
@@ -118,12 +118,8 @@ def tabled(shown: Sequence[Shown]) -> tuple[Tabled, dict[str, str]]:
     The :class:`~ess.apps.plotting.Table` of each row ``shown`` as one table
     (:func:`~ess.apps.plotting.table_texts`), and the colour of each row, as
     of its curve (:func:`colors`).
-
-    Raises ``ValueError`` if a view shown is not a ``Table``.
     """
-    tables = [s.value for s in shown if isinstance(s.value, Table)]
-    if len(tables) != len(shown):
-        raise ValueError('only tables are tabled')
+    tables = [cast(Table, s.value) for s in shown]
     columns = [TableColumn(s.key, s.name, s.outdated) for s in shown]
     hues = colors([s.index for s in shown])
     legend = {s.key: hue for s, hue in zip(shown, hues, strict=True)}
