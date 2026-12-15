@@ -63,6 +63,21 @@ from .page import Page
 from .pages import Pages
 
 STATIC = Path(__file__).parent / 'static'
+
+
+class Static(StaticFiles):
+    """
+    The files of the client, which the browser checks with the server before
+    each use: the modules of one version must not mix with cached modules of
+    another, after an upgrade of the server.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
 _XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 
@@ -418,6 +433,6 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
     app.include_router(batch)
     app.include_router(workspace)
     app.include_router(workspace, prefix='/batches/{label}')
-    app.mount('/batches/{label}/static', StaticFiles(directory=STATIC), name='static')
-    app.mount('/static', StaticFiles(directory=STATIC), name='static-home')
+    app.mount('/batches/{label}/static', Static(directory=STATIC), name='static')
+    app.mount('/static', Static(directory=STATIC), name='static-home')
     return app

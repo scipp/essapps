@@ -3496,7 +3496,10 @@ def test_the_root_without_a_batch_serves_the_page_and_the_routes_of_the_workspac
 
     assert page.status_code == 200
     assert page.headers['content-type'].startswith('text/html')
-    assert http.get('/static/app.js').status_code == 200
+    script = http.get('/static/app.js')
+    assert script.status_code == 200
+    # Checked with the server before each use, so no stale module mixes in.
+    assert script.headers['cache-control'] == 'no-cache'
     assert http.get('/api/batches').json()['rows'] == []
     rows = http.get('/api/sources/rows', params={'name': 'pairs'}).json()['rows']
     assert [r['key'] for r in rows] == ['1']

@@ -26,7 +26,6 @@ from pathlib import Path
 from anyio import to_thread
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount, Route, Router
 
 from ..app import App, imported_app
@@ -44,7 +43,7 @@ from ..workspaces import (
     remove_workspace,
     workspaces,
 )
-from .api import STATIC, answer_errors, create_app, serve
+from .api import STATIC, Static, answer_errors, create_app, serve
 from .errors import NotFound, Rejected, reject_on_error
 from .models import NewWorkspace, Notice, WorkspaceList, WorkspaceRow
 from .pages import Pages, pages_of
@@ -375,7 +374,7 @@ def create_launch_app(launcher: Launcher) -> FastAPI:
         return await launcher.remove(name)
 
     app.mount('/workspaces', launcher.mounts)
-    app.mount('/static', StaticFiles(directory=STATIC), name='static')
+    app.mount('/static', Static(directory=STATIC), name='static')
     return app
 
 
