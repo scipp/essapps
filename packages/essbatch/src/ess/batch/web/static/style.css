@@ -465,6 +465,19 @@ main {
 .tabulator-row.tabulator-selectable:hover { background: #f5f8fc; }
 .tabulator-row.tabulator-selected,
 .tabulator-row.tabulator-selected:hover { background: var(--accent-soft); }
+/* The active row: the row that a view of one row shows (see tables.js). */
+.tabulator-row.active-row,
+.tabulator-row.active-row:hover { background: #d3e3f7; }
+.tabulator-row.active-row::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 3px;
+  background: var(--accent);
+  content: "";
+}
+/* With several rows selected, a click on a row not selected does nothing. */
+.tabulator.several-selected .tabulator-row:not(.tabulator-selected):hover { cursor: default; }
 .tabulator-row .tabulator-cell.tabulator-editing {
   border: 1px solid var(--accent);
   padding: 0;

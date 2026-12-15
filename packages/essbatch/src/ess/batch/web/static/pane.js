@@ -289,11 +289,11 @@ async function renderPlot() {
   const shown = shownView();
   // The zoom of the plots stays until the batch, the view or a scale changes.
   const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
-  const what = JSON.stringify([view.selected, drawn, revision]);
+  const what = JSON.stringify([view.selected, view.active, drawn, revision]);
   renderLegend();
   if (what === plotted) return;
   plotted = what;
-  const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
+  const answer = await request('plot', {body: {keys: view.selected, active: view.active, view: shown}, kind: 'plot'});
   if (!answer) return;
   const {figures, note, kind, colors, row, values} = answer;
   const [first] = figures;
@@ -396,18 +396,14 @@ function renderLegend() {
 
 // One row
 
-// The tab Row: the row selected, if one is, with its record.
+// The tab Row: the active row, if there is one, with its record.
 async function loadRow() {
-  const row = view.selected.length === 1 && view.state.rows.find((r) => r.key === view.selected[0]);
+  const row = view.state.rows.find((r) => r.key === view.active);
   if (!row) {
-    const empty = view.selected.length > 1
-      ? 'Select only one row to see its details.'
-      : `Select a row to see what it was ${verbed()} with, or why it failed.`;
-    redraw($('tab-row'), {empty}, drawRow);
+    redraw($('tab-row'), {empty: `Select a row to see what it was ${verbed()} with, or why it failed.`}, drawRow);
     return;
   }
-  const only = () => view.selected.length === 1 && view.selected[0] === row.key;
-  const detail = await request(`row?${query({key: row.key})}`, {kind: 'row', fresh: only});
+  const detail = await request(`row?${query({key: row.key})}`, {kind: 'row', fresh: () => view.active === row.key});
   const shown = detail && rowOf(detail);
   if (shown) redraw($('tab-row'), shown, drawRow);
 }

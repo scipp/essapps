@@ -99,7 +99,7 @@ function renderRows(state, old) {
   }
   showColumns(state);
   // The first state of a batch replaces the rows of the batch before.
-  rows.update(state.rows, old ? undefined : {selected: view.selected, filter: view.filter, sort: view.sort});
+  rows.update(state.rows, old ? undefined : {selected: view.selected, active: view.active, filter: view.filter, sort: view.sort});
   renderFollow(state.follow);
   $('files-problem').hidden = !state.files_problem;
   $('files-problem').textContent = $('files-problem').title = state.files_problem ?? '';
@@ -171,8 +171,9 @@ function build(state) {
     ...gridColumns(state),
     placeholder: NO_ROWS,
     edit: (keys, column, value) => act('cells', {keys, column, value}),
-    select: (keys) => {
+    select: (keys, active) => {
       view.selected = keys;
+      view.active = active;
       remember();
       renderSelection();
       renderPane(view.state);

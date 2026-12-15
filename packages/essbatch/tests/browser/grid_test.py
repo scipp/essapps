@@ -50,22 +50,129 @@ def test_an_editor_left_unchanged_writes_nothing_and_the_table_updates_after(
     pd.testing.assert_frame_equal(unchanged, before)
 
 
-def test_a_click_on_a_cell_with_no_editor_selects_that_row_alone(page: Any) -> None:
+SELECTED = '#rows .tabulator-selected [tabulator-field=name]'
+"""The name of each row selected."""
+
+ACTIVE = '#rows .active-row [tabulator-field=name]'
+"""The name of the active row."""
+
+
+def name_of(page: Any, name: str) -> Any:
+    """The cell Name of the row ``name``, which has no editor."""
+    return page.locator('#rows .tabulator-row', has_text=name).locator(
+        '[tabulator-field=name]'
+    )
+
+
+def cursor_on(page: Any, name: str) -> str:
+    name_of(page, name).hover()
+    return name_of(page, name).evaluate('(cell) => getComputedStyle(cell).cursor')
+
+
+def test_with_none_or_one_selected_a_click_selects_that_row_alone_and_active(
+    page: Any,
+) -> None:
+    name_of(page, 'sds').click()
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("sds")')
+    assert page.locator(SELECTED).all_inner_texts() == ['sds']
+    name_of(page, 'water').click()
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    assert page.locator(SELECTED).all_inner_texts() == ['water']
+    assert page.inner_text('#selection') == '1 selected'
+    cell(page, 'oil', 'thickness').click()
+    editor(page).wait_for()
+    assert page.locator(SELECTED).all_inner_texts() == ['water']
+
+
+def test_with_several_selected_a_click_on_one_of_them_makes_it_active(
+    page: Any,
+) -> None:
+    select(page, 'water')
+    select(page, 'sds')
+    select(page, 'oil')
+
+    name_of(page, 'water').click()
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    assert page.locator(SELECTED).all_inner_texts() == ['water', 'sds', 'oil']
+    assert cursor_on(page, 'sds') == 'pointer'
+
+
+def test_with_several_selected_a_click_on_another_row_does_nothing(
+    page: Any,
+) -> None:
+    select(page, 'water')
+    select(page, 'sds')
+    page.wait_for_selector(f'{ACTIVE}:text-is("sds")')
+    assert cursor_on(page, 'oil') == 'default'
+
+    name_of(page, 'oil').click()
+
+    page.wait_for_timeout(300)
+    assert page.locator(SELECTED).all_inner_texts() == ['water', 'sds']
+    assert page.inner_text(ACTIVE) == 'sds'
+
+
+def test_a_row_selected_by_its_box_becomes_active_and_stays_at_an_edit_and_reload(
+    page: Any, batch: Batch
+) -> None:
+    select(page, 'water')
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    select(page, 'oil')
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
+    toys.edit(batch, '3', thickness=7.0)
+    page.wait_for_selector(
+        '#rows .active-row [tabulator-field="cells.thickness.value"]:has-text("7")'
+    )
+    page.reload()
+    page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
+    assert page.locator(SELECTED).all_inner_texts() == ['water', 'oil']
+
+
+def test_unselected_the_active_row_gives_way_to_the_latest_selected_left(
+    page: Any,
+) -> None:
+    select(page, 'oil')
+    select(page, 'water')
+    select(page, 'sds')
+    name_of(page, 'water').click()
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+
+    select(page, 'water')
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("sds")')
+    select(page, 'sds')
+    page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
+    select(page, 'oil')
+    page.wait_for_selector(ACTIVE, state='detached')
+
+
+def test_a_removed_active_row_gives_way_to_the_latest_selected_left(
+    page: Any, batch: Batch
+) -> None:
     select(page, 'water')
     select(page, 'oil')
+    page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
+
+    batch.set_table(batch.table().drop(index=['3']))
+
+    page.wait_for_selector(f'{ACTIVE}:text-is("water")')
+    assert page.inner_text('#selection') == '1 selected'
+
+
+def test_the_row_tab_shows_the_active_row(page: Any) -> None:
     page.click('[data-tab=row]')
-
-    page.locator('#rows .tabulator-row', has_text='sds').locator(
-        '[tabulator-field=name]'
-    ).click()
-
-    page.wait_for_selector('#selection:text-is("1 selected")')
-    selected = page.locator('#rows .tabulator-selected [tabulator-field=name]')
-    assert selected.all_inner_texts() == ['sds']
+    select(page, 'water')
+    select(page, 'sds')
     page.wait_for_selector('#tab-row .row-head h2:text-is("sds")')
-    cell(page, 'water', 'thickness').click()
-    editor(page).wait_for()
-    assert selected.all_inner_texts() == ['sds']
+
+    name_of(page, 'water').click()
+
+    page.wait_for_selector('#tab-row .row-head h2:text-is("water")')
+    select(page, 'water')
+    page.wait_for_selector('#tab-row .row-head h2:text-is("sds")')
 
 
 def test_an_edit_in_a_row_checked_with_others_writes_each(
@@ -400,6 +507,29 @@ def test_a_one_row_view_lists_its_row_in_the_legend_only_unless_done(
     page.wait_for_selector('#legend .pill')
     assert done == ['low', 'high']
     assert page.locator('#legend .name').all_inner_texts() == ['oil', 'low', 'high']
+
+
+def test_a_one_row_view_shows_the_active_row_and_how_to_show_another(
+    page: Any, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
+    choose_view(page, 'By label')
+    for name in ['water', 'sds', 'oil']:
+        select(page, name)
+    page.wait_for_selector('#plot-title:text-is("Total of oil")')
+    plots: list[str] = []
+    page.on('request', lambda r: plots.append(r.url) if '/api/plot' in r.url else None)
+
+    name_of(page, 'water').click()
+
+    page.wait_for_selector('#plot-title:text-is("Total of water")')
+    assert page.inner_text('#plot-note') == (
+        'Shows water, one of 3 rows selected. Click a selected row to show it.'
+    )
+    page.wait_for_timeout(300)
+    assert len(plots) == 1
 
 
 def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(

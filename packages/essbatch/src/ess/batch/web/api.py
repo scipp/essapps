@@ -297,9 +297,10 @@ def create_app(pages: Pages, *, home: str | None = None) -> FastAPI:
     def plot(page: PageOfLabel, body: PlotView) -> Plot:
         """
         The plot of the results of the rows ``keys``, or of the newest ones, in
-        the view titled ``view``, or the first view.
+        the view titled ``view``, or the first view. A view of one row draws
+        the row ``active``.
         """
-        return page.plot(body.keys, body.view)
+        return page.plot(body.keys, body.view, body.active)
 
     @batch.get('/api/table.{suffix}', response_class=Response)
     def table_file(page: PageOfLabel, suffix: Literal['csv', 'xlsx']) -> Response:

@@ -993,7 +993,12 @@ class Page:
         return self.pages.views.get(spec.name) or [_outputs_view(spec)]
 
     @_locked
-    def plot(self, keys: Sequence[str], title: str | None = None) -> Plot:
+    def plot(
+        self,
+        keys: Sequence[str],
+        title: str | None = None,
+        active: str | None = None,
+    ) -> Plot:
         """
         The figures of the results among the rows ``keys``, or of the last
         results in table order if none is given, in the view ``title`` of the
@@ -1001,9 +1006,10 @@ class Page:
 
         A view of a kind that overlays, such as
         :class:`~ess.apps.plotting.Curve`, draws every result chosen. Any other
-        view draws one result: the first of the rows ``keys``, or the newest if
-        none is given. Raises :class:`~.errors.Rejected` if the spec has no
-        view ``title``.
+        view draws one result: of the row ``active`` if it is among ``keys``,
+        else the first result of the rows ``keys``, or the newest if none is
+        given. Raises :class:`~.errors.Rejected` if the spec has no view
+        ``title``.
         """
         batch = self.batch
         shown_as = next((v for v in self._views() if title in (None, v.title)), None)
@@ -1037,10 +1043,24 @@ class Page:
         if not chosen:
             return Plot(figures=[], note=note)
         if not shown_as.returns.overlay:
-            one = chosen[0] if keys else chosen[-1]
-            note = f'Shows {named[one.key]}.'
-            if len(chosen) > 1:
-                note = f'{note} This view shows one row at a time.'
+            if keys and active in states:
+                one = next((s for s in chosen if s.key == active), None)
+                if one is None:
+                    return Plot(
+                        figures=[], note=f'{named[active]} has no result.', row=active
+                    )
+            else:
+                one = chosen[0] if keys else chosen[-1]
+            name = named[one.key]
+            if keys and len(states) > 1:
+                note = (
+                    f'Shows {name}, one of {len(states)} rows selected. '
+                    'Click a selected row to show it.'
+                )
+            elif not keys and len(chosen) > 1:
+                note = f'Shows {name}, the newest. Click a row to show it.'
+            else:
+                note = f'Shows {name}.'
             chosen = [one]
         texts: dict[str, str] = {}
         try:

@@ -1,8 +1,18 @@
-// A table of rows by `key`, on Tabulator. The boxes at the left select rows,
-// several if checked. A click on a cell with no editor, outside a control in
-// it, selects that row alone. A click on an editable cell opens its editor
-// (see `cellEditor`). An edit of a row that is selected along with others
-// writes the value to every selected row.
+// A table of rows by `key`, on Tabulator. The boxes at the left select rows.
+// One of the rows selected is active, none if none is selected: the row that
+// a view of one row shows. A row selected by its box becomes active. If the
+// active row is no longer selected, the row selected latest among those left
+// becomes active. A click on a cell with no editor, outside a control in it:
+//
+// | rows selected | click on            | effect                          |
+// |---------------|---------------------|---------------------------------|
+// | none or one   | any row             | selects that row alone          |
+// | several       | a row selected      | makes it active                 |
+// | several       | a row not selected  | nothing                         |
+//
+// A click on an editable cell opens its editor (see `cellEditor`). An edit of
+// a row that is selected along with others writes the value to every
+// selected row.
 import {TabulatorFull as Tabulator, EditModule, TooltipModule} from './vendor/tabulator_esm.min.js';
 import {h} from './dom.js';
 
@@ -31,8 +41,6 @@ Tabulator.registerModule(Tooltip);
 // Tabulator inserts a column title as HTML, and a title can come from the header
 // of an uploaded table. A formatter that returns a node writes it as text.
 export const titled = (title) => ({title, titleFormatter: () => document.createTextNode(title)});
-
-const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 const matching = (options, text) =>
   options.filter((o) => o.toLowerCase().includes(text.trim().toLowerCase()));
@@ -228,12 +236,17 @@ export function cellColumns(columns, {current, say, menu}) {
 export class Grid {
   // `columns` are Tabulator columns. `edits` maps the field of each editable
   // column to the column as the server sends it. If `edit` returns false, or
-  // a promise of false, the cell shows its earlier value again.
+  // a promise of false, the cell shows its earlier value again. `select` is
+  // called with the keys selected, the latest last, and the active key, at
+  // each change of either.
   constructor(element, {columns, edits, edit, select, sorted, placeholder}) {
     this.element = element;
     this.edits = edits;
     this.onSelect = select;
-    this.shown = [];
+    this.order = []; // the keys selected, the latest last
+    this.active = null;
+    this.marked = null; // the element of the row drawn as active
+    this.announced = '';
     this.json = new Map(); // each row as last drawn, as JSON
     this.pending = null;
     this.quiet = false;
@@ -265,7 +278,7 @@ export class Grid {
     this.table.on('cellClick', (event, cell) => {
       if (cell.getColumn().getDefinition().editor) return;
       if (event.target.closest('a, button, input, select, textarea, .tabulator-row-header')) return;
-      this.selectOnly(cell.getRow());
+      this.clicked(cell.getRow());
     });
     this.table.on('dataSorted', (sorters) =>
       sorted?.(sorters.map((s) => ({column: s.field, dir: s.dir}))),
@@ -303,23 +316,53 @@ export class Grid {
     return this.table.getSelectedData().map((row) => row.key);
   }
 
-  // Selects `row` and deselects every other, with one announcement.
-  selectOnly(row) {
-    this.quiet = true;
-    try {
-      this.table.deselectRow();
-      row.select();
-    } finally {
-      this.quiet = false;
+  // A click on a cell of `row` with no editor (see the top of this module).
+  clicked(row) {
+    const key = row.getData().key;
+    const selected = this.selected();
+    if (selected.length > 1) {
+      if (!selected.includes(key)) return;
+      this.active = key;
+    } else {
+      this.quiet = true;
+      try {
+        this.table.deselectRow();
+        row.select();
+      } finally {
+        this.quiet = false;
+      }
     }
     this.announce();
   }
 
+  // Brings the order of the keys selected and the active key up to date with
+  // the rows selected, marks the active row, and calls `select` if either
+  // changed.
   announce() {
     const keys = this.selected();
-    if (sameSet(keys, this.shown)) return;
-    this.shown = keys;
-    this.onSelect(keys);
+    const kept = this.order.filter((key) => keys.includes(key));
+    const added = keys.filter((key) => !kept.includes(key));
+    this.order = [...kept, ...added];
+    // Several rows selected at once, as by the box in the header, leave the
+    // active row as it is.
+    if (added.length === 1) this.active = added[0];
+    else if (!keys.includes(this.active)) this.active = this.order.at(-1) ?? null;
+    this.markActive();
+    const announced = JSON.stringify([this.order, this.active]);
+    if (announced === this.announced) return;
+    this.announced = announced;
+    this.onSelect(this.order, this.active);
+  }
+
+  // A Tabulator row keeps its element while it exists, also while scrolled
+  // out of view, so the class stays until the row is gone or another is
+  // active.
+  markActive() {
+    this.marked?.classList.remove('active-row');
+    const row = this.table.getSelectedRows().find((r) => r.getData().key === this.active);
+    this.marked = row?.getElement() ?? null;
+    this.marked?.classList.add('active-row');
+    this.element.classList.toggle('several-selected', this.order.length > 1);
   }
 
   editing() {
@@ -331,10 +374,10 @@ export class Grid {
   }
 
   // Shows `rows` and keeps the selection. While a cell is edited, the rows
-  // wait until the editor closes. `start`, {selected, filter, sort}, is for
-  // the rows of another table, such as another batch: they replace the rows
-  // shown, from the top, with the selection, status filter and sort of
-  // `start`.
+  // wait until the editor closes. `start`, {selected, active, filter, sort},
+  // is for the rows of another table, such as another batch: they replace the
+  // rows shown, from the top, with the selection, active row, status filter
+  // and sort of `start`.
   update(rows, start) {
     this.updated = this.draw(rows, start);
     return this.updated;
@@ -391,6 +434,7 @@ export class Grid {
             const fields = this.table.getColumns().map((c) => c.getField());
             this.table.setSort(start.sort.filter((s) => fields.includes(s.column)));
             this.table.deselectRow();
+            [this.order, this.active] = [selected, start.active];
             await this.table.setData(rows);
           } else await this.table.replaceData(rows);
           if (selected.length) this.table.selectRow(selected);

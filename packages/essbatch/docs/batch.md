@@ -938,7 +938,7 @@ A kind is an item, a curve, an image or a value, and how many of them a row has:
 
 A `Curve` is one 1-D array per row: the page draws the rows chosen in one figure, a colour per row.
 `xscale` and `yscale` are the scales of its axes, `'linear'` (the default) or `'log'`.
-Every other kind shows one row, the first of those selected or else the newest.
+Every other kind shows one row: the active row, one of those selected, or else the newest.
 `Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band, with scales as of `Curve`: the page draws them in one figure, a colour per label.
 An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws a heatmap, on the colour scale `scale`, and the legend names the markers.
 `Images` are several labelled `Image` of one row, such as the detector image of each bank: the page draws a figure per image, titled by its label, three in a row where the tab is wide enough.

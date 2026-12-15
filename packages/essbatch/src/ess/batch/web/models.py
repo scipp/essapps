@@ -501,9 +501,13 @@ class ResultsDownload(Keys):
 
 
 class PlotView(Keys):
-    """The rows ``keys`` to draw in the view titled ``view``, or the first view."""
+    """
+    The rows ``keys`` to draw in the view titled ``view``, or the first view.
+    A view of one row draws the row ``active``.
+    """
 
     view: str | None = None
+    active: str | None = None
 
 
 class CellEdit(BaseModel):

@@ -190,7 +190,7 @@ Each module starts with its rule; a module imports only modules below it in this
 The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
 To change the batch or the view shown, or to show a message, a region calls the page object `{choose, show, showPage, say}`, which `app.js` hands to its `wire*` function once.
 Each piece of state of the page has one owner, the module that writes it.
-The exception is what is stored per batch (the tab, the filter, the selection, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
+The exception is what is stored per batch (the tab, the filter, the selection, the active row, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
 It is a variable of that module, unless another module reads it or it is stored per browser tab; then it is a field of `view` in `view.js`.
 `render` in `app.js` tells each region whether a state is the first of a batch, and the region then drops what it holds of the batch before.
 
@@ -230,6 +230,10 @@ The field of a note is its field in the notes of the registered row source of th
 A note whose field holds no text, number, `bool`, enum or `Literal`, such as a file, is not edited.
 A note of no such field, such as one of a table file, is a text.
 A note is not part of a request, so its edit changes the status of no row.
+
+The boxes at the left of the grid select rows, and one of the rows selected is active (`Grid` in `tables.js` states the rules of a click).
+The actions on rows (**Reduce selected**, **Remove selected**, **Clear outputs**) and a view that draws a curve per row use the rows selected.
+The tab **Row** and a view of one row show the active row.
 
 A cell of a parameter column shows only what tells it from the other cells of its column; the header states the rest.
 A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).
@@ -338,7 +342,7 @@ The page of an export batch is the page of any batch, with the verb "Export": it
 A row exported to SciCat has status `done` and is never exported again.
 Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
 A plain output (`table.plain_outputs`), of text, a number, true or false, or a `ScalarVariable`, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it. The title of a column of `ScalarVariable` values has the unit they share.
-For a spec without a view, the tab Result has the view "Outputs": the plain outputs of the row selected, or of the newest, such as the files that an export wrote.
+For a spec without a view, the tab Result has the view "Outputs": the plain outputs of the active row, or of the newest, such as the files that an export wrote.
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
 
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
@@ -383,7 +387,7 @@ The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are se
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `view.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `view.js`), per batch the filter, the selection, the active row, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## Mounting under a prefix
 

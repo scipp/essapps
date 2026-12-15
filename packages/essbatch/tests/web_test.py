@@ -1722,24 +1722,46 @@ def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     assert unknown.json() == {'message': 'There is no view Nothing.'}
 
 
-def test_a_view_of_one_row_draws_the_first_row_chosen_or_the_newest_by_label(
+def test_a_view_of_one_row_draws_the_active_row_and_a_curve_view_the_rows_selected(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    asked = {'keys': ['1', '2'], 'active': '2'}
+
+    one = http.post('/api/plot', json={**asked, 'view': 'Total and twice'}).json()
+    curves = http.post('/api/plot', json={**asked, 'view': 'Total'}).json()
+
+    assert one['row'] == '2'
+    assert one['colors'] == {'total': plots.PALETTE[0], 'twice': plots.PALETTE[1]}
+    assert [(t['name'], t['line']['color']) for t in traces(one)] == list(
+        one['colors'].items()
+    )
+    assert one['note'] == (
+        'Shows sds, one of 2 rows selected. Click a selected row to show it.'
+    )
+    assert (curves['row'], drawn(curves)) == (None, ['1', '2'])
+
+
+def test_a_view_of_one_row_draws_the_only_row_selected_or_the_newest_or_no_result(
     http: TestClient, client: Client
 ) -> None:
     reduced(http, client)
     one = {'view': 'Total and twice'}
 
-    plot = http.post('/api/plot', json={'keys': ['2', '1'], **one}).json()
-    alone = http.post('/api/plot', json={'keys': ['2'], **one}).json()
+    alone = http.post('/api/plot', json={'keys': ['2'], 'active': '2', **one}).json()
     newest = http.post('/api/plot', json=one).json()
+    none = http.post(
+        '/api/plot', json={'keys': ['1', '3'], 'active': '3', **one}
+    ).json()
 
-    assert plot['row'] == '1'
-    assert plot['colors'] == {'total': plots.PALETTE[0], 'twice': plots.PALETTE[1]}
-    assert [(t['name'], t['line']['color']) for t in traces(plot)] == list(
-        plot['colors'].items()
-    )
-    assert plot['note'] == 'Shows water. This view shows one row at a time.'
     assert (alone['row'], alone['note']) == ('2', 'Shows sds.')
     assert newest['row'] == '2'
+    assert newest['note'] == 'Shows sds, the newest. Click a row to show it.'
+    assert (none['figures'], none['row'], none['note']) == (
+        [],
+        '3',
+        'oil has no result.',
+    )
 
 
 def test_an_image_view_draws_one_row_with_its_markers_in_the_legend(
