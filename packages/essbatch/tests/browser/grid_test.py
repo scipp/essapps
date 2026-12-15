@@ -280,20 +280,83 @@ def test_the_row_tab_shows_the_active_row(page: Any) -> None:
     page.wait_for_selector('#tab-row .row-head h2:text-is("sds")')
 
 
-def test_an_edit_in_a_row_checked_with_others_writes_each(
-    page: Any, batch: Batch
-) -> None:
-    for name in ['water', 'oil']:
-        row = page.locator('#rows .tabulator-row', has_text=name)
-        row.locator('.tabulator-row-header input').click()
+ASKED = '#edit-rows[open]'
+"""The dialog that asks which rows an edit writes to."""
 
+
+def edit_oil_with_water_checked(page: Any) -> None:
+    """Check water and oil, oil the active row, and set its thickness to 4."""
+    for name in ['water', 'oil']:
+        select(page, name)
+    cell(page, 'oil', 'thickness').click()
+    editor(page).fill('4')
+    editor(page).press('Enter')
+    page.wait_for_selector(ASKED)
+
+
+def assert_water_and_oil_checked(page: Any) -> None:
+    assert page.locator(SELECTED).all_inner_texts() == ['water', 'oil']
+    assert page.inner_text(ACTIVE) == 'oil'
+
+
+def test_an_edit_in_a_row_checked_with_others_asks_which_rows(page: Any) -> None:
+    edit_oil_with_water_checked(page)
+
+    dialog = page.locator(ASKED)
+    assert dialog.locator('h3').inner_text() == (
+        'Set Thickness to 4 on the 2 selected rows?'
+    )
+    assert dialog.locator('button').all_inner_texts() == [
+        'Only on oil',
+        'On all 2 rows',
+    ]
+    assert page.evaluate('document.activeElement.textContent') == 'Only on oil'
+
+
+def test_an_edit_written_on_all_selected_rows(page: Any, batch: Batch) -> None:
+    edit_oil_with_water_checked(page)
+
+    page.click(f'{ASKED} button:text-is("On all 2 rows")')
+
+    page.wait_for_selector('#toast:has-text("Thickness set on 2 rows")')
+    thickness = batch.table()['thickness']
+    assert (list(thickness[['1', '3']]), pd.isna(thickness['2'])) == ([4.0, 4.0], True)
+    assert_water_and_oil_checked(page)
+
+
+def test_enter_writes_an_edit_on_its_row_only(page: Any, batch: Batch) -> None:
+    before = batch.table()['thickness']['1']
+    edit_oil_with_water_checked(page)
+
+    page.keyboard.press('Enter')
+
+    cell(page, 'oil', 'thickness').filter(has_text='4').wait_for()
+    assert list(batch.table()['thickness'][['1', '3']]) == [before, 4.0]
+    assert_water_and_oil_checked(page)
+
+
+def test_escape_cancels_an_edit_of_several_rows(page: Any, batch: Batch) -> None:
+    before = batch.table()
+    shown = cell(page, 'oil', 'thickness').inner_text()
+    edit_oil_with_water_checked(page)
+
+    page.keyboard.press('Escape')
+
+    page.wait_for_selector(ASKED, state='detached')
+    assert cell(page, 'oil', 'thickness').inner_text() == shown
+    pd.testing.assert_frame_equal(batch.table(), before)
+    assert_water_and_oil_checked(page)
+
+
+def test_an_edit_of_the_one_row_checked_asks_nothing(page: Any, batch: Batch) -> None:
+    select(page, 'oil')
     cell(page, 'oil', 'thickness').click()
     editor(page).fill('4')
     editor(page).press('Enter')
 
-    page.wait_for_selector('#toast:has-text("set on 2 rows")')
-    thickness = batch.table()['thickness']
-    assert (list(thickness[['1', '3']]), pd.isna(thickness['2'])) == ([4.0, 4.0], True)
+    cell(page, 'oil', 'thickness').filter(has_text='4').wait_for()
+    assert batch.table().at['3', 'thickness'] == 4.0
+    assert page.locator(ASKED).count() == 0
 
 
 def test_an_edit_of_a_note_in_a_row_checked_with_others_writes_each(
@@ -305,6 +368,7 @@ def test_an_edit_of_a_note_in_a_row_checked_with_others_writes_each(
     cell(page, 'oil', 'run').click()
     editor(page).fill('9')
     editor(page).press('Enter')
+    page.click(f'{ASKED} button:text-is("On all 2 rows")')
 
     page.wait_for_selector('#toast:has-text("Run set on 2 rows")')
     assert list(batch.table()['run']) == [9, 2, 9]

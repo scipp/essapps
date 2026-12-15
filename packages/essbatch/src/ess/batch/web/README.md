@@ -234,6 +234,7 @@ A note is not part of a request, so its edit changes the status of no row.
 The boxes at the left of the grid select rows, and one of the rows selected is active (the top comment of `tables.js` states the rules of a click).
 The actions on rows (**Reduce selected**, **Remove selected**, **Clear outputs**) and a view that draws a curve per row use the rows selected.
 The tab **Row** and a view of one row show the active row.
+An edit of a cell in a row selected along with others asks whether to write the value to that row only or to every row selected (`editedRows` in `rows.js`).
 
 A cell of a parameter column shows only what tells it from the other cells of its column; the header states the rest.
 A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).

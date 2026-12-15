@@ -12,9 +12,8 @@
 // | several       | a row selected      | makes it active                 |
 // | several       | a row not selected  | nothing                         |
 //
-// A click on an editable cell opens its editor (see `cellEditor`). An edit of
-// a row that is selected along with others writes the value to every
-// selected row.
+// A click on an editable cell opens its editor (see `cellEditor`). Which rows
+// an edit writes to is the caller's choice (see `edit`).
 import {TabulatorFull as Tabulator, EditModule, TooltipModule} from './vendor/tabulator_esm.min.js';
 import {h} from './dom.js';
 
@@ -154,7 +153,12 @@ function cellEditor(column, options, say) {
     });
     input.addEventListener('input', () => choices?.show(input.value));
     input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') close(true);
+      // Without `preventDefault`, the Enter would also press a button that
+      // the edit focuses, such as in a dialog that asks which rows to write.
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        close(true);
+      }
       if (event.key === 'Escape') close(false);
       if (choices && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault();
@@ -237,8 +241,9 @@ export function cellColumns(columns, {current, say, menu}) {
 
 export class Grid {
   // `columns` are Tabulator columns. `edits` maps the field of each editable
-  // column to the column as the server sends it. If `edit` returns false, or
-  // a promise of false, the cell shows its earlier value again. `select` is
+  // column to the column as the server sends it. An edit calls `edit` with
+  // the key of its row, that column and the value. If `edit` returns false,
+  // or a promise of false, the cell shows its earlier value again. `select` is
   // called with the keys selected, the latest last, and the active key, at
   // each change of either.
   constructor(element, {columns, edits, edit, select, sorted, placeholder}) {
@@ -286,11 +291,8 @@ export class Grid {
       sorted?.(sorters.map((s) => ({column: s.field, dir: s.dir}))),
     );
     this.table.on('cellEdited', (cell) => {
-      const column = this.edits[cell.getField()];
       const key = cell.getRow().getData().key;
-      const selected = this.selected();
-      const keys = selected.length > 1 && selected.includes(key) ? selected : [key];
-      Promise.resolve(edit(keys, column.name, cell.getValue())).then((done) => done === false && cell.restoreOldValue());
+      Promise.resolve(edit(key, this.edits[cell.getField()], cell.getValue())).then((done) => done === false && cell.restoreOldValue());
       this.closed();
     });
     this.table.on('cellEditCancelled', () => this.closed());

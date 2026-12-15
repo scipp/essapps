@@ -170,7 +170,10 @@ function build(state) {
   rows = new Grid($('rows'), {
     ...gridColumns(state),
     placeholder: NO_ROWS,
-    edit: (keys, column, value) => act('cells', {keys, column, value}),
+    edit: async (key, column, value) => {
+      const keys = await editedRows(key, column, value);
+      return keys !== null && act('cells', {keys, column: column.name, value});
+    },
     select: (keys, active) => {
       view.selected = keys;
       view.active = active;
@@ -184,6 +187,28 @@ function build(state) {
     },
   });
   showTab(view.tab);
+}
+
+// The keys of the rows that an edit of the row `key` writes to. An edit of a
+// row selected along with others asks whether to write to that row only or
+// to every selected row; null if the person cancels.
+function editedRows(key, column, value) {
+  const selected = view.selected;
+  if (selected.length < 2 || !selected.includes(key)) return [key];
+  const name = view.state.rows.find((row) => row.key === key).name;
+  const dialog = $('edit-rows');
+  const [one, all] = dialog.querySelectorAll('button');
+  dialog.querySelector('h3').textContent =
+    value === null
+      ? `Clear ${column.title} on the ${selected.length} selected rows?`
+      : `Set ${column.title} to ${value} on the ${selected.length} selected rows?`;
+  one.textContent = `Only on ${name}`;
+  all.textContent = `On all ${selected.length} rows`;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.onclose = () => resolve({one: [key], all: [...selected], '': null}[dialog.returnValue]);
+  });
 }
 
 // Downloads the results of `rows` in `format` as a zip, after a confirmation
