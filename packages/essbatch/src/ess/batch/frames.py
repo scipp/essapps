@@ -23,11 +23,12 @@ import pandas as pd
 
 from ess.apps.client import Client
 from ess.apps.records import Record, Status, Template
+from ess.apps.texts import PlainValue, text
 from ess.spec.refs import loc_text
 
 from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
-from .table import RESULT, output_text, plain_outputs
+from .table import RESULT, plain_outputs, plain_value
 from .templates import checked_settings
 
 
@@ -149,7 +150,9 @@ def with_results(
     The rows of ``keys`` of the batch table, or all rows, with the columns of
     :data:`RESULT` set from ``states``, then a column per plain output of the
     spec (:func:`~.table.plain_outputs`), except one named like a column of
-    :data:`RESULT`.
+    :data:`RESULT`. A cell of a ``ScalarVariable`` output holds its unit, as
+    ``5000.0 mm``, and a float has all its digits. The column has the name
+    of the output, which :func:`~.table.read_table` drops.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
     row's result, ``failure`` why that result failed, and ``newer`` the
@@ -173,8 +176,8 @@ def with_results(
     title = stored_title(kept)
     names = [n for n in plain_outputs(batch.spec) if n not in RESULT]
     states_of = [states[key] for key in keys]
-    texts = [
-        output_texts(client, s.record, names)
+    values = [
+        output_values(client, s.record, names)
         if names and s.record is not None and s.record_status is Status.COMPLETED
         else {}
         for s in states_of
@@ -184,19 +187,19 @@ def with_results(
         record=['' if r is None else r.id for r in records],
         failure=['' if r is None else failure[r.id] or '' for r in records],
         newer=[newer_text(states[key], title) for key in keys],
-        **{n: [t.get(n, '') for t in texts] for n in names},
+        **{n: [text(v.get(n), digits=None) for v in values] for n in names},
     )
 
 
-def output_texts(
+def output_values(
     client: Client, record: Record, names: Sequence[str]
-) -> dict[str, str]:
+) -> dict[str, PlainValue]:
     """
-    The outputs ``names`` that the completed ``record`` returned, by name,
-    each as :func:`~.table.output_text`.
+    The plain outputs ``names`` that the completed ``record`` returned, by
+    name, each as :func:`~.table.plain_value`.
     """
     readable = client.readable([record])[0]
-    return {n: output_text(client.output(record, n)) for n in names if n in readable}
+    return {n: plain_value(client.output(record, n)) for n in names if n in readable}
 
 
 def newer_text(state: RowState, title: Callable[[str], str]) -> str:

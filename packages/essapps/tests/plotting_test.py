@@ -7,15 +7,18 @@ import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import scipp as sc
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ess.apps import Client, NotReadable, Record, Request, SpecId, local
-from ess.apps.plotting import Curve, Curves, View, evaluate, slider_dims
+from ess.apps.folder import open_folder
+from ess.apps.plotting import Curve, Curves, Values, View, evaluate, fields, slider_dims
 from ess.apps.testing import FakeFiles, RecordingClient
 from ess.spec import OutputRef, Referenced, WorkflowSpec, function_binding
+from ess.spec.scipp_types import ScalarVariable
 
 
 class Counts(BaseModel, arbitrary_types_allowed=True):
@@ -41,6 +44,21 @@ class ScaleOutputs(BaseModel, arbitrary_types_allowed=True):
     clipped: sc.DataArray | None = None
 
 
+class Run(BaseModel, arbitrary_types_allowed=True):
+    start: ScalarVariable = Field(title='Start time')
+    sample: str
+    position: ScalarVariable = Field(title='Carriage position')
+
+
+class Export(BaseModel):
+    files: list[str] = Field(title='Files')
+    count: int
+
+
+class InfoOutputs(BaseModel):
+    info: Run
+
+
 MEASURE = WorkflowSpec(
     name='measure',
     version=1,
@@ -59,6 +77,22 @@ SCALE = WorkflowSpec(
 )
 
 
+INFO = WorkflowSpec(
+    name='info',
+    version=1,
+    title='Info',
+    description='What the file says about a run.',
+    params=MeasureParams,
+    outputs=InfoOutputs,
+)
+
+
+def info(params: MeasureParams) -> InfoOutputs:
+    start = sc.datetime('2026-11-30T10:02:11', unit='s')
+    position = sc.scalar(params.height, unit='m')
+    return InfoOutputs(info=Run(start=start, sample='water', position=position))
+
+
 def measure(params: MeasureParams) -> MeasureOutputs:
     counts = sc.DataArray(
         sc.array(dims=['x'], values=[params.height] * 3),
@@ -74,7 +108,11 @@ def scale(params: ScaleParams) -> ScaleOutputs:
 
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[Client]:
-    bind = [function_binding(MEASURE, measure), function_binding(SCALE, scale)]
+    bind = [
+        function_binding(MEASURE, measure),
+        function_binding(SCALE, scale),
+        function_binding(INFO, info),
+    ]
     with local(proposal='p', files=FakeFiles('p', tmp_path), bind=bind) as client:
         yield client
 
@@ -183,6 +221,49 @@ def test_every_dimension_but_the_last_two_has_a_slider() -> None:
     assert slider_dims({'y': 3, 'x': 4}) == []
     assert slider_dims({'x': 4}) == []
     assert slider_dims({}) == []
+
+
+def test_fields_labels_the_fields_of_a_group_output_by_their_titles(
+    client: Client,
+) -> None:
+    record = client.submit(INFO, params={'height': 5.0})
+    client.wait(record)
+    view = View(title='Run', function=fields('info'), returns=Values)
+
+    shown = evaluate(view, client, record, InfoOutputs)
+
+    assert shown.texts() == {
+        'Start time': '2026-11-30 10:02:11 UTC',
+        'sample': 'water',
+        'Carriage position [m]': '5',
+    }
+
+
+def test_fields_labels_a_group_output_read_as_stored_by_its_keys(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / 'files.csv').write_text('file\n')
+    with open_folder(tmp_path, [function_binding(INFO, info)]) as client:
+        client.wait(client.submit(INFO, params={'height': 5.0}, persist=True))
+    view = View(title='Run', function=fields('info'), returns=Values)
+
+    with open_folder(tmp_path, []) as client:
+        (record,) = client.records()
+        shown = evaluate(view, client, record, InfoOutputs)
+
+    assert shown.texts() == {
+        'start': '2026-11-30 10:02:11 UTC',
+        'sample': 'water',
+        'position [m]': '5',
+    }
+
+
+def test_fields_joins_a_list_field_into_a_line_per_item() -> None:
+    outputs = SimpleNamespace(export=Export(files=['a.h5', 'b.h5'], count=2))
+
+    shown = fields('export')(outputs)
+
+    assert shown.texts() == {'Files': 'a.h5\nb.h5', 'count': '2'}
 
 
 def test_a_view_input_cannot_be_an_element_of_an_output() -> None:

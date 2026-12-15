@@ -128,6 +128,111 @@ def test_the_summary_reads_no_event(tmp_path: Path) -> None:
     assert by_bank.values.tolist() == [1e10]
 
 
+def run_info(run: Path) -> dict[str, str]:
+    """The view "Run info" of the summary of ``run``, as text."""
+    outputs = run_summary_binding.compute(RunSummaryParams(run=run))
+    (view,) = (v for v in VIEWS[RUN_SUMMARY.name] if v.title == 'Run info')
+    return view.function(outputs).texts()
+
+
+def test_the_run_info_is_what_the_file_states_about_the_run(tmp_path: Path) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        f['entry/start_time'] = '2026-11-16T07:00:47.952Z'
+        f['entry/end_time'] = '2026-11-16T07:07:22Z'
+        carriage = f.create_dataset(
+            'entry/instrument/detector_carriage/value/value', data=[8000.0, 5000.0]
+        )
+        carriage.attrs['units'] = 'mm'
+        temperature = f.create_dataset(
+            'entry/sample/temperature/value', data=[293.0, 290.5, 296.25]
+        )
+        temperature.attrs['units'] = 'K'
+
+    assert run_info(run) == {
+        'Start time': '2026-11-16 07:00:47.952 UTC',
+        'End time': '2026-11-16 07:07:22 UTC',
+        'Detector carriage [mm]': '5000',
+        'Sample temperature min [K]': '290.5',
+        'Sample temperature max [K]': '296.25',
+    }
+
+
+def test_the_run_info_of_a_file_that_states_nothing_of_the_run_is_empty(
+    tmp_path: Path,
+) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        f.create_dataset('entry/sample/temperature/value', shape=(0,), dtype=float)
+
+    assert all(text == '' for text in run_info(run).values())
+
+
+CARRIAGE = 'entry/instrument/detector_carriage/value/value'
+TEMPERATURE = 'entry/sample/temperature/value'
+TEMPERATURES = ['Sample temperature min', 'Sample temperature max']
+
+
+@pytest.mark.parametrize(
+    ('path', 'data', 'units', 'fields'),
+    [
+        ('entry/start_time', 'yesterday', None, ['Start time']),
+        ('entry/start_time', '', None, ['Start time']),
+        ('entry/end_time', 'NaT', None, ['End time']),
+        ('entry/start_time', np.bytes_(b'\xff'), None, ['Start time']),
+        (CARRIAGE, [5000.0], 'not a unit', ['Detector carriage']),
+        (TEMPERATURE, [b'cold', b'warm'], 'K', TEMPERATURES),
+        (TEMPERATURE, [np.nan, np.nan], 'K', TEMPERATURES),
+    ],
+    ids=[
+        'malformed time',
+        'empty time',
+        'NaT',
+        'not UTF-8',
+        'unknown unit',
+        'text log',
+        'NaN log',
+    ],
+)
+def test_a_field_that_the_file_cannot_state_is_empty(
+    tmp_path: Path, path: str, data: object, units: str | None, fields: list[str]
+) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        dataset = f.create_dataset(path, data=data)
+        if units is not None:
+            dataset.attrs['units'] = units
+
+    info = run_info(run)
+
+    assert all(info[field] == '' for field in fields)
+
+
+def test_the_run_info_skips_nan_in_a_log(tmp_path: Path) -> None:
+    run = write_run(tmp_path / 'run.hdf', {0: [1]})
+    with h5py.File(run, 'a') as f:
+        f.create_dataset(CARRIAGE, data=[8000.0, np.nan]).attrs['units'] = 'mm'
+        temperature = f.create_dataset(TEMPERATURE, data=[np.nan, 290.5, 296.25])
+        temperature.attrs['units'] = 'K'
+
+    info = run_info(run)
+
+    assert info['Detector carriage [mm]'] == '8000'
+    assert info['Sample temperature min [K]'] == '290.5'
+    assert info['Sample temperature max [K]'] == '296.25'
+
+
+@pytest.mark.real_data
+def test_the_run_info_of_a_raw_file_of_loki(coda_file: Path) -> None:
+    assert run_info(coda_file) == {
+        'Start time': '2026-11-16 07:00:47.952 UTC',
+        'End time': '2026-11-16 07:07:22.27 UTC',
+        'Detector carriage [mm]': '0',
+        'Sample temperature min [K]': '2.07798',
+        'Sample temperature max [K]': '10.0482',
+    }
+
+
 def test_a_file_without_the_time_of_each_pulse_has_no_events_over_the_run(
     tmp_path: Path,
 ) -> None:
@@ -180,7 +285,16 @@ def test_a_file_without_a_detector_bank_with_events_is_refused(
         summary(run)
 
 
-def test_the_batch_runs_of_a_new_workspace_draws_the_events_of_each_run(
+def test_a_file_without_an_entry_is_refused(tmp_path: Path) -> None:
+    run = tmp_path / 'run.hdf'
+    with h5py.File(run, 'w') as f:
+        f.create_group('other')
+
+    with pytest.raises(ValueError, match=r'run\.hdf has no detector bank with events'):
+        summary(run)
+
+
+def test_the_batch_runs_shows_the_info_of_the_newest_run_and_the_events_of_each(
     tmp_path: Path,
 ) -> None:
     header = WorkspaceHeader(Header('Runs'))
@@ -209,6 +323,15 @@ def test_the_batch_runs_of_a_new_workspace_draws_the_events_of_each_run(
         }
 
     assert [r['status'] for r in state['rows']] == ['done', 'done']
+    info = drawn.pop('Run info')
+    assert info['row'] == state['rows'][-1]['key']
+    assert [label for label, _ in info['values']] == [
+        'Start time',
+        'End time',
+        'Detector carriage',
+        'Sample temperature min',
+        'Sample temperature max',
+    ]
     for plot in drawn.values():
         (figure,) = plot['figures']
         assert [curve['name'] for curve in figure['data']] == ['1', '2']

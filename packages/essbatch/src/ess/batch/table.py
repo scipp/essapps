@@ -38,8 +38,10 @@ from pydantic.fields import FieldInfo
 from pydantic_core import to_json, to_jsonable_python
 
 from ess.apps.files import file, replace_at_once
+from ess.apps.texts import PlainValue, lines
 from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
+from ess.spec.scipp_types import ScalarVariable
 
 KEY = 'key'
 """The name of the index of a batch table."""
@@ -157,38 +159,43 @@ def cell_text(cell: Any) -> str:
     return str(cell)
 
 
-def output_text(value: Any) -> str:
+def plain_value(value: Any) -> PlainValue:
     """
-    An output ``value`` as text: a list as one item per line. An output of a
-    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
+    A plain output ``value`` (:func:`plain_outputs`) as a value that shows as
+    text: a list as text, one item per line. An output of a record of a spec
+    no longer bound is a ``DataGroup`` of its value.
     """
     if isinstance(value, sc.DataGroup) and 'value' in value:
         value = value['value']
     if isinstance(value, list | tuple):
-        return '\n'.join(str(v) for v in value)
-    return str(value)
-
-
-_PLAIN_TYPES = (str, int, float, bool)
+        return lines(value)
+    return value
 
 
 def plain_outputs(
     spec: WorkflowSpec[Any, Any], *, lists: bool = False
 ) -> tuple[str, ...]:
     """
-    The plain outputs of ``spec``: its outputs of text, a number, or true or
-    false, such as the ``pid`` of a catalogue export, which a column can show.
-    With ``lists``, also those of a list of such, such as the ``files`` of a
-    files export.
+    The plain outputs of ``spec``: its outputs of text, a number, true or
+    false, or a :data:`~ess.spec.scipp_types.ScalarVariable`, which a column
+    can show, such as the ``pid`` of a catalogue export. With ``lists``, also
+    those of a list of such, such as the ``files`` of a files export.
     """
-    names = []
-    for name, info in spec.outputs.model_fields.items():
-        tp, _ = field_types.optional(info.annotation)
-        if tp in _PLAIN_TYPES or (
-            lists and get_origin(tp) is list and get_args(tp)[0] in _PLAIN_TYPES
-        ):
-            names.append(name)
-    return tuple(names)
+    return tuple(
+        name
+        for name, info in spec.outputs.model_fields.items()
+        if _shows(field_types.field_type(info), lists=lists)
+    )
+
+
+def _shows(tp: Any, *, lists: bool) -> bool:
+    """Whether a column can show a value of type ``tp``, or a list of such."""
+    tp, _, metadata = field_types.unwrapped(tp)
+    if lists and get_origin(tp) is list:
+        return _shows(get_args(tp)[0], lists=False)
+    if tp is sc.Variable:
+        return all(m in metadata for m in ScalarVariable.__metadata__)
+    return tp in (str, int, float, bool)
 
 
 def _plain(value: Any) -> bool:

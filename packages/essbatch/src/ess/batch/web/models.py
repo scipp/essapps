@@ -467,9 +467,9 @@ class Plot(BaseModel):
     sets ``row`` to the key of that row, and names each curve, or each marker
     of an image, by its label.
 
-    For a spec without a view, ``outputs`` are the title and the text of each
-    output of one row (:func:`~ess.batch.table.plain_outputs` with lists),
-    such as the files that an export wrote.
+    ``values`` are the label and the text of each value of a view of kind
+    ``Values`` (:meth:`~ess.apps.plotting.Values.texts`), such as the files
+    that an export wrote.
     """
 
     figures: list[dict[str, Any]]
@@ -477,7 +477,7 @@ class Plot(BaseModel):
     kind: str | None = None
     colors: dict[str, str] = {}
     row: str | None = None
-    outputs: list[tuple[str, str]] = []
+    values: list[tuple[str, str]] = []
 
 
 # Requests
@@ -501,9 +501,13 @@ class ResultsDownload(Keys):
 
 
 class PlotView(Keys):
-    """The rows ``keys`` to draw in the view titled ``view``, or the first view."""
+    """
+    The rows ``keys`` to draw in the view titled ``view``, or the first view.
+    A view of one row draws the row ``active``.
+    """
 
     view: str | None = None
+    active: str | None = None
 
 
 class CellEdit(BaseModel):

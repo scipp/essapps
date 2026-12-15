@@ -35,12 +35,13 @@ is mounted.
 
 Every workspace opened with no batch gets the batch "Runs" first, and it follows:
 a row per raw run (:func:`~.batch.per_run`), with the run summary
-(:data:`~.specs.RUN_SUMMARY`), the events of each bank and over the run. Its
-cells role, sample and can are taken from the metadata of the file when the row
-is added. SciCat states no role and no can, and a sample only for some datasets,
-so in a workspace of SciCat a person writes them into the cells of "Runs". An
-edited cell reaches the rows
-that the other batches make later, and no row that they have.
+(:data:`~.specs.RUN_SUMMARY`): what the file states about the run, such as its
+start time and the temperature of the sample, and the events of each bank and
+over the run. Its cells role, sample and can are taken from the metadata of the
+file when the row is added. SciCat states no role and no can, and a sample only
+for some datasets, so in a workspace of SciCat a person writes them into the
+cells of "Runs". An edited cell reaches the rows that the other batches make
+later, and no row that they have.
 
 A local workspace also gets a chain of two batches:
 

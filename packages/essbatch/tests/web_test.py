@@ -48,7 +48,8 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
+from ess.apps.folder import open_folder
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -59,6 +60,7 @@ from ess.spec import (
     WorkflowSpec,
     function_binding,
 )
+from ess.spec.scipp_types import ScalarVariable
 
 from . import toys
 from .toys import (
@@ -121,12 +123,17 @@ def total_by_bank(outputs: Outputs) -> Images:
     return Images({'front': image, 'rear': replace(image, markers=[])})
 
 
+def total_in_counts(outputs: Outputs) -> Values:
+    return Values({'Total': sc.scalar(outputs.total, unit='counts')})
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='Total and twice', function=total_and_twice, returns=Curves),
         View(title='Image', function=total_on_image, returns=Image),
         View(title='Banks', function=total_by_bank, returns=Images),
+        View(title='Totals', function=total_in_counts, returns=Values),
     ]
 }
 
@@ -1299,6 +1306,67 @@ def test_a_table_downloaded_with_its_outputs_loads_back_unchanged(
     assert without_notes(loaded.json()) == without_notes(before)
 
 
+class RunInfo(BaseModel, arbitrary_types_allowed=True):
+    start: ScalarVariable = Field(title='Start time')
+    position: ScalarVariable = Field(title='Carriage position')
+
+
+INFO = WorkflowSpec(
+    name='info',
+    version=1,
+    title='Info',
+    description='What the file says about a run.',
+    params=toys.Binning,
+    outputs=RunInfo,
+)
+
+
+def _info(params: toys.Binning) -> RunInfo:
+    start = sc.datetime('2026-11-30T10:02:11', unit='s')
+    position = sc.scalar(params.bins + 0.123456789, unit='mm')
+    return RunInfo(start=start, position=position)
+
+
+@pytest.fixture
+def info_page(tmp_path: Path) -> Iterator[TestClient]:
+    """The page of a batch of ``INFO`` on a folder, its rows a and b reduced."""
+    (tmp_path / 'files.csv').write_text('file,run\n')
+    with open_folder(tmp_path, [function_binding(INFO, _info)]) as client:
+        manager = BatchManager(client, definitions=FolderDefinitions(tmp_path / 'b'))
+        rows = pd.DataFrame({'bins': [2, 3]}, index=pd.Index(['a', 'b'], name='key'))
+        batch = manager.create(INFO.name, title='Runs', table=rows)
+        client.wait(list(batch.reduce(['a', 'b']).values()))
+        yield opened(Pages(Intake(manager, sources=SOURCES)), batch.label)
+
+
+def test_a_scalar_variable_output_is_a_column_titled_with_its_unit(
+    info_page: TestClient,
+) -> None:
+    shown = state(info_page)
+
+    assert [c['title'] for c in shown['output_columns']] == [
+        'Start time',
+        'Carriage position [mm]',
+    ]
+    assert [r['outputs'] for r in shown['rows']] == [
+        {'start': '2026-11-30 10:02:11 UTC', 'position': '2.12346'},
+        {'start': '2026-11-30 10:02:11 UTC', 'position': '3.12346'},
+    ]
+
+
+def test_a_table_file_holds_a_variable_output_with_its_unit_and_digits_and_loads_back(
+    info_page: TestClient,
+) -> None:
+    content = info_page.get('/api/table.csv').content
+
+    loaded = info_page.post('/api/table', params={'name': 'r.csv'}, content=content)
+
+    assert loaded.status_code == 200, loaded.json()
+    table = pd.read_csv(io.BytesIO(content), dtype=str, index_col='key')
+    # A file holds all digits of a float, the page six.
+    assert table['position'].tolist() == ['2.123456789 mm', '3.123456789 mm']
+
+
 def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:
     """
     The rows of a state without the cells of its notes, which a table file
@@ -1641,31 +1709,72 @@ def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     chosen = http.post('/api/plot', json={'keys': ['1'], 'view': 'Total'}).json()
     unknown = http.post('/api/plot', json={'keys': ['1'], 'view': 'Nothing'})
 
-    assert state(http)['views'] == ['Total', 'Total and twice', 'Image', 'Banks']
+    assert state(http)['views'] == [
+        'Total',
+        'Total and twice',
+        'Image',
+        'Banks',
+        'Totals',
+    ]
     assert first == chosen
     assert first['kind'] == 'Curve'
     assert unknown.status_code == 422
     assert unknown.json() == {'message': 'There is no view Nothing.'}
 
 
-def test_a_view_of_one_row_draws_the_first_row_chosen_or_the_newest_by_label(
+def test_a_view_of_one_row_draws_the_active_row_and_a_curve_view_the_rows_selected(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    asked = {'keys': ['1', '2'], 'active': '2'}
+
+    one = http.post('/api/plot', json={**asked, 'view': 'Total and twice'}).json()
+    curves = http.post('/api/plot', json={**asked, 'view': 'Total'}).json()
+
+    assert one['row'] == '2'
+    assert one['colors'] == {'total': plots.PALETTE[0], 'twice': plots.PALETTE[1]}
+    assert [(t['name'], t['line']['color']) for t in traces(one)] == list(
+        one['colors'].items()
+    )
+    assert one['note'] == (
+        'Shows sds, one of 2 rows selected. Click a selected row to show it.'
+    )
+    assert (curves['row'], drawn(curves)) == (None, ['1', '2'])
+
+
+def test_a_view_of_one_row_draws_the_only_row_selected_or_the_newest_or_no_result(
     http: TestClient, client: Client
 ) -> None:
     reduced(http, client)
     one = {'view': 'Total and twice'}
 
-    plot = http.post('/api/plot', json={'keys': ['2', '1'], **one}).json()
-    alone = http.post('/api/plot', json={'keys': ['2'], **one}).json()
+    alone = http.post('/api/plot', json={'keys': ['2'], 'active': '2', **one}).json()
     newest = http.post('/api/plot', json=one).json()
+    none = http.post(
+        '/api/plot', json={'keys': ['1', '3'], 'active': '3', **one}
+    ).json()
 
-    assert plot['row'] == '1'
-    assert plot['colors'] == {'total': plots.PALETTE[0], 'twice': plots.PALETTE[1]}
-    assert [(t['name'], t['line']['color']) for t in traces(plot)] == list(
-        plot['colors'].items()
-    )
-    assert plot['note'] == 'Shows water. This view shows one row at a time.'
     assert (alone['row'], alone['note']) == ('2', 'Shows sds.')
     assert newest['row'] == '2'
+    assert newest['note'] == 'Shows sds, the newest. Click a row to show it.'
+    assert (none['figures'], none['row'], none['note']) == (
+        [],
+        '3',
+        'oil has no result.',
+    )
+
+
+def test_a_view_of_one_row_draws_the_first_row_selected_if_active_is_not_selected(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    plot = http.post(
+        '/api/plot',
+        json={'keys': ['2', '1'], 'active': '3', 'view': 'Total and twice'},
+    ).json()
+
+    assert plot['row'] == '1'
 
 
 def test_an_image_view_draws_one_row_with_its_markers_in_the_legend(
@@ -1700,18 +1809,32 @@ def test_an_images_view_draws_one_row_as_a_figure_per_image_by_label(
     assert [t['type'] for t in rear['data']] == ['heatmap']
 
 
-def test_with_no_views_of_its_spec_the_plot_draws_nothing(
+def test_a_values_view_shows_one_row_with_the_unit_in_the_label(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+
+    plot = http.post('/api/plot', json={'keys': ['2', '1'], 'view': 'Totals'}).json()
+
+    assert plot['row'] == '1'
+    assert plot['figures'] == []
+    assert plot['values'] == [['Total [counts]', '1']]
+
+
+def test_with_no_views_of_its_spec_the_result_shows_the_plain_outputs_of_the_newest(
     intake: Intake, label: str, client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
+    sample(2, 'sds')
     intake.manager.batch(label).set_table(toys.rows(client))
     page = opened(Pages(intake), label)
     reduced(page, client)
 
     plot = page.post('/api/plot', json={}).json()
 
-    assert state(page)['views'] == []
-    assert plot['figures'] == []
+    assert state(page)['views'] == ['Outputs']
+    assert plot['row'] == state(page)['rows'][-1]['key']
+    assert plot['values'] == [['total', '2']]
 
 
 def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(
@@ -3373,7 +3496,10 @@ def test_the_root_without_a_batch_serves_the_page_and_the_routes_of_the_workspac
 
     assert page.status_code == 200
     assert page.headers['content-type'].startswith('text/html')
-    assert http.get('/static/app.js').status_code == 200
+    script = http.get('/static/app.js')
+    assert script.status_code == 200
+    # Checked with the server before each use, so no stale module mixes in.
+    assert script.headers['cache-control'] == 'no-cache'
     assert http.get('/api/batches').json()['rows'] == []
     rows = http.get('/api/sources/rows', params={'name': 'pairs'}).json()['rows']
     assert [r['key'] for r in rows] == ['1']

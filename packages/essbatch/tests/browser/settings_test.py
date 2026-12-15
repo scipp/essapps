@@ -57,16 +57,21 @@ def test_an_edit_the_server_does_not_get_is_taken_back_and_said(
     page.errors.clear()
 
 
-def test_the_row_tab_does_not_show_a_row_after_a_second_is_selected(page: Any) -> None:
+def test_the_row_tab_does_not_show_a_row_after_another_becomes_active(
+    page: Any,
+) -> None:
     page.click('[data-tab=row]')
     hold(page, 'api/row')
     select(page, 'water')
     held(page, 1)
     select(page, 'sds')
+    held(page, 2)
 
     release(page, 0)
 
-    assert 'Select only one' in page.inner_text('#tab-row')
+    assert 'Select a row' in page.inner_text('#tab-row')
+    release(page, 1)
+    page.wait_for_selector('#tab-row .row-head h2:text-is("sds")')
 
 
 def test_a_request_the_server_does_not_answer_says_so_where_no_action_asked(

@@ -11,7 +11,7 @@ plot library. ``ess.apps.panel.figures.figure`` draws one in a notebook.
 
 import scipp as sc
 
-from ess.apps.plotting import Curve, Curves, Image, Marker, View, Views
+from ess.apps.plotting import Curve, Curves, Image, Marker, Values, View, Views, fields
 
 from .specs import (
     BANK_HISTOGRAM,
@@ -97,6 +97,7 @@ VIEWS: Views = {
     RUN_SUMMARY.name: [
         View(title='Events by bank', function=events_by_bank, returns=Curve),
         View(title='Events over the run', function=events_by_time, returns=Curve),
+        View(title='Run info', function=fields('info'), returns=Values),
     ],
     BANK_HISTOGRAM.name: [View(title='Counts', function=counts, returns=Curve)],
     BEAM_CENTRE.name: [

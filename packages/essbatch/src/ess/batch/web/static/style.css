@@ -10,6 +10,7 @@
   --accent: #2f6fb3;
   --accent-dark: #245a93;
   --accent-soft: #e8f0fb;
+  --accent-mid: #d3e3f7;
   --bad: #b42318;
   --bad-soft: #fde8e6;
   --radius: 4px;
@@ -465,6 +466,22 @@ main {
 .tabulator-row.tabulator-selectable:hover { background: #f5f8fc; }
 .tabulator-row.tabulator-selected,
 .tabulator-row.tabulator-selected:hover { background: var(--accent-soft); }
+/* The active row: the row that a view of one row shows (see tables.js). */
+.tabulator-row.active-row,
+.tabulator-row.active-row:hover { background: var(--accent-mid); }
+.tabulator-row.active-row::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 3px;
+  background: var(--accent);
+  content: "";
+}
+/* With several rows selected, a click on a row not selected does nothing. */
+.tabulator.several-selected .tabulator-row:not(.tabulator-selected):hover {
+  cursor: default;
+  background: var(--panel);
+}
 .tabulator-row .tabulator-cell.tabulator-editing {
   border: 1px solid var(--accent);
   padding: 0;
@@ -648,7 +665,8 @@ body.no-batch { --header: var(--header-row) !important; }
 
 #tab-result { overflow: hidden; }
 .plot-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-#plot-view { height: 24px; padding: 0 4px; font-weight: 400; }
+.view-tabs { flex-wrap: wrap; flex-shrink: 0; padding: 0; }
+.view-tabs button { height: 32px; }
 .axes { display: flex; gap: 4px; font-weight: 400; }
 .axes button { color: var(--muted); }
 .axes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
@@ -757,10 +775,10 @@ main.wide .right { display: none; }
   text-align: center;
 }
 .note { margin: 0; color: var(--muted); font-size: 12px; }
-.outputs { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; overflow-y: auto; }
-.outputs[hidden] { display: none; }
-.outputs dt { color: var(--muted); }
-.outputs dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.result-values { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; overflow-y: auto; }
+.result-values[hidden] { display: none; }
+.result-values dt { color: var(--muted); }
+.result-values dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .legend-summary { display: flex; flex: none; flex-direction: column; margin: 0; color: var(--muted); }
 .legend-summary:empty { display: none; }
 .legend {

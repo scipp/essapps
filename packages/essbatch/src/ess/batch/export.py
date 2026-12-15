@@ -34,11 +34,12 @@ from ess.apps import writers
 from ess.apps.client import Client
 from ess.apps.fields import OneOf
 from ess.apps.records import Record, Status
+from ess.apps.texts import text
 from ess.apps.writers import SCIPP_HDF5, DatasetMetadata, Person, Writer
 from ess.spec import Referenced, WorkflowSpec, field_types, outputs_fitting
 
 from .source import FromBatch, RowSource
-from .table import cell_text, output_text
+from .table import cell_text, plain_value
 
 if TYPE_CHECKING:
     from ess.apps.scicat import Catalogue
@@ -575,7 +576,7 @@ def _published(record: Record, client: Client, result: str) -> str | None:
         if status is Status.COMPLETED:
             if 'pid' not in client.readable([other])[0]:
                 return 'a dataset'
-            return output_text(client.output(other, 'pid'))
+            return text(plain_value(client.output(other, 'pid')), digits=None)
     return None
 
 

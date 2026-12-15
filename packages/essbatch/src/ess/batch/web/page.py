@@ -49,8 +49,10 @@ from pydantic import BaseModel
 
 from ess.apps.errors import FieldError, SubmitError, error_text
 from ess.apps.fields import UNSET, Field, Fields
-from ess.apps.plotting import evaluate
+from ess.apps.plotting import RecordOutputs, Values, View, evaluate
 from ess.apps.records import Status
+from ess.apps.texts import PlainValue, column
+from ess.spec import WorkflowSpec
 
 from .. import frames, plots
 from ..export import (
@@ -70,6 +72,7 @@ from ..table import (
     as_request,
     cell_of,
     plain_outputs,
+    plain_value,
     read_table,
     row_names,
     write_table,
@@ -118,6 +121,21 @@ _NO_TEXT = _Texts('', '')
 
 def _rows(n: int) -> str:
     return f'{n} row{"s" * (n != 1)}'
+
+
+def _outputs_view(spec: WorkflowSpec[Any, Any]) -> View:
+    """
+    The view of the results of a spec without views: the plain outputs that a
+    result has, lists included, such as the files that an export wrote.
+    """
+    fields = spec.outputs.model_fields
+    names = plain_outputs(spec, lists=True)
+
+    def outputs(given: RecordOutputs) -> Values:
+        values = {fields[n].title or n: getattr(given, n) for n in names}
+        return Values({t: plain_value(v) for t, v in values.items() if v is not None})
+
+    return View(title='Outputs', function=outputs, returns=Values)
 
 
 def _locked[**P, T](method: Callable[P, T]) -> Callable[P, T]:
@@ -175,9 +193,9 @@ class Page:
         self._fit()
         # The errors of the last failed submission that a cell or setting shows.
         self._submit_errors: list[FieldError] = []
-        # The outputs of each completed record as text, read once, by record
+        # The plain outputs of each completed record, read once, by record
         # ID: a record does not change once completed.
-        self._outputs: dict[str, dict[str, str]] = {}
+        self._outputs: dict[str, dict[str, PlainValue]] = {}
         self.revision = 1
         self.start = uuid.uuid4().hex[:8]
         # What :meth:`_live` returned at the last change of the revision.
@@ -332,9 +350,10 @@ class Page:
         requested = batch.cells()
         named = row_names(table)
         titles = self._titles
-        outputs = [
-            n for n in plain_outputs(batch.spec) if n not in {*table.columns, NAME}
-        ]
+        outputs = self._output_columns(
+            [n for n in plain_outputs(batch.spec) if n not in {*table.columns, NAME}],
+            states,
+        )
         batches = self.pages.titles()
         # An empty cell is shown empty, not as the setting or default that the
         # request uses.
@@ -359,7 +378,7 @@ class Page:
                 unsubmitted.get(key, ''),
                 failures,
                 lambda label: batches.get(label, label),
-                outputs,
+                {n: texts[key] for n, (_, texts) in outputs.items() if key in texts},
             )
             for key, cells in table.to_dict('index').items()
         ]
@@ -412,10 +431,10 @@ class Page:
             output_columns=[
                 Column(
                     name=n,
-                    title=batch.spec.outputs.model_fields[n].title or n,
+                    title=title,
                     description=batch.spec.outputs.model_fields[n].description,
                 )
-                for n in outputs
+                for n, (title, _) in outputs.items()
             ],
             rows=rows,
             counts=view.counts(states),
@@ -443,15 +462,35 @@ class Page:
                 Download(name=w.name, title=w.title, description=w.description)
                 for w in self.pages.downloads(batch.spec)
             ],
-            views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
+            views=[v.title for v in self._views()],
             notice=notice,
         )
 
-    def _output_texts(self, state: RowState) -> dict[str, str]:
+    def _output_columns(
+        self, names: Sequence[str], states: Mapping[str, RowState]
+    ) -> dict[str, tuple[str, dict[str, str]]]:
         """
-        The outputs of the result of a row that a column or the tab Result
-        shows, by name (:func:`~..table.plain_outputs` with lists); none
-        unless the result completed and is not cleared.
+        The title of the column of each plain output ``names``, with the unit
+        that its values share, and the text of each row that has a value, by
+        key (:func:`~ess.apps.texts.column`).
+        """
+        if not names:
+            return {}
+        fields = self.batch.spec.outputs.model_fields
+        values = {key: self._output_values(state) for key, state in states.items()}
+        columns = {}
+        for n in names:
+            keys = [key for key, given in values.items() if n in given]
+            title, texts = column(
+                fields[n].title or n, [values[key][n] for key in keys]
+            )
+            columns[n] = (title, dict(zip(keys, texts, strict=True)))
+        return columns
+
+    def _output_values(self, state: RowState) -> dict[str, PlainValue]:
+        """
+        The plain outputs (:func:`~..table.plain_outputs`) of the result of a
+        row, by name; none unless the result completed and is not cleared.
         """
         record = state.record
         if (
@@ -461,9 +500,9 @@ class Page:
         ):
             return {}
         if record.id not in self._outputs:
-            names = plain_outputs(self.batch.spec, lists=True)
+            names = plain_outputs(self.batch.spec)
             self._outputs[record.id] = (
-                frames.output_texts(self.batch.client, record, names) if names else {}
+                frames.output_values(self.batch.client, record, names) if names else {}
             )
         return self._outputs[record.id]
 
@@ -520,7 +559,7 @@ class Page:
         unsubmitted: str,
         failures: Mapping[str, str],
         title: Callable[[str], str],
-        outputs: Sequence[str],
+        outputs: Mapping[str, str],
     ) -> Row:
         titles = self._titles
         problems = view.problems(key, (*state.problems, *self._submit_errors), titles)
@@ -529,7 +568,6 @@ class Page:
         reason, changed = view.reason(
             state, problems, unsubmitted, failure, titles, view.verb(self.batch.spec)
         )
-        texts = self._output_texts(state) if outputs else {}
         return Row(
             key=key,
             name=name,
@@ -539,7 +577,7 @@ class Page:
             record=None if record is None else record.id,
             result=view.result(state),
             newer=frames.newer_text(state, title),
-            outputs={n: texts[n] for n in outputs if n in texts},
+            outputs=dict(outputs),
             cells={
                 **{
                     c.name: self._note_cell(c.name, cells[c.name])
@@ -949,8 +987,18 @@ class Page:
 
     # The result
 
+    def _views(self) -> Sequence[View]:
+        """The views of the batch's spec, or the view "Outputs" if it has none."""
+        spec = self.batch.spec
+        return self.pages.views.get(spec.name) or [_outputs_view(spec)]
+
     @_locked
-    def plot(self, keys: Sequence[str], title: str | None = None) -> Plot:
+    def plot(
+        self,
+        keys: Sequence[str],
+        title: str | None = None,
+        active: str | None = None,
+    ) -> Plot:
         """
         The figures of the results among the rows ``keys``, or of the last
         results in table order if none is given, in the view ``title`` of the
@@ -958,14 +1006,14 @@ class Page:
 
         A view of a kind that overlays, such as
         :class:`~ess.apps.plotting.Curve`, draws every result chosen. Any other
-        view draws one result: the first of the rows ``keys``, or the newest if
-        none is given. Raises
-        :class:`~.errors.Rejected` if the spec has no view ``title``.
+        view draws one result: of the row ``active`` if it is among ``keys``,
+        else the first result of the rows ``keys``, or the newest if none is
+        given. Raises :class:`~.errors.Rejected` if the spec has no view
+        ``title``.
         """
         batch = self.batch
-        views = self.pages.views.get(batch.spec.name, ())
-        shown_as = next((v for v in views if title in (None, v.title)), None)
-        if title is not None and shown_as is None:
+        shown_as = next((v for v in self._views() if title in (None, v.title)), None)
+        if shown_as is None:
             raise Rejected(f'There is no view {title}.')
         table = batch.table()
         order = {key: i for i, key in enumerate(table.index)}
@@ -992,16 +1040,29 @@ class Page:
             if len(done) > _DRAWN:
                 note = f'The newest {_DRAWN} of {len(done)}. Select rows to choose.'
         named = row_names(table)
-        if chosen and shown_as is None:
-            return self._outputs_plot(chosen[0] if keys else chosen[-1], named)
-        if not chosen or shown_as is None:
+        if not chosen:
             return Plot(figures=[], note=note)
         if not shown_as.returns.overlay:
-            one = chosen[0] if keys else chosen[-1]
-            note = f'Shows {named[one.key]}.'
-            if len(chosen) > 1:
-                note = f'{note} This view shows one row at a time.'
+            if keys and active in states:
+                one = next((s for s in chosen if s.key == active), None)
+                if one is None:
+                    return Plot(
+                        figures=[], note=f'{named[active]} has no result.', row=active
+                    )
+            else:
+                one = chosen[0] if keys else chosen[-1]
+            name = named[one.key]
+            if keys and len(states) > 1:
+                note = (
+                    f'Shows {name}, one of {len(states)} rows selected. '
+                    'Click a selected row to show it.'
+                )
+            elif not keys and len(chosen) > 1:
+                note = f'Shows {name}, the newest. Click a row to show it.'
+            else:
+                note = f'Shows {name}.'
             chosen = [one]
+        texts: dict[str, str] = {}
         try:
             shown = [
                 Shown(
@@ -1014,25 +1075,23 @@ class Page:
                 for s in chosen
                 if s.record is not None
             ]
-            figures, colors = plots.drawn(shown)
+            if isinstance(value := shown[0].value, Values):
+                figures, colors, texts = [], {}, value.texts()
+            else:
+                figures, colors = plots.drawn(shown)
         except Exception as error:  # a view is code of the application
             return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
+        if isinstance(value, Values) and not texts:
+            return Plot(figures=[], note=f'{shown[0].name} has no output to show.')
         row = None if shown_as.returns.overlay else shown[0].key
         kind = shown_as.returns.__name__
-        return Plot(figures=figures, note=note, kind=kind, colors=colors, row=row)
-
-    def _outputs_plot(self, state: RowState, named: Mapping[str, str]) -> Plot:
-        """
-        The tab Result of a row of a spec without a view: its outputs of text,
-        a number, or a list of such, such as the files that an export wrote.
-        """
-        fields = self.batch.spec.outputs.model_fields
-        texts = self._output_texts(state)
         return Plot(
-            figures=[],
-            note='' if texts else f'{named[state.key]} has no output to show.',
-            row=state.key,
-            outputs=[(fields[n].title or n, t) for n, t in texts.items()],
+            figures=figures,
+            note=note,
+            kind=kind,
+            colors=colors,
+            row=row,
+            values=list(texts.items()),
         )
 
     # Files

@@ -13,12 +13,13 @@ const batchUrl = (label) => new URL(`batches/${encodeURIComponent(label)}/`, roo
 // a batch, shows the same: for the workspace, the view, the tab of the right
 // pane, the labels of the batches shown, the latest first, and whether the
 // network in the header is expanded; for each
-// batch, the filter, the selection, the sort, the title of the view of the
-// results chosen ('' for the first), and the scales of the axes a person
-// chose, by view title, such as {Transmission: {y: 'log'}}.
+// batch, the filter, the selection, the latest last, the active row, the sort,
+// the title of the view of the results chosen ('' for the first), and the
+// scales of the axes a person chose, by view title, such as
+// {Transmission: {y: 'log'}}.
 const WORKSPACE = ['page', 'tab', 'recent', 'expanded'];
-const BATCH = ['filter', 'selected', 'sort', 'resultView', 'scales'];
-const batchView = () => ({filter: 'all', selected: [], sort: [], resultView: '', scales: {}, ...remembered(location.pathname, BATCH)});
+const BATCH = ['filter', 'selected', 'active', 'sort', 'resultView', 'scales'];
+const batchView = () => ({filter: 'all', selected: [], active: null, sort: [], resultView: '', scales: {}, ...remembered(location.pathname, BATCH)});
 
 const view = {
   state: null,

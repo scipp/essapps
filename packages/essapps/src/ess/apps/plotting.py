@@ -9,12 +9,15 @@ page draws the kinds with Plotly (``ess.batch.plots``), the app of
 ``ess.apps.panel`` with plopp (``ess.apps.panel.figures``). An application gives
 both the same :data:`Views`.
 
-A kind is an item, a curve or an image, and how many of them a record has:
+A kind is an item, a curve, an image or a value, and how many of them a record
+has:
 
 - :class:`Curve`: one curve per record. The curves of several records overlay.
 - :class:`Curves`: several labelled curves of one record, in one figure.
 - :class:`Image`: one image per record, in a figure of its own.
 - :class:`Images`: several labelled images of one record, side by side.
+- :class:`Values`: labelled values of one record, shown as text
+  (:meth:`Values.texts`).
 """
 
 from __future__ import annotations
@@ -34,6 +37,8 @@ from .records import Record
 
 if TYPE_CHECKING:
     import scipp as sc
+
+    from .texts import PlainValue
 
 
 type Scale = Literal['linear', 'log']
@@ -111,7 +116,28 @@ class Images:
     overlay: ClassVar[bool] = False
 
 
-type Kind = Curve | Curves | Image | Images
+@dataclass(frozen=True)
+class Values:
+    """Labelled values of one record, such as the start time of a run."""
+
+    values: Mapping[str, PlainValue]
+    overlay: ClassVar[bool] = False
+
+    def texts(self) -> dict[str, str]:
+        """
+        The text of each value by its label, with the unit of a ``Variable``
+        in the label (:func:`~ess.apps.texts.column`)::
+
+            Values({'Position': sc.scalar(5.0, unit='m')}).texts()
+            # {'Position [m]': '5'}
+        """
+        from .texts import column  # only here, since it needs scipp
+
+        columns = (column(label, [value]) for label, value in self.values.items())
+        return {label: text for label, (text,) in columns}
+
+
+type Kind = Curve | Curves | Image | Images | Values
 """What a :class:`View` returns."""
 
 
@@ -216,6 +242,42 @@ def _input(name: str, value: Any, client: Client) -> Any:
             f'{name} is no longer available. Compute it again, and this '
             f'record from the result ({error})'
         ) from error
+
+
+def fields(name: str) -> Callable[[RecordOutputs], Values]:
+    """
+    A view function that returns the fields of the output ``name``, a group,
+    each labelled by its title, else by its name::
+
+        View(title='Run', function=fields('info'), returns=Values)
+
+    A list field is one text, a line per item (:func:`~ess.apps.texts.lines`).
+    An output that the record lacks has no values. An output read as stored, a
+    ``DataGroup``, as of a record of a spec no longer bound, is labelled by its
+    keys.
+    """
+
+    def values(outputs: RecordOutputs) -> Values:
+        from .texts import lines  # only here, since it needs scipp
+
+        group = getattr(outputs, name)
+        if group is None:
+            return Values({})
+        if isinstance(group, Mapping):
+            shown = dict(group)
+        else:
+            shown = {
+                info.title or field: getattr(group, field)
+                for field, info in type(group).model_fields.items()
+            }
+        return Values(
+            {
+                label: lines(value) if isinstance(value, list | tuple) else value
+                for label, value in shown.items()
+            }
+        )
+
+    return values
 
 
 def slider_dims(sizes: Mapping[str, int]) -> list[str]:

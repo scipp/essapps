@@ -142,7 +142,7 @@ batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
                       label='afternoon', follow=True)
 ```
 
-The spec of the batch of the runs reads one run: `loki-run-summary` returns the events of each detector bank and the events over the run.
+The spec of the batch of the runs reads one run: `loki-run-summary` returns what the file states about the run, such as its start time and the temperature of the sample, the events of each detector bank, and the events over the run.
 It shares the queue of the workspace with every other batch, so it has to be cheap.
 `upstream` gives the label of each batch that the source reads, by its name in `reads` of the source.
 `intake.create` lists the source once and passes the complete rows to `choose`; `Range(first='60339')` picks those from 60339 on.
@@ -794,6 +794,7 @@ key,run,thickness,binning,name
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
 - `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `newer`, which `frames.with_results` adds.
 - `frames.with_results` also adds a column per plain output of the spec (`table.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
+- A plain output is text, a number, true or false, or a `ScalarVariable`. A cell of a `ScalarVariable` holds its unit, as `5000.0 mm`, a float has all its digits, and a time is in UTC, as `2026-11-30 10:02:11 UTC`.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
@@ -927,21 +928,44 @@ def iofq(outputs: IofQOutputs) -> Curve:
     return Curve(outputs.iofq.intensity, quantity='I(Q)', xscale='log', yscale='log')
 ```
 
-A kind is an item, a curve or an image, and how many of them a row has:
+A kind is an item, a curve, an image or a value, and how many of them a row has:
 
 | | one per row | several of one row |
 |---|---|---|
 | curve | `Curve` | `Curves` |
 | image | `Image` | `Images` |
+| value | | `Values` |
 
 A `Curve` is one 1-D array per row: the page draws the rows chosen in one figure, a colour per row.
 `xscale` and `yscale` are the scales of its axes, `'linear'` (the default) or `'log'`.
-Every other kind is drawn of one row, the first of those selected or else the newest.
+Every other kind shows one row: the active row if rows are selected, else the newest row.
+The active row is the row selected or clicked last among the rows selected.
 `Curves` are several labelled 1-D arrays of one row, such as I(Q) by wavelength band, with scales as of `Curve`: the page draws them in one figure, a colour per label.
 An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws a heatmap, on the colour scale `scale`, and the legend names the markers.
 `Images` are several labelled `Image` of one row, such as the detector image of each bank: the page draws a figure per image, titled by its label, three in a row where the tab is wide enough.
 Each image keeps its quantity, markers and colour scale, and a marker label has one colour in all images.
 The toggles **log x** and **log y** show the scales of the curves drawn, and a person may change them for one view of one batch; images have linear axes.
+
+`Values` are labelled values of one row, each text, a number, true or false, a `ScalarVariable` (`ess.spec.scipp_types`), or `None`.
+The page shows a line per label, with the unit of a `Variable` in the label.
+For the output `info` of LoKI's run summary (`RunSummaryOutputs`):
+
+```python
+def run_info(outputs: RunSummaryOutputs) -> Values:
+    info = outputs.info
+    return Values({'Start time': info.start_time, 'Detector carriage': info.carriage_position})
+```
+
+```text
+Start time               2026-11-30 10:02:11 UTC
+Detector carriage [mm]   5000
+```
+
+A time of scipp has no time zone. The page shows it in UTC, the zone of the times in ESS files.
+`fields('info')` returns a view function that returns the fields of the output `info`, a group, each labelled by its title: LoKI's view "Run info" is `View(title='Run info', function=fields('info'), returns=Values)`.
+A spec without views has the view "Outputs": the plain outputs (`table.plain_outputs`) of one row, a list as a line per item.
+Rows are compared in the batch table, where each plain output is a column.
+
 `returns` states the kind, so that the page knows whether the rows overlay before it reads an output.
 An output is read when the function first uses it, so a view reads only the outputs it draws.
 A param of the request named in `inputs` is passed to the function as a keyword argument: a reference to a whole output as the value of that output, any other value as it is.

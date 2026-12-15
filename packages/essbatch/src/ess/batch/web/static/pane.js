@@ -24,8 +24,10 @@ function wirePane(page) {
   $('remove-batch').onclick = removeBatch;
   $('clear-batch').onclick = () => clearOutputs([]);
   document.querySelectorAll('[data-tab]').forEach((button) => (button.onclick = () => showTab(button.dataset.tab)));
-  $('plot-view').onchange = (event) => {
-    view.resultView = event.target.value;
+  $('plot-views').onclick = (event) => {
+    const button = event.target.closest('[data-key]');
+    if (!button) return;
+    view.resultView = button.dataset.key;
     remember();
     renderPlot();
   };
@@ -226,19 +228,24 @@ function axis(given, scale) {
 }
 
 // The title of the view of the results shown: the one chosen, if the
-// batch's spec still has it, else the first; null if the spec has no view.
+// batch's spec still has it, else the first. Every spec has a view, at least
+// "Outputs"; null only before the state has loaded.
 function shownView() {
   const views = view.state.views;
   return views.includes(view.resultView) ? view.resultView : (views[0] ?? null);
 }
 
-// The choice of the view of the results, if the spec has more than one.
+// The choice of the view of the results, a tab per view, if the spec has more
+// than one.
 function renderViewChoice() {
-  const choice = $('plot-view');
+  const choice = $('plot-views');
   const views = view.state.views;
   choice.hidden = views.length < 2;
-  redraw(choice, views, (select, titles) => select.replaceChildren(...titles.map((title) => h('option', {value: title, text: title}))));
-  choice.value = shownView() ?? '';
+  redraw(choice, views, (tabs, titles) =>
+    tabs.replaceChildren(...titles.map((title) => h('button', {type: 'button', role: 'tab', 'data-key': title, text: title}))),
+  );
+  const shown = shownView();
+  for (const button of choice.children) button.setAttribute('aria-selected', String(button.dataset.key === shown));
 }
 
 // The Plotly plots of the figures shown, in order.
@@ -282,20 +289,24 @@ async function renderPlot() {
   const shown = shownView();
   // The zoom of the plots stays until the batch, the view or a scale changes.
   const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
-  const what = JSON.stringify([view.selected, drawn, revision]);
+  // The active row matters only to a view that draws one row, which the last
+  // answer tells by its `row`; a change of view changes `revision`.
+  const whatOf = (one) => JSON.stringify([view.selected, one ? view.active : null, drawn, revision]);
+  const asked = [whatOf(false), whatOf(true)];
   renderLegend();
-  if (what === plotted) return;
-  plotted = what;
-  const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
+  if (asked[+(legend.row !== null)] === plotted) return;
+  plotted = asked[+(legend.row !== null)];
+  const answer = await request('plot', {body: {keys: view.selected, active: view.active, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, kind, colors, row, outputs} = answer;
+  const {figures, note, kind, colors, row, values} = answer;
+  plotted = asked[+(row !== null)];
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
-  // The outputs of a row name it in the title, not in a legend.
-  legend = {colors, row: outputs.length ? null : row};
+  legend = {colors, row};
   renderLegend();
-  const quantity = first?.layout?.meta?.quantity ?? 'Result';
+  // Values have no figure that states a quantity: the view's title does.
+  const quantity = first?.layout?.meta?.quantity ?? (values.length ? shown : 'Result');
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
   $('plot-title').textContent = one
@@ -303,11 +314,11 @@ async function renderPlot() {
     : n
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
-  if (!first) $('plot-title').textContent = one && outputs.length ? one.name : 'Results';
-  renderOutputs(outputs);
+  if (!first && !values.length) $('plot-title').textContent = 'Results';
+  renderValues(values);
   document.querySelector('.axes').hidden = !first || !curves;
-  $('plot-note').textContent = first ? note : '';
-  $('plot-empty').hidden = Boolean(first) || outputs.length > 0;
+  $('plot-note').textContent = first || values.length ? note : '';
+  $('plot-empty').hidden = Boolean(first) || values.length > 0;
   $('plot').hidden = !first;
   if (!first) {
     $('plot-empty').textContent = note;
@@ -329,14 +340,14 @@ async function renderPlot() {
   }));
 }
 
-// The outputs of one row of a spec without a view, such as the files that an
-// export wrote: a term per output, a line per item of a list.
-function renderOutputs(outputs) {
-  const list = $('plot-outputs');
-  list.hidden = !outputs.length;
+// A view of kind Values: a term per label, a line per item of a list, such as
+// the files that an export wrote.
+function renderValues(values) {
+  const list = $('plot-values');
+  list.hidden = !values.length;
   list.replaceChildren(
-    ...outputs.flatMap(([title, text]) => [
-      h('dt', {text: title}),
+    ...values.flatMap(([label, text]) => [
+      h('dt', {text: label}),
       h('dd', {}, ...text.split('\n').map((line) => h('div', {text: line}))),
     ]),
   );
@@ -344,8 +355,9 @@ function renderOutputs(outputs) {
 
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
-// view that draws one row: that row with its status, then a line per label
-// with the colour of its curve, or of its marker on the images. Above it, a
+// view that draws one row: that row with its status unless done, since the
+// title names it, then a line per label with the colour of its curve, or of
+// its marker on the images. Above it, a
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
@@ -367,8 +379,9 @@ function renderLegend() {
   const swatch = (color, dashed) =>
     h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
   const outdated = (row) => row.result === 'outdated';
+  const lines = one === null ? shown : shown.filter((row) => row.status !== 'done');
   $('legend').replaceChildren(
-    ...shown.map((row) =>
+    ...lines.map((row) =>
       h(
         'li',
         {title: [row.name, row.reason].filter(Boolean).join(': ')},
@@ -387,18 +400,14 @@ function renderLegend() {
 
 // One row
 
-// The tab Row: the row selected, if one is, with its record.
+// The tab Row: the active row, if there is one, with its record.
 async function loadRow() {
-  const row = view.selected.length === 1 && view.state.rows.find((r) => r.key === view.selected[0]);
+  const row = view.state.rows.find((r) => r.key === view.active);
   if (!row) {
-    const empty = view.selected.length > 1
-      ? 'Select only one row to see its details.'
-      : `Select a row to see what it was ${verbed()} with, or why it failed.`;
-    redraw($('tab-row'), {empty}, drawRow);
+    redraw($('tab-row'), {empty: `Select a row to see what it was ${verbed()} with, or why it failed.`}, drawRow);
     return;
   }
-  const only = () => view.selected.length === 1 && view.selected[0] === row.key;
-  const detail = await request(`row?${query({key: row.key})}`, {kind: 'row', fresh: only});
+  const detail = await request(`row?${query({key: row.key})}`, {kind: 'row', fresh: () => view.active === row.key});
   const shown = detail && rowOf(detail);
   if (shown) redraw($('tab-row'), shown, drawRow);
 }

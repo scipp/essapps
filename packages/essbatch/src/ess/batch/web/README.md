@@ -64,7 +64,7 @@ Each piece of state has one owner, and only the owner writes it:
 | the batch layer | batch tables, settings, headers, the batches that follow | no: in the definitions |
 | `Pages` | the listing of the files (`SafeListing`) | yes |
 | `LastStep` | the outcome of the last step of Follow | yes |
-| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision, the outputs of each completed record as text | yes |
+| `Page` | the settings draft (`Draft`), the submit errors of the last reduction, the revision, the plain outputs of each completed record | yes |
 | the browser | view, tab, selection, filter, sort, plot axes, the view of the results | yes |
 
 The server holds the settings draft: a partly filled field of the settings form cannot be sent to the browser and back (see `draft.py`).
@@ -190,7 +190,7 @@ Each module starts with its rule; a module imports only modules below it in this
 The four regions, `header.js` to `batches.js`, import nothing of `app.js`.
 To change the batch or the view shown, or to show a message, a region calls the page object `{choose, show, showPage, say}`, which `app.js` hands to its `wire*` function once.
 Each piece of state of the page has one owner, the module that writes it.
-The exception is what is stored per batch (the tab, the filter, the selection, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
+The exception is what is stored per batch (the tab, the filter, the selection, the active row, the sort, the view and the scales of a plot): `show` in `app.js` loads these from the storage when the batch changes, before anything stores them again, and after that only their owner writes them.
 It is a variable of that module, unless another module reads it or it is stored per browser tab; then it is a field of `view` in `view.js`.
 `render` in `app.js` tells each region whether a state is the first of a batch, and the region then drops what it holds of the batch before.
 
@@ -231,6 +231,11 @@ A note whose field holds no text, number, `bool`, enum or `Literal`, such as a f
 A note of no such field, such as one of a table file, is a text.
 A note is not part of a request, so its edit changes the status of no row.
 
+The boxes at the left of the grid select rows, and one of the rows selected is active (the top comment of `tables.js` states the rules of a click).
+The actions on rows (**Reduce selected**, **Remove selected**, **Clear outputs**) and a view that draws a curve per row use the rows selected.
+The tab **Row** and a view of one row show the active row.
+An edit of a cell in a row selected along with others asks whether to write the value to that row only or to every row selected (`editedRows` in `rows.js`).
+
 A cell of a parameter column shows only what tells it from the other cells of its column; the header states the rest.
 A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).
 An empty cell shows in grey the value it takes, the setting or the default, by the same rule.
@@ -242,7 +247,7 @@ While either list is unset, **None** makes it the empty list.
 A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.
-`api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`.
+`api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`, or the label and text of each value for a view of kind `Values`, which `#plot-values` lists.
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
@@ -337,8 +342,8 @@ In the list of batches, "Rows from" of an export batch states its method, such a
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
 A row exported to SciCat has status `done` and is never exported again.
 Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
-A plain output (`table.plain_outputs`), of text, a number, or true or false, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
-For a spec without a view, the tab Result lists the outputs of the row selected, or of the newest, such as the files that an export wrote.
+A plain output (`table.plain_outputs`), of text, a number, true or false, or a `ScalarVariable`, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it. The title of a column of `ScalarVariable` values has the unit they share.
+For a spec without a view, the tab Result has the view "Outputs": the plain outputs of the active row, or of the newest, such as the files that an export wrote.
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
 
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".
@@ -383,7 +388,7 @@ The poll, the counts and the other reads (`api/sources`, `api/plot`, ...) are se
 An action is sent to the batch that was shown when the person made it, also if another batch is shown when its turn comes.
 Its answer is then dropped, and an error appears as the page's message with the title of its batch.
 
-The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `view.js`), per batch the filter, the selection, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
+The browser stores in `sessionStorage`, so that a reload or a return to a batch shows the same: per workspace the view, the tab, the batches shown last (`recent`) and whether the network is expanded (`WORKSPACE` in `view.js`), per batch the filter, the selection, the active row, the sort, the view of the results, and the scales of the axes a person chose, by view (`BATCH`).
 
 ## Mounting under a prefix
 

@@ -142,10 +142,10 @@
         <button type="button" role="tab" data-tab="batch" aria-selected="false">Batch</button>
       </div>
       <div class="tab" id="tab-result">
+        <div class="tabs view-tabs" role="tablist" id="plot-views" aria-label="View of the results" hidden></div>
         <div class="plot-head">
           <span id="plot-title"></span>
           <span class="spacer"></span>
-          <select id="plot-view" aria-label="View of the results" hidden></select>
           <span class="axes" role="group" aria-label="Logarithmic axes">
             <button type="button" class="small" data-axis="x" aria-pressed="true">log x</button>
             <button type="button" class="small" data-axis="y" aria-pressed="true">log y</button>
@@ -154,7 +154,7 @@
         <p class="note" id="plot-note"></p>
         <div id="plot"></div>
         <div class="empty" id="plot-empty" hidden></div>
-        <dl class="outputs" id="plot-outputs" hidden></dl>
+        <dl class="result-values" id="plot-values" hidden></dl>
         <div class="legend-summary" id="legend-summary"></div>
         <ul class="legend" id="legend" aria-label="Legend"></ul>
       </div>
@@ -228,6 +228,17 @@
         <button type="submit" class="primary" value="make">Make it a setting</button>
         <button type="submit" class="quiet" value="">Cancel</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="edit-rows">
+    <form method="dialog">
+      <h3></h3>
+      <div class="buttons">
+        <button type="submit" class="primary" value="one" autofocus></button>
+        <button type="submit" value="all"></button>
+      </div>
+      <p class="hint">Esc cancels.</p>
     </form>
   </dialog>
 
