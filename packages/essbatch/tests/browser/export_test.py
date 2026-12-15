@@ -478,6 +478,24 @@ def second_iofq(page: Any) -> None:
     )
 
 
+def test_the_network_draws_the_lines_of_the_chain_over_all_others(
+    exporting: Any,
+) -> None:
+    page = exporting
+    page.pages.export(label_of(page.pages, 'I(Q)'), 'files')
+    go_to(page, 'Subtracted')
+    expand(page)
+
+    chain = page.eval_on_selector_all(
+        '#network path:not(.casing)',
+        "paths => paths.map((p) => p.classList.contains('chain'))",
+    )
+
+    # The line of I(Q) to its export crosses the line of Runs to Subtracted.
+    assert chain == sorted(chain)
+    assert chain.count(True) == 3
+
+
 def test_the_network_orders_export_batches_by_the_batch_read_from_right_to_left(
     exporting: Any,
 ) -> None:

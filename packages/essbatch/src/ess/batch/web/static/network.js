@@ -318,11 +318,12 @@ export function drawNetwork(box, net, {text, click, open}) {
 
   // The lines of each source on their casings, of the colour of the header,
   // so that a line of another source that crosses them shows a gap, and the
-  // lines of one source join where they split. The chain on top.
+  // lines of one source join where they split. The lines of the chain come
+  // after all others, so that no other line crosses over them.
   const lines = s('svg', {width, height, 'aria-hidden': 'true'});
-  const sources = Object.values(Object.groupBy(routes, (e) => e.from));
-  for (const here of sources.toSorted((p, q) => p.some((e) => e.chain) - q.some((e) => e.chain))) {
-    const drawn = here.toSorted((p, q) => p.chain - q.chain).map((e) => {
+  const groups = Object.groupBy(routes, (e) => `${e.chain} ${e.from}`);
+  for (const here of Object.values(groups).toSorted((p, q) => p[0].chain - q[0].chain)) {
+    const drawn = here.map((e) => {
       const hidden = (beyond(byKey.get(e.from)) || beyond(byKey.get(e.to))) && 'beyond';
       return {d: pathOf(e.points), hidden, classes: [e.chain && 'chain', e.dashed && 'dashed', hidden]};
     });
