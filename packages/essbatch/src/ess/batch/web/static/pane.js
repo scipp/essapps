@@ -288,26 +288,26 @@ async function renderPlot() {
   plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, kind, colors, row, outputs} = answer;
+  const {figures, note, kind, colors, row, table} = answer;
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
-  // The outputs of a row name it in the title, not in a legend.
-  legend = {colors, row: outputs.length ? null : row};
+  // The header of a table names its rows, so a table has no legend.
+  legend = {colors: table ? {} : colors, row};
   renderLegend();
-  const quantity = first?.layout?.meta?.quantity ?? 'Result';
+  const quantity = first?.layout?.meta?.quantity ?? 'Results';
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
+  // A table of one row is titled by the row's name, as its column is.
+  const alone = table?.columns.length === 1 ? table.columns[0].name : null;
   $('plot-title').textContent = one
     ? `${quantity} of ${one.name}`
-    : n
-      ? `${quantity} of the ${count(n)} selected`
-      : `${quantity} of the rows done`;
-  if (!first) $('plot-title').textContent = one && outputs.length ? one.name : 'Results';
-  renderOutputs(outputs);
+    : alone ?? (n ? `${quantity} of the ${count(n)} selected` : `${quantity} of the rows done`);
+  if (!first && !table) $('plot-title').textContent = 'Results';
+  renderTable(table, colors);
   document.querySelector('.axes').hidden = !first || !curves;
-  $('plot-note').textContent = first ? note : '';
-  $('plot-empty').hidden = Boolean(first) || outputs.length > 0;
+  $('plot-note').textContent = first || table ? note : '';
+  $('plot-empty').hidden = Boolean(first || table);
   $('plot').hidden = !first;
   if (!first) {
     $('plot-empty').textContent = note;
@@ -329,17 +329,33 @@ async function renderPlot() {
   }));
 }
 
-// The outputs of one row of a spec without a view, such as the files that an
-// export wrote: a term per output, a line per item of a list.
-function renderOutputs(outputs) {
-  const list = $('plot-outputs');
-  list.hidden = !outputs.length;
-  list.replaceChildren(
-    ...outputs.flatMap(([title, text]) => [
-      h('dt', {text: title}),
-      h('dd', {}, ...text.split('\n').map((line) => h('div', {text: line}))),
-    ]),
+// The colour of a row or a label in the legend, dashed if outdated, dotted if
+// it has none.
+const swatch = (color, dashed) =>
+  h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
+
+// A view of kind Table: a row per label, and a column per row of the batch,
+// headed by its name with the colour of the row. An outdated row is dimmed,
+// as its curve is. A list shows a line per item, such as the files that an
+// export wrote.
+function renderTable(table, colors) {
+  const box = $('plot-table');
+  box.hidden = !table;
+  if (!table) {
+    box.replaceChildren();
+    return;
+  }
+  const dimmed = (column) => (column.outdated ? 'outdated' : null);
+  const head = h(
+    'tr',
+    {},
+    h('th'),
+    table.columns.map((c) => h('th', {class: dimmed(c), title: c.name}, swatch(colors[c.key], c.outdated), h('span', {text: c.name}))),
   );
+  const body = Object.entries(table.cells).map(([label, texts]) =>
+    h('tr', {}, h('th', {scope: 'row', text: label}), texts.map((text, i) => h('td', {class: dimmed(table.columns[i]), text}))),
+  );
+  box.replaceChildren(h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
 }
 
 // The legend. For a view that draws a curve per row: a line per row, with the
@@ -364,8 +380,6 @@ function renderLegend() {
       return h('span', {text});
     }),
   );
-  const swatch = (color, dashed) =>
-    h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
   const outdated = (row) => row.result === 'outdated';
   $('legend').replaceChildren(
     ...shown.map((row) =>

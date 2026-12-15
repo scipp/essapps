@@ -38,6 +38,7 @@ from pydantic.fields import FieldInfo
 from pydantic_core import to_json, to_jsonable_python
 
 from ess.apps.files import file, replace_at_once
+from ess.apps.plotting import TableValue, text
 from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types
 from ess.spec.field_types import Choice, FileKind, Group, List, Scalar
 
@@ -157,29 +158,41 @@ def cell_text(cell: Any) -> str:
     return str(cell)
 
 
-def output_text(value: Any) -> str:
+def table_value(value: Any) -> TableValue:
     """
-    An output ``value`` as text: a list as one item per line. An output of a
-    record of a spec no longer bound is shown as a ``DataGroup`` of its value.
+    A plain output ``value`` (:func:`plain_outputs`) as a value of a
+    :class:`~ess.apps.plotting.Table`: a list as text, one item per line. An
+    output of a record of a spec no longer bound is a ``DataGroup`` of its value.
     """
     if isinstance(value, sc.DataGroup) and 'value' in value:
         value = value['value']
     if isinstance(value, list | tuple):
-        return '\n'.join(str(v) for v in value)
-    return str(value)
+        return '\n'.join(text(v) for v in value)
+    return value
 
 
-_PLAIN_TYPES = (str, int, float, bool)
+def output_text(value: Any) -> str:
+    """
+    A plain output ``value`` as text (:func:`table_value`), with the unit of a
+    ``Variable``: ``'5000 mm'``.
+    """
+    return text(table_value(value))
+
+
+_PLAIN_TYPES = (str, int, float, bool, sc.Variable)
 
 
 def plain_outputs(
     spec: WorkflowSpec[Any, Any], *, lists: bool = False
 ) -> tuple[str, ...]:
     """
-    The plain outputs of ``spec``: its outputs of text, a number, or true or
-    false, such as the ``pid`` of a catalogue export, which a column can show.
-    With ``lists``, also those of a list of such, such as the ``files`` of a
-    files export.
+    The plain outputs of ``spec``: its outputs of text, a number, true or
+    false, or a scalar ``Variable``, which a column can show, such as the
+    ``pid`` of a catalogue export. With ``lists``, also those of a list of
+    such, such as the ``files`` of a files export.
+
+    An output of type ``Variable`` is taken to be a scalar, such as a datetime.
+    The text of an array names its sizes (:func:`~ess.apps.plotting.text`).
     """
     names = []
     for name, info in spec.outputs.model_fields.items():

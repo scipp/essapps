@@ -48,7 +48,8 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
+from ess.apps.folder import open_folder
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Table, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -121,12 +122,17 @@ def total_by_bank(outputs: Outputs) -> Images:
     return Images({'front': image, 'rear': replace(image, markers=[])})
 
 
+def total_in_counts(outputs: Outputs) -> Table:
+    return Table({'Total': sc.scalar(outputs.total, unit='counts')})
+
+
 VIEWS = {
     STAGED.name: [
         View(title='Total', function=total, returns=Curve),
         View(title='Total and twice', function=total_and_twice, returns=Curves),
         View(title='Image', function=total_on_image, returns=Image),
         View(title='Banks', function=total_by_bank, returns=Images),
+        View(title='Totals', function=total_in_counts, returns=Table),
     ]
 }
 
@@ -1299,6 +1305,65 @@ def test_a_table_downloaded_with_its_outputs_loads_back_unchanged(
     assert without_notes(loaded.json()) == without_notes(before)
 
 
+class RunInfo(BaseModel, arbitrary_types_allowed=True):
+    start: sc.Variable = Field(title='Start time')
+    position: sc.Variable = Field(title='Carriage position')
+
+
+INFO = WorkflowSpec(
+    name='info',
+    version=1,
+    title='Info',
+    description='What the file says about a run.',
+    params=toys.Binning,
+    outputs=RunInfo,
+)
+
+
+def _info(params: toys.Binning) -> RunInfo:
+    start = sc.datetime('2026-11-30T10:02:11', unit='s')
+    return RunInfo(start=start, position=sc.scalar(float(params.bins), unit='mm'))
+
+
+@pytest.fixture
+def info_page(tmp_path: Path) -> Iterator[TestClient]:
+    """The page of a batch of ``INFO`` on a folder, its rows a and b reduced."""
+    (tmp_path / 'files.csv').write_text('file,run\n')
+    with open_folder(tmp_path, [function_binding(INFO, _info)]) as client:
+        manager = BatchManager(client, definitions=FolderDefinitions(tmp_path / 'b'))
+        rows = pd.DataFrame({'bins': [2, 3]}, index=pd.Index(['a', 'b'], name='key'))
+        batch = manager.create(INFO.name, title='Runs', table=rows)
+        client.wait(list(batch.reduce(['a', 'b']).values()))
+        yield opened(Pages(Intake(manager, sources=SOURCES)), batch.label)
+
+
+def test_a_scalar_variable_output_is_a_column_titled_with_its_unit(
+    info_page: TestClient,
+) -> None:
+    shown = state(info_page)
+
+    assert [c['title'] for c in shown['output_columns']] == [
+        'Start time',
+        'Carriage position [mm]',
+    ]
+    assert [r['outputs'] for r in shown['rows']] == [
+        {'start': '2026-11-30T10:02:11', 'position': '2'},
+        {'start': '2026-11-30T10:02:11', 'position': '3'},
+    ]
+
+
+def test_a_table_file_holds_a_variable_output_with_its_unit_and_loads_back(
+    info_page: TestClient,
+) -> None:
+    content = info_page.get('/api/table.csv').content
+
+    loaded = info_page.post('/api/table', params={'name': 'r.csv'}, content=content)
+
+    assert loaded.status_code == 200, loaded.json()
+    table = pd.read_csv(io.BytesIO(content), dtype=str, index_col='key')
+    assert table['position'].tolist() == ['2 mm', '3 mm']
+
+
 def without_notes(shown: dict[str, Any]) -> list[dict[str, Any]]:
     """
     The rows of a state without the cells of its notes, which a table file
@@ -1641,7 +1706,13 @@ def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     chosen = http.post('/api/plot', json={'keys': ['1'], 'view': 'Total'}).json()
     unknown = http.post('/api/plot', json={'keys': ['1'], 'view': 'Nothing'})
 
-    assert state(http)['views'] == ['Total', 'Total and twice', 'Image', 'Banks']
+    assert state(http)['views'] == [
+        'Total',
+        'Total and twice',
+        'Image',
+        'Banks',
+        'Totals',
+    ]
     assert first == chosen
     assert first['kind'] == 'Curve'
     assert unknown.status_code == 422
@@ -1700,10 +1771,27 @@ def test_an_images_view_draws_one_row_as_a_figure_per_image_by_label(
     assert [t['type'] for t in rear['data']] == ['heatmap']
 
 
-def test_with_no_views_of_its_spec_the_plot_draws_nothing(
+def test_a_table_view_shows_the_rows_chosen_in_one_table_with_a_column_per_row(
+    http: TestClient, client: Client
+) -> None:
+    reduced(http, client)
+    thickness(http, ['1'], 3)
+
+    plot = http.post('/api/plot', json={'keys': ['2', '1'], 'view': 'Totals'}).json()
+
+    assert plot['table']['columns'] == [
+        {'key': '1', 'name': 'water', 'outdated': True},
+        {'key': '2', 'name': 'sds', 'outdated': False},
+    ]
+    assert plot['table']['cells'] == {'Total [counts]': ['1', '2']}
+    assert plot['colors'] == {'1': plots.PALETTE[0], '2': plots.PALETTE[1]}
+
+
+def test_with_no_views_of_its_spec_the_result_is_a_table_of_its_plain_outputs(
     intake: Intake, label: str, client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
+    sample(2, 'sds')
     intake.manager.batch(label).set_table(toys.rows(client))
     page = opened(Pages(intake), label)
     reduced(page, client)
@@ -1712,6 +1800,7 @@ def test_with_no_views_of_its_spec_the_plot_draws_nothing(
 
     assert state(page)['views'] == []
     assert plot['figures'] == []
+    assert plot['table']['cells'] == {'total': ['1', '2']}
 
 
 def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(

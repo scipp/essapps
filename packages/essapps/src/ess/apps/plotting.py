@@ -15,6 +15,11 @@ A kind is an item, a curve or an image, and how many of them a record has:
 - :class:`Curves`: several labelled curves of one record, in one figure.
 - :class:`Image`: one image per record, in a figure of its own.
 - :class:`Images`: several labelled images of one record, side by side.
+- :class:`Table`: labelled values of one record. The tables of several records
+  overlay in one table, a column per record.
+
+The values of a :class:`Table` become text here (:func:`table_texts`), so that
+every GUI shows the same text.
 """
 
 from __future__ import annotations
@@ -22,8 +27,10 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
+import numpy as np
+import scipp as sc
 from pydantic import BaseModel
 
 from ess.spec import OutputRef
@@ -31,10 +38,6 @@ from ess.spec import OutputRef
 from .client import Client
 from .errors import NotReadable
 from .records import Record
-
-if TYPE_CHECKING:
-    import scipp as sc
-
 
 type Scale = Literal['linear', 'log']
 """The scale of an axis, or of the colours of an :class:`Image`."""
@@ -111,7 +114,23 @@ class Images:
     overlay: ClassVar[bool] = False
 
 
-type Kind = Curve | Curves | Image | Images
+type TableValue = str | int | float | bool | sc.Variable | None
+"""A value of a :class:`Table`. A ``Variable`` is a scalar."""
+
+
+@dataclass(frozen=True)
+class Table:
+    """
+    Labelled values of one record, such as the start time of a run. A GUI shows
+    the tables of several records as one, with a row per label and a column per
+    record (:func:`table_texts`).
+    """
+
+    values: Mapping[str, TableValue]
+    overlay: ClassVar[bool] = True
+
+
+type Kind = Curve | Curves | Image | Images | Table
 """What a :class:`View` returns."""
 
 
@@ -216,6 +235,110 @@ def _input(name: str, value: Any, client: Client) -> Any:
             f'{name} is no longer available. Compute it again, and this '
             f'record from the result ({error})'
         ) from error
+
+
+def fields(name: str) -> Callable[[RecordOutputs], Table]:
+    """
+    A view function that tables the fields of the output ``name``, a group,
+    each labelled by its title, else by its name::
+
+        View(title='Run', function=fields('info'), returns=Table)
+
+    An output that the record lacks is an empty table.
+    """
+
+    def table(outputs: RecordOutputs) -> Table:
+        group = getattr(outputs, name)
+        if group is None:
+            return Table({})
+        return Table(
+            {
+                info.title or field: getattr(group, field)
+                for field, info in type(group).model_fields.items()
+            }
+        )
+
+    return table
+
+
+def text(value: TableValue, *, unit: bool = True) -> str:
+    """
+    ``value`` as text, with the unit of a ``Variable`` unless ``unit`` is false::
+
+        text(sc.scalar(5000.0, unit='mm'))                   # '5000 mm'
+        text(sc.datetime('2026-11-30T10:02:11', unit='ns'))  # '2026-11-30T10:02:11'
+        text(0.1 + 0.2)                                      # '0.3'
+        text(None)                                           # ''
+
+    A float has 6 significant digits. A ``Variable`` that is not a scalar is
+    named by its sizes, ``'array (x: 3)'``, and not shown: a column of the batch
+    table shows such a value of a wrong output, and the other cells stay.
+    """
+    if isinstance(value, sc.Variable):
+        if value.ndim:
+            sizes = ', '.join(f'{d}: {n}' for d, n in value.sizes.items())
+            return f'array ({sizes})'
+        if value.dtype == sc.DType.datetime64:
+            return _datetime(value.value)
+        shown = text(value.value)
+        return f'{shown} {_unit(value)}' if unit and _unit(value) else shown
+    if value is None:
+        return ''
+    if isinstance(value, float | np.floating):
+        return f'{value:.6g}'
+    return str(value)
+
+
+def _datetime(value: np.datetime64) -> str:
+    """``value`` in ISO 8601, without the zeros that end its fraction of a second."""
+    shown = np.datetime_as_string(value)
+    return shown.rstrip('0').rstrip('.') if '.' in shown else shown
+
+
+def _unit(value: TableValue) -> str:
+    """
+    The unit of a scalar ``Variable`` to show: none for a datetime, an array, or
+    dimensionless.
+    """
+    if (
+        not isinstance(value, sc.Variable)
+        or value.ndim
+        or value.dtype == sc.DType.datetime64
+    ):
+        return ''
+    return '' if value.unit in (None, sc.units.dimensionless) else str(value.unit)
+
+
+def column(label: str, values: Sequence[TableValue]) -> tuple[str, list[str]]:
+    """
+    ``label`` with the unit that ``values`` share, and the text of each value
+    (:func:`text`) without that unit::
+
+        column('Position', [sc.scalar(5.0, unit='m'), None])
+        # ('Position [m]', ['5', ''])
+
+    If the units differ, the label has none and each text has its own, so that
+    no value shows in a unit it lacks. ``None`` has no unit.
+    """
+    units = {_unit(v) for v in values if v is not None}
+    if len(units) > 1:
+        return label, [text(v) for v in values]
+    shared = units.pop() if units else ''
+    return f'{label} [{shared}]' if shared else label, [
+        text(v, unit=False) for v in values
+    ]
+
+
+def table_texts(tables: Sequence[Table]) -> dict[str, list[str]]:
+    """
+    ``tables`` as one table of text: a list per label, with the unit of its
+    values (:func:`column`), and a text per table, empty if the table lacks the
+    label. The labels are in order of first appearance.
+    """
+    labels = dict.fromkeys(label for table in tables for label in table.values)
+    return dict(
+        column(label, [table.values.get(label) for table in tables]) for label in labels
+    )
 
 
 def slider_dims(sizes: Mapping[str, int]) -> list[str]:

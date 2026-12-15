@@ -242,7 +242,7 @@ While either list is unset, **None** makes it the empty list.
 A list of groups is not edited on the page; the settings file holds it.
 A picker of results that has none to offer names the workflows whose batches give one.
 `vendor.sh` fetches Tabulator and Plotly into `static/vendor/`: the cartesian bundle of Plotly, which draws heatmaps.
-`api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`.
+`api/plot` answers Plotly figures (`plots.py`) with the kind of the view, such as `Image`, or a table of text for a view of kind `Table` (`plots.tabled`), which `#plot-table` shows as HTML.
 `#plot` is a grid of a plot per figure, three in a row, fewer where a plot would be narrower than 200 px. A figure of `Images` has its label in `layout.meta.label`, which titles its plot. The page makes or removes plots to match the number of figures, and redraws a plot that stays with `Plotly.react`. A `ResizeObserver` resizes each plot when its box changes, as Plotly does at a change of the window only.
 The axes of curves have the scales the view's author set, as the `type` of each axis of the figure. The toggles **log x** and **log y** show the scale in effect; a person's choice overrides the author's for that view of that batch. The figures of images keep their axes, and the page hides the toggles.
 
@@ -337,8 +337,8 @@ In the list of batches, "Rows from" of an export batch states its method, such a
 The page of an export batch is the page of any batch, with the verb "Export": its button, its menu and its notices.
 A row exported to SciCat has status `done` and is never exported again.
 Before it exports to SciCat, the page asks: at the button, at each entry of its menu, and at Follow. A dataset cannot be removed from the page.
-A plain output (`table.plain_outputs`), of text, a number, or true or false, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it.
-For a spec without a view, the tab Result lists the outputs of the row selected, or of the newest, such as the files that an export wrote.
+A plain output (`table.plain_outputs`), of text, a number, true or false, or a scalar `Variable`, is a column after Status, on the page of any batch, such as `pid` or `folder` of an export: `Page` reads it once per completed record and holds it. The title of a column of `Variable` values has the unit they share.
+For a spec without a view, the tab Result shows a table of the plain outputs of the rows chosen, such as the files that an export wrote.
 The menu Files has an entry "Download results as …" per format of the spec of the batch (`Pages.downloads`), none for an export batch: a zip of the results of the rows selected, else of every row with a result.
 
 The list and the tab Batch show where the rows of a batch come from: its row source, and a link to each batch that the source reads, or "a removed batch".

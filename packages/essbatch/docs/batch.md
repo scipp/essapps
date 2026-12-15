@@ -142,7 +142,7 @@ batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
                       label='afternoon', follow=True)
 ```
 
-The spec of the batch of the runs reads one run: `loki-run-summary` returns the events of each detector bank and the events over the run.
+The spec of the batch of the runs reads one run: `loki-run-summary` returns what the file states about the run, such as its start time and the temperature of the sample, the events of each detector bank, and the events over the run.
 It shares the queue of the workspace with every other batch, so it has to be cheap.
 `upstream` gives the label of each batch that the source reads, by its name in `reads` of the source.
 `intake.create` lists the source once and passes the complete rows to `choose`; `Range(first='60339')` picks those from 60339 on.
@@ -794,6 +794,7 @@ key,run,thickness,binning,name
 - A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
 - `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `newer`, which `frames.with_results` adds.
 - `frames.with_results` also adds a column per plain output of the spec (`table.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
+- A plain output is text, a number, true or false, or a scalar `Variable`. A cell of a `Variable` holds its unit, as `5000 mm`, and a datetime is ISO 8601 text.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
@@ -941,6 +942,23 @@ Every other kind is drawn of one row, the first of those selected or else the ne
 An `Image` is a 2-D array of one row with markers on it, such as a detector image with the beam centre: the page draws a heatmap, on the colour scale `scale`, and the legend names the markers.
 `Images` are several labelled `Image` of one row, such as the detector image of each bank: the page draws a figure per image, titled by its label, three in a row where the tab is wide enough.
 Each image keeps its quantity, markers and colour scale, and a marker label has one colour in all images.
+
+A `Table` is no plot: labelled values of one row, each text, a number, true or false, a scalar `Variable`, or `None`.
+The page shows the tables of the rows chosen as one table, a row per label and a column per row:
+
+```python
+def run(outputs: RunOutputs) -> Table:
+    return Table({'Start time': outputs.info.start, 'Carriage position': outputs.info.carriage})
+```
+
+| | 70001 | 70004 |
+|---|---|---|
+| Start time | 2026-11-30T10:02:11 | 2026-11-30T11:40:03 |
+| Carriage position [mm] | 5000 | 8000 |
+
+A unit that the values of a label share goes to the label. If they differ, each cell shows its own.
+`fields('info')` returns a view function that tables the fields of the output `info`, a group, each labelled by its title.
+A spec without views has a table of its plain outputs (`table.plain_outputs`), a list as a line per item.
 The toggles **log x** and **log y** show the scales of the curves drawn, and a person may change them for one view of one batch; images have linear axes.
 `returns` states the kind, so that the page knows whether the rows overlay before it reads an output.
 An output is read when the function first uses it, so a view reads only the outputs it draws.

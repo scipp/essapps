@@ -849,6 +849,28 @@ def test_a_view_that_fails_shows_why_as_text(client: Client, file: FileRef) -> N
     assert 'RuntimeError: no plot today' in text.object
 
 
+def test_a_table_view_shows_a_row_per_label(client: Client, file: FileRef) -> None:
+    def sizes(out: CurveOutputs) -> plotting.Table:
+        total = out.curve.total * sc.scalar(1.0, unit='counts')
+        return plotting.Table({'Total': total, 'Bins': out.curve.bins})
+
+    curve = client.submit(CURVE, params={'run': file})
+    client.wait(curve)
+    view = plotting.View(title='Sizes', function=sizes, returns=plotting.Table)
+    outputs = Outputs(client, Listing(client), views={CURVE.name: [view]})
+    outputs.select(curve, 'curve')
+
+    outputs.views.value = 'Sizes'
+
+    (pane,) = outputs.view.objects
+    assert isinstance(pane, pn.pane.DataFrame)
+    shown = pane.object
+    assert dict(zip(shown.index, shown.iloc[:, 0], strict=True)) == {
+        'Total [counts]': '6',
+        'Bins': '3',
+    }
+
+
 def picture(out: ScaleOutputs, *, picture: Image) -> plotting.Image:
     total = picture.counts.sum().value
     return plotting.Image(sc.DataArray(picture.counts), quantity=f'Sum {total}')

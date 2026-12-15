@@ -13,11 +13,12 @@ import inspect
 from collections.abc import Callable, Mapping
 from typing import Any
 
+import pandas as pd
 import panel as pn
 import plopp as pp
 from pydantic.fields import FieldInfo
 
-from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status
+from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status, plotting
 from ess.apps.plotting import Views, evaluate, slider_dims
 from ess.apps.protocol import Selection
 from ess.apps.selection import selected
@@ -52,8 +53,8 @@ class Outputs:
     views:
         The views of the records of each spec (:data:`~ess.apps.plotting.Views`),
         offered for a record of a bound spec, and drawn with
-        :func:`~.figures.figure`. Raises ``ValueError`` if one is titled "Plot"
-        or "Provenance".
+        :func:`~.figures.figure`, a :class:`~ess.apps.plotting.Table` as a
+        table. Raises ``ValueError`` if one is titled "Plot" or "Provenance".
     """
 
     def __init__(
@@ -205,7 +206,10 @@ class Outputs:
         try:
             view = self._views[record.spec.name][title]
             model = self._listing.specs[record.id].outputs
-            return _figure_pane(figure(evaluate(view, self._client, record, model)))
+            shown = evaluate(view, self._client, record, model)
+            if isinstance(shown, plotting.Table):
+                return _table_pane(shown)
+            return _figure_pane(figure(shown))
         except Exception as error:  # a view is code of the application
             return pn.pane.Markdown(
                 f'{title} failed: `{type(error).__name__}: {error}`'
@@ -384,6 +388,13 @@ def _figure_pane(drawn: Drawn) -> Any:
     return pn.pane.Matplotlib(
         drawn.fig, tight=True, sizing_mode='stretch_width', max_width=900
     )
+
+
+def _table_pane(table: plotting.Table) -> Any:
+    """A Panel pane of ``table``: a row per label, with the text of its value."""
+    texts = plotting.table_texts([table])
+    frame = pd.DataFrame({'': [t for (t,) in texts.values()]}, index=list(texts))
+    return pn.pane.DataFrame(frame, header=False)
 
 
 def _figure(title: str, array: Any) -> Any:

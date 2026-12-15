@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 The kinds of :mod:`ess.apps.plotting` as figures of plopp, which the app shows
-for the views of a record. A notebook draws a view as the app does, and shows
+for the views of a record. A :class:`~ess.apps.plotting.Table` is no figure:
+the app shows it as a table. A notebook draws a view as the app does, and shows
 the figure that a cell returns::
 
     figure(evaluate(view, client, record, spec.outputs))
@@ -20,7 +21,7 @@ from matplotlib import patheffects
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ess.apps.plotting import Curve, Curves, Image, Images, Kind
+from ess.apps.plotting import Curve, Curves, Image, Images
 
 COLUMNS = 3
 """The number of images of :class:`~ess.apps.plotting.Images` in a row."""
@@ -34,7 +35,7 @@ class Drawn(Protocol):
         """The figure of matplotlib, which the app shows."""
 
 
-def figure(shown: Kind) -> Drawn:
+def figure(shown: Curve | Curves | Image | Images) -> Drawn:
     """
     The figure of ``shown``.
 

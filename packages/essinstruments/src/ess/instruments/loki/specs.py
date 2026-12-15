@@ -156,7 +156,35 @@ class RunSummaryParams(BaseModel):
     run: RunFile = Field(description='The run to summarize.')
 
 
+class RunInfo(BaseModel, arbitrary_types_allowed=True):
+    """
+    What the file of a run states about it, as the data acquisition wrote it. A
+    field is None if the file lacks it.
+    """
+
+    start_time: sc.Variable | None = Field(default=None, title='Start time')
+    end_time: sc.Variable | None = Field(default=None, title='End time')
+    sample: str | None = Field(default=None, title='Sample')
+    carriage_position: sc.Variable | None = Field(
+        default=None,
+        title='Detector carriage',
+        description='The last position of the detector carriage that the log of '
+        'the run holds.',
+    )
+    temperature_min: sc.Variable | None = Field(
+        default=None,
+        title='Sample temperature min',
+        description='The lowest temperature of the sample that its log holds.',
+    )
+    temperature_max: sc.Variable | None = Field(
+        default=None,
+        title='Sample temperature max',
+        description='The highest temperature of the sample that its log holds.',
+    )
+
+
 class RunSummaryOutputs(BaseModel, arbitrary_types_allowed=True):
+    info: RunInfo = Field(description='What the file states about the run.')
     events_by_bank: sc.DataArray = Field(
         description='The number of events of each detector bank, over bank.'
     )
@@ -170,12 +198,14 @@ class RunSummaryOutputs(BaseModel, arbitrary_types_allowed=True):
 
 RUN_SUMMARY = WorkflowSpec(
     name='loki-run-summary',
-    version=1,
+    version=2,
     title='Run summary',
-    description='The events of each detector bank of a run, and the events over '
-    'the run, read from the sizes and pulse indices of the events in the file, '
-    'without loading the events. The events over the run are missing for a file '
-    'whose banks lack the index of the events of each pulse.',
+    description='What the file states about a run, such as its start time and '
+    'the temperature of the sample, the events of each detector bank, and the '
+    'events over the run. The events are counted from the sizes and pulse indices '
+    'of the events in the file, without loading the events. The events over the '
+    'run are missing for a file whose banks lack the index of the events of each '
+    'pulse.',
     params=RunSummaryParams,
     outputs=RunSummaryOutputs,
 )
