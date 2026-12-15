@@ -14,11 +14,11 @@
   <div class="offline" id="offline" role="alert" hidden></div>
   <header class="top">
     <div class="lead">
-      <a class="home" id="home" hidden>Workspaces</a>
-      <h1 id="title">Batch reduction</h1>
-      <nav class="views" aria-label="View">
-        <button type="button" data-view="batches" aria-pressed="false">Batches <span class="n" id="n-batches"></span></button>
-      </nav>
+      <a class="home" id="home" title="Workspaces" aria-label="Workspaces" hidden>&larr;</a>
+      <button type="button" class="workspace" data-view="batches" aria-pressed="false" title="The list of the batches of the workspace">
+        <span class="workspace-title" id="workspace"></span>
+        <span class="workspace-line" id="workspace-line" hidden><span id="proposal" hidden></span><span class="see" id="see-batches"></span><span class="count" id="n-batches"></span></span>
+      </button>
     </div>
     <nav class="network" id="network" aria-label="Batches of the workspace"></nav>
     <aside class="network-panel" id="network-panel" aria-label="Selected in the network" hidden></aside>
@@ -93,7 +93,6 @@
 
       <div class="view" id="view-batches" hidden>
         <div class="toolbar">
-          <h2 class="view-title" id="workspace-title" hidden></h2>
           <button type="button" id="new-batch-open">+ New batch</button>
           <span class="spacer"></span>
           <button type="button" class="quiet" id="clear-all" title="Delete the outputs of every batch, removed ones too, to free disk space.">Clear all outputs</button>

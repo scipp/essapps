@@ -64,7 +64,6 @@ def test_the_batches_view_holds_the_toolbar_and_the_list_of_batches(
     )
 
     assert shown == ['toolbar', 'list']
-    assert demo_page.inner_text('#view-batches .toolbar h2') == 'Demo'
 
 
 def test_a_batch_links_to_the_batch_that_its_source_reads(demo_page: Any) -> None:
@@ -621,6 +620,18 @@ def test_the_batch_page_of_a_workspace_links_back_to_the_launch_page(
 
     launch.wait_for_url(launch.root)
     launch.wait_for_selector('#workspaces tr.item')
+
+
+def test_the_header_of_a_workspace_states_its_proposal(
+    launch: Any, launcher: Launcher
+) -> None:
+    create_workspace(launcher.root, 'commissioning', CATALOGUED)
+    launch.goto(f'{launch.root}workspaces/commissioning/')
+
+    launch.wait_for_selector('#proposal:not([hidden])')
+
+    assert launch.inner_text('#workspace') == 'Commissioning'
+    assert launch.inner_text('#proposal') == 'Proposal p1'
 
 
 def test_the_link_back_to_the_launch_page_stays_on_one_line_in_a_narrow_window(

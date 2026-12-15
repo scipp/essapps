@@ -84,7 +84,7 @@ function render(state) {
   }
   renderHeader(state, first);
   renderRows(state, old);
-  showListed({application: state.application, workspace: state.workspace, rows: state.batches});
+  showListed({application: state.application, workspace: state.workspace, proposal: state.proposal, rows: state.batches});
   renderSubmitErrors(state.submit_errors);
   renderPane(state, first);
 }

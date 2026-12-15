@@ -25,11 +25,19 @@ async function linkHome() {
   $('home').hidden = false;
 }
 
-// The application in the header, and the workspace and the application in the
-// browser tab, as the list of batches `listed` states them; blank if null.
+// The workspace in the header, or the application in a workspace without a
+// title, with its proposal and its number of batches; and the workspace and
+// the application in the browser tab: as the list of batches `listed` states
+// them; blank if null.
 function showNames(listed) {
-  const {application = '', workspace = ''} = listed ?? {};
-  if (application || !listed) $('title').textContent = application;
+  const {application = '', workspace = '', proposal = null, rows = []} = listed ?? {};
+  $('workspace').textContent = workspace || application;
+  $('workspace-line').hidden = !listed;
+  $('proposal').textContent = proposal ? `Proposal ${proposal}` : '';
+  $('proposal').hidden = !proposal;
+  const batches = rows.length === 1 ? '1 batch' : `${rows.length} batches`;
+  $('see-batches').textContent = rows.length === 1 ? 'See 1 batch' : `See all ${batches}`;
+  $('n-batches').textContent = batches;
   document.title = [workspace, application].filter(Boolean).join(' · ');
 }
 

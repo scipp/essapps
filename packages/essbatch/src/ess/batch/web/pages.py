@@ -123,12 +123,12 @@ class Pages:
         The seconds between two steps of Follow, for the timer of
         :func:`~.api.create_app`.
     title:
-        The title of the application.
+        The title of the application, shown in the browser tab.
     views:
         The views of results (:class:`~ess.apps.plotting.View`), by spec name.
         The first is the default.
     workspace:
-        The title of the workspace, shown in the browser tab and the Batches view.
+        The title of the workspace, shown in the header and the browser tab.
     writers:
         The writers by which a page downloads results, by spec name, in
         addition to :data:`~ess.apps.writers.SCIPP_HDF5` (:meth:`downloads`).
@@ -148,6 +148,8 @@ class Pages:
         :class:`~.errors.Rejected`, so every later request is rejected.
     last_step:
         The outcome of the last step of Follow on each batch, for its page.
+    proposal:
+        The proposal of the workspace, ``None`` for a local workspace.
     """
 
     def __init__(
@@ -165,12 +167,13 @@ class Pages:
         self.intake = intake
         self._summaries = {} if summaries is None else summaries
         self._writers = {} if writers is None else writers
+        proposal = intake.manager.client.proposal
+        self.proposal = None if proposal == _NO_PROPOSAL else proposal
         self.has_catalogue = catalogue is not None
         self.contact: Person | None = None
         if catalogue is not None:
             from ess.apps.scicat import principal_investigator  # needs the extra scicat
 
-            proposal = intake.manager.client.proposal
             self.contact = principal_investigator(catalogue, proposal)
         self.interval = interval
         self.title = title
@@ -328,7 +331,12 @@ class Pages:
                 )
                 for label in in_list_order(placed)
             ]
-            return Batches(application=self.title, workspace=self.workspace, rows=rows)
+            return Batches(
+                application=self.title,
+                workspace=self.workspace,
+                proposal=self.proposal,
+                rows=rows,
+            )
 
     def _made_from(self, label: str) -> dict[str, Any]:
         """The row source of the batch of ``label`` and the batches that it reads."""
@@ -438,11 +446,10 @@ class Pages:
         files table; ``None`` otherwise, or if the workspace has none.
         """
         source = None if name is None else self.intake.sources.get(name)
-        proposal = self.intake.manager.client.proposal
-        if source is None or proposal == _NO_PROPOSAL:
+        if source is None:
             return None
         reads_files = any(isinstance(r, FilesTable) for r in source.reads.values())
-        return proposal if reads_files else None
+        return self.proposal if reads_files else None
 
     def sources(self) -> list[SourceChoice]:
         """

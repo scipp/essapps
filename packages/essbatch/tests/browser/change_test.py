@@ -90,7 +90,7 @@ def test_a_click_on_the_batch_shown_opens_its_rows_and_back_returns_to_the_list(
     page.wait_for_selector('#view-rows')
 
 
-def test_the_browser_tab_names_the_workspace_and_the_batches_view_has_it_as_heading(
+def test_the_browser_tab_and_the_header_name_the_workspace(
     browser: Any, chain_pages: Pages
 ) -> None:
     named = Pages(
@@ -98,11 +98,8 @@ def test_the_browser_tab_names_the_workspace_and_the_batches_view_has_it_as_head
     )
 
     with chain_page(browser, named, 'again') as page:
-        tab = page.title()
-        page.click('[data-view=batches]')
-
-        assert page.inner_text('#view-batches h2') == 'Beamtime 42'
-        assert page.title() == tab == 'Beamtime 42 · Toy'
+        assert page.inner_text('#workspace') == 'Beamtime 42'
+        assert page.title() == 'Beamtime 42 · Toy'
 
 
 def test_the_page_without_a_batch_names_the_workspace(
@@ -115,7 +112,7 @@ def test_the_page_without_a_batch_names_the_workspace(
         page.goto(url)
         page.wait_for_selector('#new-batch:not([hidden])')
 
-        assert page.inner_text('#view-batches h2') == 'Beamtime 42'
+        assert page.inner_text('#workspace') == 'Beamtime 42'
         assert page.title() == 'Beamtime 42 · Toy'
         page.close()
     assert page.errors == []
@@ -138,14 +135,33 @@ def test_the_batches_view_hides_the_pane_and_the_files_menu_of_the_batch(
     assert page.is_visible('#files')
 
 
-def test_the_header_names_the_application_then_the_batch_shown_with_its_rows(
+def test_the_header_names_the_workspace_then_the_batch_shown_with_its_rows(
     demo_page: Any,
 ) -> None:
     demo_page.click('#batches a:text-is("I(Q)")')
 
     demo_page.wait_for_selector(f'{SHOWN}:text-is("I(Q)")')
-    assert demo_page.inner_text('#title') == 'I(Q) demo'
+    assert demo_page.inner_text('#workspace') == 'Demo'
     assert demo_page.inner_text('#network .shown .n') == '3'
+
+
+def test_the_workspace_in_the_header_leads_to_the_list_that_counts_its_batches(
+    demo_page: Any,
+) -> None:
+    lines = ['#see-batches', '#n-batches']
+    on_list = [demo_page.is_visible(s) for s in lines]
+    demo_page.click('#batches a:text-is("I(Q)")')
+    demo_page.wait_for_selector(f'{SHOWN}:text-is("I(Q)")')
+    on_rows = [demo_page.is_visible(s) for s in lines]
+
+    demo_page.click('[data-view=batches]')
+
+    demo_page.wait_for_selector('#view-batches:not([hidden])')
+    assert (on_list, on_rows) == ([False, True], [True, False])
+    assert demo_page.inner_text('#see-batches') == 'See all 3 batches'
+    assert demo_page.inner_text('#n-batches') == '3 batches'
+    # The demo's workspace is local: it has no proposal.
+    assert not demo_page.is_visible('#proposal')
 
 
 def test_a_long_title_of_the_batch_is_cut_in_the_header_and_whole_in_its_tooltip(
