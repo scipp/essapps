@@ -254,7 +254,7 @@ The axes of curves have the scales the view's author set, as the `type` of each 
 The header holds the link to the launch page (←), the workspace, the network of the batches (`static/network.js`), and the Files menu.
 The workspace states its title (`State.workspace`), or the application in a workspace without a title, and below it its proposal (`State.proposal`, none in a local workspace) and a link to the Batches view: `Proposal 336349 · See all 5 batches ›`.
 A click on it shows the Batches view, where the link reads `5 batches` and the workspace shows as pressed.
-It is drawn as a stack of three square cards in the colours of the pills of the network, since it stands for all the batches.
+It is drawn as a stack of three pills of the network, since it stands for all the batches.
 The browser tab shows the title of the workspace and the application, such as `Beamtime 42 · LoKI`, or the application alone in a workspace without a title.
 
 The network draws each batch that can be loaded as a pill in the column of its workflow (`State.network.columns`); the export batches share the column after all others (`State.network.export_column`).
