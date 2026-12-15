@@ -49,15 +49,9 @@ from pydantic import BaseModel
 
 from ess.apps.errors import FieldError, SubmitError, error_text
 from ess.apps.fields import UNSET, Field, Fields
-from ess.apps.plotting import (
-    RecordOutputs,
-    Table,
-    TableValue,
-    View,
-    column,
-    evaluate,
-)
+from ess.apps.plotting import RecordOutputs, Values, View, evaluate
 from ess.apps.records import Status
+from ess.apps.texts import PlainValue, column
 from ess.spec import WorkflowSpec
 
 from .. import frames, plots
@@ -78,9 +72,9 @@ from ..table import (
     as_request,
     cell_of,
     plain_outputs,
+    plain_value,
     read_table,
     row_names,
-    table_value,
     write_table,
 )
 from ..templates import checked_settings, load_template, settings_text
@@ -131,18 +125,17 @@ def _rows(n: int) -> str:
 
 def _outputs_view(spec: WorkflowSpec[Any, Any]) -> View:
     """
-    The view of the results of a spec without views: a table of the plain
-    outputs that a result has, lists included, such as the files that an
-    export wrote.
+    The view of the results of a spec without views: the plain outputs that a
+    result has, lists included, such as the files that an export wrote.
     """
     fields = spec.outputs.model_fields
     names = plain_outputs(spec, lists=True)
 
-    def outputs(given: RecordOutputs) -> Table:
+    def outputs(given: RecordOutputs) -> Values:
         values = {fields[n].title or n: getattr(given, n) for n in names}
-        return Table({t: table_value(v) for t, v in values.items() if v is not None})
+        return Values({t: plain_value(v) for t, v in values.items() if v is not None})
 
-    return View(title='Outputs', function=outputs, returns=Table)
+    return View(title='Outputs', function=outputs, returns=Values)
 
 
 def _locked[**P, T](method: Callable[P, T]) -> Callable[P, T]:
@@ -202,7 +195,7 @@ class Page:
         self._submit_errors: list[FieldError] = []
         # The plain outputs of each completed record, read once, by record
         # ID: a record does not change once completed.
-        self._outputs: dict[str, dict[str, TableValue]] = {}
+        self._outputs: dict[str, dict[str, PlainValue]] = {}
         self.revision = 1
         self.start = uuid.uuid4().hex[:8]
         # What :meth:`_live` returned at the last change of the revision.
@@ -469,7 +462,7 @@ class Page:
                 Download(name=w.name, title=w.title, description=w.description)
                 for w in self.pages.downloads(batch.spec)
             ],
-            views=[v.title for v in self.pages.views.get(batch.spec.name, ())],
+            views=[v.title for v in self._views()],
             notice=notice,
         )
 
@@ -479,7 +472,7 @@ class Page:
         """
         The title of the column of each plain output ``names``, with the unit
         that its values share, and the text of each row that has a value, by
-        key (:func:`~ess.apps.plotting.column`).
+        key (:func:`~ess.apps.texts.column`).
         """
         if not names:
             return {}
@@ -494,7 +487,7 @@ class Page:
             columns[n] = (title, dict(zip(keys, texts, strict=True)))
         return columns
 
-    def _output_values(self, state: RowState) -> dict[str, TableValue]:
+    def _output_values(self, state: RowState) -> dict[str, PlainValue]:
         """
         The plain outputs (:func:`~..table.plain_outputs`) of the result of a
         row, by name; none unless the result completed and is not cleared.
@@ -994,6 +987,11 @@ class Page:
 
     # The result
 
+    def _views(self) -> Sequence[View]:
+        """The views of the batch's spec, or the view "Outputs" if it has none."""
+        spec = self.batch.spec
+        return self.pages.views.get(spec.name) or [_outputs_view(spec)]
+
     @_locked
     def plot(self, keys: Sequence[str], title: str | None = None) -> Plot:
         """
@@ -1004,13 +1002,11 @@ class Page:
         A view of a kind that overlays, such as
         :class:`~ess.apps.plotting.Curve`, draws every result chosen. Any other
         view draws one result: the first of the rows ``keys``, or the newest if
-        none is given. A spec without views has the view "Outputs", a table of
-        its plain outputs. Raises :class:`~.errors.Rejected` if the spec has no
+        none is given. Raises :class:`~.errors.Rejected` if the spec has no
         view ``title``.
         """
         batch = self.batch
-        views = self.pages.views.get(batch.spec.name) or [_outputs_view(batch.spec)]
-        shown_as = next((v for v in views if title in (None, v.title)), None)
+        shown_as = next((v for v in self._views() if title in (None, v.title)), None)
         if shown_as is None:
             raise Rejected(f'There is no view {title}.')
         table = batch.table()
@@ -1046,8 +1042,7 @@ class Page:
             if len(chosen) > 1:
                 note = f'{note} This view shows one row at a time.'
             chosen = [one]
-        figures: list[dict[str, Any]] = []
-        tabled: plots.Tabled | None = None
+        texts: dict[str, str] = {}
         try:
             shown = [
                 Shown(
@@ -1060,23 +1055,23 @@ class Page:
                 for s in chosen
                 if s.record is not None
             ]
-            if shown_as.returns is Table:
-                tabled, colors = plots.tabled(shown)
+            if isinstance(value := shown[0].value, Values):
+                figures, colors, texts = [], {}, value.texts()
             else:
                 figures, colors = plots.drawn(shown)
         except Exception as error:  # a view is code of the application
             return Plot(figures=[], note=f'Cannot draw: {error_text(error)}')
-        if tabled is not None and not tabled.cells:
-            return Plot(figures=[], note='No output to show.')
+        if shown_as.returns is Values and not texts:
+            return Plot(figures=[], note=f'{shown[0].name} has no output to show.')
         row = None if shown_as.returns.overlay else shown[0].key
         kind = shown_as.returns.__name__
         return Plot(
             figures=figures,
-            table=tabled,
             note=note,
             kind=kind,
             colors=colors,
             row=row,
+            values=list(texts.items()),
         )
 
     # Files

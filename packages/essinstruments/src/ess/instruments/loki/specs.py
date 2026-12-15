@@ -51,6 +51,7 @@ from ess.spec import (
     WorkflowSpec,
 )
 from ess.spec.parameters import QEdges, WavelengthEdges
+from ess.spec.scipp_types import ScalarVariable
 
 DirectBeamFile = Annotated[Path, File(kind='calibration', role='direct_beam')]
 """The type of a file field for the direct-beam functions of the banks."""
@@ -162,22 +163,21 @@ class RunInfo(BaseModel, arbitrary_types_allowed=True):
     field is None if the file lacks it or cannot state it.
     """
 
-    start_time: sc.Variable | None = Field(default=None, title='Start time')
-    end_time: sc.Variable | None = Field(default=None, title='End time')
-    sample: str | None = Field(default=None, title='Sample')
-    carriage_position: sc.Variable | None = Field(
+    start_time: ScalarVariable | None = Field(default=None, title='Start time')
+    end_time: ScalarVariable | None = Field(default=None, title='End time')
+    carriage_position: ScalarVariable | None = Field(
         default=None,
         title='Detector carriage',
         description='The last position of the detector carriage that the log of '
         'the run holds.',
     )
-    temperature_min: sc.Variable | None = Field(
+    temperature_min: ScalarVariable | None = Field(
         default=None,
         title='Sample temperature min',
         description='The lowest of the values that the log of the temperature of '
         'the sample holds, which include the value at the start of the run.',
     )
-    temperature_max: sc.Variable | None = Field(
+    temperature_max: ScalarVariable | None = Field(
         default=None,
         title='Sample temperature max',
         description='The highest of the values that the log of the temperature of '

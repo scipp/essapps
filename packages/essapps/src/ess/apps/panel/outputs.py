@@ -18,8 +18,8 @@ import panel as pn
 import plopp as pp
 from pydantic.fields import FieldInfo
 
-from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status, plotting
-from ess.apps.plotting import Views, evaluate, slider_dims
+from ess.apps import ArrayInfo, Client, Listing, NotReadable, Record, Status
+from ess.apps.plotting import Values, Views, evaluate, slider_dims
 from ess.apps.protocol import Selection
 from ess.apps.selection import selected
 from ess.spec import field_types
@@ -53,8 +53,9 @@ class Outputs:
     views:
         The views of the records of each spec (:data:`~ess.apps.plotting.Views`),
         offered for a record of a bound spec, and drawn with
-        :func:`~.figures.figure`, a :class:`~ess.apps.plotting.Table` as a
-        table. Raises ``ValueError`` if one is titled "Plot" or "Provenance".
+        :func:`~.figures.figure`, :class:`~ess.apps.plotting.Values` as a
+        table of their text. Raises ``ValueError`` if one is titled "Plot" or
+        "Provenance".
     """
 
     def __init__(
@@ -207,8 +208,8 @@ class Outputs:
             view = self._views[record.spec.name][title]
             model = self._listing.specs[record.id].outputs
             shown = evaluate(view, self._client, record, model)
-            if isinstance(shown, plotting.Table):
-                return _table_pane(shown)
+            if isinstance(shown, Values):
+                return _values_pane(shown)
             return _figure_pane(figure(shown))
         except Exception as error:  # a view is code of the application
             return pn.pane.Markdown(
@@ -390,10 +391,10 @@ def _figure_pane(drawn: Drawn) -> Any:
     )
 
 
-def _table_pane(table: plotting.Table) -> Any:
-    """A Panel pane of ``table``: a row per label, with the text of its value."""
-    texts = plotting.table_texts([table])
-    frame = pd.DataFrame({'': [t for (t,) in texts.values()]}, index=list(texts))
+def _values_pane(values: Values) -> Any:
+    """A Panel pane of ``values``: a row per label, with the text of its value."""
+    texts = values.texts()
+    frame = pd.DataFrame({'': list(texts.values())}, index=list(texts))
     return pn.pane.DataFrame(frame, header=False)
 
 

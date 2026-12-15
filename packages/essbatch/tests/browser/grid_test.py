@@ -384,7 +384,7 @@ def test_the_choice_of_the_view_offers_the_views_of_the_batch_shown(
     to_batch(page, 'Plain')
 
     assert staged == ['Total', 'By label', 'Image', 'Banks']
-    assert options.count() == 0
+    assert options.all_inner_texts() == ['Outputs']
 
 
 def test_a_toggle_of_a_scale_applies_to_the_view_shown_and_stays_at_a_reload(

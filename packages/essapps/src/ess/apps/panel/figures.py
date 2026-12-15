@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 The kinds of :mod:`ess.apps.plotting` as figures of plopp, which the app shows
-for the views of a record. A :class:`~ess.apps.plotting.Table` is no figure:
-the app shows it as a table. A notebook draws a view as the app does, and shows
+for the views of a record. :class:`~ess.apps.plotting.Values` have no figure:
+the app shows their text. A notebook draws a view as the app does, and shows
 the figure that a cell returns::
 
     figure(evaluate(view, client, record, spec.outputs))
@@ -21,7 +21,7 @@ from matplotlib import patheffects
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ess.apps.plotting import Curve, Curves, Image, Images, Kind, Table
+from ess.apps.plotting import Curve, Curves, Image, Images, Kind, Values
 
 COLUMNS = 3
 """The number of images of :class:`~ess.apps.plotting.Images` in a row."""
@@ -51,7 +51,7 @@ def figure(shown: Kind) -> Drawn:
     has one colour in all images.
 
     Raises ``ValueError`` for a curve that is not 1-D, an image that is not 2-D,
-    and no curves or images, and ``TypeError`` for a ``Table``.
+    and no curves or images, and ``TypeError`` for ``Values``.
     """
     match shown:
         case Curve() | Curves():
@@ -62,10 +62,8 @@ def figure(shown: Kind) -> Drawn:
             return drawn
         case Images():
             return _tiled(shown.images)
-        case Table():
-            raise TypeError(
-                'a Table is no figure: ess.apps.plotting.table_texts gives its text'
-            )
+        case Values():
+            raise TypeError('Values have no figure: Values.texts returns their text')
     assert_never(shown)
 
 

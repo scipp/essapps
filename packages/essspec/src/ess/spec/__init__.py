@@ -6,8 +6,9 @@ Specs of workflows, and the bindings that compute a spec's requests.
 ``packages/essspec/docs/params.md`` is the guide to writing a spec, and
 ``packages/essspec/docs/bindings.md`` to writing a binding.
 
-The package does not import :mod:`~.conversions` (needs scipp),
-:mod:`~.pipeline` (needs sciline) and :mod:`~.testing`. Import them directly.
+The package does not import :mod:`~.conversions` and :mod:`~.scipp_types`
+(need scipp), :mod:`~.pipeline` (needs sciline) and :mod:`~.testing`. Import
+them directly.
 """
 
 from ._workflow_spec import NoParams, SerializedWorkflowSpec, WorkflowSpec

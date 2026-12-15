@@ -849,14 +849,14 @@ def test_a_view_that_fails_shows_why_as_text(client: Client, file: FileRef) -> N
     assert 'RuntimeError: no plot today' in text.object
 
 
-def test_a_table_view_shows_a_row_per_label(client: Client, file: FileRef) -> None:
-    def sizes(out: CurveOutputs) -> plotting.Table:
+def test_a_values_view_shows_a_row_per_label(client: Client, file: FileRef) -> None:
+    def sizes(out: CurveOutputs) -> plotting.Values:
         total = out.curve.total * sc.scalar(1.0, unit='counts')
-        return plotting.Table({'Total': total, 'Bins': out.curve.bins})
+        return plotting.Values({'Total': total, 'Bins': out.curve.bins})
 
     curve = client.submit(CURVE, params={'run': file})
     client.wait(curve)
-    view = plotting.View(title='Sizes', function=sizes, returns=plotting.Table)
+    view = plotting.View(title='Sizes', function=sizes, returns=plotting.Values)
     outputs = Outputs(client, Listing(client), views={CURVE.name: [view]})
     outputs.select(curve, 'curve')
 

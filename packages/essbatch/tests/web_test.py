@@ -49,7 +49,7 @@ from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client, Record, local
 from ess.apps.folder import open_folder
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Table, View
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values, View
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -60,6 +60,7 @@ from ess.spec import (
     WorkflowSpec,
     function_binding,
 )
+from ess.spec.scipp_types import ScalarVariable
 
 from . import toys
 from .toys import (
@@ -122,8 +123,8 @@ def total_by_bank(outputs: Outputs) -> Images:
     return Images({'front': image, 'rear': replace(image, markers=[])})
 
 
-def total_in_counts(outputs: Outputs) -> Table:
-    return Table({'Total': sc.scalar(outputs.total, unit='counts')})
+def total_in_counts(outputs: Outputs) -> Values:
+    return Values({'Total': sc.scalar(outputs.total, unit='counts')})
 
 
 VIEWS = {
@@ -132,7 +133,7 @@ VIEWS = {
         View(title='Total and twice', function=total_and_twice, returns=Curves),
         View(title='Image', function=total_on_image, returns=Image),
         View(title='Banks', function=total_by_bank, returns=Images),
-        View(title='Totals', function=total_in_counts, returns=Table),
+        View(title='Totals', function=total_in_counts, returns=Values),
     ]
 }
 
@@ -1306,8 +1307,8 @@ def test_a_table_downloaded_with_its_outputs_loads_back_unchanged(
 
 
 class RunInfo(BaseModel, arbitrary_types_allowed=True):
-    start: sc.Variable = Field(title='Start time')
-    position: sc.Variable = Field(title='Carriage position')
+    start: ScalarVariable = Field(title='Start time')
+    position: ScalarVariable = Field(title='Carriage position')
 
 
 INFO = WorkflowSpec(
@@ -1348,8 +1349,8 @@ def test_a_scalar_variable_output_is_a_column_titled_with_its_unit(
         'Carriage position [mm]',
     ]
     assert [r['outputs'] for r in shown['rows']] == [
-        {'start': '2026-11-30T10:02:11', 'position': '2.12346'},
-        {'start': '2026-11-30T10:02:11', 'position': '3.12346'},
+        {'start': '2026-11-30 10:02:11 UTC', 'position': '2.12346'},
+        {'start': '2026-11-30 10:02:11 UTC', 'position': '3.12346'},
     ]
 
 
@@ -1773,23 +1774,19 @@ def test_an_images_view_draws_one_row_as_a_figure_per_image_by_label(
     assert [t['type'] for t in rear['data']] == ['heatmap']
 
 
-def test_a_table_view_shows_the_rows_chosen_in_one_table_with_a_column_per_row(
+def test_a_values_view_shows_one_row_with_the_unit_in_the_label(
     http: TestClient, client: Client
 ) -> None:
     reduced(http, client)
-    thickness(http, ['1'], 3)
 
     plot = http.post('/api/plot', json={'keys': ['2', '1'], 'view': 'Totals'}).json()
 
-    assert plot['table']['columns'] == [
-        {'key': '1', 'name': 'water', 'outdated': True},
-        {'key': '2', 'name': 'sds', 'outdated': False},
-    ]
-    assert plot['table']['cells'] == {'Total [counts]': ['1', '2']}
-    assert plot['colors'] == {'1': plots.PALETTE[0], '2': plots.PALETTE[1]}
+    assert plot['row'] == '1'
+    assert plot['figures'] == []
+    assert plot['values'] == [['Total [counts]', '1']]
 
 
-def test_with_no_views_of_its_spec_the_result_is_a_table_of_its_plain_outputs(
+def test_with_no_views_of_its_spec_the_result_shows_the_plain_outputs_of_the_newest(
     intake: Intake, label: str, client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
@@ -1800,9 +1797,9 @@ def test_with_no_views_of_its_spec_the_result_is_a_table_of_its_plain_outputs(
 
     plot = page.post('/api/plot', json={}).json()
 
-    assert state(page)['views'] == []
-    assert plot['figures'] == []
-    assert plot['table']['cells'] == {'total': ['1', '2']}
+    assert state(page)['views'] == ['Outputs']
+    assert plot['row'] == state(page)['rows'][-1]['key']
+    assert plot['values'] == [['total', '2']]
 
 
 def test_with_no_row_chosen_the_plot_draws_the_newest_12_results(

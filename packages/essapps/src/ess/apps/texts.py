@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+"""
+Plain values as text, the same in every GUI and in table files: a value of
+:class:`~ess.apps.plotting.Values`, and a column of plain outputs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+import numpy as np
+import scipp as sc
+
+type PlainValue = str | int | float | bool | sc.Variable | None
+"""A value that shows as text. A ``Variable`` is a scalar."""
+
+
+def text(value: PlainValue, *, unit: bool = True, digits: int | None = 6) -> str:
+    """
+    ``value`` as text, with the unit of a ``Variable`` unless ``unit`` is false::
+
+        text(sc.scalar(5000.0, unit='mm'))                   # '5000 mm'
+        text(sc.datetime('2026-11-30T10:02:11', unit='ns'))  # '2026-11-30 10:02:11 UTC'
+        text(0.1 + 0.2)                                      # '0.3'
+        text(None)                                           # ''
+
+    A float has ``digits`` significant digits, or all with ``digits=None``, as
+    a file needs. A datetime of scipp carries no time zone. It is shown as UTC,
+    since ESS files state times in UTC.
+    """
+    if isinstance(value, sc.Variable):
+        if value.dtype == sc.DType.datetime64:
+            return _datetime(value.value)
+        shown = text(value.value, digits=digits)
+        return f'{shown} {_unit(value)}' if unit and _unit(value) else shown
+    if value is None:
+        return ''
+    if isinstance(value, float | np.floating) and digits is not None:
+        return f'{value:.{digits}g}'
+    return str(value)
+
+
+def _datetime(value: np.datetime64) -> str:
+    """``value`` in UTC, without the zeros that end its fraction of a second."""
+    shown = np.datetime_as_string(value).replace('T', ' ')
+    if '.' in shown:
+        shown = shown.rstrip('0').rstrip('.')
+    return f'{shown} UTC'
+
+
+def _unit(value: PlainValue) -> str:
+    """The unit of a ``Variable`` to show: none for a datetime or dimensionless."""
+    if not isinstance(value, sc.Variable) or value.dtype == sc.DType.datetime64:
+        return ''
+    return '' if value.unit in (None, sc.units.dimensionless) else str(value.unit)
+
+
+def column(label: str, values: Sequence[PlainValue]) -> tuple[str, list[str]]:
+    """
+    ``label`` with the unit that ``values`` share, and the text of each value
+    (:func:`text`) without that unit::
+
+        column('Position', [sc.scalar(5.0, unit='m'), None])
+        # ('Position [m]', ['5', ''])
+
+    If the units differ, the label has none and each text has its own, so that
+    no value shows in a unit it lacks. ``None`` has no unit.
+    """
+    units = {_unit(v) for v in values if v is not None}
+    if len(units) > 1:
+        return label, [text(v) for v in values]
+    shared = units.pop() if units else ''
+    return f'{label} [{shared}]' if shared else label, [
+        text(v, unit=False) for v in values
+    ]

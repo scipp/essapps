@@ -13,7 +13,6 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, model_validator
 
 from ..export import ExportMethod
-from ..plots import Tabled
 from ..workflow_map import BatchChoice, Param
 
 
@@ -464,12 +463,13 @@ class Plot(BaseModel):
     (:mod:`ess.apps.plotting`), such as ``Image``.
 
     ``colors`` maps each name in the legend to its colour. That is the key of
-    its row, for a view that draws a curve per row or a ``Table``. A view that
-    draws one row sets ``row`` to the key of that row, and names each curve, or
-    each marker of an image, by its label.
+    its row, for a view that draws a curve per row. A view that draws one row
+    sets ``row`` to the key of that row, and names each curve, or each marker
+    of an image, by its label.
 
-    ``table`` holds the tables of a view of kind ``Table``, as one table with a
-    column per row (:func:`~ess.batch.plots.tabled`).
+    ``values`` are the label and the text of each value of a view of kind
+    ``Values`` (:meth:`~ess.apps.plotting.Values.texts`), such as the files
+    that an export wrote.
     """
 
     figures: list[dict[str, Any]]
@@ -477,7 +477,7 @@ class Plot(BaseModel):
     kind: str | None = None
     colors: dict[str, str] = {}
     row: str | None = None
-    table: Tabled | None = None
+    values: list[tuple[str, str]] = []
 
 
 # Requests

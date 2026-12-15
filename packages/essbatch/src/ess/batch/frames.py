@@ -22,13 +22,13 @@ from collections.abc import Callable, Mapping, Sequence
 import pandas as pd
 
 from ess.apps.client import Client
-from ess.apps.plotting import TableValue, text
 from ess.apps.records import Record, Status, Template
+from ess.apps.texts import PlainValue, text
 from ess.spec.refs import loc_text
 
 from .reduction import Batch, record_name, stored_title
 from .state import RowState, Which, to_reduce
-from .table import RESULT, plain_outputs, table_value
+from .table import RESULT, plain_outputs, plain_value
 from .templates import checked_settings
 
 
@@ -150,8 +150,8 @@ def with_results(
     The rows of ``keys`` of the batch table, or all rows, with the columns of
     :data:`RESULT` set from ``states``, then a column per plain output of the
     spec (:func:`~.table.plain_outputs`), except one named like a column of
-    :data:`RESULT`. A cell of an output of type ``Variable`` holds its unit,
-    as ``5000.0 mm``, and a float has all its digits. The column has the name
+    :data:`RESULT`. A cell of a ``ScalarVariable`` output holds its unit, as
+    ``5000.0 mm``, and a float has all its digits. The column has the name
     of the output, which :func:`~.table.read_table` drops.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
@@ -193,13 +193,13 @@ def with_results(
 
 def output_values(
     client: Client, record: Record, names: Sequence[str]
-) -> dict[str, TableValue]:
+) -> dict[str, PlainValue]:
     """
     The plain outputs ``names`` that the completed ``record`` returned, by
-    name, each as :func:`~.table.table_value`.
+    name, each as :func:`~.table.plain_value`.
     """
     readable = client.readable([record])[0]
-    return {n: table_value(client.output(record, n)) for n in names if n in readable}
+    return {n: plain_value(client.output(record, n)) for n in names if n in readable}
 
 
 def newer_text(state: RowState, title: Callable[[str], str]) -> str:

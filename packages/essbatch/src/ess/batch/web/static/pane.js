@@ -47,7 +47,7 @@ function wirePane(page) {
 // `first` state of a batch drops what the pane holds of the batch before.
 function renderPane(state, first = false) {
   if (first) {
-    legend = {colors: {}, row: null, table: false};
+    legend = {colors: {}, row: null};
     $('batch-problem').textContent = '';
   }
   renderSettings(state);
@@ -200,7 +200,7 @@ function renderDraft(bar, changed, said) {
 // The result
 
 let plotted = null; // what the plots show, as JSON, to fetch them again only on a change
-let legend = {colors: {}, row: null, table: false}; // the colours of the curves drawn, as `api/plot` answers
+let legend = {colors: {}, row: null}; // the colours of the curves drawn, as `api/plot` answers
 
 const PLOT_LAYOUT = {
   margin: {l: 64, r: 12, t: 8, b: 44},
@@ -288,26 +288,26 @@ async function renderPlot() {
   plotted = what;
   const answer = await request('plot', {body: {keys: view.selected, view: shown}, kind: 'plot'});
   if (!answer) return;
-  const {figures, note, kind, colors, row, table} = answer;
+  const {figures, note, kind, colors, row, values} = answer;
   const [first] = figures;
   // An image keeps its axes: the toggles of the scales are of curves.
   const curves = !['Image', 'Images'].includes(kind);
-  // The header of a table names its rows, so a table has no legend.
-  legend = {colors, row, table: Boolean(table)};
+  legend = {colors, row};
   renderLegend();
-  const quantity = first?.layout?.meta?.quantity ?? 'Result';
+  // Values have no figure that states a quantity: the view's title does.
+  const quantity = first?.layout?.meta?.quantity ?? (values.length ? shown : 'Result');
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
-  // A table of one row is titled by the row's name, as its column is.
-  const alone = table?.columns.length === 1 ? table.columns[0].name : null;
   $('plot-title').textContent = one
     ? `${quantity} of ${one.name}`
-    : alone ?? (n ? `${quantity} of the ${count(n)} selected` : `${quantity} of the rows done`);
-  if (!first && !table) $('plot-title').textContent = 'Results';
-  renderTable(table, colors);
+    : n
+      ? `${quantity} of the ${count(n)} selected`
+      : `${quantity} of the rows done`;
+  if (!first && !values.length) $('plot-title').textContent = 'Results';
+  renderValues(values);
   document.querySelector('.axes').hidden = !first || !curves;
-  $('plot-note').textContent = first || table ? note : '';
-  $('plot-empty').hidden = Boolean(first || table);
+  $('plot-note').textContent = first || values.length ? note : '';
+  $('plot-empty').hidden = Boolean(first) || values.length > 0;
   $('plot').hidden = !first;
   if (!first) {
     $('plot-empty').textContent = note;
@@ -329,44 +329,27 @@ async function renderPlot() {
   }));
 }
 
-// The colour of a row or a label in the legend, dashed if outdated, dotted if
-// it has none.
-const swatch = (color, dashed) =>
-  h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
-
-// A view of kind Table: a row per label, and a column per row of the batch,
-// headed by its name with the colour of the row. An outdated row is dimmed,
-// as its curve is. A list shows a line per item, such as the files that an
-// export wrote.
-function renderTable(table, colors) {
-  const box = $('plot-table');
-  box.hidden = !table;
-  if (!table) {
-    box.replaceChildren();
-    return;
-  }
-  const dimmed = (column) => (column.outdated ? 'outdated' : null);
-  const head = h(
-    'tr',
-    {},
-    h('th'),
-    table.columns.map((c) => h('th', {class: dimmed(c), title: c.name}, swatch(colors[c.key], c.outdated), h('span', {text: c.name}))),
+// A view of kind Values: a term per label, a line per item of a list, such as
+// the files that an export wrote.
+function renderValues(values) {
+  const list = $('plot-values');
+  list.hidden = !values.length;
+  list.replaceChildren(
+    ...values.flatMap(([label, text]) => [
+      h('dt', {text: label}),
+      h('dd', {}, ...text.split('\n').map((line) => h('div', {text: line}))),
+    ]),
   );
-  const body = Object.entries(table.cells).map(([label, texts]) =>
-    h('tr', {}, h('th', {scope: 'row', text: label}), texts.map((text, i) => h('td', {class: dimmed(table.columns[i]), text}))),
-  );
-  box.replaceChildren(h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
 }
 
 // The legend. For a view that draws a curve per row: a line per row, with the
 // colour of its curve, dashed if outdated, and its status unless done. For a
 // view that draws one row: that row with its status, then a line per label
-// with the colour of its curve, or of its marker on the images. For a table:
-// no line, as its header names its rows. Above it, a
+// with the colour of its curve, or of its marker on the images. Above it, a
 // count per status, with the reason if all its rows share it. For `settings
 // changed`, that is the settings that changed, since the full reason is long.
 function renderLegend() {
-  const {colors, row: one, table} = legend;
+  const {colors, row: one} = legend;
   const shown = one !== null
     ? view.state.rows.filter((row) => row.key === one)
     : view.selected.length
@@ -381,9 +364,11 @@ function renderLegend() {
       return h('span', {text});
     }),
   );
+  const swatch = (color, dashed) =>
+    h('span', {class: `swatch${color ? (dashed ? ' dashed' : '') : ' none'}`, style: color ? `--color: ${color}` : null});
   const outdated = (row) => row.result === 'outdated';
   $('legend').replaceChildren(
-    ...(table ? [] : shown).map((row) =>
+    ...shown.map((row) =>
       h(
         'li',
         {title: [row.name, row.reason].filter(Boolean).join(': ')},
@@ -392,7 +377,7 @@ function renderLegend() {
         row.status !== 'done' && h('span', {class: `pill ${statusClass(row.status)}`, text: row.status}),
       ),
     ),
-    ...(table || one === null || !shown.length
+    ...(one === null || !shown.length
       ? []
       : Object.entries(colors).map(([label, color]) =>
           h('li', {title: label}, swatch(color, outdated(shown[0])), h('span', {class: 'name', text: label})),

@@ -27,7 +27,6 @@ from ess.instruments.loki.views import VIEWS
 from fastapi.testclient import TestClient
 
 from ess.apps.folder import write_files_table
-from ess.apps.plotting import table_texts
 
 START = 1_700_000_000_000_000_000
 """The time of the first pulse, in ns since the epoch."""
@@ -129,11 +128,11 @@ def test_the_summary_reads_no_event(tmp_path: Path) -> None:
     assert by_bank.values.tolist() == [1e10]
 
 
-def run_info(run: Path) -> dict[str, list[str]]:
+def run_info(run: Path) -> dict[str, str]:
     """The view "Run info" of the summary of ``run``, as text."""
     outputs = run_summary_binding.compute(RunSummaryParams(run=run))
     (view,) = (v for v in VIEWS[RUN_SUMMARY.name] if v.title == 'Run info')
-    return table_texts([view.function(outputs)])
+    return view.function(outputs).texts()
 
 
 def test_the_run_info_is_what_the_file_states_about_the_run(tmp_path: Path) -> None:
@@ -141,7 +140,6 @@ def test_the_run_info_is_what_the_file_states_about_the_run(tmp_path: Path) -> N
     with h5py.File(run, 'a') as f:
         f['entry/start_time'] = '2026-11-16T07:00:47.952Z'
         f['entry/end_time'] = '2026-11-16T07:07:22Z'
-        f['entry/sample/name'] = 'Sample2'
         carriage = f.create_dataset(
             'entry/instrument/detector_carriage/value/value', data=[8000.0, 5000.0]
         )
@@ -152,12 +150,11 @@ def test_the_run_info_is_what_the_file_states_about_the_run(tmp_path: Path) -> N
         temperature.attrs['units'] = 'K'
 
     assert run_info(run) == {
-        'Start time': ['2026-11-16T07:00:47.952'],
-        'End time': ['2026-11-16T07:07:22'],
-        'Sample': ['Sample2'],
-        'Detector carriage [mm]': ['5000'],
-        'Sample temperature min [K]': ['290.5'],
-        'Sample temperature max [K]': ['296.25'],
+        'Start time': '2026-11-16 07:00:47.952 UTC',
+        'End time': '2026-11-16 07:07:22 UTC',
+        'Detector carriage [mm]': '5000',
+        'Sample temperature min [K]': '290.5',
+        'Sample temperature max [K]': '296.25',
     }
 
 
@@ -168,7 +165,7 @@ def test_the_run_info_of_a_file_that_states_nothing_of_the_run_is_empty(
     with h5py.File(run, 'a') as f:
         f.create_dataset('entry/sample/temperature/value', shape=(0,), dtype=float)
 
-    assert all(texts == [''] for texts in run_info(run).values())
+    assert all(text == '' for text in run_info(run).values())
 
 
 CARRIAGE = 'entry/instrument/detector_carriage/value/value'
@@ -193,15 +190,13 @@ def test_a_field_that_the_file_cannot_state_is_empty(
 ) -> None:
     run = write_run(tmp_path / 'run.hdf', {0: [1]})
     with h5py.File(run, 'a') as f:
-        f['entry/sample/name'] = 'Sample2'
         dataset = f.create_dataset(path, data=data)
         if units is not None:
             dataset.attrs['units'] = units
 
     info = run_info(run)
 
-    assert info['Sample'] == ['Sample2']
-    assert all(info[field] == [''] for field in fields)
+    assert all(info[field] == '' for field in fields)
 
 
 def test_the_run_info_skips_nan_in_a_log(tmp_path: Path) -> None:
@@ -213,20 +208,19 @@ def test_the_run_info_skips_nan_in_a_log(tmp_path: Path) -> None:
 
     info = run_info(run)
 
-    assert info['Detector carriage [mm]'] == ['8000']
-    assert info['Sample temperature min [K]'] == ['290.5']
-    assert info['Sample temperature max [K]'] == ['296.25']
+    assert info['Detector carriage [mm]'] == '8000'
+    assert info['Sample temperature min [K]'] == '290.5'
+    assert info['Sample temperature max [K]'] == '296.25'
 
 
 @pytest.mark.real_data
 def test_the_run_info_of_a_raw_file_of_loki(coda_file: Path) -> None:
     assert run_info(coda_file) == {
-        'Start time': ['2026-11-16T07:00:47.952'],
-        'End time': ['2026-11-16T07:07:22.27'],
-        'Sample': ['Sample2'],
-        'Detector carriage [mm]': ['0'],
-        'Sample temperature min [K]': ['2.07798'],
-        'Sample temperature max [K]': ['10.0482'],
+        'Start time': '2026-11-16 07:00:47.952 UTC',
+        'End time': '2026-11-16 07:07:22.27 UTC',
+        'Detector carriage [mm]': '0',
+        'Sample temperature min [K]': '2.07798',
+        'Sample temperature max [K]': '10.0482',
     }
 
 
@@ -291,7 +285,7 @@ def test_a_file_without_an_entry_is_refused(tmp_path: Path) -> None:
         summary(run)
 
 
-def test_the_batch_runs_of_a_new_workspace_shows_the_info_and_events_of_each_run(
+def test_the_batch_runs_shows_the_info_of_the_newest_run_and_the_events_of_each(
     tmp_path: Path,
 ) -> None:
     header = WorkspaceHeader(Header('Runs'))
@@ -320,8 +314,15 @@ def test_the_batch_runs_of_a_new_workspace_shows_the_info_and_events_of_each_run
         }
 
     assert [r['status'] for r in state['rows']] == ['done', 'done']
-    info = drawn.pop('Run info')['table']
-    assert [c['name'] for c in info['columns']] == ['1', '2']
+    info = drawn.pop('Run info')
+    assert info['row'] == state['rows'][-1]['key']
+    assert [label for label, _ in info['values']] == [
+        'Start time',
+        'End time',
+        'Detector carriage',
+        'Sample temperature min',
+        'Sample temperature max',
+    ]
     for plot in drawn.values():
         (figure,) = plot['figures']
         assert [curve['name'] for curve in figure['data']] == ['1', '2']

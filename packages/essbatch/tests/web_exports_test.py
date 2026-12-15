@@ -437,12 +437,12 @@ def test_the_result_of_a_row_of_a_files_export_lists_its_folder_and_files(
 
     plot = page.post('/api/plot', json={'keys': [key]}).json()
 
+    assert plot['row'] == key
     assert plot['figures'] == []
-    assert [c['key'] for c in plot['table']['columns']] == [key]
-    cells = plot['table']['cells']
-    assert list(cells) == ['Folder', 'Files']
-    assert cells['Folder'][0].endswith(key)
-    assert '_record.json' in cells['Files'][0].split('\n')
+    values = dict(plot['values'])
+    assert list(values) == ['Folder', 'Files']
+    assert values['Folder'].endswith(key)
+    assert '_record.json' in values['Files'].split('\n')
 
 
 def test_a_spec_with_a_plain_output_has_a_column_of_it_in_the_table_file(

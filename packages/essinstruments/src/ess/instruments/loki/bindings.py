@@ -463,7 +463,6 @@ def _run_info(entry: h5py.Group) -> RunInfo:
     return RunInfo(
         start_time=_time(entry, 'start_time'),
         end_time=_time(entry, 'end_time'),
-        sample=_text(entry, 'sample/name'),
         carriage_position=None if carriage is None else carriage[-1],
         temperature_min=None if temperature is None else temperature.min(),
         temperature_max=None if temperature is None else temperature.max(),

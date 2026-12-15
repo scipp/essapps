@@ -14,20 +14,10 @@ from pydantic import BaseModel, Field
 
 from ess.apps import Client, NotReadable, Record, Request, SpecId, local
 from ess.apps.folder import open_folder
-from ess.apps.plotting import (
-    Curve,
-    Curves,
-    Table,
-    View,
-    column,
-    evaluate,
-    fields,
-    slider_dims,
-    table_texts,
-    text,
-)
+from ess.apps.plotting import Curve, Curves, Values, View, evaluate, fields, slider_dims
 from ess.apps.testing import FakeFiles, RecordingClient
 from ess.spec import OutputRef, Referenced, WorkflowSpec, function_binding
+from ess.spec.scipp_types import ScalarVariable
 
 
 class Counts(BaseModel, arbitrary_types_allowed=True):
@@ -54,9 +44,9 @@ class ScaleOutputs(BaseModel, arbitrary_types_allowed=True):
 
 
 class Run(BaseModel, arbitrary_types_allowed=True):
-    start: sc.Variable = Field(title='Start time')
+    start: ScalarVariable = Field(title='Start time')
     sample: str
-    position: sc.Variable = Field(title='Carriage position')
+    position: ScalarVariable = Field(title='Carriage position')
 
 
 class InfoOutputs(BaseModel):
@@ -227,72 +217,38 @@ def test_every_dimension_but_the_last_two_has_a_slider() -> None:
     assert slider_dims({}) == []
 
 
-def test_a_value_of_a_table_is_text_with_the_unit_of_a_variable() -> None:
-    assert text(sc.scalar(5000.0, unit='mm')) == '5000 mm'
-    assert text(sc.scalar(2.5)) == '2.5'
-    assert text(sc.datetime('2026-11-30T10:02:11', unit='ns')) == '2026-11-30T10:02:11'
-    assert text(sc.datetime('2026-11-30T10:02:11.250', unit='ms')).endswith(':11.25')
-    assert text(0.1 + 0.2) == '0.3'
-    assert text(0.123456789, digits=None) == '0.123456789'
-    assert text(123456789) == '123456789'
-    assert text(None) == ''
-
-
-def test_the_tables_of_several_records_are_one_table_by_label() -> None:
-    first = Table({'Sample': 'water', 'Position': sc.scalar(5.0, unit='m')})
-    second = Table({'Position': sc.scalar(8.0, unit='m'), 'Temperature': 293.15})
-
-    assert table_texts([first, second]) == {
-        'Sample': ['water', ''],
-        'Position [m]': ['5', '8'],
-        'Temperature': ['', '293.15'],
-    }
-
-
-def test_values_of_a_label_in_several_units_show_each_its_unit() -> None:
-    values = [sc.scalar(5.0, unit='m'), sc.scalar(8.0, unit='mm'), None]
-
-    assert column('Position', values) == ('Position', ['5 m', '8 mm', ''])
-
-
-def test_an_array_in_a_table_is_named_by_its_sizes() -> None:
-    assert table_texts([Table({'x': sc.arange('x', 3.0, unit='m')})]) == {
-        'x': ['array (x: 3)']
-    }
-
-
-def test_fields_tables_a_group_output_by_the_titles_of_its_fields(
+def test_fields_labels_the_fields_of_a_group_output_by_their_titles(
     client: Client,
 ) -> None:
     record = client.submit(INFO, params={'height': 5.0})
     client.wait(record)
-    view = View(title='Run', function=fields('info'), returns=Table)
+    view = View(title='Run', function=fields('info'), returns=Values)
 
     shown = evaluate(view, client, record, InfoOutputs)
 
-    assert table_texts([shown]) == {
-        'Start time': ['2026-11-30T10:02:11'],
-        'sample': ['water'],
-        'Carriage position [m]': ['5'],
+    assert shown.texts() == {
+        'Start time': '2026-11-30 10:02:11 UTC',
+        'sample': 'water',
+        'Carriage position [m]': '5',
     }
 
 
-def test_fields_tables_a_group_output_read_as_stored_by_its_keys(
+def test_fields_labels_a_group_output_read_as_stored_by_its_keys(
     tmp_path: Path,
 ) -> None:
     (tmp_path / 'files.csv').write_text('file\n')
     with open_folder(tmp_path, [function_binding(INFO, info)]) as client:
         client.wait(client.submit(INFO, params={'height': 5.0}, persist=True))
-    view = View(title='Run', function=fields('info'), returns=Table)
+    view = View(title='Run', function=fields('info'), returns=Values)
 
     with open_folder(tmp_path, []) as client:
         (record,) = client.records()
         shown = evaluate(view, client, record, InfoOutputs)
 
-    assert table_texts([shown]) == {
-        'start': ['2026-11-30T10:02:11'],
-        'sample': ['water'],
-        'position [m]': ['5'],
+    assert shown.texts() == {
+        'start': '2026-11-30 10:02:11 UTC',
+        'sample': 'water',
+        'position [m]': '5',
     }
 
 

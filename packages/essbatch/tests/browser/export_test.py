@@ -319,16 +319,14 @@ def test_the_result_tab_of_a_files_export_lists_the_files_of_the_row(
     first = page.locator('#rows .tabulator-row').first
     said = first.locator('.tabulator-cell[tabulator-field=name]').inner_text()
     first.locator('input').click()
-    page.wait_for_selector(f'#plot-title:text-is("{said}")')
+    page.wait_for_selector(f'#plot-title:text-is("Outputs of {said}")')
 
-    labels = page.locator('#plot-table tbody th').all_inner_texts()
-    files = page.locator('#plot-table tbody td').nth(1).inner_text().split('\n')
+    labels = page.locator('#plot-values dt').all_inner_texts()
+    files = page.locator('#plot-values dd').nth(1).inner_text().split('\n')
 
-    assert page.inner_text('#plot-title') == said
-    assert page.locator('#plot-table thead th').all_inner_texts() == ['', said]
     assert labels == ['Folder', 'Files']
     assert '_record.json' in files
-    assert page.locator('#legend li').count() == 0
+    assert page.locator('#legend li').all_inner_texts() == [said]
 
 
 def downloaded(page: Any, entry: str) -> list[str]:

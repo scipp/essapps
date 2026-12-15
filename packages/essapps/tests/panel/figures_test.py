@@ -10,7 +10,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
 from ess.apps.panel.figures import figure
-from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Table
+from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values
 
 
 def curve(scale: float = 1.0) -> sc.DataArray:
@@ -194,6 +194,6 @@ def test_a_kind_that_cannot_be_drawn_raises(
         figure(shown)
 
 
-def test_a_table_is_no_figure() -> None:
-    with pytest.raises(TypeError, match='a Table is no figure'):
-        figure(Table({'Sample': 'water'}))
+def test_values_have_no_figure() -> None:
+    with pytest.raises(TypeError, match='Values have no figure'):
+        figure(Values({'Sample': 'water'}))
