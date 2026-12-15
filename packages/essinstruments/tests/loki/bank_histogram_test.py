@@ -98,7 +98,7 @@ def test_a_batch_of_the_runs_with_the_bank_histogram_draws_a_histogram_per_run(
         manager = pages.intake.manager
         (label,) = manager.headers()
         spec = manager.batch(label).spec
-        http = TestClient(app, base_url=str(TestClient(app).get('/').url))
+        http = TestClient(app, base_url=f'http://testserver/batches/{label}/')
         http.post('/api/reduce', json={'which': 'remaining'})
         client.wait(client.records())
         state = http.get('/api/state').json()
