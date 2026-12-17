@@ -51,7 +51,7 @@ from .source import (
     unreadable,
 )
 from .state import RowStatus
-from .table import KEY, data_of, dtypes, typed, with_columns
+from .table import KEY, data_of, dtypes, fitted_rows, typed, with_columns
 
 
 def not_registered(name: str, registered: Iterable[str]) -> str:
@@ -546,9 +546,8 @@ class Intake:
         else:
             if held := [k for k in keys if k in table.index]:
                 raise ValueError(f'rows {held} are in the batch already')
-            batch.set_table(
-                pd.concat([table, with_columns(given.loc[keys], table.dtypes)])
-            )
+            added = with_columns(fitted_rows(given.loc[keys], table), table.dtypes)
+            batch.set_table(pd.concat([table, added]))
         sourced.mark_seen(sourced.entry.seen_keys | set(keys))
 
 
@@ -620,7 +619,8 @@ def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:
     table = batch.table()
     keys = [k for k in table.index if k in given.index]
     columns = [c for c in table.columns if c in given.columns]
-    now = data_of(typed(given.loc[keys, columns], batch.spec.params))['data']
+    given = fitted_rows(given.loc[keys, columns], table)
+    now = data_of(typed(given, batch.spec.params))['data']
     was = data_of(table.loc[keys, columns])['data']
     differ = {
         n[KEY]: ', '.join(c for c in columns if n[c] != w[c])
@@ -630,9 +630,15 @@ def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:
 
 
 def _with_cells(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
-    """Set the cells of ``rows`` in ``table`` at the columns both have; ``table``."""
+    """
+    Set the cells of ``rows`` in ``table`` at the columns both have, as
+    :func:`~.table.fitted_rows` fits them; ``table``.
+    """
+    rows = fitted_rows(rows, table)
     for c in [c for c in table.columns if c in rows.columns]:
-        cells = [rows.at[k, c] if k in rows.index else v for k, v in table[c].items()]
+        given = dict(zip(rows.index, rows[c].tolist(), strict=True))
+        kept = zip(table.index, table[c].tolist(), strict=True)
+        cells = [given.get(k, v) for k, v in kept]
         table[c] = pd.Series(cells, index=table.index, dtype=object)
     return table
 

@@ -158,6 +158,64 @@ def with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFram
     )
 
 
+def fitted_rows(rows: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """
+    ``rows``, such as those of a row source, to put into ``table``, a batch
+    table. Each column of ``rows`` that ``table`` has with a value in it, of
+    another dtype, has its cells as cells of that column: each that is not
+    empty as its :func:`cell_text` for ``string``, else :func:`fitted`.
+
+    A note column has the dtype of its cells (:func:`typed`), so a table file
+    gives a note of run numbers as text, and a row source as numbers. A
+    column without a value is ``string`` after a table file of only a header,
+    so it takes the cells as they are.
+    """
+
+    def column(name: str) -> pd.Series:
+        dtype = str(table[name].dtype)
+        if dtype != 'string':
+            return fitted(rows[name], dtype)
+        cells = [None if _empty(c) else cell_text(c) for c in rows[name].tolist()]
+        return pd.Series(cells, index=rows.index, dtype=object)
+
+    fit = [
+        c
+        for c in rows.columns
+        if c in table
+        and table[c].notna().any()
+        and str(rows[c].dtype) != str(table[c].dtype)
+    ]
+    return rows.assign(**{c: column(c) for c in fit})
+
+
+def fitted(column: pd.Series, dtype: str) -> pd.Series:
+    """
+    ``column`` with each cell as a cell of a column of ``dtype``: a number as
+    its text for ``string``, and the text of a number as the number for
+    ``Int64`` and ``Float64``. Any other cell stays, for :func:`typed` to name.
+
+    A note column has the dtype of its cells (:func:`typed`), so a note of
+    run numbers is text after a table file or an edit on the page.
+    """
+    numbers = {'Int64': int, 'Float64': float}
+
+    def fit(cell: Any) -> Any:
+        if isinstance(cell, bool) or _empty(cell):
+            return cell
+        if dtype == 'string' and isinstance(cell, int | float):
+            return str(cell)
+        if dtype in numbers and isinstance(cell, str):
+            try:
+                return numbers[dtype](cell)
+            except ValueError:
+                return cell
+        return cell
+
+    return pd.Series(
+        [fit(c) for c in column.tolist()], index=column.index, dtype=object
+    )
+
+
 def _empty(value: Any) -> bool:
     """Whether a cell is empty: ``None``, ``NaN`` or ``pd.NA``."""
     return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))

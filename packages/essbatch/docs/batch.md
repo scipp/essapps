@@ -798,6 +798,7 @@ key,run,thickness,binning,name
 - `frames.with_results` also adds a column per plain output of the spec (`table.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
 - A plain output is text, a number, true or false, or a `ScalarVariable`. A cell of a `ScalarVariable` holds its unit, as `5000.0 mm`, a float has all its digits, and a time is in UTC, as `2026-11-30 10:02:11 UTC`.
 - A note column of a `.csv` or `.tsv` file is text, so `0342` stays `'0342'`. A note column of a `.xlsx` file keeps the type of its cells if that is text, a number, a whole number or true/false; else it is text.
+- A cell that a source adds or replaces takes the dtype of its column of the batch table, if that column holds a value: a run number of a source is text in a note column that a `.csv` file made text.
 - A header that is not exactly a parameter name, such as `Run`, is read as a note column, and `run` has no column: every row uses its setting, or the settings are rejected if there is none.
 
 ## Chains
