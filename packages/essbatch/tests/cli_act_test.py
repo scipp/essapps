@@ -95,6 +95,21 @@ def test_add_puts_available_rows_into_the_batch_and_reduces_nothing(
         assert intake.manager.client.records(label=label) == []
 
 
+def test_a_table_file_reduced_into_a_batch_of_a_source_leaves_no_row_changed(
+    command: list[str], cli_template: Path, folder: Path
+) -> None:
+    table, changed = folder / 'table.csv', folder / 'changed.csv'
+    made = [str(cli_template), '--source', 'pairs', '-l', 'x', '-o', str(table)]
+    available = ['available', '-l', 'x', '--changed', '-o', str(changed)]
+    assert main([*command, 'reduce', *made]) == 0
+
+    assert main([*command, 'reduce', str(cli_template), str(table), '-l', 'x']) == 0
+    assert main([*command, *available]) == 0
+    assert main([*command, 'add', '-l', 'x', '1', '--replace']) == 0
+
+    assert read_text(changed).empty
+
+
 def test_remove_removes_the_batch_and_says_that_its_records_stay(
     command: list[str], reduced_once: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

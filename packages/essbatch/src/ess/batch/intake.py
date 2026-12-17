@@ -620,7 +620,8 @@ def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:
     table = batch.table()
     keys = [k for k in table.index if k in given.index]
     columns = [c for c in table.columns if c in given.columns]
-    now = data_of(typed(given.loc[keys, columns], batch.spec.params))['data']
+    given = with_columns(given.loc[keys], table.dtypes)[columns]
+    now = data_of(typed(given, batch.spec.params))['data']
     was = data_of(table.loc[keys, columns])['data']
     differ = {
         n[KEY]: ', '.join(c for c in columns if n[c] != w[c])
@@ -630,9 +631,16 @@ def _changed(batch: Batch, given: pd.DataFrame) -> dict[str, str]:
 
 
 def _with_cells(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
-    """Set the cells of ``rows`` in ``table`` at the columns both have; ``table``."""
-    for c in [c for c in table.columns if c in rows.columns]:
-        cells = [rows.at[k, c] if k in rows.index else v for k, v in table[c].items()]
+    """
+    Set the cells of ``rows`` in ``table`` at the columns both have, fitted to
+    the dtypes of ``table`` (:func:`~.table.with_columns`); ``table``.
+    """
+    shared = {c: t for c, t in table.dtypes.items() if c in rows.columns}
+    rows = with_columns(rows, shared)
+    for c in shared:
+        given = dict(zip(rows.index, rows[c].tolist(), strict=True))
+        kept = zip(table.index, table[c].tolist(), strict=True)
+        cells = [given.get(k, v) for k, v in kept]
         table[c] = pd.Series(cells, index=table.index, dtype=object)
     return table
 

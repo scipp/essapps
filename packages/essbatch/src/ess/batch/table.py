@@ -145,16 +145,48 @@ def with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFram
     ``frame`` with the columns of ``columns``, a dtype by name, in that order.
     A column that ``frame`` lacks is empty, with its dtype in ``columns``, so
     an empty ``Int64`` column stays ``Int64`` where ``reindex`` would make it
-    ``float64``. A column of ``frame`` not in ``columns`` is dropped.
+    ``float64``. A column of ``frame`` of another dtype has its cells
+    :func:`fitted` to it. A column of ``frame`` not in ``columns`` is dropped.
     """
+
+    def column(name: str, dtype: Any) -> pd.Series:
+        if name not in frame:
+            return pd.Series(index=frame.index, dtype=dtype)
+        if str(frame[name].dtype) == str(dtype):
+            return frame[name]
+        return fitted(frame[name], str(dtype))
+
     return pd.DataFrame(
-        {
-            name: frame[name]
-            if name in frame
-            else pd.Series(index=frame.index, dtype=dtype)
-            for name, dtype in columns.items()
-        },
+        {name: column(name, dtype) for name, dtype in columns.items()},
         index=frame.index,
+    )
+
+
+def fitted(column: pd.Series, dtype: str) -> pd.Series:
+    """
+    ``column`` with each cell as a cell of a column of ``dtype``: a number as
+    its text for ``string``, and the text of a number as the number for
+    ``Int64`` and ``Float64``. Any other cell stays, for :func:`typed` to name.
+
+    A note column has the dtype of its cells (:func:`typed`), so a table file
+    gives a column of run numbers as text, and a row source as numbers.
+    """
+    numbers = {'Int64': int, 'Float64': float}
+
+    def fit(cell: Any) -> Any:
+        if isinstance(cell, bool) or _empty(cell):
+            return cell
+        if dtype == 'string' and isinstance(cell, int | float):
+            return str(cell)
+        if dtype in numbers and isinstance(cell, str):
+            try:
+                return numbers[dtype](cell)
+            except ValueError:
+                return cell
+        return cell
+
+    return pd.Series(
+        [fit(c) for c in column.tolist()], index=column.index, dtype=object
     )
 
 

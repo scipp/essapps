@@ -4,6 +4,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pandas as pd
@@ -33,6 +34,7 @@ from ess.batch.source import (
     unfit,
     unreadable,
 )
+from ess.batch.table import read_table, write_table
 from pydantic import BaseModel, Field, create_model
 
 from ess.apps import Client
@@ -353,6 +355,41 @@ def test_a_row_that_a_person_removed_is_added_again(made: Intake) -> None:
     made.add_rows('a', ['4'])
 
     assert list(batch.table().index) == ['3', 'mine', '4']
+
+
+@pytest.fixture
+def filed(made: Intake, tmp_path: Path) -> Intake:
+    """
+    ``made`` with the table of ``a`` written to a CSV file and read back, so
+    its note ``run`` holds run numbers as text, where the source gives numbers.
+    """
+    batch = made.manager.batch('a')
+    path = tmp_path / 'a.csv'
+    write_table(batch.table(), path)
+    batch.set_table(read_table(path, batch.spec.params))
+    return made
+
+
+def test_a_note_of_numbers_read_from_a_csv_file_as_text_is_no_changed_cell(
+    filed: Intake,
+) -> None:
+    assert filed.manager.batch('a').table()['run'].dtype == 'string'
+
+    assert filed.changed_rows('a').empty
+
+
+@pytest.mark.parametrize('replace', [True, False])
+def test_a_row_put_into_a_note_column_of_text_has_the_number_of_the_source_as_text(
+    filed: Intake, replace: bool
+) -> None:
+    key = '3' if replace else '2'
+
+    filed.add_rows('a', [key], replace=replace)
+
+    run = filed.manager.batch('a').table()['run']
+    assert run.dtype == 'string'
+    assert run[key] == key
+    assert filed.changed_rows('a').empty
 
 
 @pytest.mark.parametrize('added_by', ['step', 'add_rows'])

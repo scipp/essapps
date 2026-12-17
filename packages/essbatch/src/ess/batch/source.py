@@ -34,7 +34,7 @@ from ess.spec import FileRef, OutputRef, WorkflowSpec, field_types, outputs_fitt
 from ess.spec.field_types import FieldShape, FileKind, List
 
 from .state import RowStatus
-from .table import dtypes, typed
+from .table import dtypes, fitted, typed
 
 FILE = 'file'
 """The name of the index of the files table: the file of each row."""
@@ -464,7 +464,7 @@ def read_of(
     types = dtypes(model)
     fields = model.model_fields
     cells: dict[str, Any] = {
-        name: _as_field(table[name], types[name])
+        name: fitted(table[name], types[name])
         if name in table
         else [fields[name].get_default(call_default_factory=True) for _ in table.index]
         for name in columns
@@ -478,34 +478,6 @@ def read_of(
         ]
     frame = pd.DataFrame(cells, index=table.index, columns=list(model.model_fields))
     return typed(frame, model)
-
-
-def _as_field(column: pd.Series, dtype: str) -> pd.Series:
-    """
-    ``column`` of a batch table for a field of ``dtype``, as :func:`read_of`
-    states.
-
-    A note column has the dtype of its cells (:func:`~.table.typed`), so a
-    table file gives a column of run numbers as numbers and an edit on the
-    page gives text.
-    """
-    numbers = {'Int64': int, 'Float64': float}
-
-    def fitted(cell: Any) -> Any:
-        if isinstance(cell, bool) or (pd.api.types.is_scalar(cell) and pd.isna(cell)):
-            return cell
-        if dtype == 'string' and isinstance(cell, int | float):
-            return str(cell)
-        if dtype in numbers and isinstance(cell, str):
-            try:
-                return numbers[dtype](cell)
-            except ValueError:
-                return cell  # typed() names the cell
-        return cell
-
-    return pd.Series(
-        [fitted(c) for c in column.tolist()], index=column.index, dtype=object
-    )
 
 
 def rows_of(
