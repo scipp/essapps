@@ -806,6 +806,8 @@ def test_an_image_view_keeps_its_axes_and_hides_the_log_toggles(
 ) -> None:
     page.click('#reduce')
     client.wait(client.records())
+    # The plot shows a result before the row is done, and the legend then names the row.
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
     page.wait_for_selector('#plot .main-svg')
     page.click('[data-axis="x"]')
 
@@ -830,6 +832,8 @@ def test_an_images_view_draws_a_titled_plot_per_image_and_a_curve_view_one(
     page.set_viewport_size({'width': 1920, 'height': 1080})
     page.click('#reduce')
     client.wait(client.records())
+    # The plot shows a result before the row is done, and the legend then names the row.
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
     page.wait_for_selector('#plot .main-svg')
 
     choose_view(page, 'Banks')
