@@ -240,6 +240,7 @@ A cell of a parameter column shows only what tells it from the other cells of it
 A run shows its number, `60303`, and an output shows the key of its row, `60303`, not `row 60303 of I(Q): IofQ (11:45)` (`ess.apps.listing.Listing.column_texts`).
 An empty cell shows in grey the value it takes, the setting or the default, by the same rule.
 The full label is the cell's tooltip and the `title` in the tab **Row**, and the editor lists the full labels.
+While the cell holds a value, the list of a select starts with an entry that empties the cell, as deleting its text does: **(empty)**, or **(empty: X)** where the empty cell takes the value of full label X.
 
 The settings form draws a list whose elements one input fills (numbers, files, results) as an input per element with a remove button, then **+ Add**.
 A list of the values of an enum or a `Literal` is a box per value, and the boxes ticked are the list, in the order of the values.

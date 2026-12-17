@@ -775,6 +775,8 @@ main.wide .right { display: none; }
 }
 .choices li { padding: 3px 8px; white-space: nowrap; cursor: pointer; }
 .choices li:hover { background: var(--bg); }
+/* The entry that empties the cell is an action, not a value. */
+.choices li.clear { border-bottom: 1px solid var(--line); color: var(--muted); }
 .choices li[aria-selected] { background: var(--accent-soft); color: var(--accent-dark); }
 /* Three plots in a row, fewer where they would be narrower than 200px. */
 #plot {

@@ -103,7 +103,7 @@ def test_a_click_on_a_note_cell_offers_the_values_of_its_field_and_writes_one(
     demo_page.locator('.choices [role=option]', has_text='background').click()
 
     role.filter(has_text='background').wait_for()
-    assert offered == ['sample', 'transmission', 'background']
+    assert offered == ['(empty)', 'sample', 'transmission', 'background']
     assert header.inner_text() == 'Sample name'
     demo_page.reload()
     role.filter(has_text='background').wait_for()
