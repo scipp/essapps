@@ -285,7 +285,7 @@ function drawFigures(figures, layoutOf) {
 async function renderPlot() {
   renderViewChoice();
   const chosen = view.selected.length ? selectedRows() : view.state.rows;
-  const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.name]);
+  const drawn = chosen.filter((row) => row.result).map((row) => [row.key, row.record, row.result, row.distinct_name]);
   const shown = shownView();
   // The zoom of the plots stays until the batch, the view or a scale changes.
   const revision = JSON.stringify([changeCount(), shown, view.scales[shown] ?? {}]);
@@ -310,7 +310,7 @@ async function renderPlot() {
   const n = view.selected.length;
   const one = view.state.rows.find((r) => r.key === row);
   $('plot-title').textContent = one
-    ? `${quantity} of ${one.name}`
+    ? `${quantity} of ${one.distinct_name}`
     : n
       ? `${quantity} of the ${count(n)} selected`
       : `${quantity} of the rows done`;
@@ -384,9 +384,9 @@ function renderLegend() {
     ...lines.map((row) =>
       h(
         'li',
-        {title: [row.name, row.reason].filter(Boolean).join(': ')},
+        {title: [row.distinct_name, row.reason].filter(Boolean).join(': ')},
         one === null && swatch(colors[row.key], outdated(row)),
-        h('span', {class: 'name', text: row.name}),
+        h('span', {class: 'name', text: row.distinct_name}),
         row.status !== 'done' && h('span', {class: `pill ${statusClass(row.status)}`, text: row.status}),
       ),
     ),

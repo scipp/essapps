@@ -126,6 +126,9 @@ class Row(BaseModel):
     One row of the batch table.
 
     ``name`` is the row's ``name`` (:func:`~ess.batch.table.row_names`).
+    ``distinct_name`` is the name that the tab Result gives the row: ``name``,
+    with the key added if another row has that name
+    (:func:`~ess.batch.table.distinct_row_names`).
     ``cells`` holds a cell per other note and per parameter column.
     For a row with status ``settings changed``, ``changed`` lists the settings
     changed since its result, such as ``'Binning changed'``. ``newer`` names
@@ -137,6 +140,7 @@ class Row(BaseModel):
 
     key: str
     name: str
+    distinct_name: str
     status: str
     reason: str
     changed: str = ''

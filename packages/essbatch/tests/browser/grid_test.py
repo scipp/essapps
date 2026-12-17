@@ -661,6 +661,27 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
     assert page.inner_text(VIEW) == 'By label'
 
 
+def test_the_legend_and_the_title_add_the_key_to_a_name_that_two_rows_have(
+    page: Any, batch: Batch, client: Client
+) -> None:
+    page.click('#reduce')
+    client.wait(client.records())
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
+
+    toys.edit(batch, '2', name='water')
+
+    page.wait_for_function(f"{PLOT}?.data?.[1]?.name === 'water (2)'")
+    assert page.locator('#legend .name').all_inner_texts() == [
+        'water (1)',
+        'water (2)',
+        'oil',
+    ]
+    choose_view(page, 'By label')
+    page.wait_for_selector('#plot-title:text-is("Total of oil")')
+    name_of(page, 'water').first.click()
+    page.wait_for_selector('#plot-title:text-is("Total of water (1)")')
+
+
 def test_a_one_row_view_lists_its_row_in_the_legend_only_unless_done(
     page: Any, batch: Batch, client: Client
 ) -> None:
