@@ -66,6 +66,22 @@ def row_names(frame: pd.DataFrame) -> dict[str, str]:
     }
 
 
+def distinct_row_names(frame: pd.DataFrame) -> dict[str, str]:
+    """
+    The name of each row of ``frame`` (:func:`row_names`), by key, with the key
+    added to a name that two or more rows of ``frame`` have: ``water (60337)``.
+
+    The rows of the whole table are compared, so a row keeps its name whichever
+    of the rows a figure draws.
+    """
+    named = row_names(frame)
+    count = Counter(named.values())
+    return {
+        key: f'{name} ({key})' if count[name] > 1 else name
+        for key, name in named.items()
+    }
+
+
 _WORDS = {
     'string': 'text',
     'Float64': 'a number',

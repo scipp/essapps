@@ -71,6 +71,7 @@ from ..table import (
     NAME,
     as_request,
     cell_of,
+    distinct_row_names,
     plain_outputs,
     plain_value,
     read_table,
@@ -349,6 +350,7 @@ class Page:
         table = batch.table()
         requested = batch.cells()
         named = row_names(table)
+        distinct = distinct_row_names(table)
         titles = self._titles
         outputs = self._output_columns(
             [n for n in plain_outputs(batch.spec) if n not in {*table.columns, NAME}],
@@ -374,6 +376,7 @@ class Page:
                 given[key],
                 shown[key],
                 named[key],
+                distinct[key],
                 states[key],
                 unsubmitted.get(key, ''),
                 failures,
@@ -556,6 +559,7 @@ class Page:
         given: Mapping[str, Any],
         shown: Mapping[str, _Texts],
         name: str,
+        distinct_name: str,
         state: RowState,
         unsubmitted: str,
         failures: Mapping[str, str],
@@ -572,6 +576,7 @@ class Page:
         return Row(
             key=key,
             name=name,
+            distinct_name=distinct_name,
             status=state.status,
             reason=reason,
             changed=changed,
@@ -1040,7 +1045,7 @@ class Page:
             note = f'No results yet. {verb} rows to see them here.' if not done else ''
             if len(done) > _DRAWN:
                 note = f'The newest {_DRAWN} of {len(done)}. Select rows to choose.'
-        named = row_names(table)
+        named = distinct_row_names(table)
         if not chosen:
             return Plot(figures=[], note=note)
         if not shown_as.returns.overlay:
