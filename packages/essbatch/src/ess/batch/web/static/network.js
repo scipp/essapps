@@ -34,7 +34,7 @@ function latest(placed, recent) {
 
 // The batches that `batch` reads, as {label, chosen}: `chosen` if it reads the
 // batch only to choose rows.
-const readsOf = (batch) => Object.entries(batch?.upstream ?? {}).map(([name, label]) => ({label, chosen: name in batch.chosen_by}));
+const batchesRead = (batch) => Object.entries(batch?.upstream ?? {}).map(([name, label]) => ({label, chosen: name in batch.chosen_by}));
 
 // The labels of the chain of `shown`: the batches its rows are made from,
 // directly or through others; `shown`; then, downstream, the batch placed under the one
@@ -42,7 +42,7 @@ const readsOf = (batch) => Object.entries(batch?.upstream ?? {}).map(([name, lab
 // downstream.
 function chainOf(shown, batches, recent) {
   const byLabel = new Map(batches.map((b) => [b.label, b]));
-  const reads = (label) => readsOf(byLabel.get(label)).filter((r) => !r.chosen).map((r) => r.label);
+  const reads = (label) => batchesRead(byLabel.get(label)).filter((r) => !r.chosen).map((r) => r.label);
   const chain = new Set([shown]);
   for (const todo = reads(shown); todo.length; ) {
     const label = todo.pop();
@@ -125,7 +125,7 @@ export function layout({batches, columns, exportColumn, placeholders, shown, rec
 
   const edges = [];
   for (const n of nodes) {
-    const reads = n.batch ? readsOf(n.batch) : [{label: n.placeholder.after, chosen: false}];
+    const reads = n.batch ? batchesRead(n.batch) : [{label: n.placeholder.after, chosen: false}];
     for (const {label: from, chosen} of reads.filter((r) => byKey.has(r.label))) {
       edges.push({from, to: n.key, chain: n.chain && byKey.get(from).chain && !chosen, dashed: !n.batch, chosen});
     }

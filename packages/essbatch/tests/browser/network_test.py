@@ -631,15 +631,15 @@ def test_a_batch_read_only_to_choose_rows_has_a_dotted_line_and_is_not_in_the_ch
         dotted = page.locator('#network path.chosen')
         (ends,) = page.eval_on_selector_all('#network path.chosen', ENDS)
         classes = dotted.get_attribute('class')
-        pill(page, 'Again').dblclick()
-        page.wait_for_selector(f'{SHOWN}:text-is("Again")')
-        chain_of_again = seen(page)
+        pill(page, 'Paired').dblclick()
+        page.wait_for_selector(f'{SHOWN}:text-is("Paired")')
+        chain_of_paired = seen(page)
 
     assert chain == ['Runs', 'Picked']
-    assert 'Rows from: picked of Runs, chosen by sample in Again' in tooltip
+    assert 'Rows from: picked of Runs, chosen by sample in Paired' in tooltip
     assert ends
     assert 'chain' not in classes.split()
-    assert chain_of_again == ['Runs', 'Again', 'Shifted']
+    assert chain_of_paired == ['Runs', 'Paired']
 
 
 def test_the_list_indents_each_batch_under_the_batch_that_it_is_placed_under(

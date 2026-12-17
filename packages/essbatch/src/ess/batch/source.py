@@ -103,12 +103,11 @@ class FromBatch:
     :attr:`RowSource.reads` without this wrapper reads the results of the
     rows with status ``done``.
 
-    ``chosen_by`` is a field of ``model`` that reads a column, if that column
-    only decides which rows are used, and what the rows are made from is stated
-    by another table of the source. For example, combined I(Q) is reduced from
-    the runs, chosen by the verdict in the batch of the I(Q) of each run. The
-    page then does not show the batch as one that the rows are made from
-    (``web/README.md``, "The browser").
+    ``chosen_by`` is a field of ``model`` that reads a column, if the source
+    uses the batch to choose rows by that column, and no result of the batch.
+    For example, combined I(Q) is reduced from the runs whose I(Q) has the
+    verdict good, and does not use these I(Q). The page then does not show the
+    batch as a step of the data path (``web/README.md``, "The browser").
     """
 
     model: type[BaseModel]
@@ -147,12 +146,13 @@ class RowSource:
     Raises
     ------
     ValueError
-        If a field of ``fills`` is typed ``| None``, a field is in ``fills``
-        and in ``notes``, a column cannot be typed (:func:`~.table.dtypes`),
-        ``reads`` is empty or has a name that cannot be a parameter, a model
-        in ``reads`` has no field or a field that a column cannot type, a
-        ``chosen_by`` is no field of its model that reads a column, or the
-        parameters of ``rows`` are not the names of ``reads``.
+        If a field of ``fills`` is typed ``| None``, a field is in ``fills`` and
+        in ``notes``, a column cannot be typed (:func:`~.table.dtypes`),
+        ``reads`` is empty or has a name that cannot be a parameter, a model in
+        ``reads`` has no field or a field that a column cannot type, a
+        ``chosen_by`` is no field of its model that reads a column, or the model
+        that has one reads an output, or the parameters of ``rows`` are not the
+        names of ``reads``.
     """
 
     rows: RowFunction
@@ -199,6 +199,12 @@ class RowSource:
                 raise ValueError(
                     f'reads: {name} is chosen by {column!r}, which is no column '
                     f'that {model.__name__} reads'
+                )
+            if outputs := model.model_fields.keys() - set(columns_read(model)):
+                raise ValueError(
+                    f'reads: {name} is chosen by {column!r}, and {model.__name__} '
+                    f'reads the outputs {", ".join(sorted(outputs))}: a batch that '
+                    'only chooses rows gives no result'
                 )
         parameters = inspect.signature(self.rows).parameters.values()
         if not any(p.kind is p.VAR_KEYWORD for p in parameters):

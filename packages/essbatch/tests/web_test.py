@@ -4131,18 +4131,24 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
 @pytest.fixture
 def chosen(read_again: Pages) -> Pages:
     """
-    ``read_again`` with Picked (``picked``), whose rows are those of Runs that
-    Again chooses, and a second batch of Again, Other (``other``).
+    ``read_again`` with Paired (``paired``) of Runs, and Picked (``picked``), whose rows
+    are those of Runs that Paired chooses. Their workflows have one column.
     """
     intake = Intake(read_again.intake.manager, sources=CHOOSING)
     intake.create(
         STAGED.name,
+        title='Paired',
+        source='paired',
+        upstream={'runs': 'runs'},
+        label='paired',
+    )
+    intake.create(
+        PLAIN.name,
         title='Picked',
         source='picked',
-        upstream={'runs': 'runs', 'by': 'again'},
+        upstream={'runs': 'runs', 'by': 'paired'},
         label='picked',
     )
-    again_of(intake, 'runs', 'other')
     return Pages(intake)
 
 
@@ -4152,20 +4158,25 @@ def test_a_batch_read_only_to_choose_rows_places_no_batch_and_moves_no_column(
     listed = chosen.batches().rows
     (picked,) = [b for b in listed if b.label == 'picked']
 
-    assert picked.upstream == {'runs': 'runs', 'by': 'again'}
+    assert picked.upstream == {'runs': 'runs', 'by': 'paired'}
     assert picked.chosen_by == {'by': 'sample'}
     assert picked.placed_under == 'runs'
     columns = chosen.network(listed).columns
     mapped = workspace_map(chosen.intake).nodes
+    assert columns[FIND.name] < columns[STAGED.name] == columns[PLAIN.name]
     assert columns.items() >= {n.name: n.column for n in mapped}.items()
 
 
 def test_no_placeholder_comes_after_a_batch_read_only_to_choose_rows(
     chosen: Pages,
 ) -> None:
-    offered = chosen.counts().placeholders
+    # Without again, which reads any batch that picked can choose by.
+    sources = {name: CHOOSING[name] for name in ('runs', 'paired', 'picked')}
+    pages = Pages(Intake(chosen.intake.manager, sources=sources))
 
-    assert 'picked' not in {p.source for p in offered if p.after == 'other'}
+    offered = pages.counts().placeholders
+
+    assert [p for p in offered if p.after == 'paired'] == []
 
 
 def test_the_network_has_the_columns_of_the_map_with_specs_without_batches(

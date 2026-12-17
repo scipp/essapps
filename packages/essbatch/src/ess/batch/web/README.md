@@ -272,7 +272,7 @@ column[w] = 1 + max(every column)              # w is joined by no link
 ```
 
 A batch read links the workflow of the batch read to the workflow of the batch that reads it, except a batch read only to choose rows (`FromBatch.chosen_by`).
-For example, "Combined I(Q)" is reduced from the runs, chosen by the verdicts in "I(Q)": it stands in the column of "I(Q)", since it does not use the results there.
+For example, "Combined I(Q)" is reduced from the runs, chosen by the verdicts in "I(Q)": it stands in the column of "I(Q)", since it uses no result of it.
 These links follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
 Without them, the workflow of the batch of the runs would be joined by no link, and so last.
 
