@@ -75,9 +75,9 @@ class MeasuredNotes(BaseModel):
     # Left out by pair_by_sample, so it is the person's.
     verdict: Verdict | None = Field(
         default=None,
-        description='Whether to combine the run with the other good runs of its '
-        'sequence. Only good runs are combined. undecided: looked at, to be '
-        'decided later. Empty: not looked at yet.',
+        description='good: combined with the other good runs of its sequence. '
+        'undecided: looked at, to be decided later; not combined. bad: not '
+        'combined. Empty: not looked at yet; not combined.',
     )
 
 
@@ -210,8 +210,8 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
 
 def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns, per sequence of the runs of ``iofq``, a batch of I(Q), a row of its
-    good runs. ``runs`` is the batch of the runs, which states the sequences::
+    Returns a row of the good runs of each sequence of ``iofq``, a batch of I(Q).
+    ``runs`` is the batch of the runs, which states the sequences::
 
         # runs:            iofq:
         #        sequence         run        name   role    verdict

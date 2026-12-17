@@ -71,9 +71,10 @@ until a person removes them. The batch does not follow, since nothing tells when
 a sequence is complete. A batch of ``subtracted`` reads either batch of I(Q)
 (:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made with "New
 batch" too. The can of a row is the one can that the runs of its sequence state,
-and the background is the row of the sequence of the can. If that sequence has
-several rows, after its verdicts changed, the background is empty until a person
-chooses it or removes the rows of the can not wanted.
+and in a batch that reads "Combined I(Q)", the background is the row of the
+sequence of the can. If that sequence has several rows, after its verdicts
+changed, the background is empty until a person chooses it or removes the rows
+of the can not wanted.
 
 An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
 export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the

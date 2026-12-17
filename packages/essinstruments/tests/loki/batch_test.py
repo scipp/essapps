@@ -365,6 +365,7 @@ def test_the_key_of_many_runs_fits_a_folder_name_and_differs_by_the_runs() -> No
     assert rows.index[0].startswith('60302...60400 (51 runs, ')
     assert rows.index[0] != other
     assert len(rows.index[0]) <= 60
+    assert list(combine(runs, judged(files, even)).index) == [key]
     assert run_range(rows) == 'runs 60302\N{EN DASH}60400'
 
 
@@ -599,6 +600,21 @@ def test_subtracted_leaves_the_background_empty_without_one_row_of_the_can(
 
     assert rows.at['4-5', 'can'] == '2'
     assert pd.isna(rows.at['4-5', 'background'])
+
+
+def test_a_combined_row_keyed_by_the_can_but_of_another_sequence_is_not_its_iofq(
+    sequences: list[Info],
+) -> None:
+    """Run 2 was combined alone, before a person wrote its sequence 1 into Runs."""
+    iofq = combined_iofq(
+        ('2', 'background', '2'),
+        ('1-2', 'background', '1'),
+        ('4-5', 'sample', '4'),
+    )
+
+    rows = subtracted(cans(sequences), iofq_read(iofq, *iofq.index))
+
+    assert rows['background'].to_dict() == {'4-5': 'r1-2.iofq'}
 
 
 def test_subtracted_finds_no_can_if_the_runs_of_a_sequence_state_several() -> None:

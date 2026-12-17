@@ -202,15 +202,15 @@ def test_the_good_runs_of_a_sequence_are_combined_and_the_can_subtracted(
     assert combined.settings == toy.iofq.settings
 
 
-def test_a_strict_and_a_lenient_choice_of_runs_are_rows_side_by_side(
+def test_a_changed_verdict_adds_a_row_beside_the_earlier_one(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
     judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'undecided'})
     combined = toy.combine()
     reduced(combined)
-    strict = {'70001': '70001', '70004+70006': '70004, 70006'}
-    assert {key: q.run for key, q in results(combined).items()} == strict
+    earlier = {'70001': '70001', '70004+70006': '70004, 70006'}
+    assert {key: q.run for key, q in results(combined).items()} == earlier
 
     judge(toy.iofq, {'70005': 'good'})
 
@@ -220,7 +220,7 @@ def test_a_strict_and_a_lenient_choice_of_runs_are_rows_side_by_side(
     toy.intake.add_rows(combined.label, available)
     assert left_to_reduce(combined.state()) == available
     reduced(combined)
-    assert {key: q.run for key, q in results(combined).items()} == strict | {
+    assert {key: q.run for key, q in results(combined).items()} == earlier | {
         '70004-70006': '70004, 70005, 70006'
     }
     subtracted = toy.subtract(combined)
