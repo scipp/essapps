@@ -72,7 +72,9 @@ a batch (:func:`read_of`). Where :class:`~.intake.Intake` lists the source,
 the frame of a batch has its title as ``attrs['title']``. It returns the key
 of each row as index, as text, and a column per field of
 :attr:`RowSource.fills` and :attr:`RowSource.notes`.
-A field without a column is an empty column.
+A field of ``fills`` without a column is an empty column. A field of
+``notes`` without a column is a note of the person; guide:
+``packages/essbatch/docs/batch.md``, "Writing a row source".
 """
 
 
@@ -511,7 +513,9 @@ def rows_of(
 ) -> pd.DataFrame:
     """
     The rows that ``source`` makes from the files listed now and from
-    ``read``, with the dtypes of its fields (:func:`~.table.typed`).
+    ``read``, with the dtypes of its fields (:func:`~.table.typed`). A field
+    of :attr:`RowSource.fills` that the row function leaves out is an empty
+    column; a field of :attr:`RowSource.notes` that it leaves out has none.
 
     Parameters
     ----------
@@ -553,7 +557,7 @@ def rows_of(
         )
     empty = {
         name: pd.Series(None, index=frame.index, dtype=object)
-        for name in fields
+        for name in source.source_columns
         if name not in frame.columns
     }
     return typed(frame.assign(**empty), source._row)

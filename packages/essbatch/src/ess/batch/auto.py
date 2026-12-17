@@ -26,6 +26,7 @@ from ess.apps.records import Record
 from .reduction import Batch
 from .source import complete
 from .state import not_reduced
+from .table import with_columns
 
 
 def added(
@@ -44,7 +45,7 @@ def added(
     """
     is_new = ~given.index.isin(list(seen_keys)) & ~given.index.isin(table.index)
     is_ready = complete(given, source_columns)
-    new = given[is_new & is_ready].reindex(columns=table.columns)
+    new = with_columns(given[is_new & is_ready], table.dtypes)
     return new, given.index[is_new & ~is_ready]
 
 
