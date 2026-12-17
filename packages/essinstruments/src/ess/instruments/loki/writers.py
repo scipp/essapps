@@ -14,7 +14,7 @@ from ess.sans.types import Measurement, SampleRun
 
 from ess.apps.writers import DatasetMetadata, Writer
 
-from .specs import IOFQ, SUBTRACT
+from .specs import COMBINED_IOFQ, IOFQ, SUBTRACT
 
 
 def _nxcansas(
@@ -36,10 +36,11 @@ NXCANSAS = Writer(
     name='nxcansas',
     title='NXcanSAS',
     description='I(Q) as iofq.h5, an NXcanSAS file with the title and run of the '
-    'run whose I(Q) it is. The file does not state the run of a background '
-    'subtracted from it.',
+    'run whose I(Q) it is. Of combined runs, it states the title of the first and '
+    "every run, such as '60337, 60339'. The file does not state the run of a "
+    'background subtracted from it.',
     outputs=('iofq',),
     write=_nxcansas,
 )
 
-WRITERS = {IOFQ.name: [NXCANSAS], SUBTRACT.name: [NXCANSAS]}
+WRITERS = {spec.name: [NXCANSAS] for spec in (IOFQ, COMBINED_IOFQ, SUBTRACT)}

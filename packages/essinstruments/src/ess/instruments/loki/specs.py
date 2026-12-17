@@ -19,12 +19,17 @@ its own.
 
 No spec accepts pixel masks: I(Q) and the beam centre use every pixel.
 
-I(Q) is that of one run, a sample or a can. The subtraction is a spec of its own,
-of two records of I(Q), so the can is reduced once for all its samples. Its binding
-rejects a can whose Q bins or wavelength range differ from those of the sample. It
-does not compare the beam centre, the banks, or the number of wavelength
-bins. Its output is a :class:`SubtractedIofQ`, not an :class:`IofQ`, so that it is
-not offered as the sample or the can of another subtraction.
+I(Q) is that of one run, a sample or a can. Combined I(Q) is that of several runs
+of one sample or can, read as one run, with the outputs of I(Q). A scientist
+combines the runs whose I(Q) looked good. The runs are not a table of the spec:
+they are one measurement in several files.
+
+The subtraction is a spec of its own, of two records of I(Q) or combined I(Q), so
+the can is reduced once for all its samples. Its binding rejects a can whose Q
+bins or wavelength range differ from those of the sample. It does not compare the
+beam centre, the banks, or the number of wavelength bins. Its output is a
+:class:`SubtractedIofQ`, not an :class:`IofQ`, so that it is not offered as the
+sample or the can of another subtraction.
 
 I(Q) is one curve over the banks that its request lists, so a request has the same
 shape for one bank or nine. The I(Q) of each bank alone is a record per bank.
@@ -106,8 +111,10 @@ class Corrections(BaseModel):
 
 class IofQ(BaseModel, arbitrary_types_allowed=True):
     """
-    I(Q) of a run, with the title and run number of the run's file. An NXcanSAS file
-    holds both, and its writer has only the outputs.
+    I(Q) of a run, with the title and run number of the run's file. Of combined
+    runs, the title of the first and the run number of each, such as
+    ``'60337, 60339'``. An NXcanSAS file holds both, and its writer has only the
+    outputs.
     """
 
     intensity: sc.DataArray
@@ -242,10 +249,16 @@ def _distinct_in_bank_order(banks: list[BankName]) -> list[BankName]:
     return sorted(banks, key=BANKS.index)
 
 
-class IofQParams(BaseModel):
-    run: RunFile = Field(
-        description='The run whose I(Q) to compute: a sample or a can.'
-    )
+def _distinct_runs(runs: list[Path]) -> list[Path]:
+    if repeated := sorted({r.name for r in runs if runs.count(r) > 1}):
+        raise ValueError(f'{", ".join(repeated)} given more than once; give each once')
+    return runs
+
+
+class _IofQParamsBase(BaseModel):
+    # Declared here so that run is the first field of each subclass, which
+    # narrows its type.
+    run: RunFile | list[RunFile]
     transmission: TransmissionRunFile = Field(
         description='The transmission run of the same sample or can.'
     )
@@ -275,6 +288,19 @@ class IofQParams(BaseModel):
     )
 
 
+class IofQParams(_IofQParamsBase):
+    run: RunFile = Field(
+        description='The run whose I(Q) to compute: a sample or a can.'
+    )
+
+
+class CombinedIofQParams(_IofQParamsBase):
+    run: Annotated[list[RunFile], AfterValidator(_distinct_runs)] = Field(
+        min_length=1,
+        description='The runs of one sample or can, read as one run, each once.',
+    )
+
+
 class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
     iofq: IofQ
     transmission_fraction: sc.DataArray = Field(
@@ -298,14 +324,25 @@ IOFQ = WorkflowSpec(
     outputs=IofQOutputs,
 )
 
+COMBINED_IOFQ = WorkflowSpec(
+    name='loki-iofq-combined',
+    version=1,
+    title='Combined I(Q)',
+    description='I(Q) of several runs of one sample or can, read as one run, over '
+    'the banks given. With one run, the I(Q) of loki-iofq. loki-subtract accepts '
+    'it as the sample or the can.',
+    params=CombinedIofQParams,
+    outputs=IofQOutputs,
+)
+
 
 class SubtractParams(BaseModel):
     sample: Referenced[IofQ] = Field(
-        description='The I(Q) of the sample, of loki-iofq.'
+        description='The I(Q) of the sample, of loki-iofq or loki-iofq-combined.'
     )
     background: Referenced[IofQ] = Field(
-        description='The I(Q) of the can, of loki-iofq, with the same Q bins and '
-        'wavelength range as the sample.'
+        description='The I(Q) of the can, of loki-iofq or loki-iofq-combined, with '
+        'the same Q bins and wavelength range as the sample.'
     )
 
 

@@ -33,6 +33,9 @@ dependencies = [
 
 [project.optional-dependencies]
 loki = [
+    # A commit of scipp/ess#964, for MergedRuns. Replace by the release of
+    # essreduce that contains it.
+    "essreduce @ git+https://github.com/scipp/ess@b9a1faaaf7afbf99cfbd940014ba4fa99c0951cf#subdirectory=packages/essreduce",
     "esssans>=26.11.0",
     "ipywidgets",  # ess.loki imports it (bank_viewer) but esssans does not declare it
     "essspec[sciline]",

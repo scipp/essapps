@@ -100,3 +100,43 @@ def test_a_copy_does_not_overwrite_a_file(coda_file: Path, tmp_path: Path) -> No
     with pytest.raises(FileExistsError):
         copy_run(coda_file, target, pulses=1)
     assert target.read_text() == 'a file'
+
+
+def pulses(path: Path) -> dict[str, dict[int, np.ndarray]]:
+    """The event ids of each pulse, by the time of the pulse, of each event group."""
+    found = {}
+    with h5py.File(path) as f:
+        for name in (
+            *(f'entry/instrument/{bank}/data' for bank in BANKS),
+            *(f'entry/instrument/beam_monitor_m{i}/data' for i in range(5)),
+        ):
+            data = f[name]
+            index, ids = data['event_index'][()], data['event_id'][()]
+            stops = np.append(index, ids.size)[1:]
+            found[name] = {
+                int(time): ids[start:stop]
+                for time, start, stop in zip(
+                    data['event_time_zero'][()], index, stops, strict=True
+                )
+            }
+    return found
+
+
+def test_the_runs_of_a_split_hold_the_pulses_of_the_source_one_run_after_the_other(
+    coda_file: Path, halves: list[Path]
+) -> None:
+    source = pulses(coda_file)
+    first, second = map(pulses, halves)
+
+    for name, by_time in source.items():
+        assert first[name].keys().isdisjoint(second[name].keys())
+        assert max(first[name], default=0) < min(second[name], default=2**64)
+        split = first[name] | second[name]
+        assert split.keys() == by_time.keys()
+        assert all(np.array_equal(split[t], ids) for t, ids in by_time.items())
+    assert sum(map(len, first.values())) > 0
+    assert sum(map(len, second.values())) > 0
+    with h5py.File(halves[0]) as a, h5py.File(halves[1]) as b:
+        assert a['entry/end_time'][()] == b['entry/start_time'][()]
+        assert a['entry/entry_identifier'].asstr()[()] == '4'
+        assert b['entry/entry_identifier'].asstr()[()] == '5'

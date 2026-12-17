@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 import sciline
 import scipp as sc
 from ess import loki
-from ess.instruments.loki.copies import copy_run
+from ess.instruments.loki.copies import copy_run, split_run
 from ess.instruments.loki.specs import (
     BEAM_CENTRE_BANK,
     BeamCentre,
@@ -133,6 +134,24 @@ def can_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope='session')
+def halves(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
+    """
+    The pulses of the coda file split by time into runs 4 and 5, one after the
+    other, which merge into the coda file.
+
+    They link into a copy of the coda file of their own, so that the other files
+    of the tests can be opened with SWMR while merged halves are open (see
+    :func:`ess.instruments.loki.copies.split_run`).
+    """
+    directory = tmp_path_factory.mktemp('halves')
+    source = directory / 'coda.hdf'
+    shutil.copyfile(coda_file, source)
+    paths = [directory / f'half-{run}.hdf' for run in ('4', '5')]
+    split_run(source, paths, runs=['4', '5'])
+    return paths
+
+
+@pytest.fixture(scope='session')
 def beam_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """
     The coda file as run 3, with every event of the rear bank on a pixel within
@@ -232,12 +251,13 @@ def files(
     beam_file: Path,
     mask_file: Path,
     direct_beam: Path,
+    halves: list[Path],
 ) -> FolderFiles:
     """
-    The coda file as run 1, a sample, the can file as run 2, the can, and the beam
-    file as run 3, with the masks and the direct beam. Run 1 also serves as a
-    transmission run and the empty beam: the role of a raw file only narrows what
-    a form offers.
+    The coda file as run 1, a sample, the can file as run 2, the can, the beam
+    file as run 3, and the halves of the coda file as runs 4 and 5, with the masks
+    and the direct beam. Run 1 also serves as a transmission run and the empty
+    beam: the role of a raw file only narrows what a form offers.
     """
     return FolderFiles(
         coda_file.parent,
@@ -245,6 +265,10 @@ def files(
             {'file': str(coda_file), 'run': 1, 'role': 'sample'},
             {'file': str(can_file), 'run': 2, 'role': 'background'},
             {'file': str(beam_file), 'run': 3},
+            *(
+                {'file': str(path), 'run': run}
+                for path, run in zip(halves, (4, 5), strict=True)
+            ),
             {'file': str(mask_file), 'kind': 'mask'},
             {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
         ],
