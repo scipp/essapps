@@ -62,12 +62,15 @@ source leaves the verdict empty, and replacing a row keeps it.
 batches, since it needs the settings of "I(Q)" and the verdicts. On the page
 of "I(Q)", "New batch" with the workflow Combined I(Q) and the rows of
 ``combined`` starts with the settings of "I(Q)". It has a row per sequence with
-a good run, keyed by the sequence, with its good runs read as one run
+a judged run, keyed by the sequence, with its good runs read as one run
 (:func:`~.batch.combined`). It does not follow, since nothing tells when a
 sequence is complete. After a verdict changes, "Replace rows" lists the row of
-its sequence. A batch of ``subtracted`` reads either batch of I(Q)
+its sequence. If every run of the sequence is judged bad, the row is listed as
+incomplete and cannot be replaced: remove it, and the row of "Subtracted" made
+from it. A batch of ``subtracted`` reads either batch of I(Q)
 (:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made with "New
-batch" too.
+batch" too. The can of a row is the one can that the runs of its sequence
+state.
 
 An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
 export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the

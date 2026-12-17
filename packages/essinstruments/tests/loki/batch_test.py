@@ -320,9 +320,55 @@ def test_combined_has_a_row_per_sequence_with_its_good_runs_in_the_order_measure
 
 
 def test_runs_not_judged_good_are_not_combined(water: list[Info]) -> None:
-    iofq = judged(water, {'1': 'bad', '4': 'good'})
+    iofq = judged(water, {'1': 'bad', '2': 'good', '4': 'good'})
 
-    assert combine(runs_of(water), iofq)['run'].to_dict() == {'4': ['uuid:4']}
+    assert combine(runs_of(water), iofq)['run'].to_dict() == {
+        '1': ['uuid:2'],
+        '4': ['uuid:4'],
+    }
+
+
+def test_a_sequence_whose_runs_are_all_judged_bad_has_a_row_without_runs(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'1': 'bad', '2': 'bad', '4': 'good'})
+
+    rows = combine(runs_of(water), iofq)
+
+    assert list(rows.index) == ['1', '4']
+    assert pd.isna(rows.at['1', 'run'])
+    assert rows.loc['1', ['transmission', 'name', 'role']].tolist() == [
+        'uuid:9',
+        'water',
+        'sample',
+    ]
+
+
+def test_a_sequence_without_a_judged_run_has_no_row(water: list[Info]) -> None:
+    iofq = judged(water, {'4': 'bad'})
+
+    assert list(combine(runs_of(water), iofq).index) == ['4']
+
+
+def test_a_sequence_that_names_a_run_of_another_sequence_leaves_the_runs_empty(
+    water: list[Info],
+) -> None:
+    runs = runs_of(water)
+    runs.loc['3', 'sequence'] = '2'  # 3 -> 2 -> 1
+    iofq = judged(water, {'1': 'good', '2': 'good', '3': 'good'})
+
+    rows = combine(runs, iofq)
+
+    assert rows.at['1', 'run'] == ['uuid:1', 'uuid:2']
+    assert pd.isna(rows.at['2', 'run'])
+
+
+def test_spaces_around_a_sequence_are_left_out(water: list[Info]) -> None:
+    runs = runs_of(water)
+    runs.loc['2', 'sequence'] = ' 1 '
+    iofq = judged(water, {'1': 'good', '2': 'good'})
+
+    assert combine(runs, iofq)['run'].to_dict() == {'1': ['uuid:1', 'uuid:2']}
 
 
 def test_a_sequence_keeps_its_key_if_its_first_run_is_judged_bad(
@@ -486,6 +532,57 @@ def test_subtracted_finds_no_can_if_the_runs_of_a_sequence_state_several() -> No
 
     assert pd.isna(rows.at['4', 'can'])
     assert pd.isna(rows.at['4', 'background'])
+
+
+def test_a_combined_row_takes_no_can_if_the_runs_of_its_sequence_state_several() -> (
+    None
+):
+    files = [
+        info(10, role='sample', sample='water', can=20),
+        info(11, role='sample', sample='water', sequence=10, can=21),
+        info(20, role='background', sample='can a'),
+        info(21, role='background', sample='can b'),
+    ]
+    # Run 10 is judged bad, so the combined row 10 holds run 11 only.
+    iofq = combined_iofq(('10', 'sample'), ('20', 'background'), ('21', 'background'))
+
+    rows = subtracted(cans(files), iofq_read(iofq, '10', '20', '21'))
+
+    assert pd.isna(rows.at['10', 'can'])
+    assert pd.isna(rows.at['10', 'background'])
+
+
+def test_a_run_of_a_batch_per_run_takes_the_one_can_of_its_sequence(
+    sequences: list[Info],
+) -> None:
+    rows = subtracted(cans(sequences), iofq_read(measured(sequences), '1', '2', '4'))
+
+    assert rows['can'].to_dict() == {'4': '2'}
+
+
+def test_a_sample_is_never_its_own_background() -> None:
+    # The can 12 was measured in the sequence of the sample and judged bad.
+    files = [
+        info(10, role='sample', sample='water', can=12),
+        info(12, role='background', sample='can', sequence=10),
+    ]
+    iofq = combined_iofq(('10', 'sample'))
+
+    rows = subtracted(cans(files), iofq_read(iofq, '10'))
+
+    assert rows.at['10', 'can'] == '12'
+    assert pd.isna(rows.at['10', 'background'])
+
+
+def test_a_sample_may_be_subtracted_from_another_sample() -> None:
+    files = [
+        info(1, role='sample', sample='solvent'),
+        info(4, role='sample', sample='protein', can=1),
+    ]
+
+    rows = subtracted(cans(files), iofq_read(measured(files), '1', '4'))
+
+    assert rows.at['4', 'background'] == 'r1.iofq'
 
 
 def test_a_can_with_a_row_in_a_batch_per_run_is_not_replaced_by_its_sequence(

@@ -215,6 +215,23 @@ def test_a_changed_verdict_lists_the_row_of_its_sequence_to_replace(
     assert combined.table().at['70001', 'run'] == [runs['70001']]
 
 
+def test_a_combined_row_whose_runs_are_all_judged_bad_later_is_listed_incomplete(
+    toy: Chain,
+) -> None:
+    reduced(toy.iofq)
+    judge(toy.iofq, GOOD_BUT_70005)
+    combined = toy.combine()
+    reduced(combined)
+
+    judge(toy.iofq, {'70004': 'bad', '70006': 'bad'})
+    changed = toy.intake.changed_rows(combined.label)
+
+    assert list(changed.index) == ['70004']
+    assert changed.at['70004', 'incomplete']
+    with pytest.raises(ValueError, match='incomplete'):
+        toy.intake.add_rows(combined.label, ['70004'], replace=True)
+
+
 def test_verdicts_stay_when_the_rows_of_iofq_are_replaced(toy: Chain) -> None:
     judge(toy.iofq, {'70004': 'good', '70005': 'bad'})
     table = toy.runs.table()

@@ -358,7 +358,7 @@ MEASURED_RUNS = RowSource(
 A person edits a note cell of the batch of the runs on the page, with the editor of its field in `notes`, such as the role of a run tagged wrongly.
 The edit reaches the rows that a source makes from the batch later.
 It changes no row that a batch table has: a person replaces such a row to take the edit ([Follow](#follow)).
-A person who removes the row of a run from the batch of the runs keeps the run out of every row made later.
+A source that makes a row per row of the batch of the runs, such as `measured-runs`, makes no row for a run whose row a person removed there.
 
 A field typed `Referenced[T]`, with no union and no `| None`, reads an output of the batch: its cell refers to that output of the result of the row, such as `'r1.iofq'`.
 The cell is empty until the row has status `done`.
@@ -366,15 +366,15 @@ A source that reads the results of other statuses wraps its model in `FromBatch`
 The source can read a batch of a spec that has exactly one whole output whose type fits each such field.
 A spec with no such output, or with several, cannot be read, and `intake.create` raises.
 If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
-LoKI's source of a batch of `loki-subtract`, shortened, reads the batch of the runs and a batch of I(Q):
+LoKI's source of a batch of `loki-subtract`, shortened to runs without sequences, reads the batch of the runs and a batch of I(Q):
 
 ```python
-class RunsOfSamples(BaseModel):
-    role: str | None
+class CansRead(BaseModel):
     can: str | None
 
 class IofQRead(BaseModel):
     iofq: Referenced[IofQ]
+    role: str | None
 
 class SubtractedFills(BaseModel):
     sample: Referenced[IofQ]
@@ -384,17 +384,18 @@ class SubtractedNotes(BaseModel):
     can: str | None
 
 def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
-    # runs:                     iofq:
-    #        role        can           iofq
-    # key                       key
-    # 70001  background  <NA>   70001  r1.iofq
-    # 70004  sample      70001  70004  r4.iofq
-    # 70005  sample      70001  70005  <NA>       # not done yet
-    done = iofq['iofq'].dropna().to_dict()
-    samples = runs[(runs['role'].fillna('') == 'sample') & runs.index.isin(list(done))]
+    # runs:          iofq:
+    #        can            iofq     role
+    # key            key
+    # 70001  <NA>    70001  r1.iofq  background
+    # 70004  70001   70004  r4.iofq  sample
+    # 70005  70001   70005  <NA>     sample       # not done yet
+    done = iofq['iofq'].dropna()
+    samples = iofq[(iofq['role'].fillna('') == 'sample') & iofq.index.isin(done.index)]
+    can = runs['can'].reindex(samples.index)
     return pd.DataFrame(
-        {'can': samples['can'], 'sample': samples.index.map(done),
-         'background': samples['can'].map(done)},   # empty until the can is done
+        {'can': can, 'sample': samples['iofq'],
+         'background': can.map(done)},   # empty until the can is done
         index=samples.index,
     )
     #        can    sample   background
@@ -405,12 +406,12 @@ SUBTRACTED = RowSource(
     subtracted,
     fills=SubtractedFills,
     notes=SubtractedNotes,
-    reads={'runs': RunsOfSamples, 'iofq': IofQRead},
+    reads={'runs': CansRead, 'iofq': IofQRead},
 )
 ```
 
 - A sample whose row of I(Q), or that of its can, is not done yet leaves a source column empty, or is left out. Either way Follow adds its row once it is complete.
-- The function joins the rows of the tables it reads by key. So a batch read must be keyed as the function expects: `subtracted` expects run numbers, as `runs` and `measured-runs` key their rows. A batch of `loki-iofq` with other keys gives no rows.
+- The function joins the rows of the tables it reads by key. So a batch read must be keyed as the function expects: `subtracted` finds the can of a row of I(Q) by its key in the batch of the runs. A row keyed otherwise finds no can and stays incomplete.
 
 ### A row function without a workspace
 
