@@ -4,7 +4,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pandas as pd
 import pytest
@@ -39,6 +39,7 @@ from ess.apps import Client
 from ess.apps.testing import FakeFiles
 from ess.spec import (
     BackgroundRunFile,
+    FileRef,
     MaskFile,
     Referenced,
     RunFile,
@@ -399,6 +400,72 @@ def test_an_incomplete_row_added_or_stepped_stays_incomplete_whatever_the_settin
     assert again.manager.batch('a').state()['1'].status != 'incomplete'
     assert '2' not in done.records
     assert [(e.loc, e.msg) for e in state.problems] == [(('transmission',), 'empty')]
+
+
+class JudgedNotes(PairNotes):
+    verdict: Literal['good', 'bad'] | None = None
+
+
+JUDGED = replace(PAIRS, notes=JudgedNotes)
+"""The pairs with the note ``verdict``, which the row function leaves out."""
+
+
+@pytest.fixture
+def judged(manager: BatchManager, sample: Measure) -> Intake:
+    """
+    An intake with the source ``judged``, runs 1 and 2 measured, and the batch
+    ``a`` of both rows, with the verdict ``good`` on row 1.
+    """
+    intake = Intake(manager, sources={'judged': JUDGED})
+    sample(1, 'water')
+    sample(2, 'oil')
+    batch = intake.create(PLAIN.name, title='A', source='judged', label='a')
+    edit(batch, '1', verdict='good')
+    return intake
+
+
+def test_a_batch_made_from_a_source_has_an_empty_column_for_a_note_left_out(
+    manager: BatchManager,
+) -> None:
+    intake = Intake(manager, sources={'judged': JUDGED})
+
+    batch = intake.create(
+        PLAIN.name, title='A', source='judged', choose=Range(later=True)
+    )
+
+    assert str(batch.table()['verdict'].dtype) == 'string'
+
+
+def test_a_row_added_later_has_an_empty_note_left_out(
+    judged: Intake, sample: Measure
+) -> None:
+    sample(3, 'dmso')
+
+    judged.add_rows('a', ['3'])
+
+    assert judged.manager.batch('a').table()['verdict'].tolist() == [
+        'good',
+        pd.NA,
+        pd.NA,
+    ]
+
+
+def test_a_note_left_out_that_a_person_set_is_no_changed_cell(
+    judged: Intake,
+) -> None:
+    assert judged.changed_rows('a').empty
+
+
+def test_a_replaced_row_keeps_a_note_left_out_that_a_person_set(
+    judged: Intake, fake: FakeFiles
+) -> None:
+    for run in ('run:1', 'run:1001'):
+        fake.correct(fake.resolve(FileRef(file=run)), sample='h2o')
+
+    judged.add_rows('a', ['1'], replace=True)
+
+    table = judged.manager.batch('a').table()
+    assert table.loc['1', ['name', 'verdict']].tolist() == ['h2o', 'good']
 
 
 def test_a_source_that_no_longer_gives_a_column_of_the_fills_kept_is_named(

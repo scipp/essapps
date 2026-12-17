@@ -280,7 +280,9 @@ RUNS = RowSource(
 - A field of `fills` is not typed `| None`: a cell may be empty until its value exists, so `RowSource` rejects `| None` there.
 - Each field of `notes` is a note column, here `role`, `sample` and `can`, never part of a request. `notes` may be left out. The note column `name`, if any, names the row on the page and in an exported dataset.
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
-- The columns are the fields of `fills` and `notes`. A field without a column is an empty column, and a column without a field is rejected.
+- The columns are the fields of `fills` and `notes`. A column without a field is rejected.
+- A field of `fills` without a column is an empty column, so each row is incomplete.
+- A field of `notes` without a column is a note of the person, such as a verdict on a result. A batch made from the source has its column, empty in each row added, and a person edits it on the page. `intake.changed_rows` does not compare it, and a replace does not change it ([Follow](#follow)). A note column that the function returns is the source's, also where its cells are empty.
 - Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(can)` for a can that the metadata states as a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
@@ -707,7 +709,7 @@ A step that raises does not keep the next batch from its step.
 Two batches that follow the same source each add and reduce every new run.
 
 A person replaces a row that the source would make differently now, as after a person names another can in the batch of the runs, or after a result that the row reads is reduced again.
-`replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness that a person set.
+`replace=True` sets the cells at the columns of the batch table that the source makes, and keeps the others, such as a thickness or a note of the person ([Writing a row source](#writing-a-row-source)).
 A row of the batch of the runs that is replaced takes the metadata that the file source lists now, and loses a note that a person edited.
 A row whose cells changed has status `outdated`: `left_to_reduce` lists it, and a step does not reduce it.
 
