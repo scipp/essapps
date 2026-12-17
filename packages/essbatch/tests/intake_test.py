@@ -450,6 +450,55 @@ def test_a_row_added_later_has_an_empty_note_left_out(
     ]
 
 
+def test_a_batch_made_from_a_source_has_a_note_left_out_that_choose_drops(
+    manager: BatchManager, sample: Measure
+) -> None:
+    intake = Intake(manager, sources={'judged': JUDGED})
+    sample(1, 'water')
+
+    batch = intake.create(
+        PLAIN.name,
+        title='A',
+        source='judged',
+        choose=lambda arrived: arrived[['sample', 'transmission']],
+    )
+
+    assert batch.table()['verdict'].isna().tolist() == [True]
+
+
+class CountedNotes(PairNotes):
+    count: int | None = None
+    flag: bool | None = None
+
+
+@pytest.mark.parametrize('added_by', ['step', 'add_rows'])
+def test_a_row_added_to_empty_notes_left_out_keeps_their_dtypes(
+    manager: BatchManager, sample: Measure, added_by: str
+) -> None:
+    intake = Intake(manager, sources={'counted': replace(PAIRS, notes=CountedNotes)})
+    intake.create(
+        PLAIN.name,
+        title='A',
+        source='counted',
+        choose=Range(later=True),
+        follow=True,
+        label='a',
+    )
+    sample(1, 'water')
+
+    if added_by == 'step':
+        step_on(intake, 'a')
+    else:
+        intake.add_rows('a', ['1'])
+
+    table = intake.manager.batch('a').table()
+    assert list(table.index) == ['1']
+    assert table[['count', 'flag']].dtypes.astype(str).to_dict() == {
+        'count': 'Int64',
+        'flag': 'boolean',
+    }
+
+
 def test_a_note_left_out_that_a_person_set_is_no_changed_cell(
     judged: Intake,
 ) -> None:

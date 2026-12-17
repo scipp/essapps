@@ -51,7 +51,7 @@ from .source import (
     unreadable,
 )
 from .state import RowStatus
-from .table import KEY, data_of, dtypes, typed
+from .table import KEY, data_of, dtypes, typed, with_columns
 
 
 def not_registered(name: str, registered: Iterable[str]) -> str:
@@ -320,9 +320,9 @@ class Intake:
         its ``Batch``. The source is listed once::
 
             given = rows_of(client, source)  # and the batches of upstream
-            given[note] = empty              # each note that the source leaves out
             arrived = given[complete]        # a value in each of source.source_columns
             rows = arrived if choose is None else choose(arrived)
+            rows[note] = empty               # each note that the source leaves out
             seen_keys = arrived.index       # the rows taken and those left out
 
         The label, the spec, the source, whether the source can fill the spec, and
@@ -376,17 +376,12 @@ class Intake:
                 f'the source {source} cannot fill a batch of {spec}: {"; ".join(why)}'
             )
         given = self._listing(source, upstream)()
-        # A note that the row function leaves out is the person's: empty to start.
-        given = given.assign(
-            **{
-                name: pd.Series(pd.NA, index=given.index, dtype=dtype)
-                for name, dtype in dtypes(found.notes).items()
-                if name not in given
-            }
-        )
         arrived = given[complete(given, found.source_columns)]
         rows = arrived if choose is None else choose(arrived)
         _check_chosen(rows, arrived)
+        # A note that the row function leaves out is the person's: empty to start.
+        left_out = {n: d for n, d in dtypes(found.notes).items() if n not in rows}
+        rows = with_columns(rows, {**rows.dtypes, **left_out})
         batch = self.manager.create(
             spec,
             title=title,
@@ -552,7 +547,7 @@ class Intake:
             if held := [k for k in keys if k in table.index]:
                 raise ValueError(f'rows {held} are in the batch already')
             batch.set_table(
-                pd.concat([table, given.loc[keys].reindex(columns=table.columns)])
+                pd.concat([table, with_columns(given.loc[keys], table.dtypes)])
             )
         sourced.mark_seen(sourced.entry.seen_keys | set(keys))
 

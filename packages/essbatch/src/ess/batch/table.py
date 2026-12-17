@@ -140,6 +140,24 @@ def dtypes(model: type[BaseModel]) -> dict[str, str]:
     return {n: _dtype(_parameter(n, i)) for n, i in model.model_fields.items()}
 
 
+def with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFrame:
+    """
+    ``frame`` with the columns of ``columns``, a dtype by name, in that order.
+    A column that ``frame`` lacks is empty, with its dtype in ``columns``, so
+    an empty ``Int64`` column stays ``Int64`` where ``reindex`` would make it
+    ``float64``. A column of ``frame`` not in ``columns`` is dropped.
+    """
+    return pd.DataFrame(
+        {
+            name: frame[name]
+            if name in frame
+            else pd.Series(index=frame.index, dtype=dtype)
+            for name, dtype in columns.items()
+        },
+        index=frame.index,
+    )
+
+
 def _empty(value: Any) -> bool:
     """Whether a cell is empty: ``None``, ``NaN`` or ``pd.NA``."""
     return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))
