@@ -37,7 +37,6 @@ from ess.instruments.loki.batch import (
     pair_by_sample,
     per_run,
     run_range,
-    sequence_range,
     subtracted,
 )
 from ess.instruments.loki.bindings import BINDINGS
@@ -104,15 +103,11 @@ def test_a_run_of_two_files_is_a_row_per_file_keyed_by_the_file() -> None:
     assert runs_of(files).index.tolist() == ['pid:p/a', 'pid:p/b', '2']
 
 
-def test_the_sequence_range_of_a_batch_names_its_first_and_last_sequence() -> None:
-    table = pd.DataFrame(
-        {'sequence': ['60337', '60340', '60340', 'pid:p/a']},
-        index=pd.Index(['60337,60339', '60340', '60341-60342', 'pid:p/a'], name='key'),
-    )
+def test_the_run_range_of_combined_runs_names_the_first_and_last_run() -> None:
+    keys = ['60340', '60337+60339', '60341-60343+60345', 'pid:p/a']
+    table = pd.DataFrame(index=pd.Index(keys, name='key'))
 
-    assert sequence_range(table) == 'sequences 60337\N{EN DASH}60340'
-    assert sequence_range(table.iloc[:1]) == 'sequence 60337'
-    assert sequence_range(table.iloc[3:]) == 'no sequences'
+    assert run_range(table) == 'runs 60337\N{EN DASH}60345'
 
 
 def test_the_run_range_of_a_batch_leaves_out_the_rows_keyed_by_a_file() -> None:
@@ -307,7 +302,7 @@ def test_combined_has_a_row_of_the_good_runs_of_each_sequence_keyed_by_its_runs(
     rows = combine(runs_of(water), iofq.iloc[::-1])
 
     assert rows.to_dict('index') == {
-        '1,3': {
+        '1+3': {
             'run': ['uuid:1', 'uuid:3'],
             'transmission': 'uuid:9',
             'name': 'water',
@@ -332,7 +327,7 @@ def test_doubtful_runs_give_a_second_row_with_the_good_runs(water: list[Info]) -
     rows = combine(runs_of(water), iofq)
 
     assert rows[['run', 'selection', 'sequence']].to_dict('index') == {
-        '1,3': {'run': ['uuid:1', 'uuid:3'], 'selection': 'good', 'sequence': '1'},
+        '1+3': {'run': ['uuid:1', 'uuid:3'], 'selection': 'good', 'sequence': '1'},
         '1-3': {
             'run': ['uuid:1', 'uuid:2', 'uuid:3'],
             'selection': 'good + doubtful',
@@ -367,7 +362,7 @@ def test_the_key_shortens_consecutive_run_numbers_and_lists_files_as_they_are() 
 
     (key,) = combine(runs, iofq).index
 
-    assert key == '60337-60343,60345,60347-60348,pid:p/a,pid:p/b'
+    assert key == '60337-60343+60345+60347-60348+pid:p/a+pid:p/b'
 
 
 def test_a_sequence_that_names_a_run_of_another_sequence_leaves_the_runs_empty(

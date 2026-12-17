@@ -66,7 +66,7 @@ of "I(Q)", "New batch" with the workflow Combined I(Q) and the rows of
 ``combined`` starts with the settings of "I(Q)". Per sequence, it has a row of
 the good runs read as one run, and if some are doubtful, a row of the good and
 doubtful runs (:func:`~.batch.combined`). A row is keyed by its runs, such as
-``60337-60339,60341``, so another choice of runs is another row: after a
+``60337-60339+60341``, so another choice of runs is another row: after a
 verdict changes, "Add rows" offers it, and the earlier rows keep their runs and
 results until a person removes them. The batch does not follow, since nothing
 tells when a sequence is complete. A batch of ``subtracted`` reads either batch
@@ -160,9 +160,9 @@ to the NXcanSAS file.
 
 from ess.batch import App, FirstBatch
 
-from .batch import SOURCES, STAGED, run_range, sequence_range
+from .batch import SOURCES, STAGED, run_range
 from .bindings import BINDINGS
-from .specs import COMBINED_IOFQ, IOFQ, RUN_SUMMARY, SUBTRACT
+from .specs import IOFQ, RUN_SUMMARY, SUBTRACT
 from .views import VIEWS
 from .writers import WRITERS
 
@@ -191,6 +191,5 @@ LOKI = App(
     views=VIEWS,
     writers=WRITERS,
     description_templates={SUBTRACT.name: 'Sample {key}, can subtracted {can}'},
-    summaries={binding.spec.name: run_range for binding in BINDINGS}
-    | {COMBINED_IOFQ.name: sequence_range},
+    summaries={binding.spec.name: run_range for binding in BINDINGS},
 )

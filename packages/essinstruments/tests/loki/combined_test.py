@@ -191,11 +191,11 @@ def test_the_good_runs_of_a_sequence_are_combined_and_the_can_subtracted(
 
     assert {key: iofq.run for key, iofq in results(combined).items()} == {
         '70001': '70001',
-        '70004,70006': '70004, 70006',
+        '70004+70006': '70004, 70006',
     }
     ((key, iofq),) = results(subtracted).items()
     assert (key, iofq.run, iofq.background_run) == (
-        '70004,70006',
+        '70004+70006',
         '70004, 70006',
         '70001',
     )
@@ -217,11 +217,11 @@ def test_a_lenient_and_a_strict_choice_of_runs_are_rows_side_by_side(
 
     assert before == {
         '70001': '70001',
-        '70004,70006': '70004, 70006',
+        '70004+70006': '70004, 70006',
         '70004-70006': '70004, 70005, 70006',
     }
     assert {key: q.background_run for key, q in results(subtracted).items()} == {
-        '70004,70006': '70001',
+        '70004+70006': '70001',
         '70004-70006': '70001',
     }
     assert toy.intake.changed_rows(combined.label).empty
@@ -247,7 +247,7 @@ def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     names = ZipFile(BytesIO(content)).namelist()
     assert {Path(name).parts[1] for name in names} == {
         '70001',
-        '70004,70006',
+        '70004+70006',
         '70004-70006',
         'results.csv',
     }

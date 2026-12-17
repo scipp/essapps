@@ -9,15 +9,15 @@ that they make later. ``subtracted`` reads the role and the name of a row from
 the batch of I(Q), so an edit of these in the batch of the runs reaches it once
 the row of I(Q) is replaced. ``measured-runs`` keys a row by the key of its run
 in the batch of the runs, ``combined`` by the runs that it combines, such as
-``60337-60339,60341``, and ``subtracted`` as the batch of I(Q) that it reads.
+``60337-60339+60341``, and ``subtracted`` as the batch of I(Q) that it reads.
 
 ``essbatch`` reads them from the application, ``-a ess.instruments.loki.app:LOKI``,
 and one source by its name, such as ``essbatch -a ... rows runs``.
 """
 
+import re
 import sys
 from collections import Counter
-from collections.abc import Iterable
 from typing import Literal
 
 import pandas as pd
@@ -231,7 +231,7 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
 
         #              run                    selection        sequence
         # key
-        # 70002,70004  [run:70002, run:70004]  good             70001
+        # 70002+70004  [run:70002, run:70004]  good             70001
         # 70002-70004  [run:70002, ...]        good + doubtful  70001
 
     with ``transmission``, ``name`` and ``role`` as the runs state them. A row
@@ -287,8 +287,8 @@ def _combined(
 
 def _named(keys: pd.Index) -> str:
     """
-    ``keys``, in the order measured, joined by commas, with consecutive run
-    numbers shortened to a range: ``60337-60339,60341``.
+    ``keys``, in the order measured, joined by ``+``, with consecutive run
+    numbers shortened to a range: ``60337-60339+60341``.
     """
     spans: list[list[str]] = []
     for key in keys:
@@ -297,7 +297,7 @@ def _named(keys: pd.Index) -> str:
             spans[-1].append(key)
         else:
             spans.append([key])
-    return ','.join(s[0] if len(s) == 1 else f'{s[0]}-{s[-1]}' for s in spans)
+    return '+'.join(s[0] if len(s) == 1 else f'{s[0]}-{s[-1]}' for s in spans)
 
 
 def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
@@ -398,28 +398,17 @@ def _text(value: object) -> str | None:
 def run_range(table: pd.DataFrame) -> str:
     """
     Returns the first and the last run of ``table``, a batch table keyed by run
-    number, such as ``'runs 60301\N{EN DASH}60327'``. A key that is no run
-    number, such as a file where two files have the same run, is left out.
+    number or by the runs combined (:func:`combined`), such as
+    ``'runs 60301\N{EN DASH}60327'``. A key that is neither, such as a file
+    where two files have the same run, is left out.
     """
-    return _key_range(table.index, 'run')
-
-
-def sequence_range(table: pd.DataFrame) -> str:
-    """
-    Returns the first and the last sequence of ``table``, a batch table of
-    combined I(Q), from its column ``sequence``, such as
-    ``'sequences 60301\N{EN DASH}60327'``, as :func:`run_range`.
-    """
-    return _key_range(table['sequence'].dropna(), 'sequence')
-
-
-def _key_range(keys: Iterable[str], noun: str) -> str:
-    runs = sorted({int(key) for key in keys if key.isdigit()})
+    named = [key for key in table.index if re.fullmatch(r'\d+([-+]\d+)*', key)]
+    runs = sorted(int(run) for key in named for run in re.split('[-+]', key))
     if not runs:
-        return f'no {noun}s'
-    if len(runs) == 1:
-        return f'{noun} {runs[0]}'
-    return f'{noun}s {runs[0]}\N{EN DASH}{runs[-1]}'
+        return 'no runs'
+    if runs[0] == runs[-1]:
+        return f'run {runs[0]}'
+    return f'runs {runs[0]}\N{EN DASH}{runs[-1]}'
 
 
 def _measured(key: str) -> tuple[int, str]:
@@ -467,7 +456,7 @@ COMBINED = RowSource(
     'a batch of I(Q), such as one of measured-runs, a row of the runs judged '
     'good, and if some are doubtful, a row of the runs judged good or '
     'doubtful, in the order measured. A row is keyed by its runs, such as '
-    '60337-60339,60341, and its cell selection says which verdicts it took. '
+    '60337-60339+60341, and its cell selection says which verdicts it took. '
     'The batch of the runs states the sequences. A run without a sequence, or '
     'without a row in the batch of the runs, is in the sequence of its own run '
     'number. The row is incomplete if its runs have different roles or sample '
