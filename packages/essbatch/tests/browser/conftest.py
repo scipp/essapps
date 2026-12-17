@@ -30,7 +30,7 @@ from ess.apps import Client
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, View
 
 from .. import toys
-from ..toys import FIND, PLAIN, READ_AGAIN, STAGED, Gate, Measure
+from ..toys import CHOOSING, FIND, PLAIN, READ_AGAIN, STAGED, Gate, Measure
 
 
 def unavailable(reason: str) -> NoReturn:
@@ -365,6 +365,23 @@ def chain_pages(manager: BatchManager, sample: Measure) -> Pages:
         source='shifted',
         upstream={'runs': 'runs', 'find': 'again'},
         label='shifted',
+    )
+    return Pages(intake, interval=0.2)
+
+
+@pytest.fixture
+def chosen_pages(chain_pages: Pages) -> Pages:
+    """
+    ``chain_pages`` with Picked (``picked``), whose rows are those of Runs that
+    Again chooses.
+    """
+    intake = Intake(chain_pages.intake.manager, sources=CHOOSING)
+    intake.create(
+        STAGED.name,
+        title='Picked',
+        source='picked',
+        upstream={'runs': 'runs', 'by': 'again'},
+        label='picked',
     )
     return Pages(intake, interval=0.2)
 

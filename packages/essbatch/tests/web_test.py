@@ -65,6 +65,7 @@ from ess.spec.scipp_types import ScalarVariable
 from . import toys
 from .toys import (
     CHAINED,
+    CHOOSING,
     FIND,
     FROM_RUNS,
     PLAIN,
@@ -2858,6 +2859,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
+            'chosen_by': {},
             'placed_under': None,
             'export': None,
         },
@@ -2871,6 +2873,7 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
+            'chosen_by': {},
             'placed_under': None,
             'export': None,
         },
@@ -4123,6 +4126,46 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
 
 
 # The header network
+
+
+@pytest.fixture
+def chosen(read_again: Pages) -> Pages:
+    """
+    ``read_again`` with Picked (``picked``), whose rows are those of Runs that
+    Again chooses, and a second batch of Again, Other (``other``).
+    """
+    intake = Intake(read_again.intake.manager, sources=CHOOSING)
+    intake.create(
+        STAGED.name,
+        title='Picked',
+        source='picked',
+        upstream={'runs': 'runs', 'by': 'again'},
+        label='picked',
+    )
+    again_of(intake, 'runs', 'other')
+    return Pages(intake)
+
+
+def test_a_batch_read_only_to_choose_rows_places_no_batch_and_moves_no_column(
+    chosen: Pages,
+) -> None:
+    listed = chosen.batches().rows
+    (picked,) = [b for b in listed if b.label == 'picked']
+
+    assert picked.upstream == {'runs': 'runs', 'by': 'again'}
+    assert picked.chosen_by == {'by': 'sample'}
+    assert picked.placed_under == 'runs'
+    columns = chosen.network(listed).columns
+    mapped = workspace_map(chosen.intake).nodes
+    assert columns.items() >= {n.name: n.column for n in mapped}.items()
+
+
+def test_no_placeholder_comes_after_a_batch_read_only_to_choose_rows(
+    chosen: Pages,
+) -> None:
+    offered = chosen.counts().placeholders
+
+    assert 'picked' not in {p.source for p in offered if p.after == 'other'}
 
 
 def test_the_network_has_the_columns_of_the_map_with_specs_without_batches(

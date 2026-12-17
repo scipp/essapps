@@ -21,6 +21,7 @@ from ess.batch import (
 from ess.batch.export import exports_root
 from ess.batch.web import Launcher, Pages, create_app, create_launch_app, pages_of
 from ess.instruments.loki.app import LOKI
+from ess.instruments.loki.specs import COMBINED_IOFQ, IOFQ, SUBTRACT
 from fastapi.testclient import TestClient
 
 from ess.apps import Client
@@ -185,6 +186,41 @@ def test_the_header_summarizes_each_batch_by_its_run_range(tmp_path: Path) -> No
         'I(Q)': 'runs 1\N{EN DASH}3',
         'Subtracted': 'no runs',
     }
+
+
+def test_combined_iofq_stays_in_the_column_of_iofq_and_is_placed_under_the_runs(
+    tmp_path: Path,
+) -> None:
+    folder = create_workspace(tmp_path, 'loki', LOCAL)
+    register(folder, (1, 'sample', 'a'))
+    client, definitions, bound = opened(folder)
+    with client:
+        pages = build(client, definitions, bound)
+        labels = {b.title: b.label for b in pages.batches().rows}
+        runs = labels['Runs']
+
+        def columns() -> dict[str, int]:
+            return pages.network(pages.batches().rows).columns
+
+        before = columns()
+        combined = pages.intake.create(
+            COMBINED_IOFQ.name,
+            title='Combined I(Q)',
+            source='combined',
+            upstream={'runs': runs, 'iofq': labels['I(Q)']},
+        ).label
+        pages.intake.create(
+            SUBTRACT.name,
+            title='Subtracted 2',
+            source='subtracted',
+            upstream={'runs': runs, 'iofq': combined},
+        )
+        after = columns()
+        placed = {b.label: b.placed_under for b in pages.batches().rows}
+
+    assert after == before
+    assert before[COMBINED_IOFQ.name] == before[IOFQ.name] < before[SUBTRACT.name]
+    assert placed[combined] == runs
 
 
 def test_the_runs_follow_and_the_other_batches_only_if_asked(tmp_path: Path) -> None:

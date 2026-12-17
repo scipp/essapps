@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Literal
 
 import pandas as pd
-from ess.batch import FilesTable, RowSource
+from ess.batch import FilesTable, FromBatch, RowSource
 from ess.batch.table import KEY
 from pydantic import BaseModel, Field
 
@@ -83,8 +83,8 @@ class MeasuredNotes(BaseModel):
 
 class SequenceRead(BaseModel):
     sequence: str | None
-    # Not used. A batch of combined I(Q) has a column sequence too, but no can, so
-    # it is not offered as the batch of the runs.
+    # Not used: a batch can be read if it has these columns, and a batch of
+    # combined I(Q) has sequence but no can, so it is not taken for the runs.
     can: str | None
 
 
@@ -441,7 +441,10 @@ COMBINED = RowSource(
     combined,
     fills=CombinedFills,
     notes=CombinedNotes,
-    reads={'runs': SequenceRead, 'iofq': JudgedRead},
+    reads={
+        'runs': SequenceRead,
+        'iofq': FromBatch(JudgedRead, chosen_by='verdict'),
+    },
     description='For a batch of loki-iofq-combined: per sequence of the runs in '
     'a batch of I(Q), such as one of measured-runs, a row of the runs judged '
     'good. A row is keyed by its runs, such as 60337-60339+60341, or by '

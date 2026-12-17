@@ -95,17 +95,25 @@ class FilesTable:
 @dataclass(frozen=True)
 class FromBatch:
     """
-    A model of what a row source reads of a batch, and the statuses of the
-    rows whose results it reads.
+    A model of what a row source reads of a batch, the statuses of the rows
+    whose results it reads, and whether it only chooses rows by the batch.
 
     A field typed ``Referenced[T]`` refers to the result of a row with one
     of ``statuses``, and is empty for the other rows. A model in
     :attr:`RowSource.reads` without this wrapper reads the results of the
     rows with status ``done``.
+
+    ``chosen_by`` is a field of ``model`` that reads a column, if that column
+    only decides which rows are used, and what the rows are made from is stated
+    by another table of the source. For example, combined I(Q) is reduced from
+    the runs, chosen by the verdict in the batch of the I(Q) of each run. The
+    page then does not show the batch as one that the rows are made from
+    (``web/README.md``, "The browser").
     """
 
     model: type[BaseModel]
     statuses: tuple[RowStatus, ...] = ('done',)
+    chosen_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,7 +150,8 @@ class RowSource:
         If a field of ``fills`` is typed ``| None``, a field is in ``fills``
         and in ``notes``, a column cannot be typed (:func:`~.table.dtypes`),
         ``reads`` is empty or has a name that cannot be a parameter, a model
-        in ``reads`` has no field or a field that a column cannot type, or the
+        in ``reads`` has no field or a field that a column cannot type, a
+        ``chosen_by`` is no field of its model that reads a column, or the
         parameters of ``rows`` are not the names of ``reads``.
     """
 
@@ -184,6 +193,13 @@ class RowSource:
                 )
         for model in self.batches_read.values():
             _check_read(model)
+        for name, column in self.chosen_by.items():
+            model = self.batches_read[name]
+            if column not in columns_read(model):
+                raise ValueError(
+                    f'reads: {name} is chosen by {column!r}, which is no column '
+                    f'that {model.__name__} reads'
+                )
         parameters = inspect.signature(self.rows).parameters.values()
         if not any(p.kind is p.VAR_KEYWORD for p in parameters):
             named = [p.name for p in parameters if p.kind is not p.VAR_POSITIONAL]
@@ -211,6 +227,18 @@ class RowSource:
         the source reads (:class:`FromBatch`).
         """
         return {name: read.statuses for name, read in self._from_batches.items()}
+
+    @property
+    def chosen_by(self) -> dict[str, str]:
+        """
+        By name of each batch read only to choose rows, the column that
+        chooses them (:class:`FromBatch`).
+        """
+        return {
+            name: read.chosen_by
+            for name, read in self._from_batches.items()
+            if read.chosen_by is not None
+        }
 
     @property
     def _from_batches(self) -> dict[str, FromBatch]:

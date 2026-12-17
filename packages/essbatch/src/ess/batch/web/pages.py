@@ -43,6 +43,7 @@ from ..workflow_map import (
     Param,
     batch_choices,
     readable,
+    rows_made_from,
     spec_links,
     workflow_columns,
     workflow_map,
@@ -313,7 +314,11 @@ class Pages:
             made = {label: self._made_from(label) for label in first}
             placed = placed_under(
                 {
-                    label: list(m.get('upstream', {}).values())
+                    label: list(
+                        rows_made_from(
+                            m.get('upstream', {}), m.get('chosen_by', {})
+                        ).values()
+                    )
                     for label, m in made.items()
                 }
             )
@@ -347,6 +352,7 @@ class Pages:
             return {
                 'row_source': self.intake.row_source(label),
                 'upstream': self.intake.upstream(label),
+                'chosen_by': self.intake.chosen_by(label),
             }
         except ValueError:
             return {}
@@ -388,7 +394,7 @@ class Pages:
             column = workflow_columns(
                 [s.name for s in self._specs],
                 {b.label: b.spec for b in batches if b.spec},
-                {b.label: b.upstream for b in batches},
+                {b.label: rows_made_from(b.upstream, b.chosen_by) for b in batches},
                 self._spec_links,
             )
             exports = 1 + max(column.values(), default=-1)
@@ -785,6 +791,7 @@ class Pages:
                 (label, name, read)
                 for name in fitting
                 for read, labels in readable_by[name].items()
+                if read not in sources[name].chosen_by
                 for label in labels
                 if label not in read_by.get(spec.name, ())
             ]
