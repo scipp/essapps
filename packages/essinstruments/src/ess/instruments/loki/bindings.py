@@ -46,7 +46,7 @@ import scippnexus as snx
 from ess import sans
 from ess.loki import LokiWorkflow
 from ess.reduce.nexus import open_nexus_file
-from ess.reduce.nexus.merge import MergedRuns, MergeRules
+from ess.reduce.nexus.merge import MergedRuns, MergeRules, Rule
 from ess.reduce.nexus.types import NeXusFileSpec
 from ess.sans import i_of_q
 from ess.sans.types import (
@@ -115,10 +115,27 @@ IofQBands = NewType('IofQBands', sc.DataArray)
 SampleRunFiles = NewType('SampleRunFiles', list[Path])
 """The files of the runs that combined I(Q) reads as one ``SampleRun``."""
 
-MERGE_RULES = MergeRules(strip_padding=True)
+MERGE_RULES = MergeRules(
+    strip_padding=True,
+    rules=(
+        Rule(
+            paths=('/entry/instrument/*/target_value', '/entry/instrument/*_setpoint'),
+            error=sc.scalar(0.0, unit='mm'),
+        ),
+    ),
+)
 """
-The rules by which combined I(Q) merges runs. No rule checks a log, so runs merge
-whatever their logs hold, such as the positions of motors or the temperature.
+The rules by which combined I(Q) merges runs.
+
+The setpoints are checked: the target of each motor, such as of a slit, a
+collimator, the beamstop, the detector carriage or the sample stage, the speed and
+park angle of each chopper, and the temperature of each Julabo bath. A setpoint
+is one value per run, so runs whose setpoints differ at all are another
+configuration, and do not merge. A tolerance of zero holds in any unit of a log.
+
+Measured values, such as the temperature of the sample or the position that a
+motor reached, are not checked: they vary within a run as well. Values that are
+not logs must be identical in all runs, such as the positions in the geometry.
 """
 
 
