@@ -380,7 +380,7 @@ class Intake:
         rows = arrived if choose is None else choose(arrived)
         _check_chosen(rows, arrived)
         # A note that the row function leaves out is the person's: empty to start.
-        left_out = {n: d for n, d in dtypes(found.notes).items() if n not in rows}
+        left_out = {n: d for n, d in dtypes(found.notes).items() if n not in given}
         rows = with_columns(rows, {**rows.dtypes, **left_out})
         batch = self.manager.create(
             spec,
