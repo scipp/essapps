@@ -231,6 +231,18 @@ def test_a_changed_verdict_adds_a_row_beside_the_earlier_one(
     }
 
 
+def test_combined_iofq_is_offered_after_iofq_and_not_after_itself(toy: Chain) -> None:
+    def offered() -> set[tuple[str | None, str | None]]:
+        placeholders = Pages(toy.intake).counts().placeholders
+        return {(p.after, p.read) for p in placeholders if p.spec == COMBINED_IOFQ.name}
+
+    before = offered()
+    toy.combine()
+
+    assert before == {(toy.runs.label, 'runs'), (toy.iofq.label, 'iofq')}
+    assert offered() == set()
+
+
 def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     toy: Chain,
 ) -> None:
