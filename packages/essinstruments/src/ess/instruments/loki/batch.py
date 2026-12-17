@@ -236,8 +236,9 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # 70002-70004  [run:70002, ...]        good + doubtful  70001
 
     with ``transmission``, ``name`` and ``role`` as the runs state them. A row
-    is keyed by its runs, the run numbers in order and then files, consecutive numbers
-    shortened; a key that is no run number, such as a file, is listed as it is.
+    is keyed by its runs: the run numbers in order, consecutive ones shortened,
+    then the keys that are no run number, such as a file. A long key states only
+    the first and the last run and their number.
     So another choice of runs is another row. Runs judged bad, or not judged,
     are never combined, and a sequence without a good or doubtful run has no
     row. A run without a row in ``runs`` is in the sequence of its own key.
@@ -287,15 +288,16 @@ def _combined(
 
 
 _LONGEST_KEY = 60
-"""Ten runs without a range fit. The legend of a plot shows such a key whole."""
+"""Room for ten runs of five digits without a range."""
 
 
 def _named(keys: pd.Index) -> str:
     """
     ``keys``, in the order given, joined by ``+``, with consecutive run
-    numbers shortened to a range: ``60337-60339+60341``. A longer name than a
-    folder of an export can have is replaced by the first and the last key, the
-    number of keys, and a hash of all: ``60337...60535 (100 runs, 1f0c9a)``.
+    numbers shortened to a range: ``60337-60339+60341``. A key names a folder of
+    an export, so a name longer than :data:`_LONGEST_KEY` is replaced by the first
+    and the last key, the number of keys, and a hash of the name:
+    ``60337...60535 (100 runs, 1f0c9a)``.
     """
     spans: list[list[str]] = []
     for key in keys:
@@ -465,8 +467,9 @@ COMBINED = RowSource(
     description='For a batch of loki-iofq-combined: per sequence of the runs in '
     'a batch of I(Q), such as one of measured-runs, a row of the runs judged '
     'good, and if some are doubtful, a row of the runs judged good or '
-    'doubtful, in the order measured. A row is keyed by its runs, such as '
-    '60337-60339+60341, and its cell selection says which verdicts it took. '
+    'doubtful. A row is keyed by its runs, such as 60337-60339+60341, or by '
+    'the first and the last if the key is long, such as 60337...60535 (100 '
+    'runs, 1f0c9a). Its cell selection says which verdicts it took. '
     'The batch of the runs states the sequences. A run without a sequence, or '
     'without a row in the batch of the runs, is in the sequence of its own run '
     'number. The row is incomplete if its runs have different roles or sample '
