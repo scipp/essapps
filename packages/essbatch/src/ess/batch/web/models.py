@@ -329,7 +329,9 @@ class BatchRow(BaseModel):
     ``row_source`` is the name of the row source that it was made from,
     ``None`` if it has none or its ``source.json`` cannot be read.
     ``upstream`` holds the label of each batch that the source reads, by its
-    name in :attr:`~ess.batch.RowSource.reads`. ``placed_under`` is the label
+    name in :attr:`~ess.batch.RowSource.reads`, and ``chosen_by``, for those
+    read only to choose rows, the column that chooses them
+    (:class:`~ess.batch.FromBatch`). ``placed_under`` is the label
     of the batch that this one is placed under, ``None`` if none
     (``web/README.md``, "The browser"). ``export`` is the export method of
     an export batch.
@@ -344,6 +346,7 @@ class BatchRow(BaseModel):
     proposal: str | None
     row_source: str | None = None
     upstream: dict[str, str] = {}
+    chosen_by: dict[str, str] = {}
     placed_under: str | None = None
     export: ExportMethod | None = None
 
@@ -419,7 +422,8 @@ class Placeholder(BaseModel):
     ``after`` as ``read``.
 
     A spec has a placeholder after the batch ``after`` if a source that can
-    fill the spec can read ``after``, and no batch of the spec reads
+    fill the spec can read ``after``, other than only to choose rows
+    (:class:`~ess.batch.FromBatch`), and no batch of the spec reads
     ``after``. Of several such sources and reads, it has the first. A spec
     without a batch and without a placeholder after a batch has one
     placeholder with ``after`` and ``read`` ``None``, of the first source

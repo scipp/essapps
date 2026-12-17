@@ -441,6 +441,15 @@ class Intake:
         made = self._from(label)
         return {} if made is None else dict(made.upstream)
 
+    def chosen_by(self, label: str) -> dict[str, str]:
+        """
+        :attr:`~.source.RowSource.chosen_by` of the source of the batch of
+        ``label``; empty if it was made without a source or its source is not
+        registered. Raises ``KeyError`` if no batch has the label.
+        """
+        source = self.sources.get(self.row_source(label) or '')
+        return {} if source is None else source.chosen_by
+
     def step(self) -> dict[str, Step | Exception]:
         """
         One step of Follow (:func:`~.auto.step`) on each batch that follows,

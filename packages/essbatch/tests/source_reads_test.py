@@ -58,6 +58,26 @@ def test_a_field_with_a_default_has_it_where_the_batch_table_lacks_its_column() 
     assert unreadable(LabelledRead, SCALE, ['sample']) == []
 
 
+def test_chosen_by_names_a_column_that_is_read() -> None:
+    for column in ('gone', 'offset'):
+        with pytest.raises(ValueError, match=f"chosen by '{column}', which is no"):
+            chosen_by(column)
+
+
+def test_a_batch_that_only_chooses_rows_gives_no_result() -> None:
+    with pytest.raises(ValueError, match='reads the outputs offset'):
+        chosen_by('name')
+
+
+def chosen_by(column: str) -> RowSource:
+    """A source that reads a column ``name`` and an output, chosen by ``column``."""
+    return RowSource(
+        lambda scaled: scaled,
+        fills=Fills,
+        reads={'scaled': FromBatch(NamedRead, chosen_by=column)},
+    )
+
+
 def test_a_field_without_a_default_needs_its_column() -> None:
     class Required(BaseModel):
         offset: Referenced[Offset]

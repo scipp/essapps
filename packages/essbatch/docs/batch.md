@@ -363,6 +363,8 @@ A source that makes a row per row of the batch of the runs, such as `measured-ru
 A field typed `Referenced[T]`, with no union and no `| None`, reads an output of the batch: its cell refers to that output of the result of the row, such as `'r1.iofq'`.
 The cell is empty until the row has status `done`.
 A source that reads the results of other statuses wraps its model in `FromBatch`: `reads={'results': FromBatch(ResultsRead, statuses=('done', 'settings changed'))}`.
+A source that reads a batch only to choose rows states the column that chooses them: LoKI's `combined` combines the runs whose I(Q) a person judged good, and reads `'iofq': FromBatch(JudgedRead, chosen_by='verdict')`.
+The page then shows its rows as made from the batch of the runs, chosen by the verdict in "I(Q)".
 The source can read a batch of a spec that has exactly one whole output whose type fits each such field.
 A spec with no such output, or with several, cannot be read, and `intake.create` raises.
 If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.

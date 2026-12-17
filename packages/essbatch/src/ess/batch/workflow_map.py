@@ -122,10 +122,14 @@ class BatchRead(BaseModel):
 
 
 class MadeFrom(NamedTuple):
-    """The row source of a batch, and the label of each batch it reads, by name."""
+    """
+    The row source of a batch, and the label of each batch it reads, by name;
+    ``chosen_by`` as :meth:`~.intake.Intake.chosen_by` returns it.
+    """
 
     source: str
     upstream: Mapping[str, str]
+    chosen_by: Mapping[str, str] = {}
 
 
 class WorkflowNode(BaseModel):
@@ -191,7 +195,10 @@ def workflow_map(
     column = workflow_columns(
         [s.name for s in specs],
         {b.label: spec.name for b, spec in batches},
-        {label: made.upstream for label, made in made_from.items()},
+        {
+            label: rows_made_from(made.upstream, made.chosen_by)
+            for label, made in made_from.items()
+        },
         _links(specs, found),
     )
     needed = _needs(specs, found, column)
@@ -351,7 +358,9 @@ def workspace_map(
     for label in read:
         with suppress(ValueError):
             if (source := intake.row_source(label)) is not None:
-                made_from[label] = MadeFrom(source, intake.upstream(label))
+                made_from[label] = MadeFrom(
+                    source, intake.upstream(label), intake.chosen_by(label)
+                )
     return workflow_map(
         [s for s in manager.specs() if not is_export_spec(s)],
         intake.sources,
@@ -424,6 +433,16 @@ def _choices(
     ]
 
 
+def rows_made_from(
+    upstream: Mapping[str, str], chosen_by: Collection[str]
+) -> dict[str, str]:
+    """
+    The batches of ``upstream``, by name, that the rows of a batch are made
+    from: without those read only to choose rows, the names in ``chosen_by``.
+    """
+    return {name: label for name, label in upstream.items() if name not in chosen_by}
+
+
 def workflow_columns(
     names: Sequence[str],
     spec_of: Mapping[str, str],
@@ -434,7 +453,8 @@ def workflow_columns(
     The column of each spec of ``names`` on the map of the workflows.
 
     ``spec_of`` holds the spec name of each batch and ``upstream`` the batches
-    that each batch reads, by label. A batch read links the spec of the batch
+    that the rows of each batch are made from (:func:`rows_made_from`), by
+    label. A batch read links the spec of the batch
     read to the spec of the batch that reads it. ``spec_links`` are the
     :func:`spec_links` of the specs. The batch reads come first: where a spec
     link closes a cycle with them, the batches that exist decide the columns.

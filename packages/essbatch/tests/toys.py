@@ -17,6 +17,7 @@ from ess.batch import (
     DefinitionStore,
     DefinitionWriteError,
     FilesTable,
+    FromBatch,
     Intake,
     RowSource,
     rows_of,
@@ -442,6 +443,25 @@ READ_AGAIN = {**FROM_RUNS, 'again': AGAIN}
 """
 The sources of :data:`FROM_RUNS`, and ``again``, which reads any batch with a
 column ``sample``: batches of ``again`` read each other in a chain of any length.
+"""
+
+
+def picked(runs: pd.DataFrame, by: pd.DataFrame) -> pd.DataFrame:
+    """The rows of :func:`paired` whose key is in ``by``."""
+    rows = paired(runs)
+    return rows[rows.index.isin(by.index)]
+
+
+PICKED = RowSource(
+    picked,
+    fills=PairFills,
+    notes=PairedNotes,
+    reads={'runs': RunsRead, 'by': FromBatch(SampleRead, chosen_by='sample')},
+)
+CHOOSING = {**READ_AGAIN, 'picked': PICKED}
+"""
+The sources of :data:`READ_AGAIN`, and ``picked``, which reads a second batch
+only to choose rows of the batch of the runs.
 """
 STAGED_NAMES = frozenset({STAGED.name})
 """The specs whose batches run through a stage."""

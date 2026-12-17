@@ -255,6 +255,9 @@ def test_the_rows_are_counted_every_two_seconds_in_each_view(
 
     page.wait_for_selector('#batches .pill.st-done:text-is("1 done")', timeout=5000)
     rows_view(page)
+    # From one count on: a window that starts before a count can hold two.
+    with page.expect_request('**/api/batches/counts'):
+        pass
     assert asked(page, '/api/batches/counts', seconds=2.5) == 1
 
 
