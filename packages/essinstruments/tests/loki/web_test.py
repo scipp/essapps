@@ -120,7 +120,10 @@ def test_the_verdict_on_a_run_is_chosen_on_the_page_of_iofq_and_empty_at_first(
     shown = state.json()
 
     (verdict,) = [note for note in shown['notes'] if note['name'] == 'verdict']
-    assert verdict['editor'] == {'type': 'select', 'options': ['good', 'bad']}
+    assert verdict['editor'] == {
+        'type': 'select',
+        'options': ['good', 'doubtful', 'bad'],
+    }
     assert [row['cells']['verdict']['text'] for row in shown['rows']] == ['']
 
 
