@@ -307,7 +307,6 @@ def test_combined_has_a_row_of_the_good_runs_of_each_sequence_keyed_by_its_runs(
             'transmission': 'uuid:9',
             'name': 'water',
             'role': 'sample',
-            'selection': 'good',
             'sequence': '1',
         },
         '5': {
@@ -315,35 +314,20 @@ def test_combined_has_a_row_of_the_good_runs_of_each_sequence_keyed_by_its_runs(
             'transmission': 'uuid:9',
             'name': 'water',
             'role': 'sample',
-            'selection': 'good',
             'sequence': '4',
         },
     }
 
 
-def test_doubtful_runs_give_a_second_row_with_the_good_runs(water: list[Info]) -> None:
-    iofq = judged(water, {'1': 'good', '2': 'doubtful', '3': 'good', '4': 'doubtful'})
+@pytest.mark.parametrize('verdict', ['undecided', 'bad', None])
+def test_a_run_not_judged_good_is_not_combined(
+    water: list[Info], verdict: str | None
+) -> None:
+    iofq = judged(water, {'1': 'good', '2': verdict, '3': 'good', '4': verdict})
 
     rows = combine(runs_of(water), iofq)
 
-    assert rows[['run', 'selection', 'sequence']].to_dict('index') == {
-        '1+3': {'run': ['uuid:1', 'uuid:3'], 'selection': 'good', 'sequence': '1'},
-        '1-3': {
-            'run': ['uuid:1', 'uuid:2', 'uuid:3'],
-            'selection': 'good + doubtful',
-            'sequence': '1',
-        },
-        '4': {'run': ['uuid:4'], 'selection': 'good + doubtful', 'sequence': '4'},
-    }
-
-
-@pytest.mark.parametrize('verdict', ['bad', None])
-def test_a_sequence_without_a_good_or_doubtful_run_has_no_row(
-    water: list[Info], verdict: str | None
-) -> None:
-    iofq = judged(water, {'1': verdict, '2': verdict, '3': verdict, '4': 'good'})
-
-    assert list(combine(runs_of(water), iofq).index) == ['4']
+    assert rows['run'].to_dict() == {'1+3': ['uuid:1', 'uuid:3']}
 
 
 def test_the_key_shortens_consecutive_run_numbers_and_lists_files_as_they_are() -> None:
@@ -373,14 +357,14 @@ def test_the_key_of_many_runs_fits_a_folder_name_and_differs_by_the_runs() -> No
     even = {str(run): 'good' for run in range(60302, 60401, 2)}
     runs = runs_of(files)
 
-    rows = combine(runs, judged(files, even | {'60303': 'doubtful'}))
-    other = combine(runs, judged(files, even | {'60305': 'doubtful'}))
+    (key,) = combine(runs, judged(files, even)).index
+    rows = combine(runs, judged(files, even | {'60303': 'good'}))
+    (other,) = combine(runs, judged(files, even | {'60305': 'good'})).index
 
-    assert all(len(key) <= 60 for key in rows.index)
-    assert rows.index[0].startswith('60302...60400 (50 runs, ')
-    assert rows.index[1].startswith('60302...60400 (51 runs, ')
-    assert rows.index[0] == other.index[0]
-    assert rows.index[1] != other.index[1]
+    assert key.startswith('60302...60400 (50 runs, ')
+    assert rows.index[0].startswith('60302...60400 (51 runs, ')
+    assert rows.index[0] != other
+    assert len(rows.index[0]) <= 60
     assert run_range(rows) == 'runs 60302\N{EN DASH}60400'
 
 
@@ -431,12 +415,11 @@ def test_a_run_without_a_row_in_the_batch_of_the_runs_is_a_sequence_of_its_own(
 def test_runs_with_different_transmission_runs_leave_it_empty(
     water: list[Info],
 ) -> None:
-    iofq = judged(water, {'1': 'good', '2': 'doubtful'})
+    iofq = judged(water, {'1': 'good', '2': 'good'})
     iofq.loc['2', 'transmission'] = 'uuid:8'
 
     rows = combine(runs_of(water), iofq)
 
-    assert rows.at['1', 'transmission'] == 'uuid:9'
     assert pd.isna(rows.at['1-2', 'transmission'])
     assert rows.at['1-2', 'run'] == ['uuid:1', 'uuid:2']
 
@@ -447,12 +430,11 @@ def test_runs_with_different_transmission_runs_leave_it_empty(
 def test_runs_of_different_roles_or_samples_leave_the_runs_empty(
     water: list[Info], column: str, value: str | None
 ) -> None:
-    iofq = judged(water, {'1': 'good', '2': 'doubtful'})
+    iofq = judged(water, {'1': 'good', '2': 'good'})
     iofq.loc['2', column] = value
 
     rows = combine(runs_of(water), iofq)
 
-    assert rows.at['1', 'run'] == ['uuid:1']
     assert pd.isna(rows.at['1-2', 'run'])
     assert pd.isna(rows.at['1-2', column])
     assert rows.at['1-2', 'transmission'] == 'uuid:9'
@@ -541,28 +523,27 @@ def sequences() -> list[Info]:
     ]
 
 
-def combined_iofq(*rows: tuple[str, str, str, str]) -> pd.DataFrame:
+def combined_iofq(*rows: tuple[str, str, str]) -> pd.DataFrame:
     """
-    A batch table of combined I(Q) with a row per key, role, sequence and
-    selection of ``rows``.
+    A batch table of combined I(Q) with a row per key, role and sequence of
+    ``rows``.
     """
-    keys, roles, sequences, selections = zip(*rows, strict=True)
+    keys, roles, sequences = zip(*rows, strict=True)
     return pd.DataFrame(
-        {'name': None, 'role': roles, 'sequence': sequences, 'selection': selections},
+        {'name': None, 'role': roles, 'sequence': sequences},
         index=pd.Index(keys, name='key'),
     )
 
 
-def test_subtracted_reads_the_can_of_a_sequence_and_the_good_row_of_the_can(
+def test_subtracted_reads_the_can_of_a_sequence_and_the_row_of_the_can(
     sequences: list[Info],
 ) -> None:
     iofq = combined_iofq(
-        ('1-2', 'background', '1', 'good'),
-        ('1', 'background', '1', 'good + doubtful'),
-        ('4-5', 'sample', '4', 'good'),
+        ('1-2', 'background', '1'),
+        ('4-5', 'sample', '4'),
     )
 
-    rows = subtracted(cans(sequences), iofq_read(iofq, '1-2', '1', '4-5'))
+    rows = subtracted(cans(sequences), iofq_read(iofq, '1-2', '4-5'))
 
     assert rows.to_dict('index') == {
         '4-5': {
@@ -579,9 +560,7 @@ def test_a_can_in_the_sequence_of_the_sample_gives_neither_row_a_background(
 ) -> None:
     runs = cans(sequences)
     runs.loc['5', 'can'] = '4'
-    iofq = combined_iofq(
-        ('4', 'sample', '4', 'good'), ('4-5', 'sample', '4', 'good + doubtful')
-    )
+    iofq = combined_iofq(('4', 'sample', '4'), ('4-5', 'sample', '4'))
 
     rows = subtracted(runs, iofq_read(iofq, '4', '4-5'))
 
@@ -589,13 +568,13 @@ def test_a_can_in_the_sequence_of_the_sample_gives_neither_row_a_background(
     assert rows['background'].isna().all()
 
 
-def test_both_selections_of_a_sample_are_subtracted_from_one_background(
+def test_both_choices_of_runs_of_a_sample_are_subtracted_from_one_background(
     sequences: list[Info],
 ) -> None:
     iofq = combined_iofq(
-        ('1-2', 'background', '1', 'good'),
-        ('4', 'sample', '4', 'good'),
-        ('4-5', 'sample', '4', 'good + doubtful'),
+        ('1-2', 'background', '1'),
+        ('4', 'sample', '4'),
+        ('4-5', 'sample', '4'),
     )
 
     rows = subtracted(cans(sequences), iofq_read(iofq, '1-2', '4', '4-5'))
@@ -606,15 +585,15 @@ def test_both_selections_of_a_sample_are_subtracted_from_one_background(
 @pytest.mark.parametrize(
     'can_rows',
     [
-        [('1', 'background', '1', 'good'), ('1-2', 'background', '1', 'good')],
-        [('1-2', 'background', '1', 'good + doubtful')],
+        [('1', 'background', '1'), ('1-2', 'background', '1')],
+        [],
     ],
-    ids=['two good rows', 'no good row'],
+    ids=['two rows', 'no row'],
 )
-def test_subtracted_leaves_the_background_empty_without_one_good_row_of_the_can(
-    sequences: list[Info], can_rows: list[tuple[str, str, str, str]]
+def test_subtracted_leaves_the_background_empty_without_one_row_of_the_can(
+    sequences: list[Info], can_rows: list[tuple[str, str, str]]
 ) -> None:
-    iofq = combined_iofq(*can_rows, ('4-5', 'sample', '4', 'good'))
+    iofq = combined_iofq(*can_rows, ('4-5', 'sample', '4'))
 
     rows = subtracted(cans(sequences), iofq_read(iofq, *iofq.index))
 
@@ -631,9 +610,9 @@ def test_subtracted_finds_no_can_if_the_runs_of_a_sequence_state_several() -> No
         info(6, role='sample', sample='water', sequence=4, can=2),
     ]
     iofq = combined_iofq(
-        ('1', 'background', '1', 'good'),
-        ('2', 'background', '2', 'good'),
-        ('4-6', 'sample', '4', 'good'),
+        ('1', 'background', '1'),
+        ('2', 'background', '2'),
+        ('4-6', 'sample', '4'),
     )
 
     rows = subtracted(cans(files), iofq_read(iofq, '1', '2', '4-6'))
@@ -653,9 +632,9 @@ def test_a_combined_row_takes_no_can_if_the_runs_of_its_sequence_state_several()
     ]
     # Run 10 is judged bad, so the combined row holds run 11 only.
     iofq = combined_iofq(
-        ('11', 'sample', '10', 'good'),
-        ('20', 'background', '20', 'good'),
-        ('21', 'background', '21', 'good'),
+        ('11', 'sample', '10'),
+        ('20', 'background', '20'),
+        ('21', 'background', '21'),
     )
 
     rows = subtracted(cans(files), iofq_read(iofq, '11', '20', '21'))
@@ -678,7 +657,7 @@ def test_a_sample_is_never_its_own_background() -> None:
         info(10, role='sample', sample='water', can=12),
         info(12, role='background', sample='can', sequence=10),
     ]
-    iofq = combined_iofq(('10', 'sample', '10', 'good'))
+    iofq = combined_iofq(('10', 'sample', '10'))
 
     rows = subtracted(cans(files), iofq_read(iofq, '10'))
 

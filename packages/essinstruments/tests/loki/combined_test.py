@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Combined I(Q) through :class:`~ess.batch.Intake`, as a person makes it: the runs,
-I(Q) of each, verdicts, combined I(Q) of the good runs, and of the good and
-doubtful runs, of each sequence, and the can subtracted.
+I(Q) of each, verdicts, combined I(Q) of the good runs of each sequence, and the
+can subtracted.
 """
 
 from collections.abc import Collection, Iterator, Mapping
@@ -202,43 +202,40 @@ def test_the_good_runs_of_a_sequence_are_combined_and_the_can_subtracted(
     assert combined.settings == toy.iofq.settings
 
 
-def test_a_lenient_and_a_strict_choice_of_runs_are_rows_side_by_side(
+def test_a_strict_and_a_lenient_choice_of_runs_are_rows_side_by_side(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'doubtful'})
+    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'undecided'})
     combined = toy.combine()
     reduced(combined)
+    strict = {'70001': '70001', '70004+70006': '70004, 70006'}
+    assert {key: q.run for key, q in results(combined).items()} == strict
+
+    judge(toy.iofq, {'70005': 'good'})
+
+    assert toy.intake.changed_rows(combined.label).empty
+    available = list(toy.intake.available_rows(combined.label).index)
+    assert available == ['70004-70006']
+    toy.intake.add_rows(combined.label, available)
+    assert left_to_reduce(combined.state()) == available
+    reduced(combined)
+    assert {key: q.run for key, q in results(combined).items()} == strict | {
+        '70004-70006': '70004, 70005, 70006'
+    }
     subtracted = toy.subtract(combined)
     reduced(subtracted)
-    before = {key: q.run for key, q in results(combined).items()}
-
-    judge(toy.iofq, {'70006': 'bad'})
-
-    assert before == {
-        '70001': '70001',
-        '70004+70006': '70004, 70006',
-        '70004-70006': '70004, 70005, 70006',
-    }
     assert {key: q.background_run for key, q in results(subtracted).items()} == {
         '70004+70006': '70001',
         '70004-70006': '70001',
     }
-    assert toy.intake.changed_rows(combined.label).empty
-    available = toy.intake.available_rows(combined.label)
-    assert available['selection'].to_dict() == {
-        '70004': 'good',
-        '70004-70005': 'good + doubtful',
-    }
-    assert {key: q.run for key, q in results(combined).items()} == before
-    assert not left_to_reduce(combined.state())
 
 
 def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'doubtful'})
+    judge(toy.iofq, GOOD_BUT_70005)
     combined = toy.combine()
     reduced(combined)
 
@@ -248,7 +245,6 @@ def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     assert {Path(name).parts[1] for name in names} == {
         '70001',
         '70004+70006',
-        '70004-70006',
         'results.csv',
     }
 
