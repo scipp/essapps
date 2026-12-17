@@ -46,6 +46,7 @@ from .toys import (
     Gate,
     Measure,
     Outputs,
+    Params,
     Refusing,
     edit,
     rows,
@@ -664,6 +665,38 @@ def test_a_batch_from_a_source_refuses_a_setting_at_and_a_table_without_a_column
 
     assert from_source.settings == {'thickness': 2.0}
     assert set(FILLS) <= set(from_source.parameter_columns)
+
+
+class ListedParams(Params):
+    sample: list[RunFile]
+
+
+LISTED = WorkflowSpec(
+    name='listed',
+    version=1,
+    title='Listed',
+    description='A toy: staged with a list of sample runs.',
+    params=ListedParams,
+    outputs=Outputs,
+)
+
+
+def test_settings_fit_a_spec_of_the_same_parameters_where_the_types_match(
+    batch: Batch,
+) -> None:
+    batch.settings = {'thickness': 2.0}
+
+    assert batch.settings_unfit(PLAIN) == []
+    # sample is a column of the batch and holds no setting.
+    assert batch.settings_unfit(LISTED) == []
+    assert batch.settings_unfit(FIND) == [
+        'binning, offset, thickness, transmission: a parameter of only one of '
+        'staged and find'
+    ]
+    batch.settings = {'sample': 'run:1'}
+    assert batch.settings_unfit(LISTED) == [
+        'sample: a setting of another type than the parameter of listed'
+    ]
 
 
 def test_a_batch_is_not_made_on_a_table_without_a_column_of_its_fills(

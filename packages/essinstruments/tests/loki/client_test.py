@@ -155,12 +155,11 @@ def test_subtract_reads_a_combined_iofq_as_the_sample(
 def test_runs_that_cannot_be_merged_fail_the_record_with_the_reason(
     client: Client, iofq_settings: dict[str, object]
 ) -> None:
-    # The can file is a copy of the coda file, so the runs overlap in time.
     combined = client.submit(
         COMBINED_IOFQ,
         params={
             **iofq_settings,
-            'run': [file(run=1), file(run=2)],
+            'run': [file(run=6), file(run=7)],
             'transmission': file(run=1),
         },
     )

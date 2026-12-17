@@ -12,6 +12,7 @@ from ess.batch import (
     BatchManager,
     FolderDefinitions,
     Intake,
+    RowSource,
     files_table,
     frames,
     read_of,
@@ -22,22 +23,28 @@ from ess.batch.source import can_fill, can_read, outputs_read
 from ess.batch.table import dtypes
 from ess.instruments.loki.app import LOKI
 from ess.instruments.loki.batch import (
+    COMBINED,
     MEASURED_RUNS,
     RUNS,
     SOURCES,
     SUBTRACTED,
+    CansRead,
     IofQRead,
+    JudgedRead,
     RunsRead,
-    SamplesRead,
+    SequenceRead,
+    combined,
     pair_by_sample,
     per_run,
     run_range,
+    sequence_range,
     subtracted,
 )
 from ess.instruments.loki.bindings import BINDINGS
 from ess.instruments.loki.copies import copy_run
 from ess.instruments.loki.specs import (
     BANK_HISTOGRAM,
+    COMBINED_IOFQ,
     IOFQ,
     RUN_SUMMARY,
     SUBTRACT,
@@ -97,6 +104,14 @@ def test_a_run_of_two_files_is_a_row_per_file_keyed_by_the_file() -> None:
     assert runs_of(files).index.tolist() == ['pid:p/a', 'pid:p/b', '2']
 
 
+def test_the_sequence_range_of_a_batch_names_its_first_and_last_sequence() -> None:
+    table = pd.DataFrame(index=pd.Index(['60337', '60340', 'pid:p/a'], name='key'))
+
+    assert sequence_range(table) == 'sequences 60337\N{EN DASH}60340'
+    assert sequence_range(table.iloc[:1]) == 'sequence 60337'
+    assert sequence_range(table.iloc[2:]) == 'no sequences'
+
+
 def test_the_run_range_of_a_batch_leaves_out_the_rows_keyed_by_a_file() -> None:
     files = [
         (FileRef(file=f'pid:p/{f}'), {'run': run})
@@ -129,6 +144,7 @@ def test_the_name_role_sample_and_can_of_a_run_are_taken_from_its_metadata() -> 
             'role': 'sample',
             'sample': 'water',
             'can': '2',
+            'sequence': None,
         },
         '2': {
             'run': 'uuid:2',
@@ -136,6 +152,7 @@ def test_the_name_role_sample_and_can_of_a_run_are_taken_from_its_metadata() -> 
             'role': 'background',
             'sample': 'can A',
             'can': None,
+            'sequence': None,
         },
     }
 
@@ -240,33 +257,195 @@ def test_other_runs_make_no_row() -> None:
     assert measured([info(1, role='transmission'), info(2)]).empty
 
 
-def iofq_read(*done: str) -> pd.DataFrame:
-    """The I(Q) read of a batch of I(Q) whose rows ``done`` have records ``r<key>``."""
-    table = pd.DataFrame(index=pd.Index(['1', '2', '4', '5', '7'], name='key'))
+def judged(files: list[Info], verdicts: dict[str, str]) -> pd.DataFrame:
+    """The rows that ``measured-runs`` makes of ``files``, with ``verdicts``."""
+    return measured(files).assign(verdict=pd.Series(verdicts, dtype='string'))
+
+
+def combine(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
+    """The rows that ``combined`` makes of ``runs`` and ``iofq``, two batch tables."""
+    return combined(read_of(SequenceRead, runs), read_of(JudgedRead, iofq))
+
+
+@pytest.fixture
+def water() -> list[Info]:
+    """
+    Runs 1 to 5 of water, with the transmission run 9: 2 and 3 in the sequence
+    of 1, 5 in the sequence of 4.
+    """
+    return [
+        info(1, role='sample', sample='water'),
+        info(2, role='sample', sample='water', sequence=1),
+        info(3, role='sample', sample='water', sequence=1),
+        info(4, role='sample', sample='water'),
+        info(5, role='sample', sample='water', sequence=4),
+        info(9, role='transmission', sample='water'),
+    ]
+
+
+def test_a_sequence_is_taken_from_the_metadata_as_text(water: list[Info]) -> None:
+    assert runs_of(water)['sequence'].dropna().to_dict() == {
+        '2': '1',
+        '3': '1',
+        '5': '4',
+    }
+
+
+def test_measured_runs_leave_the_verdict_to_the_person(water: list[Info]) -> None:
+    assert 'verdict' in MEASURED_RUNS.notes.model_fields
+    assert 'verdict' not in measured(water)
+
+
+def test_combined_has_a_row_per_sequence_with_its_good_runs_in_the_order_measured(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'3': 'good', '1': 'good', '2': 'bad', '5': 'good'})
+
+    rows = combine(runs_of(water), iofq.iloc[::-1])
+
+    assert rows.to_dict('index') == {
+        '1': {
+            'run': ['uuid:1', 'uuid:3'],
+            'transmission': 'uuid:9',
+            'name': 'water',
+            'role': 'sample',
+        },
+        '4': {
+            'run': ['uuid:5'],
+            'transmission': 'uuid:9',
+            'name': 'water',
+            'role': 'sample',
+        },
+    }
+
+
+def test_runs_not_judged_good_are_not_combined(water: list[Info]) -> None:
+    iofq = judged(water, {'1': 'bad', '2': 'good', '4': 'good'})
+
+    assert combine(runs_of(water), iofq)['run'].to_dict() == {
+        '1': ['uuid:2'],
+        '4': ['uuid:4'],
+    }
+
+
+def test_a_sequence_whose_runs_are_all_judged_bad_has_a_row_without_runs(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'1': 'bad', '2': 'bad', '4': 'good'})
+
+    rows = combine(runs_of(water), iofq)
+
+    assert list(rows.index) == ['1', '4']
+    assert pd.isna(rows.at['1', 'run'])
+    assert rows.loc['1', ['transmission', 'name', 'role']].tolist() == [
+        'uuid:9',
+        'water',
+        'sample',
+    ]
+
+
+def test_a_sequence_that_nobody_judged_has_a_row_without_runs(
+    water: list[Info],
+) -> None:
+    rows = combine(runs_of(water), judged(water, {'4': 'good'}))
+
+    assert pd.isna(rows.at['1', 'run'])
+    assert rows.at['4', 'run'] == ['uuid:4']
+
+
+def test_a_sequence_that_names_a_run_of_another_sequence_leaves_the_runs_empty(
+    water: list[Info],
+) -> None:
+    runs = runs_of(water)
+    runs.loc['3', 'sequence'] = '2'  # 3 -> 2 -> 1
+    iofq = judged(water, {'1': 'good', '2': 'good', '3': 'good'})
+
+    rows = combine(runs, iofq)
+
+    assert rows.at['1', 'run'] == ['uuid:1', 'uuid:2']
+    assert pd.isna(rows.at['2', 'run'])
+
+
+def test_spaces_around_a_sequence_are_left_out(water: list[Info]) -> None:
+    runs = runs_of(water)
+    runs.loc['2', 'sequence'] = ' 1 '
+    iofq = judged(water, {'1': 'good', '2': 'good'})
+
+    rows = combine(runs, iofq)
+
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:1', 'uuid:2']}
+
+
+def test_a_sequence_keeps_its_key_if_its_first_run_is_judged_bad(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'1': 'bad', '2': 'good', '3': 'good'})
+
+    rows = combine(runs_of(water), iofq)
+
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:2', 'uuid:3']}
+
+
+def test_a_run_without_a_row_in_the_batch_of_the_runs_is_a_sequence_of_its_own(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'1': 'good', '2': 'good'})
+
+    rows = combine(runs_of(water).drop('2'), iofq)
+
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:1'], '2': ['uuid:2']}
+
+
+def test_good_runs_with_different_transmission_runs_leave_it_empty(
+    water: list[Info],
+) -> None:
+    iofq = judged(water, {'1': 'good', '2': 'good'})
+    iofq.loc['2', 'transmission'] = 'uuid:8'
+
+    rows = combine(runs_of(water), iofq)
+
+    assert rows.at['1', 'run'] == ['uuid:1', 'uuid:2']
+    assert pd.isna(rows.at['1', 'transmission'])
+
+
+@pytest.mark.parametrize(
+    ('column', 'value'), [('role', 'background'), ('name', 'oil'), ('name', None)]
+)
+def test_good_runs_of_different_roles_or_samples_leave_the_runs_empty(
+    water: list[Info], column: str, value: str | None
+) -> None:
+    iofq = judged(water, {'1': 'good', '2': 'good'})
+    iofq.loc['2', column] = value
+
+    rows = combine(runs_of(water), iofq)
+
+    assert pd.isna(rows.at['1', 'run'])
+    assert pd.isna(rows.at['1', column])
+    assert rows.at['1', 'transmission'] == 'uuid:9'
+
+
+def iofq_read(table: pd.DataFrame, *done: str) -> pd.DataFrame:
+    """What ``subtracted`` reads of ``table``, a batch table of I(Q), whose rows
+    ``done`` have records ``r<key>``."""
     return read_of(
-        IofQRead,
-        table,
-        outputs_read(IofQRead, IOFQ),
-        {key: f'r{key}' for key in done},
+        IofQRead, table, outputs_read(IofQRead, IOFQ), {key: f'r{key}' for key in done}
     )
 
 
-def samples(files: list[Info]) -> pd.DataFrame:
+def cans(files: list[Info]) -> pd.DataFrame:
     """What ``subtracted`` reads of the batch of the runs of ``files``."""
-    return read_of(SamplesRead, runs_of(files))
+    return read_of(CansRead, runs_of(files))
 
 
 def test_subtracted_pairs_each_sample_done_with_the_iofq_of_its_can() -> None:
-    runs = samples(
-        [
-            info(1, role='background', sample='can'),
-            info(4, role='sample', sample='water', can='1'),
-            info(5, role='sample', sample='sds', can='1'),
-            info(7, role='sample', sample='dmso', can='1'),
-        ]
-    )
+    files = [
+        info(1, role='background', sample='can'),
+        info(4, role='sample', sample='water', can='1'),
+        info(5, role='sample', sample='sds', can='1'),
+        info(7, role='sample', sample='dmso', can='1'),
+    ]
 
-    rows = subtracted(runs, iofq_read('1', '4', '5'))
+    rows = subtracted(cans(files), iofq_read(measured(files), '1', '4', '5'))
 
     assert rows.to_dict('index') == {
         '4': {
@@ -288,22 +467,141 @@ def test_subtracted_leaves_the_background_empty_until_the_can_is_done(
     can: str | None, done: tuple[str, ...]
 ) -> None:
     sample = {} if can is None else {'can': can}
-    runs = samples([info(1, role='background'), info(4, role='sample', **sample)])
+    files = [
+        info(1, role='background', sample='can'),
+        info(4, role='sample', sample='water', **sample),
+    ]
 
-    rows = subtracted(runs, iofq_read(*done))
+    rows = subtracted(cans(files), iofq_read(measured(files), *done))
 
     assert rows.at['4', 'sample'] == 'r4.iofq'
     assert pd.isna(rows.at['4', 'background'])
 
 
-def test_subtracted_takes_the_role_and_the_can_from_the_batch_of_the_runs() -> None:
-    read = iofq_read('1', '2', '4')
-    runs = samples([info(1), info(2), info(4, role='sample', can='1')])
+def test_subtracted_takes_the_can_from_the_runs_and_the_role_from_the_iofq() -> None:
+    files = [
+        info(1, role='background', sample='a'),
+        info(2, role='background', sample='b'),
+        info(4, role='sample', sample='water', can='1'),
+    ]
+    iofq = iofq_read(measured(files), '1', '2', '4')
+    runs = cans(files)
     runs.loc['4', 'can'] = '2'
 
-    assert subtracted(runs, read).at['4', 'background'] == 'r2.iofq'
-    runs.loc['4', 'role'] = 'background'
-    assert subtracted(runs, read).empty
+    assert subtracted(runs, iofq).at['4', 'background'] == 'r2.iofq'
+    iofq.loc['4', 'role'] = 'background'
+    assert subtracted(runs, iofq).empty
+
+
+@pytest.fixture
+def sequences() -> list[Info]:
+    """
+    The can 1 and 2, in the sequence of 1, and the samples 4 and 5, in the
+    sequence of 4. Only 5 states the can, as 2.
+    """
+    return [
+        info(1, role='background', sample='can'),
+        info(2, role='background', sample='can', sequence=1),
+        info(4, role='sample', sample='water'),
+        info(5, role='sample', sample='water', sequence=4, can=2),
+    ]
+
+
+def combined_iofq(*rows: tuple[str, str]) -> pd.DataFrame:
+    """A batch table of combined I(Q) with a row per key and role of ``rows``."""
+    keys, roles = zip(*rows, strict=True)
+    return pd.DataFrame({'name': None, 'role': roles}, index=pd.Index(keys, name='key'))
+
+
+def test_subtracted_finds_the_can_of_a_sequence_and_the_iofq_of_the_can_sequence(
+    sequences: list[Info],
+) -> None:
+    iofq = combined_iofq(('1', 'background'), ('4', 'sample'))
+
+    rows = subtracted(cans(sequences), iofq_read(iofq, '1', '4'))
+
+    assert rows.to_dict('index') == {
+        '4': {'name': None, 'can': '2', 'sample': 'r4.iofq', 'background': 'r1.iofq'}
+    }
+
+
+def test_subtracted_finds_no_can_if_the_runs_of_a_sequence_state_several() -> None:
+    files = [
+        info(1, role='background', sample='can'),
+        info(2, role='background', sample='can'),
+        info(4, role='sample', sample='water'),
+        info(5, role='sample', sample='water', sequence=4, can=1),
+        info(6, role='sample', sample='water', sequence=4, can=2),
+    ]
+    iofq = combined_iofq(('1', 'background'), ('2', 'background'), ('4', 'sample'))
+
+    rows = subtracted(cans(files), iofq_read(iofq, '1', '2', '4'))
+
+    assert pd.isna(rows.at['4', 'can'])
+    assert pd.isna(rows.at['4', 'background'])
+
+
+def test_a_combined_row_takes_no_can_if_the_runs_of_its_sequence_state_several() -> (
+    None
+):
+    files = [
+        info(10, role='sample', sample='water', can=20),
+        info(11, role='sample', sample='water', sequence=10, can=21),
+        info(20, role='background', sample='can a'),
+        info(21, role='background', sample='can b'),
+    ]
+    # Run 10 is judged bad, so the combined row 10 holds run 11 only.
+    iofq = combined_iofq(('10', 'sample'), ('20', 'background'), ('21', 'background'))
+
+    rows = subtracted(cans(files), iofq_read(iofq, '10', '20', '21'))
+
+    assert pd.isna(rows.at['10', 'can'])
+    assert pd.isna(rows.at['10', 'background'])
+
+
+def test_a_run_of_a_batch_per_run_takes_the_one_can_of_its_sequence(
+    sequences: list[Info],
+) -> None:
+    rows = subtracted(cans(sequences), iofq_read(measured(sequences), '1', '2', '4'))
+
+    assert rows['can'].to_dict() == {'4': '2'}
+
+
+def test_a_sample_is_never_its_own_background() -> None:
+    # The can 12 was measured in the sequence of the sample and judged bad.
+    files = [
+        info(10, role='sample', sample='water', can=12),
+        info(12, role='background', sample='can', sequence=10),
+    ]
+    iofq = combined_iofq(('10', 'sample'))
+
+    rows = subtracted(cans(files), iofq_read(iofq, '10'))
+
+    assert rows.at['10', 'can'] == '12'
+    assert pd.isna(rows.at['10', 'background'])
+
+
+def test_a_sample_may_be_subtracted_from_another_sample() -> None:
+    files = [
+        info(1, role='sample', sample='solvent'),
+        info(4, role='sample', sample='protein', can=1),
+    ]
+
+    rows = subtracted(cans(files), iofq_read(measured(files), '1', '4'))
+
+    assert rows.at['4', 'background'] == 'r1.iofq'
+
+
+def test_a_can_with_a_row_in_a_batch_per_run_is_not_replaced_by_its_sequence(
+    sequences: list[Info],
+) -> None:
+    # The row of run 2 failed, and run 1 of its sequence is done.
+    iofq = iofq_read(measured(sequences), '1', '5')
+
+    rows = subtracted(cans(sequences), iofq)
+
+    assert rows.at['5', 'can'] == '2'
+    assert pd.isna(rows.at['5', 'background'])
 
 
 def test_an_export_of_subtracted_is_described_by_the_runs_of_sample_and_can() -> None:
@@ -330,11 +628,28 @@ def test_measured_runs_fill_iofq_whose_iofq_subtracted_reads_to_fill_subtract() 
     assert not can_read(IofQRead, SUBTRACT, ())
 
 
+def test_combined_fills_combined_iofq_whose_iofq_subtracted_reads() -> None:
+    assert can_fill(COMBINED, COMBINED_IOFQ)
+    assert outputs_read(IofQRead, COMBINED_IOFQ) == {'iofq': 'iofq'}
+
+
+@pytest.mark.parametrize('source', [MEASURED_RUNS, COMBINED])
+def test_subtracted_and_combined_read_the_columns_of_a_batch_of_iofq(
+    source: RowSource,
+) -> None:
+    columns = {*source.fills.model_fields, *source.notes.model_fields}
+
+    assert can_read(IofQRead, COMBINED_IOFQ, columns)
+    assert can_read(IofQRead, IOFQ, columns)
+    if source is MEASURED_RUNS:
+        assert can_read(JudgedRead, IOFQ, columns)
+
+
 def test_the_batch_of_the_runs_has_the_columns_that_the_other_sources_read() -> None:
     columns = set(RUNS.fills.model_fields) | set(RUNS.notes.model_fields)
 
-    assert can_read(RunsRead, RUN_SUMMARY, columns)
-    assert can_read(SamplesRead, RUN_SUMMARY, columns)
+    for read in (RunsRead, CansRead, SequenceRead):
+        assert can_read(read, RUN_SUMMARY, columns)
 
 
 def test_the_source_gives_its_columns_without_files(tmp_path: Path) -> None:
@@ -436,7 +751,7 @@ def test_a_batch_of_subtracted_reads_the_iofq_of_samples_and_cans_of_another(
     )
     done_iofq = iofq['record'][iofq['status'] == 'done'].to_dict()
     read = {
-        'runs': read_of(SamplesRead, runs),
+        'runs': read_of(CansRead, runs),
         'iofq': read_of(IofQRead, iofq, outputs_read(IofQRead, IOFQ), done_iofq),
     }
     table = rows_of(client, SUBTRACTED, read)

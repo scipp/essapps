@@ -412,6 +412,11 @@ class Page:
                 workflow=batch.spec.title,
                 spec=batch.spec.name,
                 description=header.description,
+                settings_fit=[
+                    spec.name
+                    for spec in self.pages.intake.manager.specs()
+                    if not batch.settings_unfit(spec)
+                ],
             ),
             application=self.pages.title,
             workspace=self.pages.workspace,

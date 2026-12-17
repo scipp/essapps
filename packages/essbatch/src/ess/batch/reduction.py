@@ -256,6 +256,28 @@ class Batch:
         """
         return {k: v for k, v in settings.items() if k not in self.source_columns}
 
+    def settings_unfit(self, spec: WorkflowSpec[Any, Any]) -> list[str]:
+        """
+        Why a batch of ``spec`` cannot start with the settings of this batch;
+        empty if it can.
+
+        It can if ``spec`` has the parameters of :attr:`spec`, no others, and
+        each setting is at a parameter of the same type in both. So the
+        settings of a batch of I(Q) of one run start a batch of I(Q) of several
+        runs, whose ``run`` is a list, if ``run`` holds no setting.
+        """
+        have, want = self.spec.params.model_fields, spec.params.model_fields
+        if differ := sorted(have.keys() ^ want.keys()):
+            return [
+                f'{", ".join(differ)}: a parameter of only one of {self.spec.name} '
+                f'and {spec.name}'
+            ]
+        return [
+            f'{name}: a setting of another type than the parameter of {spec.name}'
+            for name in sorted(self._settings.keys() & have.keys())
+            if have[name].rebuild_annotation() != want[name].rebuild_annotation()
+        ]
+
     def _keeps_source_columns(self, columns: Collection[str]) -> None:
         """Raise ``ValueError`` if ``columns`` lack one of :attr:`source_columns`."""
         if lacking := [c for c in sorted(self.source_columns) if c not in columns]:

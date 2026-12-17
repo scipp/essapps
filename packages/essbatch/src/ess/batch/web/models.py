@@ -208,11 +208,16 @@ class Following(BaseModel):
 
 
 class HeaderShown(BaseModel):
-    """The header of the tab "Batch", except ``State.title``."""
+    """
+    The header of the tab "Batch", except ``State.title``. ``settings_fit``
+    names the specs whose new batch can start with the settings of this
+    batch (:meth:`~ess.batch.Batch.settings_unfit`).
+    """
 
     workflow: str
     spec: str
     description: str
+    settings_fit: list[str]
 
 
 class Network(BaseModel):

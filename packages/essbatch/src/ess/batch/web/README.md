@@ -362,6 +362,7 @@ The form "New batch" asks for the workflow first, and offers the row sources tha
 Under the workflow chosen, the form states its unmet needs.
 A batch made without a title has the title of its workflow: the page sends it, since the batch layer rejects an empty title.
 The form offers, for each batch that the chosen source reads, the batches it can read as that, and says when there is none.
+It offers to start with the settings of the batch shown if they fit the workflow chosen (`Batch.settings_unfit`): a workflow with the same parameters, of the same type at each setting, such as I(Q) of one run and of several.
 
 An *unmet need* of a workflow is a parameter that it requires, that only a result fills, and that no batch can give yet (`WorkflowNode.unmet`).
 A position inside a parameter, such as `samples[].transmission`, is not checked.

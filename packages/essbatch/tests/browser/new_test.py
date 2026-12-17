@@ -574,6 +574,25 @@ def test_the_form_offers_the_settings_of_the_batch_shown_only_for_its_workflow(
     assert chained.inner_text('#new-like') == 'Start with the settings of Find'
 
 
+def test_a_batch_of_a_workflow_of_the_same_parameters_starts_with_the_settings_shown(
+    page: Any, batch: Batch, manager: BatchManager, label: str
+) -> None:
+    batch.settings = {**batch.settings, 'binning': {'bins': 5}}
+    page.click('[data-view=batches]')
+    page.click('#new-batch-open')
+    page.select_option('#new-spec', label='Find')
+    find = page.is_visible('#new-settings')
+
+    page.select_option('#new-spec', label='Plain')
+    page.fill('#new-title', 'Plain')
+    page.click('#new-batch [type=submit]')
+
+    page.wait_for_selector(f'{SHOWN}:has-text("Plain")')
+    assert not find
+    (made,) = (k for k, h in manager.headers().items() if h.title == 'Plain')
+    assert manager.batch(made).settings['binning'] == {'bins': 5}
+
+
 def test_the_tooltip_of_a_cell_of_an_output_has_its_label(
     chained: Any, manager: BatchManager
 ) -> None:
