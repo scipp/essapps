@@ -73,7 +73,9 @@ tells when a sequence is complete. A batch of ``subtracted`` reads either batch
 of I(Q) (:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made
 with "New batch" too. The can of a row is the one can that the runs of its
 sequence state, and both rows of a sample are subtracted from the row of the
-good runs of the can.
+good runs of the sequence of the can. If that sequence has several such rows,
+after its verdicts changed, the background is empty until a person chooses it
+or removes the rows of the can not wanted.
 
 An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
 export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the
@@ -142,7 +144,9 @@ spec in ``combined.yaml`` changed to ``{name: loki-iofq-combined, version:
         --upstream runs=runs --upstream iofq=combined
 
 After a verdict changes, ``$B available -l combined`` lists the new choices of
-runs, and ``$B add -l combined KEY...`` adds them.
+runs, and ``$B add -l combined KEY...`` adds them. If a doubtful run is judged good,
+a row of the same runs gets another selection: ``available --changed`` lists it,
+and ``add --replace`` takes it.
 
 ``essbatch reduce`` persists the outputs, so the page then offers the beam centre
 under "Beam centre", "From a result". The page lists the batches runs, centre,

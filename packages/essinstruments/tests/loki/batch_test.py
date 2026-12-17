@@ -104,7 +104,7 @@ def test_a_run_of_two_files_is_a_row_per_file_keyed_by_the_file() -> None:
 
 
 def test_the_run_range_of_combined_runs_names_the_first_and_last_run() -> None:
-    keys = ['60340', '60337+60339', '60341-60343+60345', 'pid:p/a']
+    keys = ['60340', '60337+60339', '60341-60343+60345+pid:p/a', 'pid:p/b']
     table = pd.DataFrame(index=pd.Index(keys, name='key'))
 
     assert run_range(table) == 'runs 60337\N{EN DASH}60345'
@@ -347,7 +347,7 @@ def test_a_sequence_without_a_good_or_doubtful_run_has_no_row(
 
 
 def test_the_key_shortens_consecutive_run_numbers_and_lists_files_as_they_are() -> None:
-    numbers = [60337, 60338, 60339, 60340, 60341, 60342, 60343, 60345, 60347, 60348]
+    numbers = [60337, 60338, 60339, 60341, 60343, 60344]
     files = [
         info(run, role='sample', sample='water', sequence=60337) for run in numbers
     ]
@@ -362,7 +362,26 @@ def test_the_key_shortens_consecutive_run_numbers_and_lists_files_as_they_are() 
 
     (key,) = combine(runs, iofq).index
 
-    assert key == '60337-60343+60345+60347-60348+pid:p/a+pid:p/b'
+    assert key == '60337-60339+60341+60343-60344+pid:p/a+pid:p/b'
+
+
+def test_the_key_of_many_runs_fits_a_folder_name_and_differs_by_the_runs() -> None:
+    files = [
+        info(run, role='sample', sample='water', sequence=60301)
+        for run in range(60301, 60401)
+    ]
+    even = {str(run): 'good' for run in range(60302, 60401, 2)}
+    runs = runs_of(files)
+
+    rows = combine(runs, judged(files, even | {'60303': 'doubtful'}))
+    other = combine(runs, judged(files, even | {'60305': 'doubtful'}))
+
+    assert all(len(key) <= 60 for key in rows.index)
+    assert rows.index[0].startswith('60302...60400 (50 runs, ')
+    assert rows.index[1].startswith('60302...60400 (51 runs, ')
+    assert rows.index[0] == other.index[0]
+    assert rows.index[1] != other.index[1]
+    assert run_range(rows) == 'runs 60302\N{EN DASH}60400'
 
 
 def test_a_sequence_that_names_a_run_of_another_sequence_leaves_the_runs_empty(
@@ -548,11 +567,26 @@ def test_subtracted_reads_the_can_of_a_sequence_and_the_good_row_of_the_can(
     assert rows.to_dict('index') == {
         '4-5': {
             'name': None,
-            'can': '2',
+            'can': '1-2',
             'sample': 'r4-5.iofq',
             'background': 'r1-2.iofq',
         }
     }
+
+
+def test_a_can_in_the_sequence_of_the_sample_gives_neither_row_a_background(
+    sequences: list[Info],
+) -> None:
+    runs = cans(sequences)
+    runs.loc['5', 'can'] = '4'
+    iofq = combined_iofq(
+        ('4', 'sample', '4', 'good'), ('4-5', 'sample', '4', 'good + doubtful')
+    )
+
+    rows = subtracted(runs, iofq_read(iofq, '4', '4-5'))
+
+    assert list(rows.index) == ['4', '4-5']
+    assert rows['background'].isna().all()
 
 
 def test_both_selections_of_a_sample_are_subtracted_from_one_background(

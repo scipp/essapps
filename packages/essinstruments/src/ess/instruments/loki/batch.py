@@ -15,6 +15,7 @@ in the batch of the runs, ``combined`` by the runs that it combines, such as
 and one source by its name, such as ``essbatch -a ... rows runs``.
 """
 
+import hashlib
 import re
 import sys
 from collections import Counter
@@ -103,7 +104,7 @@ class CombinedNotes(BaseModel):
     name: str | None
     role: Literal['sample', 'background'] | None
     selection: Selection | None = Field(
-        default=None, description='The verdicts of the runs combined.'
+        default=None, description='The verdicts that runs were combined with.'
     )
     sequence: str | None = Field(
         default=None,
@@ -235,7 +236,7 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # 70002-70004  [run:70002, ...]        good + doubtful  70001
 
     with ``transmission``, ``name`` and ``role`` as the runs state them. A row
-    is keyed by its runs in the order measured, consecutive run numbers
+    is keyed by its runs, the run numbers in order and then files, consecutive numbers
     shortened; a key that is no run number, such as a file, is listed as it is.
     So another choice of runs is another row. Runs judged bad, or not judged,
     are never combined, and a sequence without a good or doubtful run has no
@@ -285,10 +286,16 @@ def _combined(
     }
 
 
+_LONGEST_KEY = 60
+"""Ten runs without a range fit. The legend of a plot shows such a key whole."""
+
+
 def _named(keys: pd.Index) -> str:
     """
-    ``keys``, in the order measured, joined by ``+``, with consecutive run
-    numbers shortened to a range: ``60337-60339+60341``.
+    ``keys``, in the order given, joined by ``+``, with consecutive run
+    numbers shortened to a range: ``60337-60339+60341``. A longer name than a
+    folder of an export can have is replaced by the first and the last key, the
+    number of keys, and a hash of all: ``60337...60535 (100 runs, 1f0c9a)``.
     """
     spans: list[list[str]] = []
     for key in keys:
@@ -297,7 +304,11 @@ def _named(keys: pd.Index) -> str:
             spans[-1].append(key)
         else:
             spans.append([key])
-    return '+'.join(s[0] if len(s) == 1 else f'{s[0]}-{s[-1]}' for s in spans)
+    name = '+'.join(s[0] if len(s) == 1 else f'{s[0]}-{s[-1]}' for s in spans)
+    if len(name) <= _LONGEST_KEY:
+        return name
+    digest = hashlib.sha256(name.encode()).hexdigest()[:6]
+    return f'{keys[0]}...{keys[-1]} ({len(keys)} runs, {digest})'
 
 
 def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
@@ -320,39 +331,38 @@ def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # key
         # 70004  water  70001  r4.iofq  r1.iofq
 
-    The can of a row is the one can that the runs of its sequence state, ``None``
-    if they state several. The sequence of a row of combined I(Q) is its cell
-    ``sequence``; that of a row of a batch per run is the run's sequence in
-    ``runs``, its own key if none. The background is the I(Q) of the can's row
-    in a batch per run, and of the one row of selection good of the can's
-    sequence in a batch of combined I(Q). It is empty if there is no such row
-    or several, while that row is not done, and if it is the row itself. So
-    both selections of a sample have the same background.
+    The runs of the sequence of a row state its can: the one run in their cells
+    ``can``, none if they state several. The sequence of a row of combined I(Q)
+    is its cell ``sequence``; that of a row of a batch per run is the run's
+    sequence in ``runs``, its own key if none. The background is the I(Q) of the
+    can's row in a batch per run, and of the one row of selection good of the
+    can's sequence in a batch of combined I(Q). So both selections of a sample
+    have the same background, and ``can`` is the key of that row. If there is no
+    such row or several, if it is not done, or if the can is in the sequence of
+    the sample, ``background`` is empty and ``can`` is the run stated.
     """
     sequence = _sequences(runs)
     can_of = _cans(runs['can'].dropna(), sequence)
     keys = iofq.index.to_series()
     of_row = iofq['sequence'].fillna(keys.map(lambda key: sequence.get(key, key)))
     samples = iofq[(iofq['role'].fillna('') == 'sample') & iofq['iofq'].notna()]
-    can = pd.Series(
-        [can_of.get(of) for of in of_row[samples.index]],
-        index=samples.index,
-        dtype=object,
+    rows = []
+    for key in samples.index:
+        stated = can_of.get(of_row[key])
+        row = _row_of_can(stated, iofq, sequence)
+        if row is None or of_row[row] == of_row[key]:
+            rows.append((stated, None))
+        else:
+            rows.append((row, iofq.at[row, 'iofq']))
+    found = pd.DataFrame(
+        rows, index=samples.index, columns=['can', 'background'], dtype=object
     )
-    background = [
-        None if found == own else found
-        for found, own in zip(
-            can.map(lambda c: _background(c, iofq, sequence)),
-            samples['iofq'],
-            strict=True,
-        )
-    ]
     return pd.DataFrame(
         {
             'name': samples['name'],
-            'can': can,
+            'can': found['can'],
             'sample': samples['iofq'],
-            'background': pd.Series(background, index=samples.index, dtype=object),
+            'background': found['background'],
         },
         index=samples.index,
     )
@@ -373,21 +383,20 @@ def _cans(cans: pd.Series, sequence: pd.Series) -> dict[str, str | None]:
     return {key: c.iloc[0] if c.nunique() == 1 else None for key, c in by_sequence}
 
 
-def _background(can: str | None, iofq: pd.DataFrame, sequence: pd.Series) -> object:
+def _row_of_can(can: str | None, iofq: pd.DataFrame, sequence: pd.Series) -> str | None:
     """
-    The I(Q) of ``can``, as :func:`subtracted` states: of the row of the run
-    ``can`` in a batch per run, without ``selection``, or of the row of
-    selection good of its sequence. ``None`` if not one row is found, or if it
-    is not done.
+    The key of the row of ``iofq`` with the I(Q) of ``can``: of the run ``can``
+    in a batch per run, without ``selection``, or of the row of selection good
+    of its sequence. ``None`` if not one row is found, or if it is not done.
     """
     if can is None:
         return None
     selection = iofq['selection'].fillna('')
-    found = iofq['iofq'][
+    found = iofq[
         ((selection == '') & (iofq.index == can))
         | ((selection == 'good') & (iofq['sequence'] == sequence.get(can, can)))
     ]
-    return found.iloc[0] if len(found) == 1 and pd.notna(found.iloc[0]) else None
+    return found.index[0] if found['iofq'].notna().tolist() == [True] else None
 
 
 def _text(value: object) -> str | None:
@@ -399,11 +408,12 @@ def run_range(table: pd.DataFrame) -> str:
     """
     Returns the first and the last run of ``table``, a batch table keyed by run
     number or by the runs combined (:func:`combined`), such as
-    ``'runs 60301\N{EN DASH}60327'``. A key that is neither, such as a file
-    where two files have the same run, is left out.
+    ``'runs 60301\N{EN DASH}60327'``. A file in a key, where two files have the
+    same run, is left out.
     """
-    named = [key for key in table.index if re.fullmatch(r'\d+([-+]\d+)*', key)]
-    runs = sorted(int(run) for key in named for run in re.split('[-+]', key))
+    parts = [part for key in table.index for part in re.split(r'\+|\.\.\.| ', key)]
+    spans = [part.split('-') for part in parts if re.fullmatch(r'\d+(-\d+)?', part)]
+    runs = sorted(int(run) for span in spans for run in span)
     if not runs:
         return 'no runs'
     if runs[0] == runs[-1]:
@@ -475,13 +485,14 @@ SUBTRACTED = RowSource(
     description='For a batch of loki-subtract: a row per row of role sample '
     'whose I(Q) is done in a batch of loki-iofq or loki-iofq-combined, such as '
     'one of measured-runs or combined, keyed as there, with its name. sample '
-    'is that I(Q). The can is the run number that the runs of the sequence of '
-    'the row state in the column can of the batch of the runs; a run without '
-    'a sequence is one of its own. background is the I(Q) of the row of the '
-    'can in a batch of I(Q) per run, and of the one row of selection good of '
-    'the sequence of the can in a batch of combined I(Q). The row is '
+    'is that I(Q). The runs of the sequence of the row state its can in the '
+    'column can of the batch of the runs; a run without a sequence is one of '
+    'its own. background is the I(Q) of the row of the can in a batch of I(Q) '
+    'per run, and of the one row of selection good of the sequence of the can '
+    'in a batch of combined I(Q); can is the key of that row. The row is '
     'incomplete if there is no such row or several, until it is done, if no '
-    'can is stated or several are, and if background would be the row itself.',
+    'can is stated or several are, and if the can is in the sequence of the '
+    'sample.',
 )
 """A row per sample done in a batch of I(Q), made by :func:`subtracted`."""
 SOURCES = {
