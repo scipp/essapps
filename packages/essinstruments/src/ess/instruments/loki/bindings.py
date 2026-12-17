@@ -133,9 +133,10 @@ park angle of each chopper, and the temperature of each Julabo bath. A setpoint
 is one value per run, so runs whose setpoints differ at all are another
 configuration, and do not merge. A tolerance of zero holds in any unit of a log.
 
-Measured values, such as the temperature of the sample or the position that a
-motor reached, are not checked: they vary within a run as well. Values that are
-not logs must be identical in all runs, such as the positions in the geometry.
+Measured values are not checked, such as the temperature of the sample. But the
+reduction fails if the runs reached different positions of a device that places the
+detector or the sample, or have different chopper delays. Any other dataset that the
+reduction reads must be identical in all runs.
 """
 
 
