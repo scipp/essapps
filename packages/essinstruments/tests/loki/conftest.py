@@ -152,6 +152,26 @@ def halves(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> list[Pa
 
 
 @pytest.fixture(scope='session')
+def overlapping(
+    coda_file: Path, tmp_path_factory: pytest.TempPathFactory
+) -> list[Path]:
+    """
+    Two copies of the first three pulses of the coda file as runs 6 and 7, which
+    overlap in time, so they cannot be merged.
+
+    They link into a copy of the coda file of their own, for the reason that
+    ``halves`` states.
+    """
+    directory = tmp_path_factory.mktemp('overlapping')
+    source = directory / 'coda.hdf'
+    shutil.copyfile(coda_file, source)
+    paths = [directory / f'run-{run}.hdf' for run in ('6', '7')]
+    for path, run in zip(paths, ('6', '7'), strict=True):
+        copy_run(source, path, pulses=3, run=run)
+    return paths
+
+
+@pytest.fixture(scope='session')
 def beam_file(coda_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """
     The coda file as run 3, with every event of the rear bank on a pixel within
@@ -252,12 +272,14 @@ def files(
     mask_file: Path,
     direct_beam: Path,
     halves: list[Path],
+    overlapping: list[Path],
 ) -> FolderFiles:
     """
     The coda file as run 1, a sample, the can file as run 2, the can, the beam
-    file as run 3, and the halves of the coda file as runs 4 and 5, with the masks
-    and the direct beam. Run 1 also serves as a transmission run and the empty
-    beam: the role of a raw file only narrows what a form offers.
+    file as run 3, the halves of the coda file as runs 4 and 5, and two runs that
+    overlap in time as runs 6 and 7, with the masks and the direct beam. Run 1
+    also serves as a transmission run and the empty beam: the role of a raw file
+    only narrows what a form offers.
     """
     return FolderFiles(
         coda_file.parent,
@@ -267,7 +289,7 @@ def files(
             {'file': str(beam_file), 'run': 3},
             *(
                 {'file': str(path), 'run': run}
-                for path, run in zip(halves, (4, 5), strict=True)
+                for path, run in zip([*halves, *overlapping], (4, 5, 6, 7), strict=True)
             ),
             {'file': str(mask_file), 'kind': 'mask'},
             {'file': str(direct_beam), 'kind': 'calibration', 'role': 'direct_beam'},
