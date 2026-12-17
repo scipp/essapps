@@ -55,22 +55,25 @@ Runs measured to be combined are a sequence. The cell sequence of "Runs" holds
 the run number of the first run of the sequence; a run with an empty cell is in
 the sequence of its own run number. No file states it, so a person writes it
 into "Runs", or into the run table of a local workspace. After looking at the
-I(Q) of each run, a person sets its cell verdict in "I(Q)" to good or bad. The
-source leaves the verdict empty, and replacing a row keeps it.
+I(Q) of each run, a person sets its cell verdict in "I(Q)": good if nothing is
+wrong with it, doubtful if it is usable depending on how strict one is, bad if
+it is never to be combined. The source leaves the verdict empty, and replacing
+a row keeps it.
 
 "Combined I(Q)" (:data:`~.specs.COMBINED_IOFQ`) is not among the first
 batches, since it needs the settings of "I(Q)" and the verdicts. On the page
 of "I(Q)", "New batch" with the workflow Combined I(Q) and the rows of
-``combined`` starts with the settings of "I(Q)". It has a row per sequence,
-keyed by the sequence, with its good runs read as one run
-(:func:`~.batch.combined`). It does not follow, since nothing tells when a
-sequence is complete. After a verdict changes, "Replace rows" lists the row of
-its sequence. If no run of the sequence is good any more, the row is listed as
-incomplete and cannot be replaced: remove it, and the row of "Subtracted" made
-from it. A batch of ``subtracted`` reads either batch of I(Q)
-(:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made with "New
-batch" too. The can of a row is the one can that the runs of its sequence
-state.
+``combined`` starts with the settings of "I(Q)". Per sequence, it has a row of
+the good runs read as one run, and if some are doubtful, a row of the good and
+doubtful runs (:func:`~.batch.combined`). A row is keyed by its runs, such as
+``60337-60339,60341``, so another choice of runs is another row: after a
+verdict changes, "Add rows" offers it, and the earlier rows keep their runs and
+results until a person removes them. The batch does not follow, since nothing
+tells when a sequence is complete. A batch of ``subtracted`` reads either batch
+of I(Q) (:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made
+with "New batch" too. The can of a row is the one can that the runs of its
+sequence state, and both rows of a sample are subtracted from the row of the
+good runs of the can.
 
 An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
 export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the
@@ -129,7 +132,7 @@ template. Then the batch of combined I(Q) starts from these settings, with the
 spec in ``combined.yaml`` changed to ``{name: loki-iofq-combined, version:
 1}``, and a batch of ``subtracted`` reads it::
 
-    $B show -l iofq -o iofq.csv   # write good or bad into the column verdict
+    $B show -l iofq -o iofq.csv   # write good, doubtful or bad into verdict
     $B template -l iofq -o now.yaml
     $B reduce now.yaml iofq.csv -l iofq --remaining
     $B template -l iofq -o combined.yaml   # then change its spec
@@ -138,9 +141,8 @@ spec in ``combined.yaml`` changed to ``{name: loki-iofq-combined, version:
     $B reduce subtract.yaml -l subtracted-combined --source subtracted \\
         --upstream runs=runs --upstream iofq=combined
 
-After a verdict changes, ``$B available -l combined --changed`` lists the
-sequences whose good runs differ, and ``$B add -l combined --replace KEY...``
-takes them.
+After a verdict changes, ``$B available -l combined`` lists the new choices of
+runs, and ``$B add -l combined KEY...`` adds them.
 
 ``essbatch reduce`` persists the outputs, so the page then offers the beam centre
 under "Beam centre", "From a result". The page lists the batches runs, centre,

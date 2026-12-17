@@ -2,14 +2,16 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Combined I(Q) through :class:`~ess.batch.Intake`, as a person makes it: the runs,
-I(Q) of each, verdicts, combined I(Q) of the good runs of each sequence, and the
-can subtracted.
+I(Q) of each, verdicts, combined I(Q) of the good runs, and of the good and
+doubtful runs, of each sequence, and the can subtracted.
 """
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
 import pytest
 import scipp as sc
@@ -189,48 +191,66 @@ def test_the_good_runs_of_a_sequence_are_combined_and_the_can_subtracted(
 
     assert {key: iofq.run for key, iofq in results(combined).items()} == {
         '70001': '70001',
-        '70004': '70004, 70006',
+        '70004,70006': '70004, 70006',
     }
     ((key, iofq),) = results(subtracted).items()
-    assert (key, iofq.run, iofq.background_run) == ('70004', '70004, 70006', '70001')
+    assert (key, iofq.run, iofq.background_run) == (
+        '70004,70006',
+        '70004, 70006',
+        '70001',
+    )
     assert combined.settings == toy.iofq.settings
 
 
-def test_a_changed_verdict_lists_the_row_of_its_sequence_to_replace(
+def test_a_lenient_and_a_strict_choice_of_runs_are_rows_side_by_side(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005)
+    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'doubtful'})
     combined = toy.combine()
+    reduced(combined)
+    subtracted = toy.subtract(combined)
+    reduced(subtracted)
+    before = {key: q.run for key, q in results(combined).items()}
 
-    judge(toy.iofq, {'70005': 'good'})
-    changed = toy.intake.changed_rows(combined.label)
-    toy.intake.add_rows(combined.label, ['70004'], replace=True)
+    judge(toy.iofq, {'70006': 'bad'})
 
-    assert list(changed.index) == ['70004']
-    runs = toy.runs.table()['run']
-    assert combined.table().at['70004', 'run'] == [
-        runs[key] for key in ('70004', '70005', '70006')
-    ]
-    assert combined.table().at['70001', 'run'] == [runs['70001']]
+    assert before == {
+        '70001': '70001',
+        '70004,70006': '70004, 70006',
+        '70004-70006': '70004, 70005, 70006',
+    }
+    assert {key: q.background_run for key, q in results(subtracted).items()} == {
+        '70004,70006': '70001',
+        '70004-70006': '70001',
+    }
+    assert toy.intake.changed_rows(combined.label).empty
+    available = toy.intake.available_rows(combined.label)
+    assert available['selection'].to_dict() == {
+        '70004': 'good',
+        '70004-70005': 'good + doubtful',
+    }
+    assert {key: q.run for key, q in results(combined).items()} == before
+    assert not left_to_reduce(combined.state())
 
 
-@pytest.mark.parametrize('verdict', ['bad', None])
-def test_a_combined_row_of_which_no_run_is_good_any_more_is_listed_incomplete(
-    toy: Chain, verdict: str | None
+def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
+    toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005)
+    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'doubtful'})
     combined = toy.combine()
     reduced(combined)
 
-    judge(toy.iofq, dict.fromkeys(['70004', '70005', '70006'], verdict))
-    changed = toy.intake.changed_rows(combined.label)
+    content = Pages(toy.intake).page(combined.label).results_file([])
 
-    assert list(changed.index) == ['70004']
-    assert changed.at['70004', 'incomplete']
-    with pytest.raises(ValueError, match='incomplete'):
-        toy.intake.add_rows(combined.label, ['70004'], replace=True)
+    names = ZipFile(BytesIO(content)).namelist()
+    assert {Path(name).parts[1] for name in names} == {
+        '70001',
+        '70004,70006',
+        '70004-70006',
+        'results.csv',
+    }
 
 
 def test_verdicts_stay_when_the_rows_of_iofq_are_replaced(toy: Chain) -> None:
@@ -302,8 +322,8 @@ def test_the_halves_of_a_run_combined_with_real_data_are_subtracted(
 
         assert {key: q.run for key, q in results(combined).items()} == {
             '2': '2',
-            '4': '4, 5',
+            '4-5': '4, 5',
         }
         ((key, iofq),) = results(subtracted).items()
-        assert (key, iofq.run, iofq.background_run) == ('4', '4, 5', '2')
+        assert (key, iofq.run, iofq.background_run) == ('4-5', '4, 5', '2')
         assert iofq.intensity.sizes == {'Q': 100}

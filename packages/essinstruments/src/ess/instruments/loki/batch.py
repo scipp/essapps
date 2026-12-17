@@ -8,9 +8,8 @@ sources read that batch, so a cell that a person edits there reaches the rows
 that they make later. ``subtracted`` reads the role and the name of a row from
 the batch of I(Q), so an edit of these in the batch of the runs reaches it once
 the row of I(Q) is replaced. ``measured-runs`` keys a row by the key of its run
-in the batch of the runs, ``combined`` by its sequence, the run number of the
-first run of the sequence, and ``subtracted`` as the batch of I(Q) that it
-reads.
+in the batch of the runs, ``combined`` by the runs that it combines, such as
+``60337-60339,60341``, and ``subtracted`` as the batch of I(Q) that it reads.
 
 ``essbatch`` reads them from the application, ``-a ess.instruments.loki.app:LOKI``,
 and one source by its name, such as ``essbatch -a ... rows runs``.
@@ -18,6 +17,7 @@ and one source by its name, such as ``essbatch -a ... rows runs``.
 
 import sys
 from collections import Counter
+from collections.abc import Iterable
 from typing import Literal
 
 import pandas as pd
@@ -65,7 +65,8 @@ class MeasuredFills(BaseModel):
     transmission: TransmissionRunFile
 
 
-Verdict = Literal['good', 'bad']
+Verdict = Literal['good', 'doubtful', 'bad']
+Selection = Literal['good', 'good + doubtful']
 
 
 class MeasuredNotes(BaseModel):
@@ -74,8 +75,10 @@ class MeasuredNotes(BaseModel):
     # Left out by pair_by_sample, so it is the person's.
     verdict: Verdict | None = Field(
         default=None,
-        description='Whether the I(Q) of the run is good, to combine it with the '
-        'other good runs of its sequence.',
+        description='Whether to combine the I(Q) of the run with the other runs '
+        'of its sequence. good: nothing is wrong with it. doubtful: usable, '
+        'depending on how strict one is; it is combined in a second row. bad, or '
+        'empty: never combined.',
     )
 
 
@@ -99,6 +102,14 @@ class CombinedFills(BaseModel):
 class CombinedNotes(BaseModel):
     name: str | None
     role: Literal['sample', 'background'] | None
+    selection: Selection | None = Field(
+        default=None, description='The verdicts of the runs combined.'
+    )
+    sequence: str | None = Field(
+        default=None,
+        title='Sequence',
+        description='The run number of the first run of the sequence of the runs.',
+    )
 
 
 class CansRead(BaseModel):
@@ -110,6 +121,9 @@ class IofQRead(BaseModel):
     iofq: Referenced[IofQ]
     name: str | None
     role: Role | None
+    # Given by a batch of combined I(Q) only.
+    sequence: str | None = None
+    selection: Selection | None = None
 
 
 class SubtractedFills(BaseModel):
@@ -201,62 +215,89 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
 
 def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per sequence of the runs of ``iofq``, a batch of I(Q), keyed by
-    the sequence, with the runs whose verdict is good. ``runs`` is the batch of
-    the runs, which states the sequences::
+    Returns, per sequence of the runs of ``iofq``, a batch of I(Q), a row of its
+    good runs, and if it has doubtful runs, a row of its good and doubtful runs.
+    ``runs`` is the batch of the runs, which states the sequences::
 
         # runs:            iofq:
-        #        sequence         run        transmission  name   role    verdict
+        #        sequence         run        name   role    verdict
         # key              key
-        # 70001  <NA>      70001  run:70001  run:70009     water  sample  bad
-        # 70002  70001     70002  run:70002  run:70009     water  sample  good
-        # 70003  70001     70003  run:70003  run:70009     water  sample  good
-        # 70004  <NA>      70004  run:70004  run:70009     water  sample  bad
+        # 70001  <NA>      70001  run:70001  water  sample  bad
+        # 70002  70001     70002  run:70002  water  sample  good
+        # 70003  70001     70003  run:70003  water  sample  doubtful
+        # 70004  70001     70004  run:70004  water  sample  good
 
     makes::
 
-        #        run                         transmission  name   role
+        #              run                    selection        sequence
         # key
-        # 70001  ['run:70002', 'run:70003']  run:70009     water  sample
-        # 70004  <NA>                        run:70009     water  sample
+        # 70002,70004  [run:70002, run:70004]  good             70001
+        # 70002-70004  [run:70002, ...]        good + doubtful  70001
 
-    A run without a row in ``runs`` is in the sequence of its own key. ``run`` is
-    empty, so that the row is incomplete, if no run of the sequence is good, if
-    the good runs differ in ``name`` or ``role``, so that a sample is never
-    combined with a can, or if the key of the sequence is a run that states
-    another sequence. ``transmission`` is empty if the good runs differ in it.
-    Without a good run, ``name``, ``role`` and ``transmission`` are those that
-    all runs of the sequence agree on.
+    with ``transmission``, ``name`` and ``role`` as the runs state them. A row
+    is keyed by its runs in the order measured, consecutive run numbers
+    shortened; a key that is no run number, such as a file, is listed as it is.
+    So another choice of runs is another row. Runs judged bad, or not judged,
+    are never combined, and a sequence without a good or doubtful run has no
+    row. A run without a row in ``runs`` is in the sequence of its own key.
+
+    ``run`` is empty, so that the row is incomplete, if the runs of the row
+    differ in ``name`` or ``role``, so that a sample is never combined with a
+    can, or if the sequence is a run that states another sequence.
+    ``transmission`` is empty if the runs differ in it.
     """
     sequence = _sequences(runs)
-    iofq = iofq.loc[sorted(iofq.index, key=_measured)]
-    of_run = iofq.index.map(lambda key: sequence.get(key, key))
-    rows = {key: _combined(of_key) for key, of_key in iofq.groupby(of_run, sort=False)}
-    for key in rows:
-        if sequence.get(key, key) != key:  # a chain, such as 3 -> 2 -> 1
-            rows[key]['run'] = None
-    keys = sorted(rows, key=_measured)
+    usable = iofq[iofq['verdict'].isin(['good', 'doubtful'])]
+    usable = usable.loc[sorted(usable.index, key=_measured)]
+    of_run = usable.index.map(lambda key: sequence.get(key, key))
+    rows: dict[str, dict[str, object]] = {}
+    for of, judged in usable.groupby(of_run, sort=False):
+        chained = sequence.get(of, of) != of  # such as 3 -> 2 -> 1
+        good = judged[judged['verdict'] == 'good']
+        if not good.empty:
+            rows[_named(good.index)] = _combined(good, 'good', of, chained)
+        if len(good) < len(judged):
+            rows[_named(judged.index)] = _combined(
+                judged, 'good + doubtful', of, chained
+            )
     return pd.DataFrame(
-        [rows[key] for key in keys],
-        index=pd.Index(keys, name=KEY, dtype=object),
-        columns=['run', 'transmission', 'name', 'role'],
+        list(rows.values()),
+        index=pd.Index(list(rows), name=KEY, dtype=object),
+        columns=['run', 'transmission', 'name', 'role', 'selection', 'sequence'],
     )
 
 
-def _combined(iofq: pd.DataFrame) -> dict[str, object]:
-    """The row of the runs of one sequence, as :func:`combined` states."""
-    good = iofq[iofq['verdict'].fillna('') == 'good']
-    shown = iofq if good.empty else good
+def _combined(
+    judged: pd.DataFrame, selection: str, sequence: str, chained: bool
+) -> dict[str, object]:
+    """The row of the runs ``judged``, as :func:`combined` states."""
     agreed = {
-        name: shown[name].nunique(dropna=False) == 1
+        name: judged[name].nunique(dropna=False) == 1
         for name in ('transmission', 'name', 'role')
     }
-    first = shown.iloc[0]
-    one_sample = agreed['name'] and agreed['role'] and not good.empty
+    first = judged.iloc[0]
+    one_sample = agreed['name'] and agreed['role'] and not chained
     return {
-        'run': list(good['run']) if one_sample else None,
+        'run': list(judged['run']) if one_sample else None,
         **{name: first[name] if same else None for name, same in agreed.items()},
+        'selection': selection,
+        'sequence': sequence,
     }
+
+
+def _named(keys: pd.Index) -> str:
+    """
+    ``keys``, in the order measured, joined by commas, with consecutive run
+    numbers shortened to a range: ``60337-60339,60341``.
+    """
+    spans: list[list[str]] = []
+    for key in keys:
+        last = spans[-1][-1] if spans else ''
+        if key.isdigit() and last.isdigit() and int(key) == int(last) + 1:
+            spans[-1].append(key)
+        else:
+            spans.append([key])
+    return ','.join(s[0] if len(s) == 1 else f'{s[0]}-{s[-1]}' for s in spans)
 
 
 def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
@@ -279,24 +320,29 @@ def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # key
         # 70004  water  70001  r4.iofq  r1.iofq
 
-    The can of a row is the one can that the runs of its sequence state; a run
-    without a sequence is a sequence of its own. If they state several,
-    ``can`` is empty. The I(Q) of a can is that of the can's row in ``iofq``,
-    else that of the row of the can's sequence. ``background`` is empty while
-    that row is not done, if no can is found, and if it is the row itself.
+    The can of a row is the one can that the runs of its sequence state, ``None``
+    if they state several. The sequence of a row of combined I(Q) is its cell
+    ``sequence``; that of a row of a batch per run is the run's sequence in
+    ``runs``, its own key if none. The background is the I(Q) of the can's row
+    in a batch per run, and of the one row of selection good of the can's
+    sequence in a batch of combined I(Q). It is empty if there is no such row
+    or several, while that row is not done, and if it is the row itself. So
+    both selections of a sample have the same background.
     """
     sequence = _sequences(runs)
     can_of = _cans(runs['can'].dropna(), sequence)
+    keys = iofq.index.to_series()
+    of_row = iofq['sequence'].fillna(keys.map(lambda key: sequence.get(key, key)))
     samples = iofq[(iofq['role'].fillna('') == 'sample') & iofq['iofq'].notna()]
     can = pd.Series(
-        [can_of.get(sequence.get(key, key)) for key in samples.index],
+        [can_of.get(of) for of in of_row[samples.index]],
         index=samples.index,
         dtype=object,
     )
     background = [
         None if found == own else found
         for found, own in zip(
-            can.map(lambda c: _iofq_of(c, iofq['iofq'], sequence)),
+            can.map(lambda c: _background(c, iofq, sequence)),
             samples['iofq'],
             strict=True,
         )
@@ -327,15 +373,21 @@ def _cans(cans: pd.Series, sequence: pd.Series) -> dict[str, str | None]:
     return {key: c.iloc[0] if c.nunique() == 1 else None for key, c in by_sequence}
 
 
-def _iofq_of(can: str | None, iofq: pd.Series, sequence: pd.Series) -> str | None:
+def _background(can: str | None, iofq: pd.DataFrame, sequence: pd.Series) -> object:
     """
-    The I(Q) of ``can``: of its row, else of the row of its sequence. A row
-    that is not done gives none, so a failed can is not replaced by another run.
+    The I(Q) of ``can``, as :func:`subtracted` states: of the row of the run
+    ``can`` in a batch per run, without ``selection``, or of the row of
+    selection good of its sequence. ``None`` if not one row is found, or if it
+    is not done.
     """
     if can is None:
         return None
-    found = iofq.get(can if can in iofq.index else sequence.get(can, can))
-    return None if found is None or pd.isna(found) else found
+    selection = iofq['selection'].fillna('')
+    found = iofq['iofq'][
+        ((selection == '') & (iofq.index == can))
+        | ((selection == 'good') & (iofq['sequence'] == sequence.get(can, can)))
+    ]
+    return found.iloc[0] if len(found) == 1 and pd.notna(found.iloc[0]) else None
 
 
 def _text(value: object) -> str | None:
@@ -349,19 +401,20 @@ def run_range(table: pd.DataFrame) -> str:
     number, such as ``'runs 60301\N{EN DASH}60327'``. A key that is no run
     number, such as a file where two files have the same run, is left out.
     """
-    return _key_range(table, 'run')
+    return _key_range(table.index, 'run')
 
 
 def sequence_range(table: pd.DataFrame) -> str:
     """
-    Returns the first and the last sequence of ``table``, a batch table keyed by
-    sequence, such as ``'sequences 60301\N{EN DASH}60327'``, as :func:`run_range`.
+    Returns the first and the last sequence of ``table``, a batch table of
+    combined I(Q), from its column ``sequence``, such as
+    ``'sequences 60301\N{EN DASH}60327'``, as :func:`run_range`.
     """
-    return _key_range(table, 'sequence')
+    return _key_range(table['sequence'].dropna(), 'sequence')
 
 
-def _key_range(table: pd.DataFrame, noun: str) -> str:
-    runs = sorted(int(key) for key in table.index if key.isdigit())
+def _key_range(keys: Iterable[str], noun: str) -> str:
+    runs = sorted({int(key) for key in keys if key.isdigit()})
     if not runs:
         return f'no {noun}s'
     if len(runs) == 1:
@@ -402,7 +455,7 @@ MEASURED_RUNS = RowSource(
     'sample in the batch of the runs; of several, the one with the highest run '
     'number, whether measured before or after the run. A run without a sample '
     'name has no transmission run. verdict is empty, for a person to judge the '
-    'I(Q) of each run good or bad.',
+    'I(Q) of each run good, doubtful or bad.',
 )
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 COMBINED = RowSource(
@@ -410,18 +463,21 @@ COMBINED = RowSource(
     fills=CombinedFills,
     notes=CombinedNotes,
     reads={'runs': SequenceRead, 'iofq': JudgedRead},
-    description='For a batch of loki-iofq-combined: a row per sequence of the '
-    'runs in a batch of I(Q), such as one of measured-runs, keyed by its '
-    'sequence, with the runs judged good, in the order measured. The batch of '
-    'the runs states the sequences. A run without a sequence, or without '
-    'a row in the batch of the runs, is in the sequence of its own run number. '
-    'The row is incomplete if no run is good, if the good runs have different '
-    'transmission runs, roles or sample names, or if its sequence is a run '
-    'that states another sequence. A changed verdict changes no row; replace '
-    'the row to take it. A row of which no run is good any more cannot be '
-    'replaced: remove it, and the row of subtracted made from it.',
+    description='For a batch of loki-iofq-combined: per sequence of the runs in '
+    'a batch of I(Q), such as one of measured-runs, a row of the runs judged '
+    'good, and if some are doubtful, a row of the runs judged good or '
+    'doubtful, in the order measured. A row is keyed by its runs, such as '
+    '60337-60339,60341, and its cell selection says which verdicts it took. '
+    'The batch of the runs states the sequences. A run without a sequence, or '
+    'without a row in the batch of the runs, is in the sequence of its own run '
+    'number. The row is incomplete if its runs have different roles or sample '
+    'names, or if its sequence is a run that states another sequence. '
+    'transmission is empty if its runs have different transmission runs. '
+    'After a verdict changes, Add rows offers the new choice of runs; the '
+    'earlier rows keep their runs and results.',
 )
-"""A row per sequence of good runs, made by :func:`combined`."""
+"""Rows of the good, and of the good and doubtful runs of a sequence, made by
+:func:`combined`."""
 SUBTRACTED = RowSource(
     subtracted,
     fills=SubtractedFills,
@@ -433,9 +489,10 @@ SUBTRACTED = RowSource(
     'is that I(Q). The can is the run number that the runs of the sequence of '
     'the row state in the column can of the batch of the runs; a run without '
     'a sequence is one of its own. background is the I(Q) of the row of the '
-    'can in the batch of I(Q), else of the row of the sequence of the can. '
-    'The row is incomplete until that row is done, if no can is stated or '
-    'several are, and if background would be the row itself.',
+    'can in a batch of I(Q) per run, and of the one row of selection good of '
+    'the sequence of the can in a batch of combined I(Q). The row is '
+    'incomplete if there is no such row or several, until it is done, if no '
+    'can is stated or several are, and if background would be the row itself.',
 )
 """A row per sample done in a batch of I(Q), made by :func:`subtracted`."""
 SOURCES = {
