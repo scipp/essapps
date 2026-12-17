@@ -119,7 +119,7 @@ def reduced(batch: Batch) -> None:
     batch.client.wait(list(records.values()))
 
 
-def judge(batch: Batch, verdicts: Mapping[str, str]) -> None:
+def judge(batch: Batch, verdicts: Mapping[str, str | None]) -> None:
     """Set the verdict of each row of ``verdicts``, as a person does on the page."""
     table = batch.table()
     for key, verdict in verdicts.items():
@@ -215,15 +215,16 @@ def test_a_changed_verdict_lists_the_row_of_its_sequence_to_replace(
     assert combined.table().at['70001', 'run'] == [runs['70001']]
 
 
-def test_a_combined_row_whose_runs_are_all_judged_bad_later_is_listed_incomplete(
-    toy: Chain,
+@pytest.mark.parametrize('verdict', ['bad', None])
+def test_a_combined_row_of_which_no_run_is_good_any_more_is_listed_incomplete(
+    toy: Chain, verdict: str | None
 ) -> None:
     reduced(toy.iofq)
     judge(toy.iofq, GOOD_BUT_70005)
     combined = toy.combine()
     reduced(combined)
 
-    judge(toy.iofq, {'70004': 'bad', '70006': 'bad'})
+    judge(toy.iofq, dict.fromkeys(['70004', '70005', '70006'], verdict))
     changed = toy.intake.changed_rows(combined.label)
 
     assert list(changed.index) == ['70004']

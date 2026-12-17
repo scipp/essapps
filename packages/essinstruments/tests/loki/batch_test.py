@@ -344,10 +344,13 @@ def test_a_sequence_whose_runs_are_all_judged_bad_has_a_row_without_runs(
     ]
 
 
-def test_a_sequence_without_a_judged_run_has_no_row(water: list[Info]) -> None:
-    iofq = judged(water, {'4': 'bad'})
+def test_a_sequence_that_nobody_judged_has_a_row_without_runs(
+    water: list[Info],
+) -> None:
+    rows = combine(runs_of(water), judged(water, {'4': 'good'}))
 
-    assert list(combine(runs_of(water), iofq).index) == ['4']
+    assert pd.isna(rows.at['1', 'run'])
+    assert rows.at['4', 'run'] == ['uuid:4']
 
 
 def test_a_sequence_that_names_a_run_of_another_sequence_leaves_the_runs_empty(
@@ -368,7 +371,9 @@ def test_spaces_around_a_sequence_are_left_out(water: list[Info]) -> None:
     runs.loc['2', 'sequence'] = ' 1 '
     iofq = judged(water, {'1': 'good', '2': 'good'})
 
-    assert combine(runs, iofq)['run'].to_dict() == {'1': ['uuid:1', 'uuid:2']}
+    rows = combine(runs, iofq)
+
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:1', 'uuid:2']}
 
 
 def test_a_sequence_keeps_its_key_if_its_first_run_is_judged_bad(
@@ -376,7 +381,9 @@ def test_a_sequence_keeps_its_key_if_its_first_run_is_judged_bad(
 ) -> None:
     iofq = judged(water, {'1': 'bad', '2': 'good', '3': 'good'})
 
-    assert combine(runs_of(water), iofq)['run'].to_dict() == {'1': ['uuid:2', 'uuid:3']}
+    rows = combine(runs_of(water), iofq)
+
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:2', 'uuid:3']}
 
 
 def test_a_run_without_a_row_in_the_batch_of_the_runs_is_a_sequence_of_its_own(
@@ -386,7 +393,7 @@ def test_a_run_without_a_row_in_the_batch_of_the_runs_is_a_sequence_of_its_own(
 
     rows = combine(runs_of(water).drop('2'), iofq)
 
-    assert rows['run'].to_dict() == {'1': ['uuid:1'], '2': ['uuid:2']}
+    assert rows['run'].dropna().to_dict() == {'1': ['uuid:1'], '2': ['uuid:2']}
 
 
 def test_good_runs_with_different_transmission_runs_leave_it_empty(

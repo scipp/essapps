@@ -61,11 +61,11 @@ source leaves the verdict empty, and replacing a row keeps it.
 "Combined I(Q)" (:data:`~.specs.COMBINED_IOFQ`) is not among the first
 batches, since it needs the settings of "I(Q)" and the verdicts. On the page
 of "I(Q)", "New batch" with the workflow Combined I(Q) and the rows of
-``combined`` starts with the settings of "I(Q)". It has a row per sequence with
-a judged run, keyed by the sequence, with its good runs read as one run
+``combined`` starts with the settings of "I(Q)". It has a row per sequence,
+keyed by the sequence, with its good runs read as one run
 (:func:`~.batch.combined`). It does not follow, since nothing tells when a
 sequence is complete. After a verdict changes, "Replace rows" lists the row of
-its sequence. If every run of the sequence is judged bad, the row is listed as
+its sequence. If no run of the sequence is good any more, the row is listed as
 incomplete and cannot be replaced: remove it, and the row of "Subtracted" made
 from it. A batch of ``subtracted`` reads either batch of I(Q)
 (:func:`~.batch.subtracted`); one that reads "Combined I(Q)" is made with "New

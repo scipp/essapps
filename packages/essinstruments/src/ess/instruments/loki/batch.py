@@ -201,9 +201,9 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
 
 def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per sequence of runs of ``runs``, the batch of the runs, that
-    has a judged run in ``iofq``, a batch of I(Q), keyed by the sequence, with the
-    runs whose verdict is good::
+    Returns a row per sequence of the runs of ``iofq``, a batch of I(Q), keyed by
+    the sequence, with the runs whose verdict is good. ``runs`` is the batch of
+    the runs, which states the sequences::
 
         # runs:            iofq:
         #        sequence         run        transmission  name   role    verdict
@@ -212,7 +212,6 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # 70002  70001     70002  run:70002  run:70009     water  sample  good
         # 70003  70001     70003  run:70003  run:70009     water  sample  good
         # 70004  <NA>      70004  run:70004  run:70009     water  sample  bad
-        # 70005  <NA>      70005  run:70005  run:70009     water  sample  <NA>
 
     makes::
 
@@ -227,15 +226,12 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     combined with a can, or if the key of the sequence is a run that states
     another sequence. ``transmission`` is empty if the good runs differ in it.
     Without a good run, ``name``, ``role`` and ``transmission`` are those that
-    the judged runs agree on.
+    all runs of the sequence agree on.
     """
     sequence = _sequences(runs)
-    judged = iofq[iofq['verdict'].notna()]
-    judged = judged.loc[sorted(judged.index, key=_measured)]
-    of_run = judged.index.map(lambda key: sequence.get(key, key))
-    rows = {
-        key: _combined(of_key) for key, of_key in judged.groupby(of_run, sort=False)
-    }
+    iofq = iofq.loc[sorted(iofq.index, key=_measured)]
+    of_run = iofq.index.map(lambda key: sequence.get(key, key))
+    rows = {key: _combined(of_key) for key, of_key in iofq.groupby(of_run, sort=False)}
     for key in rows:
         if sequence.get(key, key) != key:  # a chain, such as 3 -> 2 -> 1
             rows[key]['run'] = None
@@ -247,10 +243,10 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def _combined(judged: pd.DataFrame) -> dict[str, object]:
-    """The row of the judged runs of one sequence, as :func:`combined` states."""
-    good = judged[judged['verdict'] == 'good']
-    shown = judged if good.empty else good
+def _combined(iofq: pd.DataFrame) -> dict[str, object]:
+    """The row of the runs of one sequence, as :func:`combined` states."""
+    good = iofq[iofq['verdict'].fillna('') == 'good']
+    shown = iofq if good.empty else good
     agreed = {
         name: shown[name].nunique(dropna=False) == 1
         for name in ('transmission', 'name', 'role')
@@ -414,16 +410,16 @@ COMBINED = RowSource(
     fills=CombinedFills,
     notes=CombinedNotes,
     reads={'runs': SequenceRead, 'iofq': JudgedRead},
-    description='For a batch of loki-iofq-combined: a row per sequence of runs '
-    'in the batch of the runs that has a run judged good or bad in a batch of '
-    'I(Q), such as one of measured-runs, keyed by its sequence, with the runs '
-    'judged good, in the order measured. A run without a sequence, or without '
+    description='For a batch of loki-iofq-combined: a row per sequence of the '
+    'runs in a batch of I(Q), such as one of measured-runs, keyed by its '
+    'sequence, with the runs judged good, in the order measured. The batch of '
+    'the runs states the sequences. A run without a sequence, or without '
     'a row in the batch of the runs, is in the sequence of its own run number. '
     'The row is incomplete if no run is good, if the good runs have different '
     'transmission runs, roles or sample names, or if its sequence is a run '
     'that states another sequence. A changed verdict changes no row; replace '
-    'the row to take it. A row whose runs are all judged bad is incomplete '
-    'and cannot be replaced: remove it, and the row of subtracted made from it.',
+    'the row to take it. A row of which no run is good any more cannot be '
+    'replaced: remove it, and the row of subtracted made from it.',
 )
 """A row per sequence of good runs, made by :func:`combined`."""
 SUBTRACTED = RowSource(
