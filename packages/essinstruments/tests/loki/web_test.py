@@ -101,7 +101,27 @@ def test_the_role_of_a_run_is_chosen_among_the_roles_on_the_page_of_the_runs(
         'type': 'select',
         'options': ['sample', 'transmission', 'background', 'empty_beam'],
     }
-    assert [note['title'] for note in notes] == ['Role', 'Sample name', 'Can run']
+    assert [note['title'] for note in notes] == [
+        'Role',
+        'Sample name',
+        'Can run',
+        'Sequence',
+    ]
+
+
+def test_the_verdict_on_a_run_is_chosen_on_the_page_of_iofq_and_empty_at_first(
+    tmp_path: Path,
+) -> None:
+    folder = create_workspace(tmp_path, 'loki', LOCAL)
+    register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
+    client, definitions, bound = opened(folder)
+    with client:
+        state = page_of(build(client, definitions, bound), 'I(Q)').get('/api/state')
+    shown = state.json()
+
+    (verdict,) = [note for note in shown['notes'] if note['name'] == 'verdict']
+    assert verdict['editor'] == {'type': 'select', 'options': ['good', 'bad']}
+    assert [row['cells']['verdict']['text'] for row in shown['rows']] == ['']
 
 
 def test_a_local_workspace_opens_with_the_runs_a_batch_of_iofq_and_one_subtracted(
