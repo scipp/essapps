@@ -1700,6 +1700,32 @@ def test_the_plot_draws_the_results_of_the_rows_asked_for_in_their_colours(
     assert drawn(http.post('/api/plot', json={}).json()) == ['1', '2']
 
 
+def test_rows_of_one_name_are_told_apart_by_key_in_the_plot_and_its_legend(
+    pages: Pages, label: str, batch: Batch, sample: Measure, client: Client
+) -> None:
+    sample(1, 'water')
+    sample(2, 'water')
+    sample(3, 'oil')
+    batch.set_table(toys.rows(client))
+    http = opened(pages, label)
+    reduced(http, client)
+
+    both = http.post('/api/plot', json={'keys': ['1', '2', '3']}).json()
+    alone = http.post('/api/plot', json={'keys': ['2']}).json()
+    one = http.post(
+        '/api/plot', json={'keys': ['2'], 'active': '2', 'view': 'Total and twice'}
+    ).json()
+
+    assert [t['name'] for t in traces(both)] == ['water (1)', 'water (2)', 'oil']
+    assert [t['name'] for t in traces(alone)] == ['water (2)']
+    assert one['note'] == 'Shows water (2).'
+    assert {k: (r['name'], r['distinct_name']) for k, r in rows(http).items()} == {
+        '1': ('water', 'water (1)'),
+        '2': ('water', 'water (2)'),
+        '3': ('oil', 'oil'),
+    }
+
+
 def test_the_state_lists_the_views_and_the_plot_takes_the_first_unless_asked(
     http: TestClient, client: Client
 ) -> None:
