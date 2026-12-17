@@ -3327,6 +3327,28 @@ def test_a_batch_made_from_the_page_of_a_batch_starts_with_its_settings(
     assert form_bins(state(opened(pages, made['label']))) == 7
 
 
+def test_a_batch_of_another_spec_starts_with_the_settings_only_if_they_fit(
+    http: TestClient, manager: BatchManager
+) -> None:
+    bins(http, 7)
+
+    offered = state(http)['header']['settings_fit']
+    made = http.post(
+        '/api/batches', json=new_batch(spec=PLAIN.name, settings_from='scan')
+    ).json()
+    refused = http.post(
+        '/api/batches',
+        json=new_batch(source=None, spec=FIND.name, settings_from='scan'),
+    )
+
+    assert sorted(offered) == sorted([STAGED.name, PLAIN.name])
+    assert manager.batch(made['label']).settings['binning']['bins'] == 7
+    assert refused.status_code == 422
+    assert refused.json()['message'].startswith(
+        'The batch was not made: a batch of find cannot start with the settings of '
+    )
+
+
 def test_a_setting_of_the_batch_at_a_column_of_the_new_one_is_its_empty_cells(
     http: TestClient, manager: BatchManager
 ) -> None:
@@ -3582,6 +3604,7 @@ def test_the_state_shows_the_workflow_and_description_of_the_batch(
         'workflow': 'Staged',
         'spec': 'staged',
         'description': '',
+        'settings_fit': ['staged', 'plain'],
     }
 
 

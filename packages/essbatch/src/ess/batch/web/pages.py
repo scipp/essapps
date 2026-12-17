@@ -562,8 +562,10 @@ class Pages:
         empty. The :class:`Intake` drops the settings at source columns.
 
         Raises :class:`~.errors.Rejected` if ``new.settings_from`` is no
-        batch, if the file, the manager, the :class:`Intake` or the source
-        raises, or if the definitions cannot be written.
+        batch or its settings do not fit ``new.spec``
+        (:meth:`~ess.batch.Batch.settings_unfit`), if the file, the manager,
+        the :class:`Intake` or the source raises, or if the definitions cannot
+        be written.
         """
         with self.lock, reject_on_error('The batch was not made'):
             manager = self.intake.manager
@@ -571,7 +573,13 @@ class Pages:
             if (other := new.settings_from) is not None:
                 if other not in manager.headers():
                     raise ValueError(f'there is no batch {other} to start from')
-                settings = manager.batch(other).settings
+                like = manager.batch(other)
+                if why := like.settings_unfit(manager.spec_named(new.spec)):
+                    raise ValueError(
+                        f'a batch of {new.spec} cannot start with the settings of '
+                        f'{manager.headers()[other].title}: {"; ".join(why)}'
+                    )
+                settings = like.settings
             rows = None
             if file is not None:
                 name, content = file

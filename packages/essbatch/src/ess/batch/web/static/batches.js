@@ -319,14 +319,15 @@ function chooseFollow() {
 
 // The parameter boxes of the workflow chosen. A parameter that the source
 // fills is always a column. The others start as the columns of the batch
-// shown if it is of that workflow, else without a source as the default
-// columns of the workflow. Only a batch shown of that workflow offers its
-// settings to start with.
+// shown if its settings fit that workflow, else without a source as the
+// default columns of the workflow. Only a batch shown whose settings fit that
+// workflow offers them to start with, such as a batch of another workflow
+// with the same parameters.
 function chooseSpec() {
   const {name, source_columns: sourceColumns} = chosenSource();
   const spec = chosenSpec();
   const batch = view.state;
-  const alike = batch?.header.spec === spec?.name;
+  const alike = batch?.header.settings_fit.includes(spec?.name) ?? false;
   const ticked = alike ? batch.columns.map((c) => c.name) : name === null ? (spec?.default_columns ?? []) : [];
   $('new-columns').replaceChildren(
     ...(spec?.params ?? []).map((p) => {
