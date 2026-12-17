@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import pandas as pd
 import pytest
 from ess.batch import (
+    Batch,
     BatchManager,
     DefinitionWriteError,
     FilesTable,
@@ -357,39 +358,86 @@ def test_a_row_that_a_person_removed_is_added_again(made: Intake) -> None:
     assert list(batch.table().index) == ['3', 'mine', '4']
 
 
-@pytest.fixture
-def filed(made: Intake, tmp_path: Path) -> Intake:
-    """
-    ``made`` with the table of ``a`` written to a CSV file and read back, so
-    its note ``run`` holds run numbers as text, where the source gives numbers.
-    """
-    batch = made.manager.batch('a')
-    path = tmp_path / 'a.csv'
+class NotedNotes(PairNotes):
+    flag: bool
+    tags: list[str]
+
+
+def _noted(files: pd.DataFrame) -> pd.DataFrame:
+    rows = pair(files)
+    return rows.assign(flag=True, tags=[['a', 'b'] for _ in rows.index])
+
+
+NOTED = RowSource(_noted, fills=PairFills, notes=NotedNotes, reads=PAIRS.reads)
+"""The pairs with a note of a number, of true or false, and of a list."""
+
+
+def _through_csv(batch: Batch, path: Path) -> None:
     write_table(batch.table(), path)
     batch.set_table(read_table(path, batch.spec.params))
-    return made
 
 
-def test_a_note_of_numbers_read_from_a_csv_file_as_text_is_no_changed_cell(
+@pytest.fixture
+def filed(manager: BatchManager, sample: Measure, tmp_path: Path) -> Intake:
+    """
+    An intake with the source ``noted``, runs 1 to 3 measured, and the batch
+    ``a`` of rows 2 and 3, written to a CSV file and read back: its notes
+    ``run``, ``flag`` and ``tags`` are text, where the source gives a number,
+    true or false, and a list.
+    """
+    intake = Intake(manager, sources={'noted': NOTED})
+    for run, name in enumerate(['water', 'sds', 'dmso'], start=1):
+        sample(run, name)
+    choose = Range(first='2')
+    batch = intake.create(
+        PLAIN.name, title='A', source='noted', choose=choose, label='a'
+    )
+    _through_csv(batch, tmp_path / 'a.csv')
+    return intake
+
+
+NOTES = ['run', 'flag', 'tags']
+
+
+def test_notes_read_from_a_csv_file_as_text_are_no_changed_cells(
     filed: Intake,
 ) -> None:
-    assert filed.manager.batch('a').table()['run'].dtype == 'string'
+    table = filed.manager.batch('a').table()
+    assert set(table[NOTES].dtypes.astype(str)) == {'string'}
 
     assert filed.changed_rows('a').empty
 
 
 @pytest.mark.parametrize('replace', [True, False])
-def test_a_row_put_into_a_note_column_of_text_has_the_number_of_the_source_as_text(
+def test_a_row_put_into_note_columns_of_text_has_the_cells_of_the_source_as_text(
     filed: Intake, replace: bool
 ) -> None:
-    key = '3' if replace else '2'
+    key = '3' if replace else '1'
 
     filed.add_rows('a', [key], replace=replace)
 
-    run = filed.manager.batch('a').table()['run']
-    assert run.dtype == 'string'
-    assert run[key] == key
+    table = filed.manager.batch('a').table()
+    assert set(table[NOTES].dtypes.astype(str)) == {'string'}
+    assert table.loc[key, NOTES].tolist() == [key, 'True', '["a","b"]']
     assert filed.changed_rows('a').empty
+
+
+def test_rows_added_to_a_batch_read_from_a_csv_file_of_only_a_header_keep_their_dtypes(
+    manager: BatchManager, sample: Measure, tmp_path: Path
+) -> None:
+    intake = Intake(manager, sources={'noted': NOTED})
+    later = Range(later=True)
+    batch = intake.create(PLAIN.name, title='A', source='noted', choose=later)
+    _through_csv(batch, tmp_path / 'a.csv')
+    sample(1, 'water')
+
+    intake.add_rows(batch.label, ['1'])
+
+    assert batch.table()[NOTES].dtypes.astype(str).to_dict() == {
+        'run': 'Int64',
+        'flag': 'boolean',
+        'tags': 'object',
+    }
 
 
 @pytest.mark.parametrize('added_by', ['step', 'add_rows'])

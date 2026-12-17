@@ -145,21 +145,47 @@ def with_columns(frame: pd.DataFrame, columns: Mapping[str, Any]) -> pd.DataFram
     ``frame`` with the columns of ``columns``, a dtype by name, in that order.
     A column that ``frame`` lacks is empty, with its dtype in ``columns``, so
     an empty ``Int64`` column stays ``Int64`` where ``reindex`` would make it
-    ``float64``. A column of ``frame`` of another dtype has its cells
-    :func:`fitted` to it. A column of ``frame`` not in ``columns`` is dropped.
+    ``float64``. A column of ``frame`` not in ``columns`` is dropped.
     """
-
-    def column(name: str, dtype: Any) -> pd.Series:
-        if name not in frame:
-            return pd.Series(index=frame.index, dtype=dtype)
-        if str(frame[name].dtype) == str(dtype):
-            return frame[name]
-        return fitted(frame[name], str(dtype))
-
     return pd.DataFrame(
-        {name: column(name, dtype) for name, dtype in columns.items()},
+        {
+            name: frame[name]
+            if name in frame
+            else pd.Series(index=frame.index, dtype=dtype)
+            for name, dtype in columns.items()
+        },
         index=frame.index,
     )
+
+
+def fitted_rows(rows: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """
+    ``rows``, such as those of a row source, to put into ``table``, a batch
+    table. Each column of ``rows`` that ``table`` has with a value in it, of
+    another dtype, has its cells as cells of that column: each that is not
+    empty as its :func:`cell_text` for ``string``, else :func:`fitted`.
+
+    A note column has the dtype of its cells (:func:`typed`), so a table file
+    gives a note of run numbers as text, and a row source as numbers. A
+    column without a value is ``string`` after a table file of only a header,
+    so it takes the cells as they are.
+    """
+
+    def column(name: str) -> pd.Series:
+        dtype = str(table[name].dtype)
+        if dtype != 'string':
+            return fitted(rows[name], dtype)
+        cells = [None if _empty(c) else cell_text(c) for c in rows[name].tolist()]
+        return pd.Series(cells, index=rows.index, dtype=object)
+
+    fit = [
+        c
+        for c in rows.columns
+        if c in table
+        and table[c].notna().any()
+        and str(rows[c].dtype) != str(table[c].dtype)
+    ]
+    return rows.assign(**{c: column(c) for c in fit})
 
 
 def fitted(column: pd.Series, dtype: str) -> pd.Series:
@@ -168,8 +194,8 @@ def fitted(column: pd.Series, dtype: str) -> pd.Series:
     its text for ``string``, and the text of a number as the number for
     ``Int64`` and ``Float64``. Any other cell stays, for :func:`typed` to name.
 
-    A note column has the dtype of its cells (:func:`typed`), so a table file
-    gives a column of run numbers as text, and a row source as numbers.
+    A note column has the dtype of its cells (:func:`typed`), so a note of
+    run numbers is text after a table file or an edit on the page.
     """
     numbers = {'Int64': int, 'Float64': float}
 

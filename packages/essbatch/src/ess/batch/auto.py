@@ -26,7 +26,7 @@ from ess.apps.records import Record
 from .reduction import Batch
 from .source import complete
 from .state import not_reduced
-from .table import with_columns
+from .table import fitted_rows, with_columns
 
 
 def added(
@@ -36,8 +36,8 @@ def added(
     seen_keys: Collection[str],
 ) -> tuple[pd.DataFrame, pd.Index]:
     """
-    The rows of ``given`` to add to ``table``, with the columns of ``table``,
-    and the keys of the rows that are incomplete.
+    The rows of ``given`` to add to ``table``, with the columns of ``table``
+    (:func:`~.table.fitted_rows`), and the keys of the rows that are incomplete.
 
     A row is added if its key is neither seen nor in ``table`` and it
     is complete: it has a value in each of ``source_columns``. A row with such a key
@@ -45,7 +45,7 @@ def added(
     """
     is_new = ~given.index.isin(list(seen_keys)) & ~given.index.isin(table.index)
     is_ready = complete(given, source_columns)
-    new = with_columns(given[is_new & is_ready], table.dtypes)
+    new = with_columns(fitted_rows(given[is_new & is_ready], table), table.dtypes)
     return new, given.index[is_new & ~is_ready]
 
 
