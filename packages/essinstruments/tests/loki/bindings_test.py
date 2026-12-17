@@ -5,6 +5,7 @@ The bindings on a raw file of LoKI with nine banks, against plain esssans.
 """
 
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from ess.instruments.loki.specs import (
     SubtractParams,
 )
 from ess.loki.workflow import DETECTOR_BANK_SIZES
+from ess.reduce.nexus.merge import MergeError
 from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
@@ -518,3 +520,44 @@ def test_a_stage_with_the_runs_blank_gives_the_plain_results(
         [{'run': runs} for runs in (halves, [coda_file], halves)],
         rtol=1e-5,
     )
+
+
+SLIT = 'entry/instrument/slit_set_3m/bottom/target_value'
+
+
+def set_log(path: Path, log: str, value: float) -> None:
+    """
+    Replaces the NXlog ``log`` of ``path``, a link into the source of a split, by
+    one of its own, with ``value`` at the start of the run.
+    """
+    # Read only: through a link of a file opened to write, HDF5 opens the source
+    # to write too, which fails while merged runs hold it open to read.
+    with h5py.File(path, 'r') as f:
+        start = np.datetime64(f['entry/start_time'].asstr()[()].removesuffix('Z'), 'ns')
+        fields = {
+            name: (data[()], dict(data.attrs), data.maxshape if data.ndim else None)
+            for name, data in f[log].items()
+        }
+    fields['value'] = (np.full_like(fields['value'][0], value), *fields['value'][1:])
+    fields['time'] = (
+        np.full_like(fields['time'][0], start.astype(np.int64)),
+        *fields['time'][1:],
+    )
+    with h5py.File(path, 'r+') as f:
+        group = f[log]
+        for name, (values, attrs, maxshape) in fields.items():
+            del group[name]
+            group.create_dataset(name, data=values, maxshape=maxshape).attrs.update(
+                attrs
+            )
+
+
+def test_runs_whose_slit_differs_fail_to_combine_naming_the_slit(
+    iofq_values: dict[str, Any], halves: list[Path], tmp_path: Path
+) -> None:
+    runs = [Path(shutil.copy(half, tmp_path)) for half in halves]
+    set_log(runs[0], SLIT, -5.0)
+    set_log(runs[1], SLIT, -4.0)
+
+    with pytest.raises(MergeError, match=rf'{SLIT}: spread 1 mm exceeds error'):
+        combined_iofq(iofq_values, runs, direct_beam=None, banks=['loki_detector_0'])
