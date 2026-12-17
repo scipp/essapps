@@ -11,9 +11,15 @@ I(Q) is a pipeline binding, so that it can run in stages. Its stages are those o
 direct beam reaches each bank through a provider that reads
 ``NeXusDetectorName``. This replaces esssans' provider that reads it from a file.
 No pixel is masked. The run of a request, a sample or a can, is
-esssans' ``SampleRun``. The subtraction of a can is a function binding of its
-own, of two records of I(Q), that calls esssans' provider of
-``BackgroundSubtractedIofQ``.
+esssans' ``SampleRun``.
+
+Combined I(Q) is the pipeline of I(Q), with the runs read as one ``SampleRun``:
+one run by its path, several as ``ess.reduce``'s ``MergedRuns``, which read the
+files without writing a merged file. The run number of the result lists every
+run, from the list of runs that ``MergedRuns`` adds to the entry.
+
+The subtraction of a can is a function binding of its own, of two records of
+I(Q), that calls esssans' provider of ``BackgroundSubtractedIofQ``.
 
 I(Q) in wavelength bands is computed in the same pass as I(Q). esssans'
 ``WavelengthBands`` hold the whole wavelength range as band 0, the I(Q) of the
@@ -36,9 +42,12 @@ import h5py
 import numpy as np
 import sciline
 import scipp as sc
+import scippnexus as snx
 from ess import sans
 from ess.loki import LokiWorkflow
 from ess.reduce.nexus import open_nexus_file
+from ess.reduce.nexus.merge import MergedRuns, MergeRules
+from ess.reduce.nexus.types import NeXusFileSpec
 from ess.sans import i_of_q
 from ess.sans.types import (
     BackgroundRun,
@@ -75,6 +84,7 @@ from .specs import (
     BANKS,
     BEAM_CENTRE,
     BEAM_CENTRE_BANK,
+    COMBINED_IOFQ,
     IOFQ,
     RUN_SUMMARY,
     SUBTRACT,
@@ -101,6 +111,15 @@ WavelengthBandCount = NewType('WavelengthBandCount', int)
 
 IofQBands = NewType('IofQBands', sc.DataArray)
 """I(Q) of each wavelength band, over ``(band, Q)``."""
+
+SampleRunFiles = NewType('SampleRunFiles', list[Path])
+"""The files of the runs that combined I(Q) reads as one ``SampleRun``."""
+
+MERGE_RULES = MergeRules(strip_padding=True)
+"""
+The rules by which combined I(Q) merges runs. No rule checks a log, so runs merge
+whatever their logs hold, such as the positions of motors or the temperature.
+"""
 
 
 @cache
@@ -317,6 +336,41 @@ def _iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
         for provider in (_wavelength_bands, _iofq_of_band_0, _iofq_bands):
             pipeline.insert(provider)
         pipeline[WavelengthBandCount] = WavelengthBandCount(count)
+    return pipeline
+
+
+def _sample_file(runs: SampleRunFiles) -> Filename[SampleRun]:
+    """The file of one run, or several runs merged into one."""
+    if len(runs) == 1:
+        return Filename[SampleRun](runs[0])
+    return Filename[SampleRun](MergedRuns(runs, MERGE_RULES))
+
+
+def _measurement(file: NeXusFileSpec[SampleRun]) -> Measurement[SampleRun]:
+    """
+    The measurement of the file, with the run number of each run that merged
+    runs combine, in the order of their start times: ``'60337, 60339'``. A run
+    without a number is named by its file.
+    """
+    with open_nexus_file(file.value) as f:
+        (entry,) = f[snx.NXentry].values()
+        measurement = Measurement[SampleRun].from_nexus_entry(entry)
+        if 'merged_runs' not in entry:
+            return measurement
+        runs = entry['merged_runs']
+        numbers = [_run_number(runs[f'run_{i}']) for i in range(len(runs))]
+    return measurement.model_copy(update={'run_number': ', '.join(numbers)})
+
+
+def _run_number(run: snx.Group) -> str:
+    """The run number of a run of ``merged_runs``, else the name of its file."""
+    return run['entry_identifier' if 'entry_identifier' in run else 'file_name'][()]
+
+
+def _combined_iofq_pipeline(fixed: Mapping[str, Any]) -> sciline.Pipeline:
+    pipeline = _iofq_pipeline(fixed)
+    pipeline.insert(_sample_file)
+    pipeline.insert(_measurement)
     return pipeline
 
 
@@ -563,10 +617,17 @@ iofq_binding = PipelineBinding(
     },
     make_cut=_iofq_over_banks,
 )
+combined_iofq_binding = PipelineBinding(
+    COMBINED_IOFQ,
+    _combined_iofq_pipeline,
+    keys={**iofq_binding.keys, 'run': (SampleRunFiles,)},
+    make_cut=_iofq_over_banks,
+)
 
 BINDINGS = [
     beam_centre_binding,
     iofq_binding,
+    combined_iofq_binding,
     subtract_binding,
     bank_histogram_binding,
     run_summary_binding,

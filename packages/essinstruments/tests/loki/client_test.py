@@ -13,6 +13,7 @@ import scipp as sc
 from ess.instruments.loki.bindings import BINDINGS, iofq_binding
 from ess.instruments.loki.specs import (
     BEAM_CENTRE,
+    COMBINED_IOFQ,
     IOFQ,
     SUBTRACT,
     BeamCentre,
@@ -121,6 +122,64 @@ def test_subtract_reads_the_iofq_of_each_sample_of_a_stage_and_of_the_can(
             result.intensity,
             client.output(alone, 'iofq').intensity - can_iofq,
             equal_nan=True,
+        )
+
+
+def test_subtract_reads_a_combined_iofq_as_the_sample(
+    client: Client, iofq_settings: dict[str, object]
+) -> None:
+    can = client.submit(
+        IOFQ, params={**iofq_settings, 'run': file(run=2), 'transmission': file(run=2)}
+    )
+    sample = client.submit(
+        COMBINED_IOFQ,
+        params={
+            **iofq_settings,
+            'run': [file(run=4), file(run=5)],
+            'transmission': file(run=1),
+        },
+    )
+    subtracted = client.compute(
+        SUBTRACT, params={'sample': sample.ref('iofq'), 'background': can.ref('iofq')}
+    )
+
+    result = client.output(subtracted, 'iofq')
+    assert (result.run, result.background_run) == ('4, 5', '2')
+    assert sc.identical(
+        result.intensity,
+        client.output(sample, 'iofq').intensity - client.output(can, 'iofq').intensity,
+        equal_nan=True,
+    )
+
+
+def test_runs_that_cannot_be_merged_fail_the_record_with_the_reason(
+    client: Client, iofq_settings: dict[str, object]
+) -> None:
+    # The can file is a copy of the coda file, so the runs overlap in time.
+    combined = client.submit(
+        COMBINED_IOFQ,
+        params={
+            **iofq_settings,
+            'run': [file(run=1), file(run=2)],
+            'transmission': file(run=1),
+        },
+    )
+    client.wait(combined)
+    assert 'cannot merge' in str(client.failure(combined))
+    assert 'starts before the end of' in str(client.failure(combined))
+
+
+def test_a_run_given_twice_to_combined_iofq_is_refused_at_submit(
+    client: Client, iofq_settings: dict[str, object]
+) -> None:
+    with pytest.raises(SubmitError, match=r'run: .* given more than once'):
+        client.submit(
+            COMBINED_IOFQ,
+            params={
+                **iofq_settings,
+                'run': [file(run=4), file(run=5), file(run=4)],
+                'transmission': file(run=1),
+            },
         )
 
 

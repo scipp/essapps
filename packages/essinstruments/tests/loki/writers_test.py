@@ -5,6 +5,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import scipp as sc
 import scippnexus as snx
 from ess.instruments.loki.specs import IofQ
@@ -29,12 +30,13 @@ def _iofq(run: str | None) -> IofQ:
     return IofQ(intensity=intensity, title='My sample', run=run)
 
 
-def test_nxcansas_writes_intensity_title_and_run(tmp_path: Path) -> None:
-    NXCANSAS.write({'iofq': _iofq('29868')}, METADATA, tmp_path)
+@pytest.mark.parametrize('run', ['29868', '60337, 60339'])
+def test_nxcansas_writes_intensity_title_and_run(tmp_path: Path, run: str) -> None:
+    NXCANSAS.write({'iofq': _iofq(run)}, METADATA, tmp_path)
     with snx.File(tmp_path / 'iofq.h5') as f:
         entry = f['sasentry']
         assert entry['title'][()] == 'My sample'
-        assert str(entry['run'][()]) == '29868'
+        assert str(entry['run'][()]) == run
         data = entry['sasdata'][()]
     np.testing.assert_allclose(data.values, [5.0, 4.0, 3.0, 2.0, 1.0])
     np.testing.assert_allclose(data.variances, [0.5, 0.4, 0.3, 0.2, 0.1])

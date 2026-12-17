@@ -3,11 +3,14 @@
 """
 Copies of a raw file of LoKI with the events of fewer pulses, for demos and tests.
 
-A copy holds the events of each detector bank, and every other field as an HDF5
-external link to the source file. The geometry of the banks is almost all of
-the 148 MB of esssans' test file, so a copy is small.
+A copy holds its own events, and every other field as an HDF5 external link to
+the source file. The geometry of the banks is almost all of the 148 MB of
+esssans' test file, so a copy is small. Its events are extendable datasets, as
+the file writer writes them, since ``ess.reduce.nexus.merge`` appends only
+extendable datasets.
 """
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import h5py
@@ -63,26 +66,146 @@ def copy_run(
         for bank in BANKS:
             written |= _kept_events(raw[f'entry/instrument/{bank}/data'], pulses)
         if run is not None:
-            written['/entry/entry_identifier'] = run
-            written['/entry/entry_identifier_uuid'] = None
-        copy = h5py.File(target, 'w-')
-        try:
-            with copy:
-                _copy(raw, copy, str(source), written)
-        except BaseException:
-            Path(target).unlink()
-            raise
+            written |= _identifiers(run)
+        _write(raw, target, str(source), written)
+
+
+def split_run(source: Path, targets: Sequence[Path], *, runs: Sequence[str]) -> None:
+    """
+    Writes the pulses of the raw file ``source``, split by time, to consecutive
+    runs, one per file of ``targets``, with the run number of ``runs``.
+
+    The runs hold the events of the detector banks and of the monitors, about the
+    same number of pulses each, and the start and end time of their range of
+    pulses. :class:`ess.reduce.nexus.merge.MergedRuns` merges them into a run with
+    the events of ``source``. Every other field is an HDF5 external link to
+    ``source``, as in :func:`copy_run`.
+
+    While ``MergedRuns`` holds the runs open, it holds ``source`` open through the
+    links, without SWMR. HDF5 then refuses to open ``source`` with SWMR, as
+    :func:`copy_run` does, and as ``ess.reduce`` does through the links of other
+    copies. So split a copy of ``source`` that nothing else reads.
+
+    Raises
+    ------
+    FileExistsError
+        If a file of ``targets`` exists.
+    ValueError
+        If ``runs`` and ``targets`` differ in length, if ``source`` has fewer
+        pulses than ``targets``, or if its event data has cues or fields that
+        :func:`copy_run` does not know. No file is written then.
+    """
+    if len(runs) != len(targets):
+        raise ValueError(f'give a run for each of the {len(targets)} targets')
+    if existing := [str(t) for t in targets if Path(t).exists()]:
+        raise FileExistsError(', '.join(existing))
+    source = Path(source).absolute()
+    # Opened as copy_run does, for the same reason.
+    with h5py.File(source, 'r', swmr=True) as raw:
+        groups = _event_groups(raw)
+        times = np.unique(np.concatenate([g['event_time_zero'][()] for g in groups]))
+        if times.size < len(targets):
+            raise ValueError(
+                f'{source.name} holds {times.size} pulses, too few for '
+                f'{len(targets)} runs'
+            )
+        # The time of the first pulse of each run after the first.
+        firsts = times[
+            np.linspace(0, times.size, len(targets), endpoint=False)[1:].astype(int)
+        ]
+        entry = raw['entry']
+        bounds = [
+            entry['start_time'].asstr()[()],
+            *(_time(pulse) for pulse in firsts),
+            entry['end_time'].asstr()[()],
+        ]
+        written: list[dict[str, np.ndarray | str | None]] = [{} for _ in targets]
+        for group in groups:
+            part = np.searchsorted(firsts, group['event_time_zero'][()], side='right')
+            for i, fields in enumerate(written):
+                fields |= _selected_events(group, part == i)
+        for i, (target, fields) in enumerate(zip(targets, written, strict=True)):
+            fields |= _identifiers(runs[i])
+            fields |= {'/entry/start_time': bounds[i], '/entry/end_time': bounds[i + 1]}
+            _write(raw, target, str(source), fields)
+
+
+def _identifiers(run: str) -> dict[str, str | None]:
+    return {'/entry/entry_identifier': run, '/entry/entry_identifier_uuid': None}
+
+
+def _time(pulse: np.uint64) -> str:
+    """A time in ns as a file states it: ``2026-11-16T07:00:47.952Z``."""
+    return f'{np.datetime_as_string(np.datetime64(int(pulse), "ns"), unit="ms")}Z'
+
+
+def _event_groups(raw: h5py.File) -> list[h5py.Group]:
+    """The groups of class ``NXevent_data``."""
+    groups = []
+
+    def visit(_: str, obj: h5py.HLObject) -> None:
+        if isinstance(obj, h5py.Group) and obj.attrs.get('NX_class') in (
+            'NXevent_data',
+            b'NXevent_data',
+        ):
+            groups.append(obj)
+
+    raw.visititems(visit)
+    return groups
+
+
+def _selected_events(events: h5py.Group, selected: np.ndarray) -> dict[str, np.ndarray]:
+    """The fields of ``events`` that change, with the events of the pulses selected."""
+    _check_fields(events)
+    index = events['event_index'][()]
+    stops = np.append(index, events['event_id'].shape[0])[1:]
+    counts = (stops - index)[selected]
+    rows = np.concatenate(
+        [
+            np.arange(start, stop)
+            for start, stop in zip(index[selected], stops[selected], strict=True)
+        ]
+        or [np.zeros(0, int)]
+    )
+    return {
+        events['event_index'].name: np.cumsum(counts) - counts,
+        events['event_time_zero'].name: events['event_time_zero'][()][selected],
+        **{
+            events[n].name: events[n][()][rows]
+            for n in ('event_id', 'event_time_offset')
+        },
+    }
+
+
+def _write(
+    raw: h5py.File,
+    target: Path,
+    source: str,
+    written: dict[str, np.ndarray | str | None],
+) -> None:
+    """Writes the copy of ``raw`` with ``written`` to ``target``, a new file."""
+    copy = h5py.File(target, 'w-')
+    try:
+        with copy:
+            _copy(raw, copy, source, written)
+    except BaseException:
+        Path(target).unlink()
+        raise
+
+
+def _check_fields(events: h5py.Group) -> None:
+    if set(events) != _EVENT_FIELDS or events['cue_index'].size:
+        raise ValueError(
+            f'{events.file.filename}, {events.name}: copy_run copies event data of '
+            f'the fields {sorted(_EVENT_FIELDS)} without cues, not '
+            f'{sorted(events)}; copy another file'
+        )
 
 
 def _kept_events(events: h5py.Group, pulses: int) -> dict[str, np.ndarray]:
     """The fields of ``events`` that change, with the events of ``pulses`` pulses."""
     where = f'{events.file.filename}, {events.name}'
-    if set(events) != _EVENT_FIELDS or events['cue_index'].size:
-        raise ValueError(
-            f'{where}: copy_run copies event data of the fields '
-            f'{sorted(_EVENT_FIELDS)} without cues, not {sorted(events)}; '
-            'copy another file'
-        )
+    _check_fields(events)
     index = events['event_index'][()]
     if not 0 <= pulses <= index.size:
         raise ValueError(
@@ -112,5 +235,9 @@ def _copy(
             _copy(item, copy.create_group(name), source, written)
         elif item.name not in written:
             copy[name] = h5py.ExternalLink(source, item.name)
-        elif (value := written[item.name]) is not None:
+        elif isinstance(value := written[item.name], np.ndarray):
+            copy.create_dataset(
+                name, data=value, maxshape=(None, *value.shape[1:])
+            ).attrs.update(item.attrs)
+        elif value is not None:
             copy.create_dataset(name, data=value).attrs.update(item.attrs)
