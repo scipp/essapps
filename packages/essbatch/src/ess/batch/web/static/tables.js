@@ -52,8 +52,8 @@ const EMPTY = {};
 
 // The list of options under the editor of a pick. The editor writes the
 // marked option. Typing filters the list and marks the first option left.
-// If `empty`, the text of the entry `EMPTY`, is given, the list starts with
-// that entry while nothing is typed.
+// `empty` is the text of the entry `EMPTY`. If given, the list starts with that
+// entry while nothing is typed.
 class Choices {
   constructor(options, empty, at, pick) {
     this.options = options;
@@ -114,10 +114,10 @@ class Choices {
 // The editor of a cell: a text input that opens at the value of the cell, all
 // selected, so that typing replaces it. Enter, Tab or leaving writes. Escape,
 // unchanged text, or an empty cell left empty writes nothing. A pick lists
-// the options of `current()`, the column as the server sends it when the
-// editor opens; if the cell holds a value, the list starts with an entry that
-// empties it. `say` shows why a value is not written.
-function cellEditor(column, current, say) {
+// what `options()` returns when the editor opens; if the cell holds a value, the
+// list starts with an entry that empties it. `say` shows why a value is not
+// written.
+function cellEditor(column, options, say) {
   const {type} = column.editor;
   return (cell, onRendered, success, cancel) => {
     const held = cell.getData().cells[column.name];
@@ -158,10 +158,10 @@ function cellEditor(column, current, say) {
     };
     onRendered(() => {
       if (type === 'select') {
-        const {editor, default_full_text: fallback} = current();
+        const fallback = column.default_full_text;
         // The entry names what the emptied cell shows, if anything.
         const empty = held.value == null ? null : fallback ? `(empty: ${fallback})` : '(empty)';
-        choices = new Choices(editor.options, empty, cell.getElement(), (o) => close(true, o));
+        choices = new Choices(options(), empty, cell.getElement(), (o) => close(true, o));
         choices.show('', held.value);
       }
       const row = cell.getRow().getElement().getBoundingClientRect();
@@ -192,9 +192,9 @@ function cellEditor(column, current, say) {
   };
 }
 
-const editorOf = (column, current, say) =>
+const editorOf = (column, options, say) =>
   ['select', 'number', 'text'].includes(column.editor?.type)
-    ? {editor: cellEditor(column, current, say)}
+    ? {editor: cellEditor(column, options, say)}
     : {editable: false};
 
 function cellFormatter(column) {
@@ -232,14 +232,13 @@ function titleWidth(title) {
 
 // Tabulator columns for the columns {name, title, description, editor,
 // default, default_full_text} that the server sends. `current()` returns the
-// columns of the state shown, which an editor reads when it opens.
-// `menu(column)`, if given, returns the items of the header menu, in the form
-// of Tabulator's `headerMenu`.
+// columns of the state shown, whose options an editor lists. `menu(column)`, if given, returns the
+// items of the header menu, in the form of Tabulator's `headerMenu`.
 // A column is at least as wide as its header, so that the title shows whole,
 // and gets a share of the free width by that width. Where the columns do not
 // fit, the grid scrolls.
 export function cellColumns(columns, {current, say, menu}) {
-  const now = (column) => () => current().find((c) => c.name === column.name);
+  const options = (column) => () => current().find((c) => c.name === column.name).editor.options;
   return columns.map((column) => {
     const items = menu?.(column) ?? [];
     const header = titleWidth(column.title) + (items.length ? 52 : 16);
@@ -254,7 +253,7 @@ export function cellColumns(columns, {current, say, menu}) {
       formatter: cellFormatter(column),
       tooltip: cellTooltip(column),
       ...(items.length > 0 && {headerMenu: items}),
-      ...editorOf(column, now(column), say),
+      ...editorOf(column, options(column), say),
     };
   });
 }
