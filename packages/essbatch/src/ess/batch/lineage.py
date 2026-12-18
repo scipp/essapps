@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
-Row lineage: the rows of other batches that a row of a batch was made from.
+Row lineage: the rows of other batches that a row of a batch was made from,
+and the columns that a batch shows from them (:attr:`.source.RowSource.shows`).
 
 Nothing is stored: a link is read from the parameter cells of a row now. A
 cell links its row to a row of another batch in two ways::
@@ -14,13 +15,22 @@ cell links its row to a row of another batch in two ways::
 
 So a link follows a cell that a person edits, and the key of a row plays no
 part: a row keyed ``60337-60339+60341`` links to the rows of its runs.
+
+A column shown has no cells in the batch table of the batch that shows it:
+:func:`shown_columns` reads the links of all rows of the batch in one pass,
+then the column of each batch read as it is now. A link by a record to a row
+that was removed since is left out there, as no cell holds its value.
+
+Guide: ``packages/essbatch/docs/batch.md``, "Showing a column of a batch read".
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from contextlib import suppress
-from typing import NamedTuple
+from typing import Any, NamedTuple
+
+import pandas as pd
 
 from ess.spec import OutputRef
 from ess.spec.refs import iter_refs
@@ -28,18 +38,15 @@ from ess.spec.refs import iter_refs
 from .intake import Intake
 from .manager import BatchManager
 from .reduction import known
+from .source import Linked
 
 
 class RowLink(NamedTuple):
     """
     Row ``key`` of the batch ``label`` was made from row ``from_key`` of the
     batch ``from_label``: its cell at the parameter ``at`` refers to the
-    result ``record`` of that row or, where ``record`` is ``None``, to a file
-    that a parameter cell of that row refers to too.
-
-    ``removed`` is true if the batch ``from_label`` has no row ``from_key``
-    now. Only a link by a record can be removed: a file links only to the
-    rows that hold it.
+    result of that row, or to a file that a parameter cell of that row refers
+    to too.
     """
 
     label: str
@@ -47,8 +54,6 @@ class RowLink(NamedTuple):
     at: str
     from_label: str
     from_key: str
-    record: str | None = None
-    removed: bool = False
 
 
 def row_links(
@@ -57,6 +62,7 @@ def row_links(
     """
     The links of the rows ``keys`` of the batch ``label``, or of all its rows,
     to the rows they were made from, in the order of the rows and their cells.
+    A batch read that was removed or cannot be loaded holds no file.
 
     Raises ``KeyError`` if no batch has the label or a key is no row of it,
     and ``ValueError`` if the batch cannot be loaded
@@ -68,8 +74,6 @@ def row_links(
     ids = {r.record for f in refs.values() for _, r in f if isinstance(r, OutputRef)}
     records = {r.id: r for r in known(manager.client, sorted(ids))}
     holders = _holders(manager, intake.upstream(label).values())
-    labels = {r.label for r in records.values()} & manager.headers().keys()
-    rows = {other: manager.batch(other).table().index for other in labels}
     links: dict[RowLink, None] = {}
     for key, found in refs.items():
         for loc, ref in found:
@@ -78,36 +82,8 @@ def row_links(
                 for held in holders.get(str(ref), ()):
                     links[RowLink(label, key, at, *held)] = None
             elif (r := records.get(ref.record)) and r.label and r.member:
-                removed = r.member not in rows.get(r.label, ())
-                links[RowLink(label, key, at, r.label, r.member, r.id, removed)] = None
+                links[RowLink(label, key, at, r.label, r.member)] = None
     return list(links)
-
-
-def made_from(intake: Intake, label: str, key: str) -> list[RowLink]:
-    """The links of row ``key`` of the batch ``label`` (:func:`row_links`)."""
-    return row_links(intake, label, [key])
-
-
-def made_into(intake: Intake, label: str, key: str) -> list[RowLink]:
-    """
-    The links of the rows of every batch to row ``key`` of the batch
-    ``label``: the inverse of :func:`made_from`. A batch that cannot be
-    loaded, such as one of a spec that the workspace no longer binds, has
-    no links.
-
-    Raises ``KeyError`` if no batch has the label or ``key`` is no row of it.
-    """
-    if key not in intake.manager.batch(label).table().index:
-        raise KeyError(key)
-    found: list[RowLink] = []
-    for other in intake.manager.headers():
-        with suppress(ValueError):
-            found += [
-                link
-                for link in row_links(intake, other)
-                if (link.from_label, link.from_key) == (label, key)
-            ]
-    return found
 
 
 def _holders(
@@ -119,8 +95,83 @@ def _holders(
     """
     held: dict[str, dict[tuple[str, str], None]] = {}
     for label in labels:
-        for key, row in manager.batch(label).cells().items():
+        try:
+            cells = manager.batch(label).cells()
+        except (KeyError, ValueError):
+            continue
+        for key, row in cells.items():
             for _, ref in iter_refs(row):
                 if not isinstance(ref, OutputRef):
                     held.setdefault(str(ref), {})[label, key] = None
     return {file: list(rows) for file, rows in held.items()}
+
+
+class ShownColumn(NamedTuple):
+    """
+    A column that a batch shows: the column ``column`` of the batch read
+    ``label``. ``rows`` holds, by key of each row of the batch that shows it,
+    the key and the cell of each row of ``label`` that the row links to,
+    ``None`` for an empty cell. A row that links to none is left out.
+    """
+
+    label: str
+    column: str
+    rows: dict[str, list[tuple[str, Any]]]
+
+
+def linked_columns(intake: Intake, label: str) -> dict[str, tuple[Linked, str]]:
+    """
+    By name of each column that the batch ``label`` shows
+    (:attr:`~.source.RowSource.shows`), its :class:`~.source.Linked` and the
+    label of the batch read that holds the column. Empty if the batch was made
+    without a source, or its source is not registered or cannot be read.
+
+    Raises ``KeyError`` if no batch has the label.
+    """
+    try:
+        name = intake.row_source(label)
+    except ValueError:  # its source.json cannot be read
+        return {}
+    source = intake.sources.get(name) if name is not None else None
+    if source is None:
+        return {}
+    upstream = intake.upstream(label)
+    return {
+        shown: (linked, upstream[linked.read])
+        for shown, linked in source.shows.items()
+        if linked.read in upstream
+    }
+
+
+def shown_columns(intake: Intake, label: str) -> dict[str, ShownColumn]:
+    """
+    The columns that the batch ``label`` shows, by name
+    (:func:`linked_columns`), each with the rows linked to through its
+    parameter ``at`` (:func:`row_links`). A batch read that was removed or
+    cannot be loaded has no rows; one whose batch table lacks the column has
+    empty cells.
+
+    Raises as :func:`row_links`.
+    """
+    linked = linked_columns(intake, label)
+    if not linked:
+        return {}
+    manager = intake.manager
+    links = row_links(intake, label)
+    cells: dict[tuple[str, str], pd.Series] = {}
+    for column, home in {(c.column, home) for c, home in linked.values()}:
+        with suppress(KeyError, ValueError):
+            table = manager.batch(home).table()
+            values = table.get(column, pd.Series(None, index=table.index))
+            cells[column, home] = values.astype(object).where(values.notna(), None)
+    shown = {}
+    for name, (c, home) in linked.items():
+        values = cells.get((c.column, home), pd.Series())
+        rows: dict[str, list[tuple[str, Any]]] = {}
+        for link in links:
+            if (link.at, link.from_label) == (c.at, home) and link.from_key in values:
+                rows.setdefault(link.key, []).append(
+                    (link.from_key, values[link.from_key])
+                )
+        shown[name] = ShownColumn(home, c.column, rows)
+    return shown

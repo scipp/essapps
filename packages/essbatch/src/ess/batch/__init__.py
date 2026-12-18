@@ -15,6 +15,7 @@ from .reduction import Batch
 from .source import (
     FilesTable,
     FromBatch,
+    Linked,
     Range,
     RowFunction,
     RowSource,
@@ -56,6 +57,7 @@ __all__ = [
     'FromBatch',
     'Header',
     'Intake',
+    'Linked',
     'Range',
     'RowFunction',
     'RowSource',

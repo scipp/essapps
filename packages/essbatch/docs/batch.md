@@ -413,6 +413,48 @@ SUBTRACTED = RowSource(
 - A sample whose row of I(Q), or that of its can, is not done yet leaves a source column empty, or is left out. Either way Follow adds its row once it is complete.
 - The function joins the rows of the tables it reads by key. So a batch read must be keyed as the function expects: `subtracted` finds the can of a row of I(Q) by its key in the batch of the runs. A row keyed otherwise finds no can and stays incomplete.
 
+### Showing a column of a batch read
+
+A column belongs in a batch if code that reads the batch reads it: a row function, the request, an export, the name of a row.
+A value that only a person reads, such as the verdict on a run, is a note of one batch, its home, and other batches show it through links.
+LoKI's `verdict` is a note of "Runs", and the page of a batch of I(Q) shows it beside the rows:
+
+```python
+from ess.batch import Linked
+
+MEASURED_RUNS = RowSource(
+    pair_by_sample,
+    fills=IofQFills,
+    notes=MeasuredNotes,
+    reads={'runs': RunsRead},
+    shows={'verdict': Linked('runs', 'verdict', at='run')},
+)
+```
+
+A *link* goes from a row to a row of another batch, through a parameter cell of the first row.
+It is read from the cells now and not stored:
+
+| The cell at `at` refers to | It links to |
+|---|---|
+| a file, such as `run:60337` | each row of the batch read that refers to the file in a parameter cell |
+| an output, such as `r21.iofq` | the row whose result it is |
+
+`Linked(read, column, at)` shows the column `column` of the batch read as `read`, through the cell at `at`, a field of `fills`.
+A cell of the column shown depends on the rows linked through `at`:
+
+| Rows linked | The cell | Edited |
+|---|---|---|
+| one, such as I(Q) 60337 → Runs 60337 | its value | with the editor of the note; written to the home |
+| several of one value | the value | no |
+| several of different values | `good (1), bad (1)` | no |
+| none | empty | no |
+
+- The column is no column of the batch table: `batch.table()`, the table file, `essbatch show` and `intake.changed_rows` do not have it, and a row function cannot return it.
+- A link follows the cell: a person who edits `run` of a row changes what the row shows. The key of a row plays no part, so a combined row keyed `60337-60338` links to Runs 60337 and 60338.
+- An edit written to the home reaches the sources that read the home, as an edit there does: a verdict set on the page of I(Q) changes the rows that `combined` makes.
+- `RowSource` rejects a column shown with the name of a field of `fills` or `notes`, a `read` that is no batch of `reads`, and an `at` that is no field of `fills`.
+- `ess.batch.lineage.shown_columns(intake, label)` returns the columns shown, with the key and value of each row linked, by row.
+
 ### A row function without a workspace
 
 A row function is a function of frames, so a test calls it without a workspace.
