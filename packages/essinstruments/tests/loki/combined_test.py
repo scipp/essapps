@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """
 Combined I(Q) through :class:`~ess.batch.Intake`, as a person makes it: the runs,
-I(Q) of each, verdicts, combined I(Q) of the good runs of each sequence, and the
-can subtracted.
+I(Q) of each, verdicts on the runs, I(Q) of the good runs of each sequence, and
+the can subtracted.
 """
 
 from collections.abc import Collection, Iterator, Mapping
@@ -25,12 +25,10 @@ from ess.instruments.loki.bindings import (
     subtract_binding,
 )
 from ess.instruments.loki.specs import (
-    COMBINED_IOFQ,
     IOFQ,
     RUN_SUMMARY,
     SUBTRACT,
     BeamCentre,
-    CombinedIofQParams,
     IofQ,
     IofQOutputs,
     IofQParams,
@@ -43,15 +41,14 @@ from ess.spec import function_binding
 Q = sc.linspace('Q', 0.01, 0.3, 4, unit='1/angstrom')
 
 
-def fake_iofq(params: IofQParams | CombinedIofQParams) -> IofQOutputs:
+def fake_iofq(params: IofQParams) -> IofQOutputs:
     """An I(Q) of ones whose run names the stem of each file read."""
-    runs = params.run if isinstance(params.run, list) else [params.run]
     ones = sc.ones(sizes={'Q': 3}, with_variances=True)
     return IofQOutputs(
         iofq=IofQ(
             intensity=sc.DataArray(ones, coords={'Q': Q}),
             title=None,
-            run=', '.join(Path(run).stem for run in runs),
+            run=', '.join(Path(run).stem for run in params.run),
         ),
         transmission_fraction=sc.DataArray(sc.ones(sizes={'wavelength': 2})),
     )
@@ -60,7 +57,6 @@ def fake_iofq(params: IofQParams | CombinedIofQParams) -> IofQOutputs:
 FAKE = [
     run_summary_binding,
     function_binding(IOFQ, fake_iofq),
-    function_binding(COMBINED_IOFQ, fake_iofq),
     subtract_binding,
 ]
 
@@ -79,9 +75,9 @@ class Chain:
         made = Pages(self.intake).create(
             NewBatch(
                 title='Combined I(Q)',
-                spec=COMBINED_IOFQ.name,
+                spec=IOFQ.name,
                 source='combined',
-                upstream={'runs': self.runs.label, 'iofq': self.iofq.label},
+                upstream={'runs': self.runs.label},
                 settings_from=self.iofq.label,
             )
         )
@@ -121,12 +117,15 @@ def reduced(batch: Batch) -> None:
     batch.client.wait(list(records.values()))
 
 
-def judge(batch: Batch, verdicts: Mapping[str, str | None]) -> None:
-    """Set the verdict of each row of ``verdicts``, as a person does on the page."""
-    table = batch.table()
+def judge(runs: Batch, verdicts: Mapping[str, str | None]) -> None:
+    """
+    Set the verdict of each run of ``verdicts`` in ``runs``, the batch of the
+    runs, as a person does on the page.
+    """
+    table = runs.table()
     for key, verdict in verdicts.items():
         table.loc[key, 'verdict'] = verdict
-    batch.set_table(table)
+    runs.set_table(table)
 
 
 def results(batch: Batch) -> dict[str, Any]:
@@ -182,7 +181,7 @@ def test_the_good_runs_of_a_sequence_are_combined_and_the_can_subtracted(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005)
+    judge(toy.runs, GOOD_BUT_70005)
 
     combined = toy.combine()
     reduced(combined)
@@ -206,13 +205,13 @@ def test_a_changed_verdict_adds_a_row_beside_the_earlier_one(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005 | {'70005': 'undecided'})
+    judge(toy.runs, GOOD_BUT_70005 | {'70005': 'undecided'})
     combined = toy.combine()
     reduced(combined)
     earlier = {'70001': '70001', '70004+70006': '70004, 70006'}
     assert {key: q.run for key, q in results(combined).items()} == earlier
 
-    judge(toy.iofq, {'70005': 'good'})
+    judge(toy.runs, {'70005': 'good'})
 
     assert toy.intake.changed_rows(combined.label).empty
     available = list(toy.intake.available_rows(combined.label).index)
@@ -231,25 +230,11 @@ def test_a_changed_verdict_adds_a_row_beside_the_earlier_one(
     }
 
 
-def test_combined_iofq_is_offered_after_the_runs_and_not_after_itself(
-    toy: Chain,
-) -> None:
-    def offered() -> set[tuple[str | None, str | None]]:
-        placeholders = Pages(toy.intake).counts().placeholders
-        return {(p.after, p.read) for p in placeholders if p.spec == COMBINED_IOFQ.name}
-
-    before = offered()
-    toy.combine()
-
-    assert before == {(toy.runs.label, 'runs')}
-    assert offered() == set()
-
-
 def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     toy: Chain,
 ) -> None:
     reduced(toy.iofq)
-    judge(toy.iofq, GOOD_BUT_70005)
+    judge(toy.runs, GOOD_BUT_70005)
     combined = toy.combine()
     reduced(combined)
 
@@ -263,19 +248,13 @@ def test_keys_that_name_runs_are_folders_of_the_downloaded_results(
     }
 
 
-def test_verdicts_stay_when_the_rows_of_iofq_are_replaced(toy: Chain) -> None:
-    judge(toy.iofq, {'70004': 'good', '70005': 'bad'})
-    table = toy.runs.table()
-    table.loc['70005', 'role'] = 'background'
-    toy.runs.set_table(table)
+def test_verdicts_stay_when_the_rows_of_the_runs_are_replaced(toy: Chain) -> None:
+    judge(toy.runs, {'70004': 'good', '70005': 'bad'})
 
-    changed = toy.intake.changed_rows(toy.iofq.label)
-    toy.intake.add_rows(toy.iofq.label, list(toy.iofq.table().index), replace=True)
+    toy.intake.add_rows(toy.runs.label, list(toy.runs.table().index), replace=True)
 
-    assert list(changed.index) == ['70005']
-    verdicts = toy.iofq.table()['verdict']
+    verdicts = toy.runs.table()['verdict']
     assert verdicts.dropna().to_dict() == {'70004': 'good', '70005': 'bad'}
-    assert toy.iofq.table().at['70005', 'role'] == 'background'
 
 
 def test_a_batch_of_iofq_per_run_gives_each_run_of_a_sequence_the_can_of_one(
@@ -324,7 +303,7 @@ def test_the_halves_of_a_run_combined_with_real_data_are_subtracted(
     with open_folder(tmp_path, BINDINGS, files=files) as client:
         real = chain(client, tmp_path, settings, staged=STAGED)
         reduced(real.iofq)
-        judge(real.iofq, {'2': 'good', '4': 'good', '5': 'good'})
+        judge(real.runs, {'2': 'good', '4': 'good', '5': 'good'})
         combined = real.combine()
         reduced(combined)
         subtracted = real.subtract(combined)

@@ -7,9 +7,9 @@ A reduction is a chain of records. A person may inspect each before submitting t
 next::
 
     centre = client.submit(BEAM_CENTRE, params={'run': file(run=29868)})
-    can = client.submit(IOFQ, params={'run': file(run=29871),
+    can = client.submit(IOFQ, params={'run': [file(run=29871)],
                                       'beam_centre': centre.ref('centre'), ...})
-    sample = client.submit(IOFQ, params={'run': file(run=29869), ...})
+    sample = client.submit(IOFQ, params={'run': [file(run=29869)], ...})
     iofq = client.submit(SUBTRACT, params={'sample': sample.ref('iofq'),
                                            'background': can.ref('iofq')})
 
@@ -19,15 +19,14 @@ its own.
 
 No spec accepts pixel masks: I(Q) and the beam centre use every pixel.
 
-I(Q) is that of one run, a sample or a can. Combined I(Q) is that of several runs
-of one sample or can, read as one run, with the outputs of I(Q). A scientist
-combines the runs whose I(Q) looked good. The runs are not a table of the spec:
-they are one measurement in several files.
+I(Q) is that of a list of runs of one sample or can, read as one run. Usually
+the list holds one run. A scientist combines the runs whose I(Q) looked good. The
+runs are not a table of the spec: they are one measurement in several files.
 
-The subtraction is a spec of its own, of two records of I(Q) or combined I(Q), so
-the can is reduced once for all its samples. Its binding rejects a can whose Q
-bins or wavelength range differ from those of the sample. It does not compare the
-beam centre, the banks, or the number of wavelength bins. Its output is a
+The subtraction is a spec of its own, of two records of I(Q), so the can is
+reduced once for all its samples. Its binding rejects a can whose Q bins or
+wavelength range differ from those of the sample. It does not compare the beam
+centre, the banks, or the number of wavelength bins. Its output is a
 :class:`SubtractedIofQ`, not an :class:`IofQ`, so that it is not offered as the
 sample or the can of another subtraction.
 
@@ -255,10 +254,12 @@ def _distinct_runs(runs: list[Path]) -> list[Path]:
     return runs
 
 
-class _IofQParamsBase(BaseModel):
-    # Declared here so that run is the first field of each subclass, which
-    # narrows its type.
-    run: RunFile | list[RunFile]
+class IofQParams(BaseModel):
+    run: Annotated[list[RunFile], AfterValidator(_distinct_runs)] = Field(
+        min_length=1,
+        description='The runs of one sample or can, read as one run, each once. '
+        'Usually one run.',
+    )
     transmission: TransmissionRunFile = Field(
         description='The transmission run of the same sample or can.'
     )
@@ -288,19 +289,6 @@ class _IofQParamsBase(BaseModel):
     )
 
 
-class IofQParams(_IofQParamsBase):
-    run: RunFile = Field(
-        description='The run whose I(Q) to compute: a sample or a can.'
-    )
-
-
-class CombinedIofQParams(_IofQParamsBase):
-    run: Annotated[list[RunFile], AfterValidator(_distinct_runs)] = Field(
-        min_length=1,
-        description='The runs of one sample or can, read as one run, each once.',
-    )
-
-
 class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
     iofq: IofQ
     transmission_fraction: sc.DataArray = Field(
@@ -316,33 +304,21 @@ class IofQOutputs(BaseModel, arbitrary_types_allowed=True):
 
 IOFQ = WorkflowSpec(
     name='loki-iofq',
-    version=6,
+    version=7,
     title='I(Q)',
-    description='I(Q) of one run, a sample or a can, over the banks given. '
-    'loki-subtract subtracts the I(Q) of a can from that of a sample.',
+    description='I(Q) of one run or of several runs of one sample or can, read as '
+    'one run, over the banks given. loki-subtract subtracts the I(Q) of a can from '
+    'that of a sample.',
     params=IofQParams,
-    outputs=IofQOutputs,
-)
-
-COMBINED_IOFQ = WorkflowSpec(
-    name='loki-iofq-combined',
-    version=1,
-    title='Combined I(Q)',
-    description='I(Q) of several runs of one sample or can, read as one run, over '
-    'the banks given. With one run, the I(Q) of loki-iofq. loki-subtract accepts '
-    'it as the sample or the can.',
-    params=CombinedIofQParams,
     outputs=IofQOutputs,
 )
 
 
 class SubtractParams(BaseModel):
-    sample: Referenced[IofQ] = Field(
-        description='The I(Q) of the sample, of loki-iofq or loki-iofq-combined.'
-    )
+    sample: Referenced[IofQ] = Field(description='The I(Q) of the sample.')
     background: Referenced[IofQ] = Field(
-        description='The I(Q) of the can, of loki-iofq or loki-iofq-combined, with '
-        'the same Q bins and wavelength range as the sample.'
+        description='The I(Q) of the can, with the same Q bins and wavelength '
+        'range as the sample.'
     )
 
 

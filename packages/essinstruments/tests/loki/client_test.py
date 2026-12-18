@@ -13,7 +13,6 @@ import scipp as sc
 from ess.instruments.loki.bindings import BINDINGS, iofq_binding
 from ess.instruments.loki.specs import (
     BEAM_CENTRE,
-    COMBINED_IOFQ,
     IOFQ,
     SUBTRACT,
     BeamCentre,
@@ -51,7 +50,7 @@ def test_iofq_is_iofq_of_the_values_given(
     iofq_values: dict[str, object],
     direct_beam: Path,
 ) -> None:
-    runs = {'run': file(run=1), 'transmission': file(run=1)}
+    runs = {'run': [file(run=1)], 'transmission': file(run=1)}
     iofq = client.compute(IOFQ, params={**iofq_settings, **runs})
 
     plain = iofq_binding.compute(
@@ -76,7 +75,7 @@ def test_a_beam_centre_found_is_referenced_by_iofq(
 ) -> None:
     # Run 3 counts a beam on the rear bank.
     centre = client.submit(BEAM_CENTRE, params={'run': file(run=3)})
-    iofq = {**iofq_settings, 'run': file(run=1), 'transmission': file(run=1)}
+    iofq = {**iofq_settings, 'run': [file(run=1)], 'transmission': file(run=1)}
     with_reference = client.compute(
         IOFQ, params={**iofq, 'beam_centre': centre.ref('centre')}
     )
@@ -97,12 +96,15 @@ def test_subtract_reads_the_iofq_of_each_sample_of_a_stage_and_of_the_can(
     client: Client, iofq_settings: dict[str, object]
 ) -> None:
     can = client.submit(
-        IOFQ, params={**iofq_settings, 'run': file(run=2), 'transmission': file(run=2)}
+        IOFQ,
+        params={**iofq_settings, 'run': [file(run=2)], 'transmission': file(run=2)},
     )
     stage = client.stage(
         Template(IOFQ, params=iofq_settings, blanks=('run', 'transmission'))
     )
-    runs = {run: {'run': file(run=run), 'transmission': file(run=1)} for run in (1, 3)}
+    runs = {
+        run: {'run': [file(run=run)], 'transmission': file(run=1)} for run in (1, 3)
+    }
     samples = {run: client.submit(stage, params=params) for run, params in runs.items()}
     subtracted = {
         run: client.submit(
@@ -125,14 +127,15 @@ def test_subtract_reads_the_iofq_of_each_sample_of_a_stage_and_of_the_can(
         )
 
 
-def test_subtract_reads_a_combined_iofq_as_the_sample(
+def test_subtract_reads_the_iofq_of_several_runs_as_the_sample(
     client: Client, iofq_settings: dict[str, object]
 ) -> None:
     can = client.submit(
-        IOFQ, params={**iofq_settings, 'run': file(run=2), 'transmission': file(run=2)}
+        IOFQ,
+        params={**iofq_settings, 'run': [file(run=2)], 'transmission': file(run=2)},
     )
     sample = client.submit(
-        COMBINED_IOFQ,
+        IOFQ,
         params={
             **iofq_settings,
             'run': [file(run=4), file(run=5)],
@@ -156,7 +159,7 @@ def test_runs_that_cannot_be_merged_fail_the_record_with_the_reason(
     client: Client, iofq_settings: dict[str, object]
 ) -> None:
     combined = client.submit(
-        COMBINED_IOFQ,
+        IOFQ,
         params={
             **iofq_settings,
             'run': [file(run=6), file(run=7)],
@@ -168,12 +171,12 @@ def test_runs_that_cannot_be_merged_fail_the_record_with_the_reason(
     assert 'starts before the end of' in str(client.failure(combined))
 
 
-def test_a_run_given_twice_to_combined_iofq_is_refused_at_submit(
+def test_a_run_given_twice_to_iofq_is_refused_at_submit(
     client: Client, iofq_settings: dict[str, object]
 ) -> None:
     with pytest.raises(SubmitError, match=r'run: .* given more than once'):
         client.submit(
-            COMBINED_IOFQ,
+            IOFQ,
             params={
                 **iofq_settings,
                 'run': [file(run=4), file(run=5), file(run=4)],
@@ -186,7 +189,7 @@ def test_a_run_given_twice_to_combined_iofq_is_refused_at_submit(
 def test_a_subtracted_iofq_is_refused_at_submit_as_sample_or_can_of_a_subtraction(
     client: Client, iofq_settings: dict[str, object], param: str
 ) -> None:
-    runs = {'run': file(run=1), 'transmission': file(run=1)}
+    runs = {'run': [file(run=1)], 'transmission': file(run=1)}
     iofq = client.submit(IOFQ, params={**iofq_settings, **runs}).ref('iofq')
     subtracted = client.submit(SUBTRACT, params={'sample': iofq, 'background': iofq})
     with pytest.raises(
@@ -206,7 +209,7 @@ def test_a_file_of_another_kind_is_refused(
             IOFQ,
             params={
                 **iofq_settings,
-                'run': file(path=mask_file),
+                'run': [file(path=mask_file)],
                 'transmission': file(run=1),
             },
         )
@@ -220,7 +223,7 @@ def test_a_typed_beam_centre_without_a_distance_is_refused_at_submit(
             IOFQ,
             params={
                 **iofq_settings,
-                'run': file(run=1),
+                'run': [file(run=1)],
                 'transmission': file(run=1),
                 'beam_centre': {'x': 0.01, 'y': 0.01, 'z': 0.0},
             },
@@ -235,7 +238,7 @@ def test_a_bank_given_twice_is_refused_at_submit(
             IOFQ,
             params={
                 **iofq_settings,
-                'run': file(run=1),
+                'run': [file(run=1)],
                 'transmission': file(run=1),
                 'banks': ['loki_detector_1', 'loki_detector_0', 'loki_detector_1'],
             },

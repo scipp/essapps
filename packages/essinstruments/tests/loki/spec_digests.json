@@ -1,8 +1,7 @@
 {
   "loki-bank-histogram/v1": "4eadfd563fd0e24b",
   "loki-beam-centre/v3": "36b9f6233bc0aaed",
-  "loki-iofq-combined/v1": "712a32a85e4c8bdd",
-  "loki-iofq/v6": "c7ce7bd8c1de0f42",
+  "loki-iofq/v7": "712a32a85e4c8bdd",
   "loki-run-summary/v2": "82a636547b76e9f9",
   "loki-subtract/v2": "ac457ccd6a5511e1"
 }
