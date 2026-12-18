@@ -30,8 +30,8 @@ jobs:
           pixi-version: v0.82.1
           frozen: true
           environments: essinstruments
-      # The tests that CI leaves out. In one process: several hold more memory
-      # than a hosted runner has.
+      # CI runs these tests only when essinstruments itself changes. In one
+      # process: several hold more memory than a hosted runner has.
       - name: Run tests
         run: pixi run -e essinstruments pytest packages/essinstruments/tests -m real_data
 

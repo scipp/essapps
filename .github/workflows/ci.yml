@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       packages: ${{ steps.filter.outputs.changes }}
+      real_data: ${{ steps.real-data.outputs.essinstruments }}
     steps:
       - uses: actions/checkout@v6
       - uses: dorny/paths-filter@v4
@@ -45,6 +46,16 @@ jobs:
             essinstruments:
               - *essbatch
               - 'packages/essinstruments/**'
+      # The tests on real data take minutes, so only a change to essinstruments
+      # itself runs them. The nightly workflow runs them for all other changes.
+      - uses: dorny/paths-filter@v4
+        id: real-data
+        with:
+          filters: |
+            essinstruments:
+              - 'packages/essinstruments/**'
+              - 'pixi.lock'
+              - '.github/workflows/ci.yml'
 
   formatting:
     name: Formatting and static analysis
@@ -83,14 +94,30 @@ jobs:
           frozen: true
           environments: ${{ matrix.package }}
       # essbatch: the job "browser" runs the browser tests.
-      # essinstruments: without the tests on esssans' tutorial data. What a real
-      # reduction computes is not what these packages are tested for, and the
-      # tests together hold more memory than a hosted runner has.
+      # essinstruments: the job "real-data" runs the tests on esssans' tutorial data.
       - name: Run tests
         run: >-
           pixi run -e ${{ matrix.package }} test ${{ matrix.package }}
           ${{ matrix.package == 'essbatch' && '-- --ignore=packages/essbatch/tests/browser' || '' }}
           ${{ matrix.package == 'essinstruments' && '-- -m "not real_data"' || '' }}
+
+  real-data:
+    name: Test essinstruments on real data
+    needs: changes
+    if: needs.changes.outputs.real_data == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # setuptools_scm reads versions from tags
+      - uses: prefix-dev/setup-pixi@v0.9.4
+        with:
+          pixi-version: v0.82.1
+          frozen: true
+          environments: essinstruments
+      # In one process: several hold more memory than a hosted runner has.
+      - name: Run tests
+        run: pixi run -e essinstruments pytest packages/essinstruments/tests -m real_data
 
   browser:
     name: Test essbatch in a browser
