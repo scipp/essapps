@@ -176,7 +176,7 @@ function build(state) {
     placeholder: NO_ROWS,
     edit: async (key, column, value) => {
       if (column.home) return editHome(key, column, value);
-      const keys = await editedRows(key, column, value);
+      const keys = await editedRows(key, column, value, view.selected);
       return keys !== null && act('cells', {keys, column: column.name, value});
     },
     select: (keys, active) => {
@@ -195,10 +195,9 @@ function build(state) {
 }
 
 // The keys of the rows that an edit of the row `key` writes to. An edit of a
-// row selected along with others asks whether to write to that row only or
-// to every selected row; null if the person cancels.
-function editedRows(key, column, value) {
-  const selected = view.selected;
+// row that is among several rows `selected` asks whether to write to that row
+// only or to each of them; null if the person cancels.
+function editedRows(key, column, value, selected) {
   if (selected.length < 2 || !selected.includes(key)) return [key];
   const name = view.state.rows.find((row) => row.key === key).name;
   const dialog = $('edit-rows');
@@ -217,10 +216,14 @@ function editedRows(key, column, value) {
 }
 
 // An edit of a column shown from a batch read writes the value to the row that
-// the cell links to there, for the row edited only.
-function editHome(key, column, value) {
-  const {home} = view.state.rows.find((row) => row.key === key).shown[column.name];
-  return act('cells', {keys: [home], column: column.home_column, value}, showMessage, column.home);
+// the cell links to there. Of the selected rows, those whose cell links to one
+// row there can be written to; the others are read-only and left out.
+async function editHome(key, column, value) {
+  const home = (k) => view.state.rows.find((row) => row.key === k).shown[column.name]?.home;
+  const keys = await editedRows(key, column, value, view.selected.filter(home));
+  if (keys === null) return false;
+  const homes = [...new Set(keys.map(home))];
+  return act('cells', {keys: homes, column: column.home_column, value}, showMessage, column.home);
 }
 
 // Downloads the results of `rows` in `format` as a zip, after a confirmation
