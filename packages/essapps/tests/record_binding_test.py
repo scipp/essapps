@@ -205,7 +205,10 @@ def test_the_workspace_reads_no_output_for_a_record_binding(
 
 
 def test_what_a_record_binding_raises_fails_its_record(
-    client: Client, files: FakeFiles, report: Report
+    client: Client,
+    files: FakeFiles,
+    report: Report,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     found = _found(client, files)
     report.compute_record = lambda record, client: 1 / 0  # type: ignore[method-assign]
@@ -213,6 +216,10 @@ def test_what_a_record_binding_raises_fails_its_record(
 
     assert client.wait(record) is Status.FAILED
     assert client.failure(record) == 'ZeroDivisionError: division by zero'
+    (logged,) = [r for r in caplog.records if r.exc_info]
+    assert logged.exc_info is not None
+    assert isinstance(logged.exc_info[1], ZeroDivisionError)
+    assert record.id in logged.getMessage()
 
 
 def test_a_submission_to_a_record_binding_is_checked_as_any_other(

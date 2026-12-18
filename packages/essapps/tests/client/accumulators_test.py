@@ -5,6 +5,7 @@
 """Accumulators: states, reads, release, drivers, several tables."""
 
 import gc
+import logging
 import re
 import threading
 from collections.abc import Callable, Mapping
@@ -689,12 +690,16 @@ def test_an_accumulator_returns_at_once_and_stops_if_it_fails_to_open(
 
 
 def test_a_stopped_driver_is_dropped_before_the_accumulator_is_released(
-    in_place: Client, loads: list[Record], subtracting: toys.Subtracting
+    in_place: Client,
+    loads: list[Record],
+    subtracting: toys.Subtracting,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = in_place
     sides = toys.sides_accumulator(client)
     sides.push(samples=[loads[0].ref('value')])
     client.output(sides)  # the first push is added
+    caplog.set_level(logging.CRITICAL)  # a captured traceback keeps the driver
     subtracting.refusing = True
     sides.push(samples=[loads[1].ref('value')])  # fails to add
 

@@ -138,6 +138,7 @@ from __future__ import annotations
 
 import copy
 import importlib.metadata
+import logging
 import threading
 import uuid
 from collections import Counter, deque
@@ -206,6 +207,8 @@ from .selection import check_select, selected
 from .views import Views
 
 type Spec = WorkflowSpec[Any, Any]
+
+logger = logging.getLogger(__name__)
 
 
 class _Failure(Exception):
@@ -979,6 +982,7 @@ class Workspace(WorkspaceProtocol):
         try:
             outputs = plan.compute()
         except Exception as error:  # any failure of a workflow is recorded
+            logger.exception('record %s failed', record_id)
             with self._changed:
                 self._finish_locked(
                     record_id, Status.FAILED, _reason(error), ran_here=True
@@ -1172,6 +1176,7 @@ class Workspace(WorkspaceProtocol):
             for name, value in values.items():
                 store.write(record_id, name, value)
         except Exception as error:  # any failure of a write is logged
+            logger.exception('the write of record %s failed', record_id)
             return _reason(error)
         return None
 
@@ -1736,6 +1741,7 @@ class Workspace(WorkspaceProtocol):
                 for table, rows in typed.items():
                     acc.driver.push(table, rows)
         except Exception as error:  # the binding rejects the values or rows
+            logger.exception('accumulator %s: %s failed', acc.id, acc.step)
             with self._changed:
                 self._stop_locked(acc, f'{acc.step} failed: {_reason(error)}')
             return
