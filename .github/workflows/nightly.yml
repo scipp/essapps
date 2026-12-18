@@ -1,0 +1,70 @@
+name: Nightly Tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 1 * * 1-5"
+  pull_request:
+    paths: ['.github/workflows/nightly.yml']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  real-data:
+    name: Tests on real data
+    runs-on: ubuntu-24.04
+    env:
+      PIXI_FROZEN: true
+      PIXI_NO_INSTALL: true
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # setuptools_scm reads versions from tags
+      - uses: prefix-dev/setup-pixi@v0.9.4
+        with:
+          pixi-version: v0.82.1
+          frozen: true
+          environments: essinstruments
+      # CI runs these tests only when essinstruments itself changes. In one
+      # process: several hold more memory than a hosted runner has.
+      - name: Run tests
+        run: pixi run -e essinstruments pytest packages/essinstruments/tests -m real_data
+
+  latest-dependencies:
+    name: Latest dependencies py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # setuptools_scm reads versions from tags
+      - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.13.4"
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+      # Without pixi.lock: the newest versions that the pyproject.toml files allow.
+      - name: Install the packages
+        run: >-
+          uv pip install
+          -e 'packages/essspec[test]'
+          -e 'packages/essapps[test]'
+          -e 'packages/essbatch[test]'
+          -e 'packages/essinstruments[test]'
+      - run: playwright install chromium
+      - run: sh packages/essbatch/src/ess/batch/web/static/vendor.sh
+      - run: pytest -n logical packages/essspec/tests
+      - run: pytest -n logical packages/essapps/tests
+        if: ${{ !cancelled() }}
+      - run: pytest -n logical packages/essbatch/tests
+        if: ${{ !cancelled() }}
+      - run: pytest -n logical packages/essinstruments/tests -m "not real_data"
+        if: ${{ !cancelled() }}
