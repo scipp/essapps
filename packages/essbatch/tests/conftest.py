@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """The toy reduction of ``toys`` on a real in-process workspace."""
 
+import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import import_module
@@ -49,6 +50,17 @@ def _repeated(gate: toys.Gate) -> Callable[[toys.RepeatedParams], toys.Outputs]:
         return toys.Outputs(total=sum(read_file(run) for run in runs))
 
     return repeated
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _no_fsync() -> Iterator[None]:
+    """
+    Skip ``os.fsync``: no test turns the power off, and each definition written
+    costs about 10 ms with it, several times per test.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, 'fsync', lambda fd: None)
+        yield
 
 
 @pytest.fixture
