@@ -18,7 +18,9 @@ graphviz = "*"  # dot, which draws the workflow maps
 
 [pypi-exclude-newer]
 scipp = "0m"
+scippneutron = "0m"
 scippnexus = "0m"
+scitacean = "0m"
 plopp = "0m"
 sciline = "0m"
 essreduce = "0m"

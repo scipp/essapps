@@ -57,6 +57,12 @@ jobs:
           frozen: true
           environments: lint
       - run: pixi run -e lint lint
+      # The other jobs install what the lock says without this check.
+      - name: Check that pixi.lock fits pixi.toml and the pyproject.toml files
+        run: pixi lock --check
+        env:
+          PIXI_FROZEN: false
+          PIXI_NO_INSTALL: false
 
   test:
     name: Test ${{ matrix.package }}
@@ -105,4 +111,4 @@ jobs:
       - run: pixi run -e essbatch playwright install chromium
       - run: sh packages/essbatch/src/ess/batch/web/static/vendor.sh
       - name: Run tests
-        run: pixi run -e essbatch pytest -n 8 packages/essbatch/tests/browser
+        run: pixi run -e essbatch pytest -n logical packages/essbatch/tests/browser

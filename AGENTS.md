@@ -20,7 +20,7 @@ pixi run -e lint lint                                 # pre-commit on all files
 - The packages depend on each other in a chain: essspec ← essapps ← essbatch ← essinstruments. After a change to a package, run its tests and those of the packages to its right. CI does the same.
 - The browser tests in `packages/essbatch/tests/browser` skip unless the page's libraries and a Chromium are there. Run `sh packages/essbatch/src/ess/batch/web/static/vendor.sh` once per checkout. Run `pixi run playwright install chromium` once per machine, unless `chromium` is on the `PATH`.
 - CI runs essinstruments with `-m "not real_data"`. The tests left out download the tutorial data of esssans and hold about 10 GB of memory. Run them locally after a change to LoKI's specs or bindings: `pixi run test essinstruments -- -n 1`.
-- After a change to the dependencies in a `pyproject.toml`, run `pixi lock` and commit `pixi.lock`. `pixi update` moves the locked versions to the newest.
+- After a change to the dependencies in a `pyproject.toml`, run `pixi lock` and commit `pixi.lock`. `pixi update` moves the locked versions to the newest that `pixi.toml` allows.
 
 ## Writing
 
