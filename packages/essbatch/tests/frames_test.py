@@ -51,6 +51,19 @@ def test_a_table_with_results_has_what_came_of_each_row(
     assert table.loc['2', 'total'] == ''
 
 
+def test_the_failure_of_an_incomplete_row_says_why_it_cannot_run(
+    batch: Batch, client: Client, sample: toys.Measure
+) -> None:
+    sample(1, 'water')
+    batch.set_table(toys.rows(client))
+    toys.edit(batch, '1', transmission=pd.NA)
+
+    table = with_results(batch, batch.state())
+
+    assert table.loc['1', 'status'] == 'incomplete'
+    assert table.loc['1', 'failure'] == 'transmission: empty'
+
+
 @pytest.mark.parametrize('suffix', ['csv', 'xlsx'])
 def test_a_table_file_of_the_results_reads_back_as_the_batch_table(
     batch: Batch, client: Client, sample: toys.Measure, tmp_path: Path, suffix: str

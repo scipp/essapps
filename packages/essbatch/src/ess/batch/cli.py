@@ -228,7 +228,7 @@ The status of a row:
     ready             no result yet; it can be reduced, unless the settings are invalid
     incomplete        it cannot be reduced: a value is missing or invalid, such as an
                       empty cell, or a record that it reads failed, was cancelled
-                      or was cleared
+                      or was cleared; the column failure states which
     running           submitted, not finished
     done              reduced with the cells and settings it has now
     settings changed  reduced, but a setting it uses changed since; --remaining
