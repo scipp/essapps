@@ -840,7 +840,7 @@ key,run,thickness,binning,name
 ```
 
 - `table.write_table(table, path)` writes a table file, and `table.read_table(path, spec.params)` reads it as a batch table. `table.read_text(path)` reads a table file as text, without a spec.
-- A list or a group is JSON text. Empty is the only missing marker, so `NA` in a note column is text.
+- A list or a group is written as JSON text. A cell that is not JSON and starts with `{` or `[` is read as YAML, as in a template: `{bins: 4}`. Empty is the only missing marker, so `NA` in a note column is text.
 - `read_table` reads columns with their dtypes, and drops `status`, `record`, `failure` and `newer`, which `frames.with_results` adds.
 - `frames.with_results` also adds a column per plain output of the spec (`table.plain_outputs`), such as `pid` of an export to SciCat, and `read_table(path, spec.params, plain_outputs(spec))` drops them. So a batch table may have no note with the name of a plain output: `batch.set_table` rejects it.
 - A plain output is text, a number, true or false, or a `ScalarVariable`. A cell of a `ScalarVariable` holds its unit, as `5000.0 mm`, a float has all its digits, and a time is in UTC, as `2026-11-30 10:02:11 UTC`.

@@ -493,9 +493,15 @@ def test_a_table_file_of_an_unknown_suffix_is_refused(
         ('{"x": 0}', {'x': 0}),
         ('[1, 2]', [1, 2]),
         ('water', 'water'),
+        ('{start: 0.01, num_bins: 50}', {'start': 0.01, 'num_bins': 50}),
+        ('[run:1, 2]', ['run:1', 2]),
+        ('[draft', '[draft'),
+        ('yes', 'yes'),
+        ('2026-12-01', '2026-12-01'),
+        ('a: b', 'a: b'),
     ],
 )
-def test_a_cell_of_plain_data_is_read_as_json_if_it_is_json_and_else_as_text(
+def test_a_cell_of_plain_data_is_read_as_json_or_a_yaml_list_or_group_else_as_text(
     tmp_path: Path, text: str, value: Any
 ) -> None:
     path = tmp_path / 'table.csv'
@@ -506,7 +512,10 @@ def test_a_cell_of_plain_data_is_read_as_json_if_it_is_json_and_else_as_text(
 
 @pytest.mark.parametrize(
     'value',
-    ['1', 'null', 'water', {'x': [1, 2]}, None, 2.5, True, [1, 2], [{'x': None}]],
+    [
+        *('1', 'null', 'water', 'yes', '{a: b}', '[x]'),
+        *({'x': [1, 2]}, None, 2.5, True, [1, 2], [{'x': None}]),
+    ],
 )
 def test_a_cell_of_plain_data_written_is_read_back(tmp_path: Path, value: Any) -> None:
     path = tmp_path / 'table.csv'
