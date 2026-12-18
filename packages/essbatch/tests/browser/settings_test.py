@@ -314,11 +314,10 @@ def test_reduce_them_again_in_the_settings_tab_reduces_the_rows_of_earlier_setti
 def test_the_progress_strip_of_an_idle_reduce_button_has_no_width(
     settings_changed: Any,
 ) -> None:
-    width = settings_changed.evaluate(
-        "document.querySelector('#reduce .bar').getBoundingClientRect().width"
+    # The strip shrinks in a transition if a poll saw the rows reduce.
+    settings_changed.wait_for_function(
+        "document.querySelector('#reduce .bar').getBoundingClientRect().width === 0"
     )
-
-    assert width == 0
 
 
 def test_typing_in_the_settings_form_while_a_poll_arrives_sends_what_was_typed(
@@ -419,24 +418,33 @@ def test_a_form_that_arrives_while_the_focus_rests_in_an_input_is_drawn(
 
 
 @pytest.fixture
-def holder(page: Any, batch: Batch, sample: Measure, client: Client) -> Any:
+def holder(
+    page: Any, pages: Pages, batch: Batch, sample: Measure, client: Client
+) -> Any:
     """The holder of the rows of the page, with more rows than it shows."""
     for run in range(4, 60):
         sample(run, f'r{run}')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
     page.wait_for_selector('#network .shown .n:text-is("59")')
     return page.locator('#rows .tabulator-tableholder')
 
 
 def test_the_scroll_position_stays_when_a_row_arrives(
-    holder: Any, page: Any, batch: Batch, sample: Measure, client: Client
+    holder: Any,
+    page: Any,
+    pages: Pages,
+    batch: Batch,
+    sample: Measure,
+    client: Client,
 ) -> None:
     holder.evaluate('h => { h.scrollTop = h.scrollHeight / 2; }')
     top = holder.evaluate(TOP_ROW)
     height = holder.evaluate('h => h.scrollHeight')
 
     sample(60, 'r60')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
 
     page.wait_for_function(
         f'h => h.scrollHeight > {height}', arg=holder.element_handle()

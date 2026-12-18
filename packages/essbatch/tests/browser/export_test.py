@@ -103,10 +103,9 @@ def test_the_export_batches_are_pills_after_all_others_with_their_rows_done_of_a
     exports_of_iofq(page, ['catalogue'])
     expand(page)
 
-    counts = {
-        title: pill(page, title).locator('.n').inner_text()
-        for title in ['Files export', 'SciCat export']
-    }
+    # The numbers are those of the last count, which can be older than the export.
+    pill(page, 'Files export').locator(f'.n:text-is("{done}/{done}")').wait_for()
+    pill(page, 'SciCat export').locator('.n:text-is("0/0")').wait_for()
     lefts = page.eval_on_selector_all(
         '#network .net-node', 'ns => ns.map((n) => n.offsetLeft)'
     )
@@ -115,7 +114,6 @@ def test_the_export_batches_are_pills_after_all_others_with_their_rows_done_of_a
         for title in ['Files export', 'SciCat export']
     ]
 
-    assert counts == {'Files export': f'{done}/{done}', 'SciCat export': '0/0'}
     assert exports == [max(lefts)] * 2
 
 

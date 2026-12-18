@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 from ess.batch import Batch, BatchManager, Intake
+from ess.batch.web import Pages
 
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
@@ -159,13 +160,14 @@ def test_unselected_the_active_row_gives_way_to_the_latest_selected_left(
 
 
 def test_a_removed_active_row_gives_way_to_the_latest_selected_left(
-    page: Any, batch: Batch
+    page: Any, pages: Pages, batch: Batch
 ) -> None:
     select(page, 'water')
     select(page, 'oil')
     page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
 
-    batch.set_table(batch.table().drop(index=['3']))
+    with pages.lock:
+        batch.set_table(batch.table().drop(index=['3']))
 
     page.wait_for_selector(f'{ACTIVE}:text-is("water")')
     assert page.inner_text('#selection') == '1 selected'
@@ -219,7 +221,7 @@ def same_rows_again(intake: Intake) -> None:
 
 
 def test_a_batch_shown_again_selects_only_its_rows_left(
-    page: Any, intake: Intake, manager: BatchManager
+    page: Any, pages: Pages, intake: Intake, manager: BatchManager
 ) -> None:
     same_rows_again(intake)
     to_batch(page, 'Other')
@@ -230,7 +232,8 @@ def test_a_batch_shown_again_selects_only_its_rows_left(
     select(page, 'water')
     page.wait_for_selector(f'{ACTIVE}:text-is("water")')
     other = manager.batch('other')
-    other.set_table(other.table().drop(index=['3']))
+    with pages.lock:
+        other.set_table(other.table().drop(index=['3']))
     page.click('[data-tab=row]')
 
     to_batch(page, 'Other')
@@ -396,11 +399,12 @@ def test_the_selection_and_the_plot_stay_put_while_rows_run(
 
 
 def test_removing_the_row_whose_checkbox_has_the_focus_raises_no_error(
-    page: Any, batch: Batch
+    page: Any, pages: Pages, batch: Batch
 ) -> None:
     select(page, 'oil')
 
-    batch.set_table(batch.table().drop(index=['3']))
+    with pages.lock:
+        batch.set_table(batch.table().drop(index=['3']))
 
     page.locator('#rows .tabulator-row', has_text='oil').wait_for(state='detached')
     assert page.errors == []
@@ -672,12 +676,13 @@ def test_the_legend_and_the_title_add_the_key_to_a_name_that_two_rows_have(
 
     toys.edit(batch, '2', name='water')
 
+    # The names of the curves are in the answer of api/plot and the names in the
+    # legend in the state, so one can arrive before the other.
     page.wait_for_function(f"{PLOT}?.data?.[1]?.name === 'water (2)'")
-    assert page.locator('#legend .name').all_inner_texts() == [
-        'water (1)',
-        'water (2)',
-        'oil',
-    ]
+    page.wait_for_function(
+        "[...document.querySelectorAll('#legend .name')].map((n) => n.textContent)"
+        ".join() === 'water (1),water (2),oil'"
+    )
     choose_view(page, 'By label')
     page.wait_for_selector('#plot-title:text-is("Total of oil")')
     name_of(page, 'water').first.click()
@@ -746,12 +751,13 @@ def test_a_curve_view_asks_no_plot_when_another_selected_row_becomes_active(
 
 
 def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
-    page: Any, batch: Batch, sample: Measure, client: Client
+    page: Any, pages: Pages, batch: Batch, sample: Measure, client: Client
 ) -> None:
     choose_view(page, 'By label')
 
     sample(4, 'r4')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
 
     page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
     assert page.evaluate('document.activeElement.dataset.key') == 'By label'
