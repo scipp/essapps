@@ -1514,8 +1514,8 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         metavar='TEMPLATE',
         type=_existing,
         nargs='?',
-        help='a template, YAML (see the command template), of '
-        f'{", ".join(_TEMPLATE_SUFFIXES)}; without it, the settings of the batch',
+        help=f'a template file of {_or(_TEMPLATE_SUFFIXES)} (see the command '
+        'template); without it, the settings of the batch',
     )
     command.add_argument(
         'table',
@@ -1572,22 +1572,32 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
     _print_record_argument(command)
 
 
+def _or(words: Sequence[str]) -> str:
+    """``words`` as a choice: ``'.csv, .tsv or .xlsx'``."""
+    return ' or '.join(filter(None, [', '.join(words[:-1]), words[-1]]))
+
+
 def _template_and_table(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
     """
     The files TEMPLATE and TABLE of reduce, told apart by suffix, so that a
     table given alone is not taken for the template.
     """
     given = [f for f in (args.template, args.table) if f is not None]
-    templates = [f for f in given if f.suffix in _TEMPLATE_SUFFIXES]
+    templates = [f for f in given if f.suffix.lower() in _TEMPLATE_SUFFIXES]
     tables = [f for f in given if f.suffix in SUFFIXES]
-    kinds = (
-        f'a TEMPLATE is a file of {", ".join(_TEMPLATE_SUFFIXES)}, '
-        f'a TABLE of {", ".join(SUFFIXES)}'
-    )
+    takes = f'TEMPLATE takes {_or(_TEMPLATE_SUFFIXES)}; TABLE takes {_or(SUFFIXES)}'
     if other := [str(f) for f in given if f not in templates and f not in tables]:
-        raise _UsageError(f'{", ".join(other)}: {kinds}')
-    if len(templates) > 1 or len(tables) > 1:
-        raise _UsageError(f'{" and ".join(map(str, given))}: {kinds}; give one each')
+        raise _UsageError(f'{", ".join(other)}: neither TEMPLATE nor TABLE: {takes}')
+    if len(templates) > 1:
+        json = any(f.suffix.lower() == '.json' for f in templates)
+        raise _UsageError(
+            f'{" and ".join(map(str, given))}: both taken for TEMPLATE: {takes}'
+            + (': a table file cannot be .json' if json else '')
+        )
+    if len(tables) > 1:
+        raise _UsageError(
+            f'{" and ".join(map(str, given))}: both taken for TABLE: {takes}'
+        )
     return next(iter(templates), None), next(iter(tables), None)
 
 
@@ -2174,6 +2184,8 @@ def _print_record(table: pd.DataFrame) -> int:
         why = f'the batch has {_count(len(table), "row")}, not one'
     elif (status := table['status'].iloc[0]) != 'done':
         why = f'its row {table.index[0]} has status {status}'
+        if failure := table['failure'].iloc[0]:
+            why += f': {failure}'
     else:
         sys.stdout.write(f'{table["record"].iloc[0]}\n')
         return 0
