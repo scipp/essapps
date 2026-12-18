@@ -119,6 +119,7 @@ A first session, in this order. Each command has its own --help:
                                   # from the row KEY on (or --last KEY, or all), and
                                   # reduce them; --later: none now; it does not follow
     $B reduce t.yaml runs.csv -l water   # or of a table file of your own
+    $B reduce runs.csv -l water   # a new table file for water, with its settings
     $B batches                    # the batches, with how many rows are reduced
     $B show -l water              # the batch table of water, with each row's status
     $B reduce -l water --remaining       # reduce the rows that are not done
@@ -228,7 +229,7 @@ The status of a row:
     ready             no result yet; it can be reduced, unless the settings are invalid
     incomplete        it cannot be reduced: a value is missing or invalid, such as an
                       empty cell, or a record that it reads failed, was cancelled
-                      or was cleared
+                      or was cleared; the column failure states which
     running           submitted, not finished
     done              reduced with the cells and settings it has now
     settings changed  reduced, but a setting it uses changed since; --remaining
@@ -276,9 +277,9 @@ Exit status:
     0    done; after reduce or follow, every row of the batches is done
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
-         file, or a row that cannot be reduced or exported
+         file, or a row that cannot be reduced (without --remaining) or exported
     3    reduce, export-batch or follow left a row not done, such as one that
-         failed; or --print-record found no row that is done
+         failed or is incomplete; or --print-record found no row that is done
     130  follow ended at once by a second SIGINT (143: SIGTERM, 129: SIGHUP)
 
 One process works on a folder at a time: a command fails on a folder that
@@ -798,7 +799,8 @@ def _reduce(given: _Context) -> pd.DataFrame:
     """
     args, client = given.args, given.client
     label = args.label
-    template = None if args.template is None else load_template(args.template)
+    template_file, table_file = _template_and_table(args)
+    template = None if template_file is None else load_template(template_file)
     manager = given.manager
     batch = manager.batch(label) if label in manager.headers() else None
     if batch is not None and args.source is not None:
@@ -809,8 +811,8 @@ def _reduce(given: _Context) -> pd.DataFrame:
         raise ValueError(f'{label}: no batch has the label, so give a template')
     else:
         spec = manager.spec_named(template.spec.name)
-    if args.table is not None:
-        rows = read_table(args.table, spec.params, plain_outputs(spec))
+    if table_file is not None:
+        rows = read_table(table_file, spec.params, plain_outputs(spec))
     elif batch is not None:
         rows = batch.table()
     elif args.source is None:
@@ -827,7 +829,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
         try:
             settings = checked_settings(spec, template)
         except ValueError as error:
-            given = [str(args.template)] if args.template else []
+            given = [str(template_file)] if template_file else []
             given += ['--set'] if args.set else []
             raise ValueError(f'{" and ".join(given)}: {error}') from None
     made = batch is None
@@ -907,13 +909,20 @@ def _count(number: int, noun: str) -> str:
 def _reduced(result: pd.DataFrame) -> int:
     """
     The exit status of reduce: 3 if a row is not done. It reports the rows with
-    status ``settings changed`` on stderr.
+    status ``settings changed`` or ``incomplete`` on stderr.
     """
-    # Only --remaining without --settings-changed leaves such rows.
+    # Only --remaining leaves such rows: without it, an incomplete row is refused.
     if left := int((result['status'] == 'settings changed').sum()):
         sys.stderr.write(
             f'left {_count(left, "row")} with status settings changed: '
             'add --settings-changed to reduce them\n'
+        )
+    incomplete = result.loc[result['status'] == 'incomplete', 'failure']
+    if len(incomplete):
+        sys.stderr.write(
+            f'left {_count(len(incomplete), "row")} with status incomplete, '
+            'which cannot be reduced:\n'
+            + ''.join(f'  {key}: {why}\n' for key, why in incomplete.items())
         )
     return 0 if all(result['status'] == 'done') else 3
 
@@ -1496,14 +1505,17 @@ def _clear_check(args: argparse.Namespace) -> str | None:
     return None
 
 
+_TEMPLATE_SUFFIXES = ('.yaml', '.yml', '.json')
+
+
 def _reduce_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'template',
         metavar='TEMPLATE',
         type=_existing,
         nargs='?',
-        help='a template, YAML (see the command template); without it, the '
-        'settings of the batch',
+        help=f'a template file of {_or(_TEMPLATE_SUFFIXES)} (see the command '
+        'template); without it, the settings of the batch',
     )
     command.add_argument(
         'table',
@@ -1512,7 +1524,8 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         nargs='?',
         help=f'the batch table: a table file of {", ".join(SUFFIXES)} with a '
         'column key and a column per parameter that differs between rows; '
-        'without it, that of the batch',
+        'without it, that of the batch. Given alone, it is told from TEMPLATE '
+        'by its suffix',
     )
     _label(command, required=True, help='the label of the batch')
     command.add_argument(
@@ -1539,7 +1552,7 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         action='store_true',
         help=(
             'reduce only the rows that are not done, except those with status '
-            'settings changed'
+            'settings changed or incomplete'
         ),
     )
     command.add_argument(
@@ -1557,6 +1570,35 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         'of TEMPLATE, else of the settings of the batch; repeatable',
     )
     _print_record_argument(command)
+
+
+def _or(words: Sequence[str]) -> str:
+    """``words`` as a choice: ``'.csv, .tsv or .xlsx'``."""
+    return ' or '.join(filter(None, [', '.join(words[:-1]), words[-1]]))
+
+
+def _template_and_table(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
+    """
+    The files TEMPLATE and TABLE of reduce, told apart by suffix, so that a
+    table given alone is not taken for the template.
+    """
+    given = [f for f in (args.template, args.table) if f is not None]
+    templates = [f for f in given if f.suffix.lower() in _TEMPLATE_SUFFIXES]
+    tables = [f for f in given if f.suffix in SUFFIXES]
+    takes = f'TEMPLATE takes {_or(_TEMPLATE_SUFFIXES)}; TABLE takes {_or(SUFFIXES)}'
+    if other := [str(f) for f in given if f not in templates and f not in tables]:
+        raise _UsageError(f'{", ".join(other)}: neither TEMPLATE nor TABLE: {takes}')
+    if len(templates) > 1:
+        json = any(f.suffix.lower() == '.json' for f in templates)
+        raise _UsageError(
+            f'{" and ".join(map(str, given))}: both taken for TEMPLATE: {takes}'
+            + (': a table file cannot be .json' if json else '')
+        )
+    if len(tables) > 1:
+        raise _UsageError(
+            f'{" and ".join(map(str, given))}: both taken for TABLE: {takes}'
+        )
+    return next(iter(templates), None), next(iter(tables), None)
 
 
 def _setting(text: str) -> tuple[str, Any]:
@@ -1725,7 +1767,11 @@ def _one_of(first: str, second: str) -> Callable[[argparse.Namespace], str | Non
 def _reduce_check(args: argparse.Namespace) -> str | None:
     if args.settings_changed and not args.remaining:
         return '--settings-changed needs --remaining'
-    if args.table is not None and args.source:
+    try:
+        _, table = _template_and_table(args)
+    except _UsageError as error:
+        return str(error)
+    if table is not None and args.source:
         return 'give a table file or --source, not both'
     if args.source is None and (args.first or args.last or args.later):
         return '--first, --last and --later pick rows of --source'
@@ -1842,8 +1888,9 @@ _COMMANDS = {
         'of text or a number. An invalid '
         'TEMPLATE or TABLE changes nothing. If a row then cannot be submitted, '
         'nothing is reduced: a new batch is removed again, and a batch that '
-        'exists keeps the TEMPLATE and TABLE given. Earlier records stay in the '
-        'folder.',
+        'exists keeps the TEMPLATE and TABLE given. With --remaining, the rows '
+        'that cannot be reduced are left instead and listed on stderr with why, '
+        'and the others are reduced. Earlier records stay in the folder.',
         arguments=_reduce_arguments,
         check=_reduce_check,
         status=_reduced,
@@ -2137,6 +2184,8 @@ def _print_record(table: pd.DataFrame) -> int:
         why = f'the batch has {_count(len(table), "row")}, not one'
     elif (status := table['status'].iloc[0]) != 'done':
         why = f'its row {table.index[0]} has status {status}'
+        if failure := table['failure'].iloc[0]:
+            why += f': {failure}'
     else:
         sys.stdout.write(f'{table["record"].iloc[0]}\n')
         return 0

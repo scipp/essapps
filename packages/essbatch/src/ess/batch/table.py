@@ -23,6 +23,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum
@@ -32,6 +33,7 @@ from typing import Any, Literal, TextIO, get_args, get_origin
 
 import pandas as pd
 import scipp as sc
+import yaml
 from pandas.io.json import build_table_schema
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
@@ -406,7 +408,7 @@ def typed(frame: pd.DataFrame, model: type[BaseModel]) -> pd.DataFrame:
         problems += refused
         if name in parameters and not refused:
             problems += [
-                f'row {k!r}, column {name!r}: {v!r} {_NOT_AN_OUTPUT}'
+                f'row {k!r}, column {name!r}: {v!r} {_not_an_output(parameters[name])}'
                 for k, v in columns[name].items()
                 if not _empty(v) and _names_no_output(parameters[name], v)
             ]
@@ -431,6 +433,16 @@ def _request_value(parameter: _Parameter, cell: Any) -> Any:
 _NOT_AN_OUTPUT = (
     'names no output: a cell names one as RECORD.OUTPUT, such as r17.centre'
 )
+
+
+def _not_an_output(parameter: _Parameter) -> str:
+    """Why text in a cell of ``parameter`` is refused, by what it accepts."""
+    if parameter.many or isinstance(parameter.inline, Group):
+        return (
+            f'{_NOT_AN_OUTPUT}, or a group or list as JSON or YAML, '
+            'such as {start: 0.01, num_bins: 50}'
+        )
+    return _NOT_AN_OUTPUT
 
 
 def _names_no_output(parameter: _Parameter, cell: Any) -> bool:
@@ -573,11 +585,23 @@ def _reader(path: Path) -> Callable[..., pd.DataFrame]:
 
 
 def _read_cell(text: str) -> Any:
-    """The value of a cell of an ``object`` column: its JSON value, else its text."""
+    """
+    The value of a cell of an ``object`` column: its JSON value, else a list or
+    a group in YAML flow style as a template writes it, such as
+    ``{start: 0.01, num_bins: 50}``, else its text.
+    """
     try:
         return json.loads(text)
     except ValueError:
-        return text
+        pass
+    # Only a text that starts as a list or a group: YAML would read other text,
+    # such as `yes`, `2026-12-01` or `a: b`, as a value that is not text.
+    if text.lstrip().startswith(('{', '[')):
+        # ValueError and AttributeError: what safe_load raises for a date such
+        # as 2026-02-30 or a tag it cannot apply, such as !!timestamp x.
+        with suppress(yaml.YAMLError, ValueError, AttributeError):
+            return yaml.safe_load(text)
+    return text
 
 
 def _write_cell(value: Any) -> str:
