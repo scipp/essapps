@@ -34,6 +34,7 @@ from scitacean.testing.client import FakeClient
 from scitacean.testing.transfer import FakeFileTransfer, FakeUploadConnection
 
 from ess.apps import Client, Listing, Workspace
+from ess.apps.errors import SubmitError
 from ess.apps.fields import Fields
 from ess.apps.folder import FolderStore
 from ess.apps.log import Log
@@ -562,6 +563,24 @@ def test_a_pi_the_catalogue_cannot_name_is_none(
         scicat.disabled['get_proposal_model'] = OSError('unreachable')
 
     assert principal_investigator(_catalogue(scicat)('p1'), 'p1') is None
+
+
+@pytest.mark.parametrize(
+    ('contact', 'missing'),
+    [
+        (Person(name='Ada Lovelace', email=''), 'contact_email'),
+        (Person(name='', email='ada@example.org'), 'owner'),
+    ],
+    ids=['no email', 'no name'],
+)
+def test_a_catalogue_export_of_a_pi_without_a_name_or_email_misses_it(
+    world: World, contact: Person, missing: str
+) -> None:
+    batch = create_export(world.intake, 'scaled', 'catalogue', contact=contact)
+
+    assert missing not in batch.settings
+    with pytest.raises(SubmitError, match=missing):
+        batch.reduce(['1'])
 
 
 def test_a_row_without_a_name_names_its_dataset_by_its_key(

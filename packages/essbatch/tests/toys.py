@@ -231,12 +231,14 @@ class Refusing:
     """
     Definitions that refuse to save or delete the tables named ``part``, such
     as ``'header'``, or the table of the key ``part``, such as
-    ``('labels', 'scan', 'header')``, and keep the others in the definitions
-    they wrap; ``saved`` lists the keys saved, in order.
+    ``('labels', 'scan', 'header')``, refuse only to delete those named
+    ``kept``, and keep the others in the definitions they wrap; ``saved``
+    lists the keys saved, in order.
     """
 
     def __init__(self, definitions: DefinitionStore) -> None:
         self.part: str | Key | None = None
+        self.kept: str | Key | None = None
         self.saved: list[Key] = []
         self._definitions = definitions
 
@@ -250,6 +252,8 @@ class Refusing:
 
     def delete(self, key: Key) -> None:
         self._check(key)
+        if self.kept in (key[-1], key):
+            raise DefinitionWriteError(f'{key}: kept')
         self._definitions.delete(key)
 
     def labels(self) -> list[str]:

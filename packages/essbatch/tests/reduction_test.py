@@ -42,6 +42,7 @@ from .toys import (
     FIND,
     PLAIN,
     SAMPLES,
+    SERIES,
     STAGED,
     UNKNOWN_OFFSET,
     Gate,
@@ -1650,3 +1651,13 @@ def test_a_setting_the_spec_rejects_is_not_stored_and_one_not_known_yet_is(
     batch.settings = known_later
 
     assert batch.settings == known_later
+
+
+def test_a_setting_of_a_table_is_checked_with_the_length_limits(
+    client: Client,
+) -> None:
+    batch = Batch(client, SERIES, label='series')
+
+    with pytest.raises(SubmitError, match='at least 1'):
+        batch.settings = {'runs': []}
+    assert batch.settings == {}

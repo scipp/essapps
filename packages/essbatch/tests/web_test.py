@@ -50,6 +50,7 @@ from pydantic import BaseModel, Field, create_model
 from ess.apps import Client, Record, local
 from ess.apps.folder import open_folder
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values, View
+from ess.apps.records import Template
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -1220,6 +1221,40 @@ def test_apply_is_refused_for_a_setting_that_the_spec_rejects(
     assert shown['settings_unapplied'] is True
     assert batch.settings == {}
     assert statuses(http) == {'1': 'done', '2': 'done', '3': 'incomplete'}
+
+
+def test_a_stored_setting_that_the_spec_rejects_is_shown_and_refuses_apply(
+    client: Client,
+    definitions: DefinitionStore,
+    label: str,
+    sample: Measure,
+) -> None:
+    # As settings.json written by hand, or by an older version, may hold it.
+    sample(1, 'water')
+    stored = Template(
+        STAGED, params={'binning': {'bins': 0}}, blanks=['sample', 'transmission']
+    )
+    SETTINGS.save(definitions, label, stored)
+    manager = BatchManager(client, definitions=definitions, staged=toys.STAGED_NAMES)
+    http = opened(Pages(Intake(manager, sources=toys.SOURCES), views=VIEWS), label)
+
+    shown = state(http)
+    http.post('/api/settings', json={'path': ['thickness'], 'op': 'set', 'value': 2})
+    applied = http.post('/api/settings/apply')
+
+    assert 'greater than' in shown['settings_problem']
+    assert 'greater than' in form_problem(shown)
+    assert applied.status_code == 422
+    assert applied.json()['message'].startswith('Not applied: Binning')
+    assert 'greater than' in applied.json()['message']
+    assert form_problem(state(http)).count('greater than') == 1
+    assert manager.batch(label).settings == {'binning': {'bins': 0}}
+
+
+def form_problem(shown: dict[str, Any]) -> str:
+    """The problem that the form marks at the number of bins."""
+    (binning, *_) = shown['settings']
+    return binning['child']['children'][0]['problem'] or ''
 
 
 def test_a_setting_refused_at_apply_is_marked_only_while_the_form_shows_it(

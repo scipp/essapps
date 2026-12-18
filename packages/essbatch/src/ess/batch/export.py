@@ -594,12 +594,14 @@ def export_settings(
     The first settings of an export batch of the batch ``label``: the title of
     the batch before ``{name}`` as the dataset name, its description, and
     ``contact`` as owner and contact, such as the principal investigator.
+    An empty name or email of ``contact`` is left out, so the settings miss it.
     """
     header = manager.headers()[label]
     title = header.title.replace('{', '{{').replace('}', '}}')
     settings = {'dataset_name': f'{title} {{name}}', 'description': header.description}
     if contact is not None:
-        settings |= {'owner': contact.name, 'contact_email': contact.email}
+        given = {'owner': contact.name, 'contact_email': contact.email}
+        settings |= {k: v for k, v in given.items() if v}
     return settings
 
 

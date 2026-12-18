@@ -938,7 +938,10 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
     command: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     template = folder / 'lock.yaml'
-    template.write_text('spec: {name: cli-lock, version: 1}\nparams: {lock: x}\n')
+    template.write_text(
+        'spec: {name: cli-lock, version: 1}\n'
+        "params: {lock: {run: {'@ref': file, file: 'run:1001'}, word: x}}\n"
+    )
     labels = folder / 'definitions' / 'labels'
     import_module('cli_toys_batch_files').LOCKED.append(labels / 'a')
     reduce = ['reduce', str(template), '--source', 'pairs', '-l', 'a']
@@ -951,7 +954,7 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
     assert code == 2
     assert 'locked' in err
     assert 'not written' not in err
-    assert (labels / 'a' / 'table.json').exists()  # the removal was refused
+    assert (labels / 'a' / 'header.json').exists()  # the removal was refused
 
 
 @pytest.mark.parametrize(

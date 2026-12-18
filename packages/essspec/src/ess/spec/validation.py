@@ -11,6 +11,10 @@ Validation of a request's parameters, one at a time, in two phases.
   data of each reference to an output. :func:`validated` validates a
   parameter by the params model from what the record stores.
 
+:func:`check_request_value` is the request phase without the files resolved
+or the references checked: what the spec rejects in the value itself, such as
+a setting stored before its files exist.
+
 A spec checks its defaults with the same two functions. An error is a
 :class:`~ess.spec.refs.ParamsError` that states the position of each problem
 in the params, such as ``reduction.bins`` or ``runs[1]``.

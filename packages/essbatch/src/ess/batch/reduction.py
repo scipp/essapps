@@ -373,16 +373,21 @@ class Batch:
         self._revision += 1
 
     def _check_values(self, settings: Mapping[str, Any]) -> None:
-        """Raise ``SubmitError`` for each value of ``settings`` the spec rejects."""
+        """
+        Raise ``SubmitError``, naming every value of ``settings`` that the spec
+        rejects, if there is one.
+
+        A setting of a table (:attr:`~ess.spec.WorkflowSpec.tables`) holds the
+        whole table, so it is checked with the length limits, as a plain
+        request checks it. That its rows are distinct is checked at submit.
+        """
         params, errors = self.spec.params, []
         for name, value in settings.items():
             if name not in params.model_fields:
                 errors.append(((name,), f'not a parameter of {self.spec.name}'))
                 continue
             try:
-                validation.check_request_value(
-                    params, name, value, table=name in self.spec.tables
-                )
+                validation.check_request_value(params, name, value)
             except ParamsError as error:
                 errors.extend(error.errors)
         if errors:
@@ -414,7 +419,9 @@ class Batch:
 
         Raises ``ValueError`` if ``name`` is not a column or is one of
         :attr:`source_columns`, if the table has no row ``key``, or if ``key``
-        is not given and the rows use different values. Raises
+        is not given and the rows use different values. Raises ``SubmitError``,
+        and changes nothing, if the spec rejects the value of the cell as a
+        setting (:attr:`settings`). Raises
         :class:`~.definition.DefinitionWriteError` if the definitions reject a
         write.
         """
