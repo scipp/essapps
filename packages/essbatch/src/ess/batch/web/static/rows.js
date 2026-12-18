@@ -4,7 +4,7 @@ import {$, closeMenus, h, openMenu, query, redraw, toast} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
-import {act, actOn, download, request} from './server.js';
+import {act, download, request} from './server.js';
 import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderPane, replaceChanges, showTab} from './pane.js';
 
 let rows; // the Grid of the rows
@@ -220,7 +220,7 @@ function editedRows(key, column, value) {
 // the cell links to there, for the row edited only.
 function editHome(key, column, value) {
   const {home} = view.state.rows.find((row) => row.key === key).shown[column.name];
-  return actOn(column.home, 'cells', {keys: [home], column: column.home_column, value});
+  return act('cells', {keys: [home], column: column.home_column, value}, showMessage, column.home);
 }
 
 // Downloads the results of `rows` in `format` as a zip, after a confirmation

@@ -430,8 +430,9 @@ output of a second batch of :data:`FIND`, such as one of ``samples``.
 
 
 class JudgedNotes(RunNotes):
-    # Left out by per_run, so it is the person's.
+    # Left out by per_run, so they are the person's.
     verdict: Literal['good', 'bad'] | None = None
+    partner: RunFile | None = None  # a note without an editor
 
 
 class JudgedRead(RunsRead):
@@ -476,13 +477,29 @@ JUDGED = {
         reads={'runs': JudgedRead},
         shows={'verdict': Linked('runs', 'verdict', at='runs')},
     ),
+    'shifted': RowSource(
+        shifted,
+        fills=OffsetFills,
+        notes=PairedNotes,
+        reads={'runs': RunsRead, 'find': OffsetReads},
+        shows={'verdict': Linked('find', 'verdict', at='offset')},
+    ),
+    'tagged': RowSource(
+        paired,
+        fills=PairFills,
+        notes=PairedNotes,
+        reads={'runs': RunsRead},
+        shows={'partner': Linked('runs', 'partner', at='sample')},
+    ),
 }
 """
 The sources of :data:`FROM_RUNS` with a verdict: ``runs`` makes a row per run
-with a note ``verdict`` for a person, ``paired`` a row per sample run, and
-``together`` a row of the good sample runs of each name, a batch of
-:data:`SERIES`. ``paired`` and ``together`` show the verdict of the runs of a
-row (:attr:`~ess.batch.RowSource.shows`).
+with the notes ``verdict`` and ``partner`` for a person, ``paired`` a row per
+sample run, and ``together`` a row of the good sample runs of each name, a
+batch of :data:`SERIES`. They show the verdict of the runs of a row
+(:attr:`~ess.batch.RowSource.shows`); ``shifted`` shows that of the row whose
+result its cell ``offset`` refers to, and ``tagged``, as ``paired``, shows the
+partner.
 """
 
 

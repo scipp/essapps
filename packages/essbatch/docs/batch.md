@@ -439,6 +439,9 @@ It is read from the cells now and not stored:
 | a file, such as `run:60337` | each row of the batch read that refers to the file in a parameter cell |
 | an output, such as `r21.iofq` | the row whose result it is |
 
+On the side of the batch read, any parameter cell counts: a file links to each row that holds it, in whichever parameter.
+So if a row of the batch read holds `run:60337` as its sample and another row holds it as its transmission, a cell `run:60337` links to both rows.
+
 `Linked(read, column, at)` shows the column `column` of the batch read as `read`, through the cell at `at`, a field of `fills`.
 A cell of the column shown depends on the rows linked through `at`:
 
@@ -452,8 +455,9 @@ A cell of the column shown depends on the rows linked through `at`:
 - The column is no column of the batch table: `batch.table()`, the table file, `essbatch show` and `intake.changed_rows` do not have it, and a row function cannot return it.
 - A link follows the cell: a person who edits `run` of a row changes what the row shows. The key of a row plays no part, so a combined row keyed `60337-60338` links to Runs 60337 and 60338.
 - An edit written to the home reaches the sources that read the home, as an edit there does: a verdict set on the page of I(Q) changes the rows that `combined` makes.
-- `RowSource` rejects a column shown with the name of a field of `fills` or `notes`, a `read` that is no batch of `reads`, and an `at` that is no field of `fills`.
-- `ess.batch.lineage.shown_columns(intake, label)` returns the columns shown, with the key and value of each row linked, by row.
+- `RowSource` rejects a column shown with the name of a field of `fills` or `notes`, a `read` that is no batch of `reads`, and an `at` that is no field of `fills` or holds neither files nor outputs.
+- A home that was removed or cannot be loaded, or whose batch table lacks the column (such as one made before the note existed), shows empty cells that are not edited.
+- `ess.batch.lineage.linked_values(manager, label, homes(intake, label))` returns the key and value of each row linked, by column shown and row.
 
 ### A row function without a workspace
 

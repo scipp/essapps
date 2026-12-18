@@ -63,6 +63,7 @@ from ..export import (
     is_export_spec,
     not_cleared,
 )
+from ..intake import Intake
 from ..plots import Shown
 from ..reduction import Batch
 from ..source import NoNotes
@@ -84,7 +85,6 @@ from ..templates import checked_settings, load_template, settings_text
 from . import forms, view
 from .draft import Draft
 from .errors import (
-    NotFound,
     Rejected,
     reject_on_error,
     reject_on_write_error,
@@ -139,7 +139,7 @@ def _shown_cell(
 ) -> ShownCell:
     """
     The cell of a column shown from the rows ``linked``, the key and the cell
-    of each (:class:`~ess.batch.lineage.ShownColumn`); ``one`` makes the cell
+    of each (:class:`~ess.batch.lineage.LinkedValues`); ``one`` makes the cell
     of a single row::
 
         []                                       # empty
@@ -163,6 +163,24 @@ def _shown_cell(
         f'{key}: {t or "empty"}' for (key, _), t in zip(linked, texts, strict=True)
     )
     return ShownCell(text=text, full_text=full)
+
+
+def _notes_model(intake: Intake, label: str) -> type[BaseModel]:
+    """The notes of the registered row source of the batch ``label``, else none."""
+    try:
+        name = intake.row_source(label)
+    except ValueError:  # the page shows why source.json cannot be read
+        return NoNotes
+    source = intake.sources.get(name) if name is not None else None
+    return NoNotes if source is None else source.notes
+
+
+def _note_cell(field: Field | None, cell: Any) -> Cell:
+    """The cell of a note that holds ``cell``, edited by ``field`` if any."""
+    value = None if field is None else forms.note_cell(field, cell)
+    shown = cell if value is None else value
+    text = '' if shown is None else str(shown)
+    return Cell(value=value, text=text, full_text=text)
 
 
 def _outputs_view(spec: WorkflowSpec[Any, Any]) -> View:
@@ -240,11 +258,13 @@ class Page:
         self._outputs: dict[str, dict[str, PlainValue]] = {}
         # The columns shown from batches read; a batch's source and the
         # batches it reads do not change.
-        self._linked = lineage.linked_columns(pages.intake, label)
+        self._homes = lineage.homes(pages.intake, label)
         self.revision = 1
         self.start = uuid.uuid4().hex[:8]
-        # What :meth:`_live` returned at the last change of the revision.
+        # What :meth:`_live` and :meth:`_home_revisions` returned at the last
+        # change of the revision.
         self._seen = self._live()
+        self._seen_homes = self._home_revisions()
 
     @property
     def batch(self) -> Batch:
@@ -296,19 +316,9 @@ class Page:
         if notes != self._note_dtypes:
             self._note_dtypes = notes
             self._note_columns, self._note_fields = view.notes(
-                notes, self._notes_model(), self.pages.listing
+                notes, _notes_model(self.pages.intake, self.label), self.pages.listing
             )
             self._note_titles = {c.name: c.title for c in self._note_columns}
-
-    def _notes_model(self) -> type[BaseModel]:
-        """The notes of the registered row source of the batch, else none."""
-        intake = self.pages.intake
-        try:
-            name = intake.row_source(self.label)
-        except ValueError:  # the page shows why source.json cannot be read
-            return NoNotes
-        source = intake.sources.get(name) if name is not None else None
-        return NoNotes if source is None else source.notes
 
     def _follows(self) -> bool:
         """Whether this batch follows."""
@@ -329,8 +339,16 @@ class Page:
             pages.intake.manager.revision,
             pages.intake.following,
             pages.last_step.token(self.label),
-            *map(self._revision_of, {home for _, home in self._linked.values()}),
         )
+
+    def _home_revisions(self) -> tuple[int | None, ...]:
+        """
+        The revision of each home of a column shown, ``None`` for one that
+        cannot be loaded. A change of a home changes no file that the page
+        lists, so it is apart from :meth:`_live`.
+        """
+        homes = sorted({home for _, home in self._homes.values()})
+        return tuple(map(self._revision_of, homes))
 
     def _revision_of(self, label: str) -> int | None:
         """The revision of the batch ``label``, ``None`` if it cannot be loaded."""
@@ -339,9 +357,14 @@ class Page:
         except (KeyError, ValueError):
             return None
 
+    def _changed(self) -> tuple[bool, bool]:
+        """Whether :meth:`_live`, and whether a home, changed since the revision."""
+        return self._live() != self._seen, self._home_revisions() != self._seen_homes
+
     def _new_revision(self) -> None:
         self.revision += 1
         self._seen = self._live()
+        self._seen_homes = self._home_revisions()
 
     def _list_again(self) -> None:
         """List the files again and refresh the pickers of the cells and the form."""
@@ -369,8 +392,11 @@ class Page:
         # the listing lacks the record.
         changes = self.batch.client.changes(after=self.pages.listing.cursor)
         # A table changed by another caller may name files that the listing lacks.
-        if changes.records or self._live() != self._seen:
+        live, home = self._changed()
+        if changes.records or live:
             self._list_again()
+            self._new_revision()
+        elif home:
             self._new_revision()
         if after == self.revision and start == self.start:
             return None
@@ -648,7 +674,7 @@ class Page:
             shown=dict(linked),
             cells={
                 **{
-                    c.name: self._note_cell(c.name, cells[c.name])
+                    c.name: _note_cell(self._note_fields.get(c.name), cells[c.name])
                     for c in self._note_columns
                 },
                 **{
@@ -669,62 +695,62 @@ class Page:
     ) -> tuple[list[ShownColumn], dict[str, dict[str, ShownCell]]]:
         """
         The columns shown from batches read
-        (:func:`~ess.batch.lineage.shown_columns`), and by column the cell of
+        (:func:`~ess.batch.lineage.linked_values`), and by column the cell of
         each row that links to a row, by key.
         """
+        manager = self.pages.intake.manager
+        found = lineage.linked_values(manager, self.label, self._homes)
         titles = self.pages.titles()
-        found = lineage.shown_columns(self.pages.intake, self.label)
-        made = [self._linked_column(n, shown, titles) for n, shown in found.items()]
+        made = [self._linked_column(n, values, titles) for n, values in found.items()]
         return [c for c, _ in made], {c.name: cells for c, cells in made}
 
     def _linked_column(
-        self, name: str, shown: lineage.ShownColumn, titles: Mapping[str, str]
+        self, name: str, values: lineage.LinkedValues, titles: Mapping[str, str]
     ) -> tuple[ShownColumn, dict[str, ShownCell]]:
         """
-        The column ``name`` shown from the batch read ``shown.label``, with the
+        The column ``name`` shown from its home ``values.label``, with the
         title, description and editor of its note there, and its cells by key.
         """
-        try:
-            home: Page | None = self.pages.page(shown.label)
-        except (NotFound, Rejected):  # removed, or cannot be loaded
-            home = None
-        notes = {} if home is None else {c.name: c for c in home.notes()}
-        note = notes.get(shown.column)
+        note, field = self._home_note(values) or (None, None)
+        edited = note is not None and note.editor is not None
 
         def one(key: str, cell: Any) -> ShownCell:
-            if home is None or note is None or note.editor is None:
-                return ShownCell(text=cell_text(cell), full_text=cell_text(cell))
-            made = home.note_cell(shown.column, cell)
-            return ShownCell(**made.model_dump(), home=key)
+            shown = _note_cell(field, cell).model_dump()
+            return ShownCell(**shown, home=key if edited else None)
 
         column = ShownColumn(
             name=name,
-            title=shown.column if note is None else note.title,
+            title=values.column if note is None else note.title,
             description=None if note is None else note.description,
             editor=None if note is None else note.editor,
-            home=shown.label,
-            home_title=titles.get(shown.label, shown.label),
-            home_column=shown.column,
+            home=values.label,
+            home_title=titles.get(values.label, values.label),
+            home_column=values.column,
         )
-        return column, {key: _shown_cell(rows, one) for key, rows in shown.rows.items()}
+        cells = {key: _shown_cell(rows, one) for key, rows in values.rows.items()}
+        return column, cells
 
-    @_locked
-    def notes(self) -> list[Column]:
-        """The note columns, as :class:`~.models.State` ``notes`` holds them."""
-        return self._note_columns
-
-    @_locked
-    def note_cell(self, name: str, cell: Any) -> Cell:
-        """The cell of the note ``name`` that holds ``cell``."""
-        return self._note_cell(name, cell)
-
-    def _note_cell(self, name: str, cell: Any) -> Cell:
-        """The cell of the note ``name`` that holds ``cell``."""
-        field = self._note_fields.get(name)
-        value = None if field is None else forms.note_cell(field, cell)
-        shown = cell if value is None else value
-        text = '' if shown is None else str(shown)
-        return Cell(value=value, text=text, full_text=text)
+    def _home_note(
+        self, values: lineage.LinkedValues
+    ) -> tuple[Column, Field | None] | None:
+        """
+        The column of the note of the home that ``values`` holds, as the page of
+        the home shows it, and the field that edits its cells; ``None`` if the
+        column is no note there or the home cannot be loaded.
+        """
+        if values.dtype is None:
+            return None
+        try:
+            home = self.pages.intake.manager.batch(values.label)
+        except (KeyError, ValueError):
+            return None
+        if values.column in home.parameter_columns or values.column == NAME:
+            return None
+        model = _notes_model(self.pages.intake, values.label)
+        (column,), fields = view.notes(
+            {values.column: values.dtype}, model, self.pages.listing
+        )
+        return column, fields.get(values.column)
 
     def _placed(self, error: FieldError, keys: Iterable[str]) -> bool:
         """Whether a cell of a row of ``keys``, or a setting, can show ``error``."""
@@ -799,7 +825,11 @@ class Page:
         """
         with reject_on_error('The rows of the source cannot be listed'):
             given = self.pages.intake.available_rows(self.label)
-        return view.listed(given, self.batch.source_columns, self._notes_model())
+        return view.listed(
+            given,
+            self.batch.source_columns,
+            _notes_model(self.pages.intake, self.label),
+        )
 
     @_action
     def add_rows(self, keys: Sequence[str]) -> str:
@@ -834,7 +864,7 @@ class Page:
         return view.listed(
             given.assign(changed=changed),
             self.batch.source_columns,
-            self._notes_model(),
+            _notes_model(self.pages.intake, self.label),
         )
 
     @_action
@@ -1005,7 +1035,7 @@ class Page:
             try:
                 self._list_again()
             finally:
-                if self._live() != self._seen:
+                if any(self._changed()):
                     self._new_revision()
 
     # Settings

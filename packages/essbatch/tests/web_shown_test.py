@@ -2,14 +2,35 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """The columns that the batch page shows from the rows of a batch read."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
-from ess.batch import BatchManager, Intake
+from ess.batch import BatchManager, Intake, frames
 from ess.batch.web import Pages, create_app
 from fastapi.testclient import TestClient
 
+from ess.apps.files import FileRef, Selector
+from ess.apps.testing import FakeFiles
+
 from .toys import FIND, JUDGED, PLAIN, SERIES, Measure, edit
+
+
+class CountingFiles(FakeFiles):
+    """Fake files that count the calls of :meth:`list`."""
+
+    def __init__(self, proposal: str, root: Path) -> None:
+        super().__init__(proposal, root)
+        self.listings = 0
+
+    def list(self, selector: Selector) -> list[FileRef]:
+        self.listings += 1
+        return super().list(selector)
+
+
+@pytest.fixture
+def fake(tmp_path: Path) -> CountingFiles:
+    return CountingFiles('p1', tmp_path)
 
 
 @pytest.fixture
@@ -70,6 +91,17 @@ def test_a_column_shown_has_the_title_and_editor_of_its_note_and_names_its_batch
         'Runs',
         'verdict',
     )
+
+
+def test_a_column_shown_is_on_the_page_only_and_not_in_the_batch_table(
+    pages: Pages,
+) -> None:
+    pairs = pages.intake.manager.batch('pairs')
+    states, _ = pairs.shown()
+
+    assert verdicts(pages, 'pairs')['1']['text'] == 'good'
+    assert 'verdict' not in pairs.table()
+    assert 'verdict' not in frames.with_results(pairs, states)
 
 
 def test_a_row_linked_to_one_row_shows_its_value_and_where_an_edit_goes(
@@ -135,3 +167,78 @@ def test_an_edit_at_the_home_of_a_cell_shown_reaches_the_batch_and_its_readers(
         '1+3',
         '2',
     ]
+
+
+def test_a_column_shown_of_a_note_without_an_editor_is_not_edited(
+    pages: Pages,
+) -> None:
+    runs = pages.intake.manager.batch('runs')
+    edit(runs, '1', partner=runs.table().at['1001', 'sample'])
+    pages.intake.create(
+        PLAIN.name,
+        title='Tagged',
+        source='tagged',
+        label='tagged',
+        upstream={'runs': 'runs'},
+    )
+
+    state = opened(pages, 'tagged').get('/api/state').json()
+    (row,) = [r for r in state['rows'] if r['key'] == '1']
+
+    assert state['shown'][0]['editor'] is None
+    assert row['shown']['partner']['text'] == runs.table().at['1001', 'sample']
+    assert row['shown']['partner']['home'] is None
+
+
+def test_a_home_without_the_column_shows_empty_cells_that_are_not_edited(
+    pages: Pages,
+) -> None:
+    runs = pages.intake.manager.batch('runs')
+    runs.set_table(runs.table().drop(columns=['verdict']))
+
+    state = opened(pages, 'pairs').get('/api/state').json()
+
+    assert (state['shown'][0]['title'], state['shown'][0]['editor']) == (
+        'verdict',
+        None,
+    )
+    assert {r['shown']['verdict']['text'] for r in state['rows']} == {''}
+    assert {r['shown']['verdict']['home'] for r in state['rows']} == {None}
+
+
+def test_a_home_that_was_removed_shows_empty_cells_that_are_not_edited(
+    pages: Pages,
+) -> None:
+    pages.intake.manager.remove('runs')
+
+    state = opened(pages, 'pairs').get('/api/state').json()
+
+    assert [c['name'] for c in state['shown']] == ['verdict']
+    assert {r['shown']['verdict']['text'] for r in state['rows']} == {''}
+    assert {r['shown']['verdict']['home'] for r in state['rows']} == {None}
+
+
+def test_an_edit_at_home_refreshes_the_cells_shown_and_lists_no_files(
+    pages: Pages, fake: CountingFiles
+) -> None:
+    page = opened(pages, 'pairs')
+    before = page.get('/api/state').json()
+    judge(pages, '2', 'bad')
+    listings = fake.listings
+
+    after = {'after': before['revision'], 'start': before['start']}
+    polled = page.get('/api/state', params=after).json()
+
+    assert polled['revision'] > before['revision']
+    assert verdicts(pages, 'pairs')['2']['text'] == 'bad'
+    assert fake.listings == listings
+
+
+def test_the_first_state_of_a_page_that_shows_a_column_lists_files_once(
+    pages: Pages, fake: CountingFiles
+) -> None:
+    listings = fake.listings
+
+    opened(pages, 'pairs').get('/api/state')
+
+    assert fake.listings == listings + 1

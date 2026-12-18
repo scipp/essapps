@@ -50,34 +50,25 @@ async function request(url, {body, kind, fresh = () => true, say = showMessage, 
 }
 
 // Posts an action to the batch shown now, even if the page shows another
-// batch when the queue reaches it. Draws the state returned, or has `say`
-// show what went wrong. Returns whether it was done, or null if the page
-// shows another batch since.
-function act(url, body = {}, say = showMessage) {
-  const [page, at, title] = [here, changes, view.state?.title];
+// batch when the queue reaches it, or to the batch `label` if given, such as
+// the home of a column shown. Draws the state returned, or has `say` show what
+// went wrong. The state of the batch `label` is not drawn: the batch shown is
+// polled instead, and shows what changed. Returns whether it was done, or
+// null if the page shows another batch since.
+function act(url, body = {}, say = showMessage, label = null) {
+  const [page, at, title] = [label === null ? here : batchUrl(label), changes, view.state?.title];
   // An error that arrives after a change of batch belongs to the batch
   // before: the page's message shows it, with the title of that batch.
   const said = (text) => (at === changes ? say(text) : showMessage(`${title}: ${text}`));
-  return queued(() => perform(url, body, said, page, at));
+  return queued(() => perform(url, body, said, page, at, label === null));
 }
 
-// Posts an action to the batch `label`, whose page is not shown, after the
-// actions sent before, then fetches the state of the batch shown, which shows
-// what the action changed. Returns whether it was done.
-function actOn(label, url, body, say = showMessage) {
-  return queued(async () => {
-    const done = await request(url, {body, say, page: batchUrl(label)});
-    await refresh().catch(() => {});
-    return done !== null;
-  });
-}
-
-async function perform(url, body, say, page, at) {
+async function perform(url, body, say, page, at, drawn) {
   const state = await request(url, {body, say, page});
   if (at !== changes) return null;
-  if (!state) {
+  if (!state || !drawn) {
     await refresh().catch(() => {});
-    return false;
+    return Boolean(state);
   }
   acted(state);
   return true;
@@ -127,4 +118,4 @@ function setPage(href) {
   here = href;
 }
 
-export {Offline, Unshown, connect, pageUrl, changeCount, changeBatch, setPage, queued, request, act, actOn, download, refresh};
+export {Offline, Unshown, connect, pageUrl, changeCount, changeBatch, setPage, queued, request, act, download, refresh};

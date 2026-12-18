@@ -156,12 +156,12 @@ sequenceDiagram
  listing.revision,            # the files listed, and why they cannot be listed
  manager.revision,            # the headers of the batches, and so the list of batches and the network
  intake.following,            # the batches that follow
- last_step.token(label),      # what the page shows of the last step of Follow
- *home_revisions)             # the batch.revision of each batch that a column shown reads
+ last_step.token(label))      # what the page shows of the last step of Follow
 ```
 
 It also reads the workspace's records changed since `listing.cursor`.
 If anything changed, it lists the files again and increments `Page.revision`.
+It also compares the revision of each home of a column shown (`Page._home_revisions()`, below); a change there increments `Page.revision` without listing the files, since an edit of a note changes no file.
 No signal reports that a file arrived, so the listing is only refreshed at a poll, an action or a step of Follow.
 `start` is new at each start of the server; a page that sees another `start` reloads.
 
@@ -231,7 +231,7 @@ A cell of a note or a parameter column is edited alike, with the editor of its f
 A column shown (`State.shown`, `ess.batch.RowSource.shows`) holds a value of another batch, its home, such as the verdict of "Runs" on the page of "I(Q)".
 Its header states the home after the title, `Verdict from Runs`, and it has the title, description and editor of the note there.
 A cell shows the value of the rows of the home that the row links to, by the rule of the batch guide, "Showing a column of a batch read".
-A cell linked to one row has that row's key (`ShownCell.home`): its edit is sent to `api/cells` of the home, with that key and the column there (`editHome` in `rows.js`), and the page then polls its own state, which has changed, since `Page._live` holds the revision of each home.
+A cell linked to one row has that row's key (`ShownCell.home`): its edit is sent to `api/cells` of the home, with that key and the column there (`editHome` in `rows.js`, through `act` with the label of the home), and the page then polls its own state, which has changed, since `Page.poll` compares the revision of each home.
 The edit writes to that one row, also when other rows are selected.
 A column shown is not offered "Make this a setting", and the table file does not have it.
 The field of a note is its field in the notes of the registered row source of the batch (`ess.batch.RowSource.notes`), with its title and editor: a `Literal` or an enum is a select of its values.

@@ -122,8 +122,8 @@ class Linked:
     column:
         A column of the batch table of that batch.
     at:
-        A field of :attr:`RowSource.fills` whose cells refer to the files or
-        results of rows of that batch.
+        A field of :attr:`RowSource.fills` of files or outputs, or a list of
+        them, whose cells refer to the files or results of rows of that batch.
     """
 
     read: str
@@ -174,7 +174,7 @@ class RowSource:
         parameters of ``rows`` are not the names of ``reads``, or a column of
         ``shows`` has the name of a field of ``fills`` or ``notes``, a ``read``
         that is not a batch of ``reads``, or an ``at`` that is no field of
-        ``fills``.
+        ``fills`` of files or outputs.
     """
 
     rows: RowFunction
@@ -281,6 +281,13 @@ def _check_shown(source: RowSource, name: str, linked: Linked) -> None:
         raise ValueError(
             f'shows: {name} is shown through {linked.at!r}, which is no field of '
             f'{source.fills.__name__}'
+        )
+    cell = _cell(_shape(source.fills.model_fields[linked.at]))
+    if not (isinstance(cell.inline, FileKind) or cell.referenced):
+        raise ValueError(
+            f'shows: {name} is shown through {linked.at!r}, which holds no file '
+            'and no output, so it links to no row: name a field of files or '
+            'outputs'
         )
 
 
