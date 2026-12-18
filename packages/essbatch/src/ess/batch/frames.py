@@ -18,6 +18,7 @@ the plain outputs.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 
 import pandas as pd
 
@@ -105,7 +106,8 @@ def reduce_batch(
     ----------
     remaining:
         Reduce only the rows that :func:`~.state.left_to_reduce` returns. It
-        leaves the rows with status ``settings changed``.
+        leaves the rows with status ``settings changed``, and the rows that
+        cannot run, with status ``incomplete``.
     settings_changed:
         With ``remaining``, also reduce the rows with status ``settings
         changed`` (:func:`~.state.with_changed_settings`).
@@ -113,7 +115,8 @@ def reduce_batch(
     Raises
     ------
     SubmitError
-        If a row cannot run or the settings are invalid. Nothing is submitted.
+        If the settings are invalid, or, without ``remaining``, a row cannot
+        run. Nothing is submitted.
     ValueError
         If a parameter column has the name of a column of :data:`RESULT`.
     """
@@ -129,9 +132,11 @@ def reduce_batch(
         client.wait([s.record for s in found if s.record])
         states = batch.state(keys)
         left = {k for w in which for k in to_reduce(states, w)}
-        # A row that cannot run is passed too, so that reduce raises for it by
-        # key.
-        picked = [k for k, s in states.items() if k in left or s.problems]
+        # Without remaining, a row that cannot run is passed too, so that reduce
+        # raises for it by key.
+        picked = [
+            k for k, s in states.items() if k in left or (s.problems and not remaining)
+        ]
         client.wait(batch.reduce(picked))
     except KeyboardInterrupt:
         batch.cancel()
@@ -155,11 +160,13 @@ def with_results(
     of the output, which :func:`~.table.read_table` drops.
 
     ``status`` is :attr:`~.state.RowState.status`, ``record`` the ID of the
-    row's result, ``failure`` why that result failed, and ``newer`` the
-    records read whose rows have a newer result
+    row's result, ``failure`` why the row has status ``incomplete``
+    (:attr:`~.state.RowState.problems`) or else why its result failed, and
+    ``newer`` the records read whose rows have a newer result
     (:attr:`~.state.RowState.newer`), such as::
 
-        background: row 70001 of iofq has a newer result 9f3a...
+        failure     background: empty
+        newer       background: row 70001 of iofq has a newer result 9f3a...
 
     Each is empty text where there is no value, as an output of a row without
     a completed record is.
@@ -172,7 +179,10 @@ def with_results(
     keys = list(frame.index)
     records = [states[key].record for key in keys]
     found = [r for r in records if r is not None]
-    failure = dict(zip((r.id for r in found), client.failure(found), strict=True))
+    ids = ['' if r is None else r.id for r in records]
+    failure = {
+        r.id: why or '' for r, why in zip(found, client.failure(found), strict=True)
+    }
     title = stored_title(kept)
     names = [n for n in plain_outputs(batch.spec) if n not in RESULT]
     states_of = [states[key] for key in keys]
@@ -184,8 +194,11 @@ def with_results(
     ]
     return frame.drop(columns=[*RESULT, *names], errors='ignore').assign(
         status=[states[key].status for key in keys],
-        record=['' if r is None else r.id for r in records],
-        failure=['' if r is None else failure[r.id] or '' for r in records],
+        record=ids,
+        failure=[
+            problems_text(s) if s.status == 'incomplete' else failure.get(i, '')
+            for s, i in zip(states_of, ids, strict=True)
+        ],
         newer=[newer_text(states[key], title) for key in keys],
         **{n: [text(v.get(n), digits=None) for v in values] for n in names},
     )
@@ -200,6 +213,11 @@ def output_values(
     """
     readable = client.readable([record])[0]
     return {n: plain_value(client.output(record, n)) for n in names if n in readable}
+
+
+def problems_text(state: RowState) -> str:
+    """Why the row of ``state`` cannot be reduced, without its key."""
+    return '; '.join(str(replace(p, request_key=None)) for p in state.problems)
 
 
 def newer_text(state: RowState, title: Callable[[str], str]) -> str:

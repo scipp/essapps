@@ -13,6 +13,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
@@ -36,8 +37,9 @@ from ..export import (
 )
 from ..intake import Intake
 from ..manager import BatchManager
-from ..reduction import record_name
+from ..reduction import Batch, record_name
 from ..source import FilesTable, Range, RowSource, can_fill, can_read, columns_read
+from ..state import RowStatus
 from ..table import plain_outputs, read_table
 from ..workflow_map import (
     Param,
@@ -183,6 +185,10 @@ class Pages:
         self._listing = SafeListing(intake.manager.client, origin=self._origin())
         self.last_step = LastStep(intake, interval)
         self._pages: dict[str, Page] = {}
+        # The position in the record feed at the last count, and the rows of
+        # each batch then that a later count may reuse (:meth:`_rows`).
+        self._feed = 0
+        self._counted: dict[str, _Rows] = {}
 
     def downloads(self, spec: WorkflowSpec[Any, Any]) -> list[Writer]:
         """
@@ -701,23 +707,27 @@ class Pages:
         batch whose spec has one, the placeholders, and the unmet needs.
 
         The state of each batch is read as its page reads it
-        (:meth:`~ess.batch.Batch.shown`), without asking its row source. A
+        (:meth:`~ess.batch.Batch.shown`), without asking its row source, and
+        only if it may have changed since the last count (:meth:`_rows`). A
         batch that cannot be loaded, such as one whose batch table cannot be
         read, has its reason in ``failed``. An exception of a summary function
         propagates.
         """
         with self.lock:
+            # The position comes first, so that no record that finishes
+            # during the count is missed by the next one.
+            self._feed = self.intake.manager.client.changes(after=self._feed).cursor
             read, failed = self.intake.manager.read_each(
-                lambda batch: (batch.shown()[0], batch.spec, batch.table())
+                lambda batch: (self._rows(batch), batch.spec, batch.table())
             )
+            self._counted = {
+                label: rows for label, (rows, _, _) in read.items() if rows.reusable
+            }
             summaries = self._summaries
             # A summary is computed outside read_each, which would take its
             # ValueError for a batch that cannot be loaded.
             return BatchCounts(
-                rows={
-                    label: dict(Counter(s.status for s in states.values()))
-                    for label, (states, _, _) in read.items()
-                },
+                rows={label: rows.by_status for label, (rows, _, _) in read.items()},
                 failed=failed,
                 summaries={
                     label: summaries[spec.name](table)
@@ -733,11 +743,32 @@ class Pages:
                 ),
                 unmet=self._unmet(
                     {
-                        label: (spec, any(s.result_readable for s in states.values()))
-                        for label, (states, spec, _) in read.items()
+                        label: (spec, rows.result_readable)
+                        for label, (rows, spec, _) in read.items()
                     }
                 ),
             )
+
+    def _rows(self, batch: Batch) -> _Rows:
+        """
+        The rows of ``batch`` by status, those of the last count if
+        ``_Rows.at`` is unchanged and that count is reusable. Why these are
+        all it depends on: ``README.md``, "How the browser learns of changes".
+        """
+        at = (batch, batch.revision, self._feed, self._listing.revision)
+        kept = self._counted.get(batch.label)
+        if kept is not None and kept.at == at:
+            return kept
+        states, problems = batch.shown()
+        return _Rows(
+            at=at,
+            by_status=dict(Counter(s.status for s in states.values())),
+            result_readable=any(s.result_readable for s in states.values()),
+            # A problem may be a file that has not arrived. The listing
+            # revision sees it only once the files are listed again, and
+            # nothing lists them again while only the counts are polled.
+            reusable=not problems and not any(s.problems for s in states.values()),
+        )
 
     def _unmet(
         self, read: Mapping[str, tuple[WorkflowSpec[Any, Any], bool]]
@@ -803,6 +834,21 @@ class Pages:
                     ),
                 )
         return list(found.values())
+
+
+@dataclass(frozen=True, slots=True)
+class _Rows:
+    """The rows of a batch by status, as :meth:`Pages._rows` counted them."""
+
+    at: tuple[Batch, int, int, int]
+    """The batch, its revision, the position in the record feed, and the
+    revision of the listing of the files."""
+    by_status: dict[RowStatus, int]
+    result_readable: bool
+    """Whether the result of a row may be read by a reference."""
+    reusable: bool
+    """Whether a later count may return this one: no row and not the settings
+    had a problem."""
 
 
 _METHODS: dict[ExportMethod, str] = {

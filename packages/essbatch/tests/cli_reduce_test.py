@@ -60,7 +60,6 @@ def test_main_returns_3_if_a_row_failed(
     assert list(read_text(out)['status']) == ['done', 'failed']
 
 
-@pytest.mark.parametrize('remaining', [[], ['--remaining']])
 @pytest.mark.parametrize('sample', ['', '99'])
 def test_main_returns_2_and_says_why_if_a_row_cannot_run(
     command: list[str],
@@ -68,16 +67,87 @@ def test_main_returns_2_and_says_why_if_a_row_cannot_run(
     folder: Path,
     capsys: pytest.CaptureFixture[str],
     sample: str,
-    remaining: list[str],
 ) -> None:
     runs = write_rows(folder, ['1', sample])
 
-    code = main(
-        [*command, 'reduce', str(cli_template), str(runs), '-l', 'x', *remaining]
-    )
+    code = main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x'])
 
     assert code == 2
     assert 'row-1' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('sample', ['', '99'])
+def test_main_with_remaining_reduces_the_rows_that_can_run_and_says_why_not_others(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    sample: str,
+) -> None:
+    runs = write_rows(folder, ['1', sample])
+    out = folder / 'results.csv'
+    args = [str(cli_template), str(runs), '-l', 'x', '--remaining', '-o', str(out)]
+
+    code = main([*command, 'reduce', *args])
+
+    assert code == 3
+    assert list(read_text(out)['status']) == ['done', 'incomplete']
+    assert '  row-1: sample: ' in capsys.readouterr().err
+
+
+def test_remaining_with_no_row_that_can_run_keeps_the_new_batch(
+    command: list[str], cli_template: Path, folder: Path
+) -> None:
+    runs = write_rows(folder, [''])
+    args = [str(cli_template), str(runs), '-l', 'x', '--remaining']
+
+    assert main([*command, 'reduce', *args]) == 3
+
+    with app(folder) as batch:
+        assert {s.status for s in batch.state().values()} == {'incomplete'}
+
+
+def test_settings_changed_reduces_the_rows_that_can_run(
+    command: list[str], settings_changed: Path, cli_template: Path, folder: Path
+) -> None:
+    runs = write_rows(folder, ['1', ''])
+    args = [str(cli_template), str(runs), '-l', 'x', '-o', str(settings_changed)]
+    args += ['--remaining', '--settings-changed']
+
+    assert main([*command, 'reduce', *args]) == 3
+
+    assert list(read_text(settings_changed)['status']) == ['done', 'incomplete']
+
+
+def test_a_shown_table_with_failures_is_read_back_as_table(
+    command: list[str], cli_template: Path, folder: Path
+) -> None:
+    runs = write_rows(folder, ['1', ''])
+    reduce = [*command, 'reduce', str(cli_template), str(runs), '-l', 'x']
+    assert main([*reduce, '--remaining']) == 3
+    shown = folder / 'shown.csv'
+    assert main([*command, 'show', '-l', 'x', '-o', str(shown)]) == 0
+    assert read_text(shown)['failure'].tolist() == ['', 'sample: empty']
+
+    code = main([*command, 'reduce', str(shown), '-l', 'x', '--remaining'])
+
+    assert code == 3
+    with app(folder) as batch:
+        assert batch.table()['sample'].tolist() == ['run:1', pd.NA]
+
+
+def test_print_record_of_a_row_that_cannot_run_says_why(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = write_rows(folder, [''])
+    args = [str(cli_template), str(runs), '-l', 'x', '--remaining', '--print-record']
+
+    assert main([*command, 'reduce', *args]) == 3
+
+    assert 'has status incomplete: sample: empty' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('remaining', [[], ['--remaining']])
@@ -251,6 +321,52 @@ def test_a_table_given_to_the_command_takes_the_place_of_an_edit_of_an_app(
 
     with app(reduced_once) as batch:
         assert batch.table().loc['row-1', 'sample'] == 'run:2'
+
+
+def test_a_table_given_without_a_template_keeps_the_settings_of_the_batch(
+    command: list[str], reduced_once: Path
+) -> None:
+    runs = write_rows(reduced_once, ['1', '3'])
+
+    assert main([*command, 'reduce', str(runs), '-l', 'x']) == 0
+
+    with app(reduced_once) as batch:
+        assert batch.table().loc['row-1', 'sample'] == 'run:3'
+        assert batch.settings['offset'] == {'value': 0.5}
+
+
+@pytest.mark.parametrize(
+    ('template', 'first'),
+    [('t.yaml', 'table'), ('t.yml', 'template'), ('T.YAML', 'template')],
+)
+def test_template_and_table_are_told_apart_by_suffix(
+    command: list[str], cli_template: Path, folder: Path, template: str, first: str
+) -> None:
+    path = folder / template
+    path.write_text(cli_template.read_text())
+    runs = write_rows(folder, ['1'])
+    files = [path, runs] if first == 'template' else [runs, path]
+
+    assert main([*command, 'reduce', *map(str, files), '-l', 'x']) == 0
+
+
+@pytest.mark.parametrize(
+    'names', [['runs.txt'], ['t.yaml', 'runs.txt'], ['t.yaml', 'u.yaml']]
+)
+def test_main_refuses_a_file_that_is_not_one_template_and_one_table(
+    command: list[str],
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    names: list[str],
+) -> None:
+    for name in names:
+        (folder / name).write_text('')
+
+    with pytest.raises(SystemExit) as exit_:
+        main([*command, 'reduce', *(str(folder / n) for n in names), '-l', 'x'])
+
+    assert exit_.value.code == 2
+    assert 'TEMPLATE takes .yaml, .yml or .json; TABLE takes' in capsys.readouterr().err
 
 
 def test_a_value_of_the_template_at_a_column_is_that_of_each_empty_cell(
@@ -964,7 +1080,8 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
         (
             'key,sample,offset\nrow-0,run:1,nope\n',
             "row 'row-0', column 'offset': 'nope' names no output: a cell names "
-            'one as RECORD.OUTPUT, such as r17.centre',
+            'one as RECORD.OUTPUT, such as r17.centre, or a group or list as JSON '
+            'or YAML, such as {start: 0.01, num_bins: 50}',
         ),
     ],
     ids=['template', 'table'],
