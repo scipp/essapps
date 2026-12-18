@@ -24,7 +24,7 @@ from collections import Counter
 from typing import Literal
 
 import pandas as pd
-from ess.batch import FilesTable, RowSource
+from ess.batch import FilesTable, Linked, RowSource
 from ess.batch.table import KEY
 from pydantic import BaseModel, Field
 
@@ -65,6 +65,10 @@ class RunNotes(BaseModel):
         'later; not combined. bad: not combined. Empty: not looked at yet; not '
         'combined.',
     )
+
+
+VERDICT = {'verdict': Linked('runs', 'verdict', at='run')}
+"""The verdict of the runs of a row of I(Q), shown from the batch of the runs."""
 
 
 class RunsRead(BaseModel):
@@ -421,12 +425,14 @@ MEASURED_RUNS = RowSource(
     fills=IofQFills,
     notes=MeasuredNotes,
     reads={'runs': RunsRead},
+    shows=VERDICT,
     description='For a batch of loki-iofq: a row per run of role sample or '
     'background in the batch of the runs, keyed as its row there, with its '
     'role. Its transmission is the run of role transmission with the same '
     'sample in the batch of the runs; of several, the one with the highest run '
     'number, whether measured before or after the run. A run without a sample '
-    'name has no transmission run.',
+    'name has no transmission run. The page shows the verdict of the run from '
+    'the batch of the runs, and sets it there.',
 )
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 COMBINED = RowSource(
@@ -434,6 +440,7 @@ COMBINED = RowSource(
     fills=IofQFills,
     notes=CombinedNotes,
     reads={'runs': JudgedRunsRead},
+    shows=VERDICT,
     description='For a batch of loki-iofq: per sequence of the runs of role '
     'sample or background in the batch of the runs, a row of the runs whose '
     'verdict is good, with their transmission run as measured-runs pairs it. A '
@@ -443,7 +450,8 @@ COMBINED = RowSource(
     'is incomplete if its runs have different roles or sample names, or if its '
     'sequence is a run that states another sequence. After a verdict changes, Add '
     'rows offers the new choice of runs; the earlier rows keep their runs and '
-    'results.',
+    'results. The page shows the verdicts of the runs of a row from the batch '
+    'of the runs.',
 )
 """A row of the good runs of a sequence, made by :func:`combined`."""
 SUBTRACTED = RowSource(

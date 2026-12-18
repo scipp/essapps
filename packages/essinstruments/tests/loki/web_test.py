@@ -129,6 +129,35 @@ def test_the_verdict_on_a_run_is_chosen_on_the_page_of_the_runs_and_empty_at_fir
     assert [row['cells']['verdict']['text'] for row in shown['rows']] == ['']
 
 
+def test_a_verdict_set_on_the_page_of_iofq_changes_the_rows_that_combined_offers(
+    tmp_path: Path,
+) -> None:
+    folder = create_workspace(tmp_path, 'loki', LOCAL)
+    register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
+    client, definitions, bound = opened(folder)
+    with client:
+        pages = build(client, definitions, bound)
+        iofq = page_of(pages, 'I(Q)').get('/api/state').json()
+        (column,) = iofq['shown']
+        (row,) = iofq['rows']
+        runs = {'runs': column['home']}
+        before = pages.intake.rows_of('combined', runs)
+        edit = {
+            'keys': [row['shown']['verdict']['home']],
+            'column': column['home_column'],
+            'value': 'good',
+        }
+        home = TestClient(
+            create_app(pages), base_url=f'http://testserver/batches/{column["home"]}/'
+        )
+        assert home.post('/api/cells', json=edit).status_code == 200
+        after = pages.intake.rows_of('combined', runs)
+
+    assert (column['title'], column['home_title']) == ('Verdict', 'Runs')
+    assert list(before.index) == []
+    assert list(after.index) == ['1']
+
+
 def test_a_local_workspace_opens_with_the_runs_a_batch_of_iofq_and_one_subtracted(
     tmp_path: Path,
 ) -> None:

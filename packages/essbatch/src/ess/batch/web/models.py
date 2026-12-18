@@ -105,6 +105,21 @@ class Column(BaseModel):
     from_source: bool = False
 
 
+class ShownColumn(Column):
+    """
+    A column that the page shows from the rows of a batch read
+    (:attr:`~ess.batch.RowSource.shows`): the column ``home_column`` of the
+    batch ``home``, titled ``home_title``. An edit of a cell goes to that
+    batch, at the row :class:`ShownCell` ``home`` (``POST
+    batches/{home}/api/cells``). ``editor`` is that of the column there; a
+    cell without ``home`` is not edited.
+    """
+
+    home: str
+    home_title: str
+    home_column: str
+
+
 class Cell(BaseModel):
     """
     One cell. ``value`` is where its editor starts, ``text`` is what it shows.
@@ -121,6 +136,15 @@ class Cell(BaseModel):
     outputs: list[str] = []
 
 
+class ShownCell(Cell):
+    """
+    A cell of a :class:`ShownColumn`. ``home`` is the key of the row that it
+    links to if it links to one row, and that row's column has an editor.
+    """
+
+    home: str | None = None
+
+
 class Row(BaseModel):
     """
     One row of the batch table.
@@ -129,7 +153,8 @@ class Row(BaseModel):
     ``distinct_name`` is the name that the tab Result gives the row: ``name``,
     with the key added if another row has that name
     (:func:`~ess.batch.table.distinct_row_names`).
-    ``cells`` holds a cell per other note and per parameter column.
+    ``cells`` holds a cell per other note and per parameter column, and
+    ``shown`` a cell per column of :class:`State` ``shown``.
     For a row with status ``settings changed``, ``changed`` lists the settings
     changed since its result, such as ``'Binning changed'``. ``newer`` names
     the records that the row reads whose rows have a newer result
@@ -147,6 +172,7 @@ class Row(BaseModel):
     record: str | None
     result: Literal['current', 'outdated'] | None
     cells: dict[str, Cell]
+    shown: dict[str, ShownCell] = {}
     newer: str = ''
     outputs: dict[str, str] = {}
 
@@ -259,9 +285,10 @@ class State(BaseModel):
 
     ``start`` changes when the server restarts, ``revision`` with each change.
     ``notes`` are the note columns except ``name``, ``columns`` the
-    parameter columns except the ``name`` of an export spec, and
+    parameter columns except the ``name`` of an export spec,
     ``output_columns`` the plain outputs
-    (:func:`~ess.batch.table.plain_outputs`) that are no column of the table.
+    (:func:`~ess.batch.table.plain_outputs`) that are no column of the table,
+    and ``shown`` the columns shown from the rows of batches read.
     ``settings_unapplied`` is true while the form holds a change that is not
     applied. ``settings_problem`` lists the settings that the form cannot
     show, what the form misses, and why the batch rejects its settings.
@@ -288,6 +315,7 @@ class State(BaseModel):
     notes: list[Column]
     columns: list[Column]
     output_columns: list[Column] = []
+    shown: list[ShownColumn] = []
     rows: list[Row]
     counts: dict[str, int]
     action: Action

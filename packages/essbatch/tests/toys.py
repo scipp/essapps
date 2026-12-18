@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pandas as pd
 from ess.batch import (
@@ -18,6 +18,7 @@ from ess.batch import (
     DefinitionWriteError,
     FilesTable,
     Intake,
+    Linked,
     RowSource,
     rows_of,
 )
@@ -425,6 +426,80 @@ FROM_RUNS = {'runs': RUNS, 'samples': SAMPLES, 'paired': PAIRED, 'shifted': SHIF
 The sources of ADR 0016: ``runs`` makes a batch of :data:`FIND` with a row per
 run, ``paired`` reads columns of that batch, and ``shifted`` reads them and an
 output of a second batch of :data:`FIND`, such as one of ``samples``.
+"""
+
+
+class JudgedNotes(RunNotes):
+    # Left out by per_run, so they are the person's.
+    verdict: Literal['good', 'bad'] | None = None
+    partner: RunFile | None = None  # a note without an editor
+
+
+class JudgedRead(RunsRead):
+    verdict: Literal['good', 'bad'] | None
+
+
+class TogetherFills(BaseModel):
+    runs: list[RunFile]
+
+
+def together(runs: pd.DataFrame) -> pd.DataFrame:
+    """
+    A row per name of the sample runs of ``runs`` whose verdict is good, keyed
+    by their keys joined by ``+``, with their files.
+    """
+    role, verdict = runs['role'].fillna(''), runs['verdict'].fillna('')
+    good = runs[(role == 'sample') & (verdict == 'good')]
+    groups = [rows for _, rows in good.groupby('name', sort=False)]
+    return pd.DataFrame(
+        {'runs': [list(rows['sample']) for rows in groups]},
+        index=pd.Index(['+'.join(rows.index) for rows in groups], name=KEY),
+    )
+
+
+JUDGED = {
+    'runs': RowSource(
+        per_run,
+        fills=SampleFills,
+        notes=JudgedNotes,
+        reads={'files': FilesTable(metadata=('run', 'role', 'sample'))},
+    ),
+    'paired': RowSource(
+        paired,
+        fills=PairFills,
+        notes=PairedNotes,
+        reads={'runs': RunsRead},
+        shows={'verdict': Linked('runs', 'verdict', at='sample')},
+    ),
+    'together': RowSource(
+        together,
+        fills=TogetherFills,
+        reads={'runs': JudgedRead},
+        shows={'verdict': Linked('runs', 'verdict', at='runs')},
+    ),
+    'shifted': RowSource(
+        shifted,
+        fills=OffsetFills,
+        notes=PairedNotes,
+        reads={'runs': RunsRead, 'find': OffsetReads},
+        shows={'verdict': Linked('find', 'verdict', at='offset')},
+    ),
+    'tagged': RowSource(
+        paired,
+        fills=PairFills,
+        notes=PairedNotes,
+        reads={'runs': RunsRead},
+        shows={'partner': Linked('runs', 'partner', at='sample')},
+    ),
+}
+"""
+The sources of :data:`FROM_RUNS` with a verdict: ``runs`` makes a row per run
+with the notes ``verdict`` and ``partner`` for a person, ``paired`` a row per
+sample run, and ``together`` a row of the good sample runs of each name, a
+batch of :data:`SERIES`. They show the verdict of the runs of a row
+(:attr:`~ess.batch.RowSource.shows`); ``shifted`` shows that of the row whose
+result its cell ``offset`` refers to, and ``tagged``, as ``paired``, shows the
+partner.
 """
 
 

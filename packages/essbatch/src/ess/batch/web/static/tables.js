@@ -4,7 +4,7 @@
 // selected at once, as by the box in the header, leave the active row as it
 // is, or make the top row shown active if none was selected. If the active
 // row is no longer selected, the row selected latest among those left
-// becomes active. A click on a cell with no editor, outside a control in it:
+// becomes active. A click on a cell that is not edited, outside a control in it:
 //
 // | rows selected | click on            | effect                          |
 // |---------------|---------------------|---------------------------------|
@@ -116,11 +116,12 @@ class Choices {
 // unchanged text, or an empty cell left empty writes nothing. A pick lists
 // what `options()` returns when the editor opens; if the cell holds a value, the
 // list starts with an entry that empties it. `say` shows why a value is not
-// written.
-function cellEditor(column, options, say) {
+// written. `at` is where a row holds its cells: `cells`, or `shown` for the
+// columns shown from a batch read.
+function cellEditor(column, options, say, at) {
   const {type} = column.editor;
   return (cell, onRendered, success, cancel) => {
-    const held = cell.getData().cells[column.name];
+    const held = cell.getData()[at][column.name];
     const start = (type === 'select' ? held.value : held.full_text) || column.default_full_text || '';
     const input = h('input', {
       type: 'text',
@@ -192,17 +193,23 @@ function cellEditor(column, options, say) {
   };
 }
 
-const editorOf = (column, options, say) =>
-  ['select', 'number', 'text'].includes(column.editor?.type)
-    ? {editor: cellEditor(column, options, say)}
-    : {editable: false};
+// A cell of a column shown from a batch read is edited only where it links to
+// one row there, which `home` names.
+const editableShown = (column, at) => (cell) => Boolean(cell.getData()[at][column.name]?.home);
 
-function cellFormatter(column) {
+function editorOf(column, options, say, at) {
+  if (!['select', 'number', 'text'].includes(column.editor?.type)) return {editable: false};
+  const editor = cellEditor(column, options, say, at);
+  return column.home ? {editor, editable: editableShown(column, at)} : {editor};
+}
+
+function cellFormatter(column, at) {
   return (cell) => {
     // A row drawn before the rows of new columns arrive has no such cell.
-    const c = cell.getData().cells[column.name] ?? {};
+    const c = cell.getData()[at][column.name] ?? {};
     const element = cell.getElement();
     element.classList.toggle('bad', Boolean(c.problem));
+    if (column.home) element.classList.toggle('editable', Boolean(column.editor && c.home));
     const shown = c.text
       ? h('span', {class: 'text', text: c.text})
       : h('span', {class: 'text muted', text: c.problem ? 'missing' : column.default || '—'});
@@ -212,9 +219,9 @@ function cellFormatter(column) {
 
 // The tooltip of a cell: its full label, then the outputs it refers to as
 // `RECORD.OUTPUT`.
-function cellTooltip(column) {
+function cellTooltip(column, at) {
   return (event, cell) => {
-    const c = cell.getData().cells[column.name] ?? {};
+    const c = cell.getData()[at][column.name] ?? {};
     const label = c.full_text || column.default_full_text;
     return c.problem || (c.outputs?.length ? `${label}\n${c.outputs.join(', ')}` : label);
   };
@@ -233,27 +240,32 @@ function titleWidth(title) {
 // Tabulator columns for the columns {name, title, description, editor,
 // default, default_full_text} that the server sends. `current()` returns the
 // columns of the state shown, whose options an editor lists. `menu(column)`, if given, returns the
-// items of the header menu, in the form of Tabulator's `headerMenu`.
+// items of the header menu, in the form of Tabulator's `headerMenu`. `at` is
+// where a row holds the cells of the columns (see `cellEditor`). A column
+// shown from a batch read names that batch, `home_title`, in its header.
 // A column is at least as wide as its header, so that the title shows whole,
 // and gets a share of the free width by that width. Where the columns do not
 // fit, the grid scrolls.
-export function cellColumns(columns, {current, say, menu}) {
+export function cellColumns(columns, {current, say, menu, at = 'cells'}) {
   const options = (column) => () => current().find((c) => c.name === column.name).editor.options;
   return columns.map((column) => {
     const items = menu?.(column) ?? [];
-    const header = titleWidth(column.title) + (items.length ? 52 : 16);
+    const from = column.home ? `from ${column.home_title}` : null;
+    const header = titleWidth([column.title, from].filter(Boolean).join(' ')) + (items.length ? 52 : 16);
     return {
       ...titled(column.title),
-      headerTooltip: [column.title, column.description].filter(Boolean).join('\n'),
-      field: `cells.${column.name}.value`,
+      ...(from && {titleFormatter: () => h('span', {}, column.title, ' ', h('small', {text: from}))}),
+      headerTooltip: [column.title, capitalized(from), column.description].filter(Boolean).join('\n'),
+      field: `${at}.${column.name}.value`,
       minWidth: Math.max(96, header),
       widthGrow: Math.max(1, header / 96),
       headerSort: false,
-      cssClass: column.editor ? `editable ${column.editor.type}` : '',
-      formatter: cellFormatter(column),
-      tooltip: cellTooltip(column),
+      // The formatter marks a cell of a column shown editable, where it is.
+      cssClass: column.editor ? `${column.home ? '' : 'editable '}${column.editor.type}` : '',
+      formatter: cellFormatter(column, at),
+      tooltip: cellTooltip(column, at),
       ...(items.length > 0 && {headerMenu: items}),
-      ...editorOf(column, options(column), say),
+      ...editorOf(column, options(column), say, at),
     };
   });
 }
@@ -302,7 +314,8 @@ export class Grid {
     this.built.then(() => new ResizeObserver(() => this.fit()).observe(this.table.rowManager.element));
     this.table.on('rowSelectionChanged', () => this.quiet || this.announce());
     this.table.on('cellClick', (event, cell) => {
-      if (cell.getColumn().getDefinition().editor) return;
+      const {editor, editable} = cell.getColumn().getDefinition();
+      if (editor && editable?.(cell) !== false) return;
       if (event.target.closest('a, button, input, select, textarea, .tabulator-row-header')) return;
       this.clicked(cell.getRow());
     });

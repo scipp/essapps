@@ -22,6 +22,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from functools import cached_property
 from keyword import iskeyword
+from types import MappingProxyType
 from typing import Any
 
 import pandas as pd
@@ -109,6 +110,28 @@ class FromBatch:
 
 
 @dataclass(frozen=True)
+class Linked:
+    """
+    A column of a batch read, shown on the page of a batch through the rows
+    that the cell at the parameter ``at`` links to (:attr:`RowSource.shows`).
+
+    Parameters
+    ----------
+    read:
+        The name of the batch in :attr:`RowSource.reads`.
+    column:
+        A column of the batch table of that batch.
+    at:
+        A field of :attr:`RowSource.fills` of files or outputs, or a list of
+        them, whose cells refer to the files or results of rows of that batch.
+    """
+
+    read: str
+    column: str
+    at: str
+
+
+@dataclass(frozen=True)
 class RowSource:
     """
     A :data:`RowFunction`, the models of its rows, and the tables it reads.
@@ -132,6 +155,11 @@ class RowSource:
         of the batch table with its name; one with a default has its default
         where the batch table lacks the column. Which batch is read is chosen when
         a batch is made from the source (:meth:`~.intake.Intake.create`).
+    shows:
+        The columns that the page of a batch made from the source shows from
+        the rows it links to in a batch read, by the name of the column
+        shown. Guide: ``packages/essbatch/docs/batch.md``, "Showing a column
+        of a batch read".
     description:
         For a person: what a row is and how ``rows`` pairs the files.
         ``essbatch sources`` shows it.
@@ -142,8 +170,11 @@ class RowSource:
         If a field of ``fills`` is typed ``| None``, a field is in ``fills``
         and in ``notes``, a column cannot be typed (:func:`~.table.dtypes`),
         ``reads`` is empty or has a name that cannot be a parameter, a model
-        in ``reads`` has no field or a field that a column cannot type, or the
-        parameters of ``rows`` are not the names of ``reads``.
+        in ``reads`` has no field or a field that a column cannot type, the
+        parameters of ``rows`` are not the names of ``reads``, or a column of
+        ``shows`` has the name of a field of ``fills`` or ``notes``, a ``read``
+        that is not a batch of ``reads``, or an ``at`` that is no field of
+        ``fills`` of files or outputs.
     """
 
     rows: RowFunction
@@ -151,6 +182,7 @@ class RowSource:
     fills: type[BaseModel]
     notes: type[BaseModel] = NoNotes
     reads: Mapping[str, FilesTable | FromBatch | type[BaseModel]]
+    shows: Mapping[str, Linked] = MappingProxyType({})
     description: str = ''
 
     def __post_init__(self) -> None:
@@ -184,6 +216,8 @@ class RowSource:
                 )
         for model in self.batches_read.values():
             _check_read(model)
+        for name, linked in self.shows.items():
+            _check_shown(self, name, linked)
         parameters = inspect.signature(self.rows).parameters.values()
         if not any(p.kind is p.VAR_KEYWORD for p in parameters):
             named = [p.name for p in parameters if p.kind is not p.VAR_POSITIONAL]
@@ -229,6 +263,32 @@ class RowSource:
 
 def _shape(info: FieldInfo) -> FieldShape:
     return field_types.shape(info.annotation, field_types.field_metadata(info))
+
+
+def _check_shown(source: RowSource, name: str, linked: Linked) -> None:
+    """Raise ``ValueError`` unless ``source`` can show ``linked`` as ``name``."""
+    if name in source._row.model_fields:
+        raise ValueError(
+            f'shows: {name} is a field of {source.fills.__name__} or '
+            f'{source.notes.__name__}; a column shown has a name of its own'
+        )
+    if linked.read not in source.batches_read:
+        raise ValueError(
+            f'shows: {name} is shown from {linked.read!r}, which is no batch of '
+            'reads: name a batch that the source reads'
+        )
+    if linked.at not in source.fills.model_fields:
+        raise ValueError(
+            f'shows: {name} is shown through {linked.at!r}, which is no field of '
+            f'{source.fills.__name__}'
+        )
+    cell = _cell(_shape(source.fills.model_fields[linked.at]))
+    if not (isinstance(cell.inline, FileKind) or cell.referenced):
+        raise ValueError(
+            f'shows: {name} is shown through {linked.at!r}, which holds no file '
+            'and no output, so it links to no row: name a field of files or '
+            'outputs'
+        )
 
 
 def _check_read(model: type[BaseModel]) -> None:
