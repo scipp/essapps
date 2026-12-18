@@ -755,16 +755,18 @@ class Pages:
         ``_Rows.at`` is unchanged and that count is reusable. Why these are
         all it depends on: ``README.md``, "How the browser learns of changes".
         """
+        at = (batch, batch.revision, self._feed, self._listing.revision)
         kept = self._counted.get(batch.label)
-        if kept is not None and kept.at == (batch, batch.revision, self._feed):
+        if kept is not None and kept.at == at:
             return kept
         states, problems = batch.shown()
         return _Rows(
-            at=(batch, batch.revision, self._feed),
+            at=at,
             by_status=dict(Counter(s.status for s in states.values())),
             result_readable=any(s.result_readable for s in states.values()),
-            # A problem may be a file that has not arrived, and a file that
-            # arrives changes no revision.
+            # A problem may be a file that has not arrived. The listing
+            # revision sees it only once the files are listed again, and
+            # nothing lists them again while only the counts are polled.
             reusable=not problems and not any(s.problems for s in states.values()),
         )
 
@@ -838,8 +840,9 @@ class Pages:
 class _Rows:
     """The rows of a batch by status, as :meth:`Pages._rows` counted them."""
 
-    at: tuple[Batch, int, int]
-    """The batch, its revision, and the position in the record feed."""
+    at: tuple[Batch, int, int, int]
+    """The batch, its revision, the position in the record feed, and the
+    revision of the listing of the files."""
     by_status: dict[RowStatus, int]
     result_readable: bool
     """Whether the result of a row may be read by a reference."""

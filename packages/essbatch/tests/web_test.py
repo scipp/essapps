@@ -3031,6 +3031,40 @@ def test_a_batch_removed_and_made_again_between_two_counts_is_counted_anew(
     assert other_counted(complete) == {'ready': 1}
 
 
+def test_a_count_after_the_files_were_listed_again_sees_a_corrected_file(
+    pages: Pages, manager: BatchManager, client: Client, fake: FakeFiles
+) -> None:
+    sample = fake.measure(1, 1.0, role='sample')
+    transmission = fake.measure(1001, 1.0, role='transmission')
+    batch = manager.create(
+        PLAIN.name,
+        title='Scan',
+        table=pd.DataFrame({'sample': [sample.file]}, index=['1']),
+        settings={'transmission': {'@ref': 'file', 'file': 'run:1001'}},
+    )
+    client.wait(batch.reduce(['1']))
+    assert pages.counts().rows[batch.label] == {'done': 1}
+
+    fake.correct(transmission, run=1999)  # run 1001 now refers to no file
+    pages.list_again()
+
+    assert pages.counts().rows[batch.label] == {'outdated': 1}
+
+
+def test_a_count_after_a_record_of_another_batch_that_a_cell_refers_to_was_cleared(
+    complete: TestClient, batch: Batch, manager: BatchManager, client: Client
+) -> None:
+    find = manager.create(FIND.name, title='Find', table=toys.rows(client)[['sample']])
+    client.wait(records := find.reduce(['1']))
+    (record,) = records.values()
+    toys.edit(batch, '1', offset=f'{record.id}.offset')
+    assert counted(complete) == {'ready': 2}
+
+    find.clear(['1'])
+
+    assert counted(complete) == {'incomplete': 1, 'ready': 1}
+
+
 def test_a_count_of_a_workspace_that_did_not_change_resolves_no_row_again(
     client: Client, sample: Measure, definitions: DefinitionStore
 ) -> None:

@@ -177,10 +177,13 @@ What changes with the rows of any batch comes with the count, `GET api/batches/c
 ```python
 (batch,                       # the Batch object; a batch removed and made again with its label is another one
  batch.revision,              # the batch table and the template
- client.changes().cursor)     # the records submitted, finished or cleared, of every batch
+ client.changes().cursor,     # the records submitted, finished or cleared, of every batch
+ listing.revision)            # the files listed, as for Page.poll
 ```
 
-A batch whose rows or settings have a problem is read again at every count: the problem may be a file that has not arrived, and no signal reports that a file arrived.
+A file that arrives, disappears or is corrected changes `listing.revision` only at the next `Pages.list_again`, as for `Page.poll`.
+Nothing lists the files again while only the counts are polled.
+So a batch whose rows or settings have a problem is read again at every count: the problem may be a file that has not arrived, and the count shows the row as soon as it does.
 The summaries, the placeholders and the unmet needs are computed again at every count.
 
 ## The browser
@@ -501,7 +504,7 @@ What blocks, opening a workspace, the end of the timer and the close of the clie
 - One `Batch` object per label. Another `Batch` of the page's label writes its whole batch table at each change, over that of the page.
 - One user. Two open pages of one batch show and edit the same state.
 - One lock for all pages. A request waits while a step of Follow runs on another batch.
-- Each open page counts the rows every 2 s, under that lock. A count reads the rows of every batch again after any record changed, as while rows are reduced, so its cost grows with the rows of the workspace; otherwise it grows with the number of batches.
+- Each open page counts the rows every 2 s, under that lock. Each count copies every batch table and computes the summaries and the placeholders from them, so its cost grows with the rows of the workspace. After any record changed, as while rows are reduced, a count also reads the state of every row again, which costs several times more.
 - A batch that cannot be shown, such as one whose table cannot be read, has no tab **Batch**, so the page cannot remove it. `essbatch remove` can, once the workspace is closed or the server is stopped.
 - The confirmations are the browser's dialogs (`confirm`).
 
