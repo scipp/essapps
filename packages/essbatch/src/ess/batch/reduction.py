@@ -78,6 +78,21 @@ def _running(row: RowState) -> list[FieldError]:
     return []
 
 
+def known(client: Client, ids: list[str]) -> list[Record]:
+    """
+    The records of ``ids`` that ``client`` knows, of any label.
+
+    If one is unknown, the others are read one by one, so that the unknown
+    one affects only the rows that reference it.
+    """
+    try:
+        return client.records(ids=ids) if ids else []
+    except KeyError:
+        if len(ids) == 1:
+            return []
+        return [r for i in ids for r in known(client, [i])]
+
+
 class LabelRecords:
     """
     The records under ``label``: the result of each member (:attr:`found`),
@@ -108,25 +123,11 @@ class LabelRecords:
             # A record is in the changes when submitted and when it finishes,
             # so one seen before is not newer than the result held.
             new = [i for i in changes.records if i not in self._seen]
-            records = [r for r in self.known(new) if r.label == self.label]
+            records = [r for r in known(self.client, new) if r.label == self.label]
         self._seen.update(r.id for r in records)
         self.found |= state.results(records)
         bound = self.client.bound(records) if records else []
         self.unbound.update(r.id for r, b in zip(records, bound, strict=True) if not b)
-
-    def known(self, ids: list[str]) -> list[Record]:
-        """
-        The records of ``ids`` that the client knows, of any label.
-
-        If one is unknown, the others are read one by one, so that the unknown
-        one affects only the rows that reference it.
-        """
-        try:
-            return self.client.records(ids=ids) if ids else []
-        except KeyError:
-            if len(ids) == 1:
-                return []
-            return [r for i in ids for r in self.known([i])]
 
     def status(self, records: list[Record]) -> dict[str, Status]:
         """The status of each of ``records``, by record ID."""
@@ -584,7 +585,7 @@ class Batch:
             n: v for n, v in self._settings.items() if n not in self.parameter_columns
         }
         referenced = state.references([settings, *cells.values()])
-        upstream = self._records.known(sorted(referenced))
+        upstream = known(self.client, sorted(referenced))
         status = self._records.status([*found.values(), *upstream])
         newer = self._newer(upstream)
         cleared = self._cleared([*found.values(), *upstream], newer)
