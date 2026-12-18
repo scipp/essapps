@@ -109,3 +109,29 @@ def test_an_empty_cell_lists_no_entry_empty(judged: Any) -> None:
 
     judged.locator('.choices [role=option]', has_text='good').wait_for()
     assert judged.locator(CLEAR).count() == 0
+
+
+def test_the_entry_empty_clears_a_value_that_is_no_longer_an_option(
+    judged: Any, batch: Batch
+) -> None:
+    toys.edit(batch, '1', verdict='gone')
+    cell(judged, 'water', 'verdict').filter(has_text='gone').click()
+    assert editor(judged).input_value() == 'gone'
+    judged.click(CLEAR)
+
+    cell(judged, 'water', 'verdict').filter(has_text='—').wait_for()
+    assert verdicts(batch) == [None, None, 'good']
+
+
+def test_enter_on_a_value_that_is_no_longer_an_option_changes_nothing(
+    judged: Any, batch: Batch
+) -> None:
+    toys.edit(batch, '1', verdict='gone')
+    before = batch.table()
+    cell(judged, 'water', 'verdict').filter(has_text='gone').click()
+    judged.locator(CLEAR).wait_for()
+    editor(judged).press('Enter')
+
+    judged.wait_for_selector('.choices', state='detached')
+    pd.testing.assert_frame_equal(batch.table(), before)
+    assert judged.locator('#message:has-text("no option matches")').count() == 0

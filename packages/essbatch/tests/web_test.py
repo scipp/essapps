@@ -38,7 +38,7 @@ from ess.batch.definition import (
     DefinitionWriteError,
     Key,
 )
-from ess.batch.web import Pages, create_app, demo, pages_of
+from ess.batch.web import Pages, create_app, demo, forms, pages_of
 from ess.batch.web.errors import NotFound, Rejected
 from ess.batch.web.models import NewBatch, Placeholder
 from ess.batch.web.placement import in_list_order, placed_under
@@ -47,7 +47,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, create_model
 
-from ess.apps import Client, Record, local
+from ess.apps import Client, Listing, Record, local
+from ess.apps.fields import Fields
 from ess.apps.folder import open_folder
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values, View
 from ess.apps.records import Template
@@ -426,6 +427,37 @@ def test_a_file_cell_is_set_by_the_label_of_its_option_and_kept_as_its_name(
     assert rows(http)['3']['cells']['transmission']['text'] == '1001'
     table = batch.table()
     assert table.at['3', 'transmission'] == table.at['1', 'transmission']
+
+
+class Verdicts(BaseModel):
+    verdict: Literal['good', 'bad'] | None = None
+
+
+@pytest.mark.parametrize('listed', [True, False], ids=['files listed', 'none'])
+def test_a_cell_whose_value_is_no_option_starts_its_editor_at_its_text(
+    client: Client, fake: FakeFiles, listed: bool
+) -> None:
+    if listed:
+        fake.measure(1001, 1.0, role='transmission')
+    files = Fields(toys.Params, Listing(client)).fields['transmission']
+    (verdict,) = Fields(Verdicts, Listing(client)).fields.values()
+
+    assert forms.cell(files, FileRef(file='run:7')) == 'run:7'
+    assert forms.cell(verdict, 'gone') == 'gone'
+    assert forms.note_cell(verdict, 'gone') == 'gone'
+    assert forms.note_cell(verdict, 'good') == 'good'
+
+
+def test_a_file_cell_that_names_no_listed_file_has_its_name_as_value(
+    http: TestClient, batch: Batch
+) -> None:
+    table = batch.table()
+    table.loc['1', 'transmission'] = 'run:7'
+    batch.set_table(table)
+
+    cell = rows(http)['1']['cells']['transmission']
+
+    assert cell['value'] == 'run:7'
 
 
 def test_a_cell_emptied_is_empty_in_the_table(http: TestClient, batch: Batch) -> None:
