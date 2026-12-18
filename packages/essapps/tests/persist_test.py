@@ -367,20 +367,31 @@ def test_a_record_cancelled_while_it_runs_is_not_cleared_until_its_workflow_ends
 
 
 def test_a_failed_write_fails_a_record_persisted_at_submission(
-    client: Client, store: GatedStore, caplog: pytest.LogCaptureFixture
+    client: Client, store: GatedStore
 ) -> None:
     store.fill()
     load = client.submit(LOAD, params=_sample(1), persist=True)
 
     assert client.wait(load) is Status.FAILED
     assert client.failure(load) == 'the write failed: OSError: no space left on device'
-    (logged,) = [r for r in caplog.records if r.exc_info]
-    assert logged.exc_info is not None
-    assert isinstance(logged.exc_info[1], OSError)
     with pytest.raises(RecordFailed, match='no space left'):
         client.output(load, 'value')
     with pytest.raises(SubmitError, match='failed'):
         client.submit(SHIFT, params={'source': load.ref('value')})
+
+
+def test_a_failed_write_is_logged_with_its_traceback(
+    client: Client, store: GatedStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.fill()
+    load = client.submit(LOAD, params=_sample(1), persist=True)
+
+    client.wait(load)
+
+    (logged,) = [r for r in caplog.records if r.exc_info]
+    assert logged.exc_info is not None
+    assert isinstance(logged.exc_info[1], OSError)
+    assert load.id in logged.getMessage()
 
 
 def test_a_reader_of_a_record_persisted_at_submission_fails_with_its_write(
