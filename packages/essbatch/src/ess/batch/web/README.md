@@ -232,7 +232,7 @@ A column shown (`State.shown`, `ess.batch.RowSource.shows`) holds a value of ano
 Its header states the home after the title, `Verdict from Runs`, and it has the title, description and editor of the note there.
 A cell shows the value of the rows of the home that the row links to, by the rule of the batch guide, "Showing a column of a batch read".
 A cell linked to one row has that row's key (`ShownCell.home`): its edit is sent to `api/cells` of the home, with that key and the column there (`editHome` in `rows.js`, through `act` with the label of the home), and the page then polls its own state, which has changed, since `Page.poll` compares the revision of each home.
-The edit writes to that one row, also when other rows are selected.
+If the row is selected along with others, the page asks whether to write to that row only or to all of them, as for a column of the batch; selected rows whose cell is read-only are left out.
 A column shown is not offered "Make this a setting", and the table file does not have it.
 The field of a note is its field in the notes of the registered row source of the batch (`ess.batch.RowSource.notes`), with its title and editor: a `Literal` or an enum is a select of its values.
 A note whose field holds no text, number, `bool`, enum or `Literal`, such as a file, is not edited.

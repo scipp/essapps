@@ -4,7 +4,6 @@
 
 from typing import Any
 
-import pandas as pd
 import pytest
 from ess.batch import BatchManager, Intake
 from ess.batch.web import Pages
@@ -50,13 +49,17 @@ def test_a_cell_shown_from_a_batch_read_is_edited_there(
     assert intake.manager.batch('runs').table().at['2', 'verdict'] == 'bad'
 
 
-def test_an_edit_of_a_cell_shown_writes_its_row_only_with_rows_checked(
+def test_an_edit_of_a_cell_shown_asks_whether_to_write_all_rows_checked(
     browser: Any, intake: Intake
 ) -> None:
     with chain_page(browser, Pages(intake, interval=0.2), 'pairs') as page:
         page.click('#rows .tabulator-header input[type=checkbox]')
-        set_verdict_of_sds(page)
+        row = page.locator('#rows .tabulator-row', has_text='sds')
+        row.locator('.tabulator-cell[tabulator-field="shown.verdict.value"]').click()
+        page.locator('.choices [role=option]', has_text='bad').click()
+        page.click('#edit-rows[open] button:text-is("On all 2 rows")')
+        shown = page.locator('.tabulator-cell[tabulator-field="shown.verdict.value"]')
+        shown.filter(has_text='bad').nth(1).wait_for()
 
-        assert page.locator('#edit-rows[open]').count() == 0
     verdicts = intake.manager.batch('runs').table()['verdict']
-    assert (verdicts['2'], pd.isna(verdicts['1'])) == ('bad', True)
+    assert verdicts[['1', '2']].tolist() == ['bad', 'bad']
