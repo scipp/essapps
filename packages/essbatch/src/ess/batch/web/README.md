@@ -106,6 +106,7 @@ A request returns what the page needs next:
 
 How an exception becomes a message is in `errors.py`.
 Code of the application, such as a row source, the file source or a view of the results, may raise anything: the page shows the message and keeps working.
+A summary function (`App.summaries`) is the exception: what it raises fails every count with status 500, so the page shows no counts, placeholders or unmet needs until the function is fixed.
 
 ## Threads and the lock
 
@@ -167,6 +168,20 @@ No signal reports that a file arrived, so the listing is only refreshed at a pol
 
 A batch reads the batches chosen when it was made, and no others later, so the list of batches and the columns of the network change only with `manager.revision`: a batch made, removed or retitled.
 The page without a batch polls no state; it reloads the list of batches with each count.
+
+`Page.poll` watches one batch.
+What changes with the rows of any batch comes with the count, `GET api/batches/counts` (`Pages.counts`), which reads every batch anyway: the rows of each batch by status, the summaries and the placeholders, which follow from the batch tables, and the unmet needs, which follow from the results that can be read.
+
+`Pages.counts` reads the rows of a batch again (`Batch.shown`) only if one of these changed since the last count:
+
+```python
+(batch,                       # the Batch object; a batch removed and made again with its label is another one
+ batch.revision,              # the batch table and the template
+ client.changes().cursor)     # the records submitted, finished or cleared, of every batch
+```
+
+A batch whose rows or settings have a problem is read again at every count: the problem may be a file that has not arrived, and no signal reports that a file arrived.
+The summaries, the placeholders and the unmet needs are computed again at every count.
 
 ## The browser
 
@@ -486,6 +501,7 @@ What blocks, opening a workspace, the end of the timer and the close of the clie
 - One `Batch` object per label. Another `Batch` of the page's label writes its whole batch table at each change, over that of the page.
 - One user. Two open pages of one batch show and edit the same state.
 - One lock for all pages. A request waits while a step of Follow runs on another batch.
+- Each open page counts the rows every 2 s, under that lock. A count reads the rows of every batch again after any record changed, as while rows are reduced, so its cost grows with the rows of the workspace; otherwise it grows with the number of batches.
 - A batch that cannot be shown, such as one whose table cannot be read, has no tab **Batch**, so the page cannot remove it. `essbatch remove` can, once the workspace is closed or the server is stopped.
 - The confirmations are the browser's dialogs (`confirm`).
 

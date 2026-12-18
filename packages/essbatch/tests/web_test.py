@@ -2951,6 +2951,102 @@ def test_a_count_after_a_file_arrived_that_a_row_names_gives_its_new_status(
     assert counted(http) == {'ready': 3}
 
 
+@pytest.fixture
+def complete(
+    pages: Pages, label: str, batch: Batch, sample: Measure, client: Client
+) -> TestClient:
+    """A client of the page of ``batch``, whose two rows lack nothing, counted once."""
+    sample(1, 'water')
+    sample(2, 'sds')
+    batch.set_table(toys.rows(client))
+    http = opened(pages, label)
+    assert counted(http) == {'ready': 2}
+    return http
+
+
+def test_a_count_after_a_row_was_added_counts_it(
+    complete: TestClient, batch: Batch, sample: Measure, client: Client
+) -> None:
+    sample(3, 'oil')
+    batch.set_table(toys.rows(client))
+
+    assert counted(complete) == {'ready': 3}
+
+
+def test_a_count_after_rows_were_reduced_gives_their_new_status(
+    complete: TestClient, client: Client
+) -> None:
+    reduced(complete, client)
+
+    assert counted(complete) == {'done': 2}
+
+
+def test_a_count_after_the_settings_changed_gives_the_new_statuses(
+    complete: TestClient, client: Client
+) -> None:
+    reduced(complete, client)
+    assert counted(complete) == {'done': 2}
+
+    bins(complete, 3)
+
+    assert counted(complete) == {'settings changed': 2}
+
+
+def test_a_count_after_the_outputs_were_cleared_gives_the_new_statuses(
+    complete: TestClient, client: Client
+) -> None:
+    reduced(complete, client)
+    assert counted(complete) == {'done': 2}
+
+    assert complete.post('/api/outputs/clear').status_code == 200
+
+    assert counted(complete) == {'cleared': 2}
+
+
+def other_counted(http: TestClient) -> dict[str, int] | None:
+    """The counts of the batch ``other``, ``None`` if it is not counted."""
+    return http.get('/api/batches/counts').json()['rows'].get('other')
+
+
+def test_a_count_after_a_batch_was_made_or_removed_counts_it_or_leaves_it_out(
+    complete: TestClient, manager: BatchManager, client: Client
+) -> None:
+    manager.create(STAGED.name, title='Other', table=toys.rows(client), label='other')
+    made = other_counted(complete)
+    manager.remove('other')
+
+    assert (made, other_counted(complete)) == ({'ready': 2}, None)
+
+
+def test_a_batch_removed_and_made_again_between_two_counts_is_counted_anew(
+    complete: TestClient, manager: BatchManager, client: Client
+) -> None:
+    table = toys.rows(client)
+    manager.create(STAGED.name, title='Other', table=table, label='other')
+    assert other_counted(complete) == {'ready': 2}
+
+    manager.remove('other')
+    manager.create(STAGED.name, title='Other', table=table.iloc[:1], label='other')
+
+    assert other_counted(complete) == {'ready': 1}
+
+
+def test_a_count_of_a_workspace_that_did_not_change_resolves_no_row_again(
+    client: Client, sample: Measure, definitions: DefinitionStore
+) -> None:
+    counting = CountingClient(client)
+    manager = BatchManager(counting, definitions=definitions)  # type: ignore[arg-type]
+    sample(1, 'water')
+    sample(2, 'sds')
+    manager.create(STAGED.name, title='Scan', table=toys.rows(client))
+    pages = Pages(Intake(manager, sources=SOURCES))
+    first = pages.counts()
+    counting.reads.clear()
+
+    assert pages.counts() == first
+    assert counting.reads['resolve'] == 0
+
+
 def test_the_counts_give_the_rows_of_each_batch_by_status(
     pages: Pages, manager: BatchManager, client: Client, sample: Measure
 ) -> None:
