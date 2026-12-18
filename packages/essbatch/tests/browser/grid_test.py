@@ -160,13 +160,14 @@ def test_unselected_the_active_row_gives_way_to_the_latest_selected_left(
 
 
 def test_a_removed_active_row_gives_way_to_the_latest_selected_left(
-    page: Any, batch: Batch
+    page: Any, pages: Pages, batch: Batch
 ) -> None:
     select(page, 'water')
     select(page, 'oil')
     page.wait_for_selector(f'{ACTIVE}:text-is("oil")')
 
-    batch.set_table(batch.table().drop(index=['3']))
+    with pages.lock:
+        batch.set_table(batch.table().drop(index=['3']))
 
     page.wait_for_selector(f'{ACTIVE}:text-is("water")')
     assert page.inner_text('#selection') == '1 selected'
@@ -220,7 +221,7 @@ def same_rows_again(intake: Intake) -> None:
 
 
 def test_a_batch_shown_again_selects_only_its_rows_left(
-    page: Any, intake: Intake, manager: BatchManager
+    page: Any, pages: Pages, intake: Intake, manager: BatchManager
 ) -> None:
     same_rows_again(intake)
     to_batch(page, 'Other')
@@ -231,7 +232,8 @@ def test_a_batch_shown_again_selects_only_its_rows_left(
     select(page, 'water')
     page.wait_for_selector(f'{ACTIVE}:text-is("water")')
     other = manager.batch('other')
-    other.set_table(other.table().drop(index=['3']))
+    with pages.lock:
+        other.set_table(other.table().drop(index=['3']))
     page.click('[data-tab=row]')
 
     to_batch(page, 'Other')
@@ -397,11 +399,12 @@ def test_the_selection_and_the_plot_stay_put_while_rows_run(
 
 
 def test_removing_the_row_whose_checkbox_has_the_focus_raises_no_error(
-    page: Any, batch: Batch
+    page: Any, pages: Pages, batch: Batch
 ) -> None:
     select(page, 'oil')
 
-    batch.set_table(batch.table().drop(index=['3']))
+    with pages.lock:
+        batch.set_table(batch.table().drop(index=['3']))
 
     page.locator('#rows .tabulator-row', has_text='oil').wait_for(state='detached')
     assert page.errors == []

@@ -9,9 +9,10 @@ there they fail, so that a broken install step cannot turn them off.
 
 The page draws what three kinds of request bring, each at its own time:
 
-- the state of the batch shown, every second;
-- the counts of the other batches, every two seconds: their numbers in the list of
-  batches and in the pills of the network, the placeholders and the unmet needs;
+- the state of the batch shown (``poll`` in ``app.js``);
+- the counts of the other batches (``countBatches`` in ``app.js``): their numbers in
+  the list of batches and in the pills of the network, the placeholders and the
+  unmet needs;
 - the answer of a request that the page sends after it drew a state, such as
   ``api/row`` for the tab Row and ``api/plot`` for the curves.
 
@@ -24,9 +25,10 @@ a test waits for each value it reads, with the value in the selector::
 A wait for another element covers the read only if the same draw brings both. A test
 that does not wait like this fails on some runs only.
 
-The server answers in its own thread and holds ``Pages.lock`` for each request. A test
-that adds rows to a batch while a page is open holds it too (``with pages.lock:``):
-a poll that reads the batch while its table is replaced answers with status 500.
+The server runs in its own thread and holds ``Pages.lock`` for each request. A test
+that adds or removes rows of a batch while a page is open holds it too
+(``with pages.lock:``): a poll that reads the batch while its table is replaced
+returns status 500.
 """
 
 import os
@@ -248,8 +250,8 @@ def hold(page: Any, end: str) -> None:
     """
     Keep the answers of the requests whose path ends with ``end`` until released.
 
-    ``'api/batch'`` holds no answer of ``api/batches/counts``, which the page
-    requests every two seconds.
+    ``'api/batch'`` keeps no answer of ``api/batches/counts``, which the page
+    requests on a timer.
     """
     page.evaluate(HOLD, end)
 
@@ -321,12 +323,12 @@ STARTS = """part => {
 
 def gaps(page: Any, part: str, n: int) -> list[float]:
     """
-    The seconds from each of the next requests whose URL holds ``part`` to the
-    one after it, ``n`` of them, by the clock of the page.
+    The ``n`` gaps, in seconds, between the next ``n + 1`` requests whose URL
+    contains ``part``, timed by the clock of the page.
 
-    A timer of the page never fires early, however busy the machine is, so a
-    lower bound on a gap holds on any machine. A number of requests in a time
-    span of the test does not.
+    Assert a lower bound only: the page starts its timer after the answer before,
+    and a timer never fires early, however busy the machine is. A number of
+    requests in a time span of the test depends on the load.
     """
     page.evaluate(STARTS, part)
     page.wait_for_function(f'window.starts.length > {n}')
@@ -424,8 +426,8 @@ def chain_page(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
         page = watched(browser)
         page.goto(f'{root}batches/{label}/')
         page.wait_for_selector('#network .net-node.shown')
-        # The first count arrives after the first state. It adds the number of
-        # rows to the other pills, and the placeholders.
+        # The first count can be drawn after the first state. It adds the number
+        # of rows to the other pills, and the placeholders.
         counted = '#network .net-node:not(.shown, .placeholder) .n'
         page.wait_for_selector(counted, state='attached')
         yield page
