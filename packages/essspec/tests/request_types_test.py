@@ -39,7 +39,12 @@ from ess.spec.field_types import (
 )
 from ess.spec.refs import Loc, ParamsError, Ref
 from ess.spec.request_types import sources
-from ess.spec.validation import local_paths, validate_request_value, validated
+from ess.spec.validation import (
+    check_request_value,
+    local_paths,
+    validate_request_value,
+    validated,
+)
 
 
 def _stored(
@@ -635,6 +640,35 @@ def test_the_validators_of_a_group_that_holds_a_file_run_when_it_is_written() ->
     ((at, msg),) = raised.value.errors
     assert at == ('measurement',)
     assert 'not a NeXus file' in msg
+
+
+def test_a_check_rejects_what_the_spec_rejects_in_a_value_and_resolves_nothing() -> (
+    None
+):
+    class Group(BaseModel):
+        bins: int = Field(ge=1)
+
+    def distinct(names: list[str]) -> list[str]:
+        if len(set(names)) < len(names):
+            raise ValueError('given more than once')
+        return names
+
+    class Params(BaseModel):
+        group: Group
+        names: Annotated[list[str], AfterValidator(distinct)]
+        sample: RunFile
+        mask: Referenced[Sample]
+
+    unknown = OutputRef(record='0' * 32, output='sample')
+    check_request_value(Params, 'sample', FileRef(file='run:unknown'))
+    check_request_value(Params, 'mask', unknown)
+    for name, value, said in [
+        ('group', {'bins': 0}, 'greater than or equal to 1'),
+        ('names', ['a', 'a'], 'given more than once'),
+        ('sample', 'run:1', 'is not a file'),
+    ]:
+        with pytest.raises(ParamsError, match=said):
+            check_request_value(Params, name, value)
 
 
 def test_a_parameter_that_holds_a_reference_gets_no_local_paths_when_written() -> None:

@@ -43,6 +43,7 @@ from .toys import (
     PLAIN,
     SAMPLES,
     STAGED,
+    UNKNOWN_OFFSET,
     Gate,
     Measure,
     Outputs,
@@ -344,9 +345,15 @@ def test_a_reason_about_the_settings_is_named_once_without_a_key(
 ) -> None:
     sample(1, 'water')
     sample(2, 'sds')
-    batch = Batch(client, spec, label='s', table=rows(client), staged=spec is STAGED)
-
-    batch.settings = {'binning': {'bins': 0}}
+    # As settings.json written by hand may hold them: an assignment refuses them.
+    batch = Batch(
+        client,
+        spec,
+        label='s',
+        settings={'binning': {'bins': 0}},
+        table=rows(client),
+        staged=spec is STAGED,
+    )
 
     with pytest.raises(SubmitError) as error:
         batch.reduce(['1', '2'])
@@ -693,7 +700,7 @@ def test_settings_fit_a_spec_of_the_same_parameters_where_the_types_match(
         'binning, offset, thickness, transmission: a parameter of only one of '
         'staged and find'
     ]
-    batch.settings = {'sample': 'run:1'}
+    batch.settings = {'sample': FileRef(file='run:1')}
     assert batch.settings_unfit(LISTED) == [
         'sample: a setting of another type than the parameter of listed'
     ]
@@ -933,9 +940,9 @@ def test_settings_refused_are_raised_naming_no_row(
 ) -> None:
     client, _ = bound_twice
     sample(3, 'oil')
-    batch = Batch(client, spec, label='s', table=rows(client))
-
-    batch.settings = {'binning': {'bins': 0}}
+    # As settings.json written by hand may hold them: an assignment refuses them.
+    settings = {'binning': {'bins': 0}}
+    batch = Batch(client, spec, label='s', settings=settings, table=rows(client))
 
     with pytest.raises(SubmitError) as error:
         batch.state()
@@ -1628,3 +1635,18 @@ def test_a_record_that_a_cell_reads_is_read_again_when_it_finishes(
 
     problems = measured.shown()[0]['2'].problems
     assert [e.msg for e in problems] == ['the record it reads is failed']
+
+
+def test_a_setting_the_spec_rejects_is_not_stored_and_one_not_known_yet_is(
+    batch: Batch,
+) -> None:
+    with pytest.raises(SubmitError, match='greater than or equal to 1'):
+        batch.settings = {'binning': {'bins': 0}}
+    assert batch.settings == {}
+
+    # No file is measured and no record exists: resolving them is a problem
+    # of the state, not of the settings.
+    known_later = {'sample': FileRef(file='run:1'), 'offset': UNKNOWN_OFFSET}
+    batch.settings = known_later
+
+    assert batch.settings == known_later

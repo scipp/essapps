@@ -43,6 +43,9 @@ class Draft:
         reason.
     shown:
         What the form held at the last :meth:`reset`.
+    refused:
+        What the form held at the last Apply that the batch refused since the
+        last :meth:`reset`, and why (:meth:`refuse`).
     """
 
     def __init__(self, batch: Batch, listing: Listing) -> None:
@@ -64,6 +67,11 @@ class Draft:
         # The batch retains them, and the page lists them, until Apply.
         self.unfit = self.fields.set_fitting(settings, listing)
         self.shown = self.params_and_missing()
+        self.refused: tuple[dict[str, Any], tuple[FieldError, ...]] = ({}, ())
+
+    def refuse(self, params: Mapping[str, Any], errors: Iterable[FieldError]) -> None:
+        """Hold ``errors``, why the batch refused ``params``, until :meth:`reset`."""
+        self.refused = (dict(params), tuple(errors))
 
     def fill(self, params: Mapping[str, Any], listing: Listing) -> None:
         """Show ``params``, all or none. Raises as :meth:`Fields.set`."""
@@ -92,11 +100,28 @@ class Draft:
         is still that of the last :meth:`reset`, so that the form shows the
         invalid value.
         """
-        given, shown = self.params_and_missing()[0], self.shown[0]
+        return self._still_held(errors, self.shown[0])
+
+    def at_refused(self) -> list[FieldError]:
+        """
+        The errors of :attr:`refused` that refer to no field, or to a field
+        whose value is still the one refused.
+        """
+        params, errors = self.refused
+        return self._still_held(errors, params)
+
+    def _still_held(
+        self, errors: Iterable[FieldError], params: Mapping[str, Any]
+    ) -> list[FieldError]:
+        """
+        Those of ``errors`` that refer to no field, or to a field where the
+        form holds the value of ``params``.
+        """
+        given = self.params_and_missing()[0]
         return [
             e
             for e in errors
-            if not e.loc or given.get(str(e.loc[0])) == shown.get(str(e.loc[0]))
+            if not e.loc or given.get(str(e.loc[0])) == params.get(str(e.loc[0]))
         ]
 
     def unapplied(self) -> str | None:

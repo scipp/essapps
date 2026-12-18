@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ess.apps import Client
 from ess.apps.testing import FakeFiles, read_file
 from ess.apps.writers import DatasetMetadata, Writer
-from ess.spec import FileRef, Referenced, RunFile, WorkflowSpec
+from ess.spec import FileRef, OutputRef, Referenced, RunFile, WorkflowSpec
 
 
 class Binning(BaseModel):
@@ -47,6 +47,19 @@ class Params(BaseModel):
     transmission: RunFile
     thickness: Annotated[float, Field(ge=0)] = 1.0
     offset: Offset | Referenced[Offset] | None = None
+
+
+UNKNOWN_OFFSET = OutputRef(record='0' * 32, output='offset')
+"""
+An offset of a record that the workspace does not hold. A batch takes it as a
+setting, since only a submit checks the records that a value reads, and a
+submit refuses it.
+"""
+
+
+def refuse_at_submit(batch: Batch) -> None:
+    """Give ``batch`` the setting ``offset`` :data:`UNKNOWN_OFFSET`."""
+    batch.settings = {**batch.settings, 'offset': UNKNOWN_OFFSET}
 
 
 class Outputs(BaseModel):

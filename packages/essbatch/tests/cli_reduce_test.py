@@ -837,8 +837,9 @@ def test_set_without_a_template_changes_a_setting_of_the_batch_and_reduces_again
     [
         ('nothing=1', '--set nothing: cli-toy has no such parameter'),
         ('offset=nope', "--set: offset: 'nope' names no output"),
+        ('offset={value: nope}', 'offset.value: Input should be a valid number'),
     ],
-    ids=['unknown-name', 'invalid-value'],
+    ids=['unknown-name', 'invalid-value', 'value-the-spec-rejects'],
 )
 def test_set_of_an_unknown_parameter_or_an_invalid_value_is_refused_changing_nothing(
     command: list[str],
@@ -950,7 +951,7 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
     assert code == 2
     assert 'locked' in err
     assert 'not written' not in err
-    assert (labels / 'a' / 'header.json').exists()  # the removal was refused
+    assert (labels / 'a' / 'table.json').exists()  # the removal was refused
 
 
 @pytest.mark.parametrize(

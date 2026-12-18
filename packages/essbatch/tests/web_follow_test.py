@@ -145,7 +145,7 @@ def changed_behind_the_page(page: Page, what: str, fake: FakeFiles) -> None:
     elif what == 'rows':
         toys.edit(page.batch, '1', thickness=2.0)
     elif what == 'refusals':
-        page.batch.settings = {**page.batch.settings, 'binning': {'bins': 0}}
+        toys.refuse_at_submit(page.batch)
     elif what == 'failure':
         fake.list = lambda selector: (_ for _ in ()).throw(OSError('half written'))
 
@@ -306,14 +306,14 @@ def test_a_row_the_step_could_not_submit_shows_why(
     page: Page, client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
-    bins(page, 0)
+    toys.refuse_at_submit(page.batch)
 
     page.pages.tick()
 
     (row,) = page.state().rows
     assert row.status == 'ready'
     assert row.reason.startswith('Follow could not submit it: ')
-    assert 'greater than or equal to 1' in row.reason
+    assert 'unknown record' in row.reason
     assert client.records() == []
     (stopped,) = page.stop_following().rows
     assert (stopped.status, stopped.reason) == ('ready', '')
@@ -326,7 +326,7 @@ def test_apply_while_following_reduces_nothing_and_the_next_step_uses_it(
     page.pages.tick()
     done(page, client)
     sample(2, 'oil')
-    bins(page, 0)
+    toys.refuse_at_submit(page.batch)
     page.pages.tick()
     before = ids(client)
 
@@ -342,19 +342,22 @@ def test_apply_while_following_reduces_nothing_and_the_next_step_uses_it(
     assert client.latest('scan', '2').request.params['binning'] == {'bins': 3}
 
 
-def test_a_done_row_reads_outdated_while_follow_is_refused_the_settings(
+def test_a_done_row_reads_settings_changed_while_follow_is_refused_the_settings(
     page: Page, client: Client, sample: Measure
 ) -> None:
     sample(1, 'water')
     page.pages.tick()
     done(page, client)
     sample(2, 'oil')
-    bins(page, 0)
+    toys.refuse_at_submit(page.batch)
 
     page.pages.tick()
 
     shown = {row.name: row for row in page.state().rows}
-    assert (shown['water'].status, shown['oil'].status) == ('outdated', 'ready')
+    assert (shown['water'].status, shown['oil'].status) == (
+        'settings changed',
+        'ready',
+    )
     assert shown['oil'].reason.startswith('Follow could not submit it: ')
 
 
@@ -799,7 +802,7 @@ def test_why_follow_refused_rows_of_one_batch_is_not_said_on_the_next_that_follo
     made: str,
 ) -> None:
     sample(1, 'water')
-    bins(page, 0)
+    toys.refuse_at_submit(page.batch)
     pages.tick()  # Follow cannot submit water with these settings
     refused = page.state()
 
@@ -825,13 +828,13 @@ def test_the_counts_of_the_batch_that_follows_are_the_chips_of_its_page(
     page.pages.tick()
     done(page, client)
     sample(2, 'oil')
-    bins(page, 0)
+    toys.refuse_at_submit(page.batch)
     pages.tick()  # Follow cannot submit oil with these settings
 
     counted = pages.counts().rows[page.label]
 
     chips = {s: n for s, n in page.state().counts.items() if n and s != 'all'}
-    assert counted == chips == {'outdated': 1, 'ready': 1}
+    assert counted == chips == {'settings changed': 1, 'ready': 1}
 
 
 def test_every_calls_the_actions_in_turn_until_the_block_ends() -> None:

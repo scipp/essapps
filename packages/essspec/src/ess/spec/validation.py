@@ -129,6 +129,28 @@ def validate_request_value(
     return stored, reads
 
 
+def check_request_value(
+    model: type[BaseModel], name: str, value: Any, table: bool = False
+) -> None:
+    """
+    Validate a parameter as :func:`validate_request_value` does, without
+    resolving its files or checking its references to outputs.
+
+    So it rejects only what the spec rejects in the value itself: its type,
+    bounds and lengths, and the validators of a field or of a group that holds
+    no file field and no ``Referenced[...]``. A file that is not known, or a
+    record that does not exist, passes. ``model``, ``name``, ``value`` and
+    ``table`` are as for :func:`validate_request_value`.
+
+    Raises
+    ------
+    ess.spec.refs.ParamsError
+        At the position of each problem.
+    """
+    one = request_types.single_field_request_model(model, name, table)
+    _validate_located(one, name, _paths_as_files(_ANY.dump_python(value)), {})
+
+
 def _paths_as_files(value: Any) -> Any:
     """
     ``value``, plain data, with each ``Path`` in it the file named by that

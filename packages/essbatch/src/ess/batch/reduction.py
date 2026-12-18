@@ -37,7 +37,8 @@ from pydantic_core import to_json
 from ess.apps.client import Client, Stage
 from ess.apps.errors import FieldError, NotCleared, SubmitError
 from ess.apps.records import Record, SpecId, Status, Template
-from ess.spec import WorkflowSpec, field_types
+from ess.spec import WorkflowSpec, field_types, validation
+from ess.spec.refs import ParamsError
 
 from . import definition, state
 from .definition import DefinitionStore
@@ -347,7 +348,11 @@ class Batch:
 
         An assignment raises ``ValueError``, and changes nothing, for a value
         at :attr:`source_columns`: use :meth:`settable` for settings from
-        elsewhere.
+        elsewhere. It raises ``SubmitError``, and changes nothing, for a value
+        that the spec rejects, such as ``bins: 0`` where the spec takes at
+        least 1 (:func:`ess.spec.validation.check_request_value`). A file that
+        is not known yet, or a reference to a record that failed, is stored,
+        and is a problem only when :meth:`state` resolves it.
         """
         return MappingProxyType(copy.deepcopy(self._settings))
 
@@ -358,6 +363,7 @@ class Batch:
                 f'the source of the batch fills {", ".join(at)}: an empty cell '
                 'there makes the row incomplete, so it takes no setting'
             )
+        self._check_values(settings)
         settings = copy.deepcopy(dict(settings))
         self._save(settings)
         self._settings = settings
@@ -365,6 +371,22 @@ class Batch:
             self.spec, params=settings, blanks=self.parameter_columns
         )
         self._revision += 1
+
+    def _check_values(self, settings: Mapping[str, Any]) -> None:
+        """Raise ``SubmitError`` for each value of ``settings`` the spec rejects."""
+        params, errors = self.spec.params, []
+        for name, value in settings.items():
+            if name not in params.model_fields:
+                errors.append(((name,), f'not a parameter of {self.spec.name}'))
+                continue
+            try:
+                validation.check_request_value(
+                    params, name, value, table=name in self.spec.tables
+                )
+            except ParamsError as error:
+                errors.extend(error.errors)
+        if errors:
+            raise SubmitError.of(ParamsError(errors))
 
     def make_column(self, name: str) -> None:
         """
