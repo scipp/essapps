@@ -380,6 +380,20 @@ def test_a_failed_write_fails_a_record_persisted_at_submission(
         client.submit(SHIFT, params={'source': load.ref('value')})
 
 
+def test_a_failed_write_is_logged_with_its_traceback(
+    client: Client, store: GatedStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    store.fill()
+    load = client.submit(LOAD, params=_sample(1), persist=True)
+
+    client.wait(load)
+
+    (logged,) = [r for r in caplog.records if r.exc_info]
+    assert logged.exc_info is not None
+    assert isinstance(logged.exc_info[1], OSError)
+    assert load.id in logged.getMessage()
+
+
 def test_a_reader_of_a_record_persisted_at_submission_fails_with_its_write(
     client: Client, store: GatedStore
 ) -> None:
