@@ -499,6 +499,8 @@ def test_a_table_file_of_an_unknown_suffix_is_refused(
         ('yes', 'yes'),
         ('2026-12-01', '2026-12-01'),
         ('a: b', 'a: b'),
+        ('[2026-02-30]', '[2026-02-30]'),
+        ('{a: !!timestamp x}', '{a: !!timestamp x}'),
     ],
 )
 def test_a_cell_of_plain_data_is_read_as_json_or_a_yaml_list_or_group_else_as_text(
@@ -513,7 +515,7 @@ def test_a_cell_of_plain_data_is_read_as_json_or_a_yaml_list_or_group_else_as_te
 @pytest.mark.parametrize(
     'value',
     [
-        *('1', 'null', 'water', 'yes', '{a: b}', '[x]'),
+        *('1', 'null', 'water', 'yes', '{a: b}', '[x]', '[2026-02-30]'),
         *({'x': [1, 2]}, None, 2.5, True, [1, 2], [{'x': None}]),
     ],
 )
