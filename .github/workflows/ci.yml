@@ -105,4 +105,4 @@ jobs:
       - run: pixi run -e essbatch playwright install chromium
       - run: sh packages/essbatch/src/ess/batch/web/static/vendor.sh
       - name: Run tests
-        run: pixi run -e essbatch pytest -n auto packages/essbatch/tests/browser
+        run: pixi run -e essbatch pytest -n 8 packages/essbatch/tests/browser

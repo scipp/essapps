@@ -27,7 +27,7 @@ esssans = "0m"
 # ==================== Parameterized tasks ====================
 
 [tasks.test]
-cmd = "pytest -n auto packages/{{ package }}/tests/"
+cmd = "pytest -n logical packages/{{ package }}/tests/"
 args = ["package"]
 
 # ==================== Package features ====================
