@@ -16,7 +16,6 @@ from ess.apps.plotting import Curve, Curves, Image, Marker, Values, View, Views,
 from .specs import (
     BANK_HISTOGRAM,
     BEAM_CENTRE,
-    COMBINED_IOFQ,
     IOFQ,
     RUN_SUMMARY,
     SUBTRACT,
@@ -87,15 +86,13 @@ def centre_on_image(outputs: BeamCentreOutputs) -> Image:
 
 
 _IOFQ = View(title='I(Q)', function=iofq, returns=Curve)
-_IOFQ_VIEWS = [
-    _IOFQ,
-    View(title='I(Q) by band', function=iofq_by_band, returns=Curves),
-    View(title='Transmission', function=transmission, returns=Curve),
-]
 
 VIEWS: Views = {
-    IOFQ.name: _IOFQ_VIEWS,
-    COMBINED_IOFQ.name: _IOFQ_VIEWS,
+    IOFQ.name: [
+        _IOFQ,
+        View(title='I(Q) by band', function=iofq_by_band, returns=Curves),
+        View(title='Transmission', function=transmission, returns=Curve),
+    ],
     SUBTRACT.name: [_IOFQ],
     RUN_SUMMARY.name: [
         View(title='Events by bank', function=events_by_bank, returns=Curve),

@@ -71,14 +71,14 @@ def session(files: FolderFiles, direct_beam: Path) -> Iterator[Session]:
             'banks': TWO_BANKS,
         }
         can = submit(
-            'I(Q)', {**settings, 'run': file(run=2), 'transmission': file(run=2)}
+            'I(Q)', {**settings, 'run': [file(run=2)], 'transmission': file(run=2)}
         )
         # The sample in wavelength bands as well, the can without.
         sample = submit(
             'I(Q)',
             {
                 **settings,
-                'run': file(run=1),
+                'run': [file(run=1)],
                 'transmission': file(run=1),
                 'wavelength_bands': 4,
             },

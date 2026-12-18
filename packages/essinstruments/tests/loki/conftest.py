@@ -63,15 +63,16 @@ def esssans_workflow(
     can: Path | None = None,
 ) -> sciline.Pipeline:
     """
-    LoKI's workflow of esssans for the values of I(Q) that :func:`iofq_values`
-    holds, without a direct beam.
+    LoKI's workflow of esssans for the values of I(Q) of one run that
+    :func:`iofq_values` holds, without a direct beam.
 
     No pixel is masked. ``can`` is the file of the background run and of its
     transmission run; without it, the background run is not set.
     """
     workflow = loki.LokiWorkflow()
+    (sample,) = values['run']
     for name, run in RUNS.items():
-        workflow[Filename[run]] = str(values[name])
+        workflow[Filename[run]] = str(sample if name == 'run' else values[name])
     if can is not None:
         workflow[Filename[BackgroundRun]] = str(can)
         workflow[Filename[TransmissionRun[BackgroundRun]]] = str(can)
@@ -254,7 +255,7 @@ def iofq_values(coda_file: Path, beam_centre: BeamCentre) -> dict[str, object]:
     The values of I(Q) of the coda file, other than its direct beam and banks.
     """
     return {
-        'run': coda_file,
+        'run': [coda_file],
         'transmission': coda_file,
         'empty_beam': coda_file,
         'beam_centre': beam_centre,

@@ -21,7 +21,6 @@ from ess.instruments.loki.specs import (
     BEAM_CENTRE_BANK,
     BeamCentreOutputs,
     BeamCentreParams,
-    CombinedIofQParams,
     IofQ,
     IofQOutputs,
     IofQParams,
@@ -33,6 +32,7 @@ from ess.sans.types import (
     BackgroundRun,
     BackgroundSubtractedIofQ,
     DirectBeam,
+    Filename,
     IntensityQ,
     NeXusDetectorName,
     SampleRun,
@@ -50,14 +50,6 @@ def iofq(values: dict[str, Any], **params: Any) -> IofQOutputs:
     return bindings.iofq_binding.compute(IofQParams(**(values | params)))
 
 
-def combined_iofq(
-    values: dict[str, Any], runs: list[Path], **params: Any
-) -> IofQOutputs:
-    return bindings.combined_iofq_binding.compute(
-        CombinedIofQParams(**(values | {'run': runs} | params))
-    )
-
-
 def assert_has_finite_non_zero_values(da: sc.DataArray) -> None:
     assert (np.isfinite(da.values) & (da.values != 0)).any()
 
@@ -70,7 +62,7 @@ def one_bank(iofq_values: dict[str, Any]) -> IofQOutputs:
 @pytest.fixture(scope='session')
 def can(iofq_values: dict[str, Any], can_file: Path) -> IofQ:
     """The I(Q) of the can file over two banks, with its own transmission run."""
-    values = iofq_values | {'run': can_file, 'transmission': can_file}
+    values = iofq_values | {'run': [can_file], 'transmission': can_file}
     return iofq(values, direct_beam=None, banks=TWO_BANKS).iofq
 
 
@@ -96,7 +88,7 @@ def combined_halves(
     iofq_values: dict[str, Any], halves: list[Path], direct_beam: Path
 ) -> IofQOutputs:
     """The halves of the coda file combined, as :func:`two_banks`."""
-    return combined_iofq(iofq_values, halves, direct_beam=direct_beam, banks=TWO_BANKS)
+    return iofq(iofq_values | {'run': halves}, direct_beam=direct_beam, banks=TWO_BANKS)
 
 
 def test_the_bank_names_are_those_of_esssans() -> None:
@@ -208,6 +200,9 @@ def test_the_iofq_binding_pipeline_computes_a_background_run_as_a_sample_run() -
     pipeline = bindings.iofq_binding.pipeline(
         {'banks': BANKS, 'direct_beam': None, 'wavelength_bands': None}
     )
+    # The runs of a request are read as the file of SampleRun, so the comparison
+    # starts at the file.
+    pipeline[Filename[SampleRun]] = pipeline[Filename[BackgroundRun]] = 'run.hdf'
     differences = computation_differences(
         pipeline, IntensityQ[SampleRun], IntensityQ[BackgroundRun]
     )
@@ -459,6 +454,7 @@ def test_a_stage_with_the_run_blank_gives_the_plain_results(
     direct_beam: Path,
     coda_file: Path,
     can_file: Path,
+    halves: list[Path],
     bands: int | None,
 ) -> None:
     fixed = iofq_stage_values(
@@ -470,22 +466,9 @@ def test_a_stage_with_the_run_blank_gives_the_plain_results(
     check_caching(
         bindings.iofq_binding,
         fixed,
-        [{'run': s} for s in (coda_file, can_file, coda_file)],
+        [{'run': runs} for runs in ([coda_file], halves, [can_file], [coda_file])],
         rtol=1e-5,
     )
-
-
-def test_combined_iofq_of_one_run_is_the_iofq_of_that_run(
-    one_bank: IofQOutputs, iofq_values: dict[str, Any], coda_file: Path
-) -> None:
-    combined = combined_iofq(
-        iofq_values, [coda_file], direct_beam=None, banks=['loki_detector_0']
-    )
-    assert sc.identical(
-        combined.iofq.intensity, one_bank.iofq.intensity, equal_nan=True
-    )
-    assert sc.identical(combined.transmission_fraction, one_bank.transmission_fraction)
-    assert (combined.iofq.title, combined.iofq.run) == ('loki', '29868')
 
 
 def test_the_halves_of_a_run_combined_give_the_iofq_of_the_whole_run(
@@ -501,25 +484,11 @@ def test_the_halves_of_a_run_combined_give_the_iofq_of_the_whole_run(
     )
 
 
-def test_combined_iofq_states_every_run_and_the_title_of_the_first(
+def test_iofq_of_several_runs_states_every_run_and_the_title_of_the_first(
     combined_halves: IofQOutputs,
 ) -> None:
     assert combined_halves.iofq.run == '4, 5'
     assert combined_halves.iofq.title == 'loki'
-
-
-def test_a_stage_with_the_runs_blank_gives_the_plain_results(
-    iofq_values: dict[str, Any],
-    halves: list[Path],
-    coda_file: Path,
-) -> None:
-    fixed = iofq_stage_values(iofq_values, direct_beam=None, banks=TWO_BANKS)
-    check_caching(
-        bindings.combined_iofq_binding,
-        fixed,
-        [{'run': runs} for runs in (halves, [coda_file], halves)],
-        rtol=1e-5,
-    )
 
 
 SLIT = 'entry/instrument/slit_set_3m/bottom/target_value'
@@ -560,4 +529,4 @@ def test_runs_whose_slit_differs_fail_to_combine_naming_the_slit(
     set_log(runs[1], SLIT, -4.0)
 
     with pytest.raises(MergeError, match=rf'{SLIT}: spread 1 mm exceeds error'):
-        combined_iofq(iofq_values, runs, direct_beam=None, banks=['loki_detector_0'])
+        iofq(iofq_values | {'run': runs}, direct_beam=None, banks=['loki_detector_0'])

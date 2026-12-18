@@ -21,7 +21,7 @@ from ess.batch import (
 from ess.batch.export import exports_root
 from ess.batch.web import Launcher, Pages, create_app, create_launch_app, pages_of
 from ess.instruments.loki.app import LOKI
-from ess.instruments.loki.specs import COMBINED_IOFQ, IOFQ, SUBTRACT
+from ess.instruments.loki.specs import IOFQ, SUBTRACT
 from fastapi.testclient import TestClient
 
 from ess.apps import Client
@@ -107,17 +107,18 @@ def test_the_role_of_a_run_is_chosen_among_the_roles_on_the_page_of_the_runs(
         'Sample name',
         'Can run',
         'Sequence',
+        'Verdict',
     ]
 
 
-def test_the_verdict_on_a_run_is_chosen_on_the_page_of_iofq_and_empty_at_first(
+def test_the_verdict_on_a_run_is_chosen_on_the_page_of_the_runs_and_empty_at_first(
     tmp_path: Path,
 ) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
-    register(folder, (1, 'sample', 'a'), (2, 'transmission', 'a'))
+    register(folder, (1, 'sample', 'a'))
     client, definitions, bound = opened(folder)
     with client:
-        state = page_of(build(client, definitions, bound), 'I(Q)').get('/api/state')
+        state = page_of(build(client, definitions, bound), 'Runs').get('/api/state')
     shown = state.json()
 
     (verdict,) = [note for note in shown['notes'] if note['name'] == 'verdict']
@@ -188,7 +189,7 @@ def test_the_header_summarizes_each_batch_by_its_run_range(tmp_path: Path) -> No
     }
 
 
-def test_combined_iofq_stays_in_the_column_of_iofq_and_is_placed_under_the_runs(
+def test_combined_iofq_and_its_subtraction_stay_in_the_columns_of_their_specs(
     tmp_path: Path,
 ) -> None:
     folder = create_workspace(tmp_path, 'loki', LOCAL)
@@ -204,10 +205,10 @@ def test_combined_iofq_stays_in_the_column_of_iofq_and_is_placed_under_the_runs(
 
         before = columns()
         combined = pages.intake.create(
-            COMBINED_IOFQ.name,
+            IOFQ.name,
             title='Combined I(Q)',
             source='combined',
-            upstream={'runs': runs, 'iofq': labels['I(Q)']},
+            upstream={'runs': runs},
         ).label
         pages.intake.create(
             SUBTRACT.name,
@@ -219,7 +220,7 @@ def test_combined_iofq_stays_in_the_column_of_iofq_and_is_placed_under_the_runs(
         placed = {b.label: b.placed_under for b in pages.batches().rows}
 
     assert after == before
-    assert before[COMBINED_IOFQ.name] == before[IOFQ.name] < before[SUBTRACT.name]
+    assert before[IOFQ.name] < before[SUBTRACT.name]
     assert placed[combined] == runs
 
 

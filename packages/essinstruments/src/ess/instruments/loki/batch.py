@@ -5,11 +5,13 @@ LoKI's row sources for :mod:`ess.batch`. It needs the extra ``[loki-app]``.
 
 ``runs`` reads the files table and makes the batch of the runs. The other
 sources read that batch, so a cell that a person edits there reaches the rows
-that they make later. ``subtracted`` reads the role and the name of a row from
-the batch of I(Q), so an edit of these in the batch of the runs reaches it once
-the row of I(Q) is replaced. ``measured-runs`` keys a row by the key of its run
-in the batch of the runs, ``combined`` by the runs that it combines, such as
-``60337-60339+60341``, and ``subtracted`` as the batch of I(Q) that it reads.
+that they make later. ``measured-runs`` and ``combined`` both make rows of
+I(Q): ``measured-runs`` a row per run, keyed by the key of its run in the batch
+of the runs, and ``combined`` a row of the good runs of each sequence, keyed by
+the runs that it combines, such as ``60337-60339+60341``. ``subtracted`` reads
+the role and the name of a row from a batch of I(Q), so an edit of these in the
+batch of the runs reaches it once the row of I(Q) is replaced. It keys a row as
+the batch of I(Q) that it reads.
 
 ``essbatch`` reads them from the application, ``-a ess.instruments.loki.app:LOKI``,
 and one source by its name, such as ``essbatch -a ... rows runs``.
@@ -22,15 +24,16 @@ from collections import Counter
 from typing import Literal
 
 import pandas as pd
-from ess.batch import FilesTable, FromBatch, RowSource
+from ess.batch import FilesTable, RowSource
 from ess.batch.table import KEY
 from pydantic import BaseModel, Field
 
 from ess.spec import Referenced, RunFile, TransmissionRunFile
 
-from .specs import COMBINED_IOFQ, IOFQ, IofQ
+from .specs import IOFQ, IofQ
 
 Role = Literal['sample', 'transmission', 'background', 'empty_beam']
+Verdict = Literal['good', 'undecided', 'bad']
 
 
 class RunFills(BaseModel):
@@ -53,6 +56,15 @@ class RunNotes(BaseModel):
         'measured to be combined. A run without it is in the sequence of its own '
         'run number.',
     )
+    # Left out by per_run, so it is the person's.
+    verdict: Verdict | None = Field(
+        default=None,
+        title='Verdict',
+        description='On the I(Q) of a sample or can run. good: combined with the '
+        'other good runs of its sequence. undecided: looked at, to be decided '
+        'later; not combined. bad: not combined. Empty: not looked at yet; not '
+        'combined.',
+    )
 
 
 class RunsRead(BaseModel):
@@ -61,44 +73,19 @@ class RunsRead(BaseModel):
     sample: str | None
 
 
-class MeasuredFills(BaseModel):
-    run: RunFile
+class JudgedRunsRead(RunsRead):
+    sequence: str | None
+    verdict: Verdict | None
+
+
+class IofQFills(BaseModel):
+    run: list[RunFile]
     transmission: TransmissionRunFile
-
-
-Verdict = Literal['good', 'undecided', 'bad']
 
 
 class MeasuredNotes(BaseModel):
     name: str | None
     role: Literal['sample', 'background']
-    # Left out by pair_by_sample, so it is the person's.
-    verdict: Verdict | None = Field(
-        default=None,
-        description='good: combined with the other good runs of its sequence. '
-        'undecided: looked at, to be decided later; not combined. bad: not '
-        'combined. Empty: not looked at yet; not combined.',
-    )
-
-
-class SequenceRead(BaseModel):
-    sequence: str | None
-    # Not used: a batch can be read if it has these columns, and a batch of
-    # combined I(Q) has sequence but no can, so it is not taken for the runs.
-    can: str | None
-
-
-class JudgedRead(BaseModel):
-    run: RunFile
-    transmission: TransmissionRunFile
-    name: str | None
-    role: Role | None
-    verdict: Verdict | None
-
-
-class CombinedFills(BaseModel):
-    run: list[RunFile]
-    transmission: TransmissionRunFile
 
 
 class CombinedNotes(BaseModel):
@@ -120,7 +107,7 @@ class IofQRead(BaseModel):
     iofq: Referenced[IofQ]
     name: str | None
     role: Role | None
-    # Given by a batch of combined I(Q) only.
+    # Given by a batch of combined only.
     sequence: str | None = None
 
 
@@ -178,7 +165,8 @@ def per_run(files: pd.DataFrame) -> pd.DataFrame:
 def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
     """
     Returns a row per run of role sample or background, with its role and the
-    last transmission run of its sample, of ``runs``, the batch of the runs::
+    last transmission run of its sample, of ``runs``, the batch of the runs.
+    ``run`` is a list of that one run::
 
         #        run        role          sample
         # key
@@ -188,9 +176,9 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
 
     makes::
 
-        #        name   role    run        transmission
+        #        name   role    run          transmission
         # key
-        # 70001  water  sample  run:70001  run:70003
+        # 70001  water  sample  [run:70001]  run:70003
 
     A can is a run of role ``background``, and its sample is the name of the can.
     """
@@ -204,25 +192,24 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
         {
             'name': measured['sample'],
             'role': measured['role'],
-            'run': measured['run'],
+            'run': measured['run'].map(lambda run: [run]),
             'transmission': measured['sample'].map(transmission),
         },
         index=measured.index,
     )
 
 
-def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
+def combined(runs: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row of the good runs of each sequence of ``iofq``, a batch of I(Q).
-    ``runs`` is the batch of the runs, which states the sequences::
+    Returns a row of the good runs of each sequence of ``runs``, the batch of
+    the runs::
 
-        # runs:            iofq:
-        #        sequence         run        name   role    verdict
-        # key              key
-        # 70001  <NA>      70001  run:70001  water  sample  bad
-        # 70002  70001     70002  run:70002  water  sample  good
-        # 70003  70001     70003  run:70003  water  sample  undecided
-        # 70004  70001     70004  run:70004  water  sample  good
+        #        run        role    sample  sequence  verdict
+        # key
+        # 70001  run:70001  sample  water   <NA>      bad
+        # 70002  run:70002  sample  water   70001     good
+        # 70003  run:70003  sample  water   70001     undecided
+        # 70004  run:70004  sample  water   70001     good
 
     makes::
 
@@ -230,33 +217,37 @@ def combined(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # key
         # 70002+70004  [run:70002, run:70004]  70001
 
-    with ``transmission``, ``name`` and ``role`` as the runs state them. A row
-    is keyed by its runs: the run numbers in order, consecutive ones shortened,
-    then the keys that are no run number, such as a file. A long key states only
-    the first and the last run and their number.
+    with ``transmission``, ``name`` and ``role`` as :func:`pair_by_sample` gives
+    them. Only runs of role sample or background are combined. A row is keyed by
+    its runs: the run numbers in order, consecutive ones shortened, then the keys
+    that are no run number, such as a file. A long key states only the first and
+    the last run and their number.
     So another choice of runs is another row. A sequence without a good run has
-    no row. A run without a row in ``runs`` is in the sequence of its own key.
+    no row.
 
     ``run`` is empty, so that the row is incomplete, if the runs of the row
     differ in ``name`` or ``role``, so that a sample is never combined with a
     can, or if the sequence is a run that states another sequence.
-    ``transmission`` is empty if the runs differ in it.
+    ``transmission`` is that of the sample name, so it is empty if the runs
+    differ in ``name``.
     """
     sequence = _sequences(runs)
-    good = iofq[iofq['verdict'].fillna('') == 'good']
-    good = good.loc[sorted(good.index, key=_measured)]
-    of_run = good.index.map(lambda key: sequence.get(key, key))
+    paired = pair_by_sample(runs)
+    good = paired[runs.loc[paired.index, 'verdict'].fillna('') == 'good']
     rows: dict[str, dict[str, object]] = {}
-    for of, together in good.groupby(of_run, sort=False):
+    for of, together in good.groupby(sequence[good.index], sort=False):
         agreed = {
-            name: together[name].nunique(dropna=False) == 1
-            for name in ('transmission', 'name', 'role')
+            name: together[name].nunique(dropna=False) == 1 for name in ('name', 'role')
         }
         first = together.iloc[0]
         chained = sequence.get(of, of) != of  # such as 3 -> 2 -> 1
         one_sample = agreed['name'] and agreed['role'] and not chained
         rows[_named(together.index)] = {
-            'run': list(together['run']) if one_sample else None,
+            'run': [run for one in together['run'] for run in one]
+            if one_sample
+            else None,
+            # pair_by_sample finds the transmission run by the sample name.
+            'transmission': first['transmission'] if agreed['name'] else None,
             **{name: first[name] if same else None for name, same in agreed.items()},
             'sequence': of,
         }
@@ -295,8 +286,8 @@ def _named(keys: pd.Index) -> str:
 
 def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
     """
-    Returns a row per row of role sample of ``iofq``, a batch of I(Q) or of
-    combined I(Q), whose I(Q) is done, with that I(Q) and the I(Q) of its can.
+    Returns a row per row of role sample of ``iofq``, a batch of I(Q), whose
+    I(Q) is done, with that I(Q) and the I(Q) of its can.
     ``runs`` is the batch of the runs. The column ``can`` refers to the can by
     its run number::
 
@@ -314,11 +305,12 @@ def subtracted(runs: pd.DataFrame, iofq: pd.DataFrame) -> pd.DataFrame:
         # 70004  water  70001  r4.iofq  r1.iofq
 
     The runs of the sequence of a row state its can: the one run in their cells
-    ``can``, none if they state several. The sequence of a row of combined I(Q)
-    is its cell ``sequence``; that of a row of a batch per run is the run's
-    sequence in ``runs``, its own key if none. The background is the I(Q) of the
-    can's row in a batch per run, and of the one row of the can's sequence in a
-    batch of combined I(Q), and ``can`` is the key of that row. If there is no
+    ``can``, none if they state several. The sequence of a row of a batch of
+    :func:`combined` is its cell ``sequence``; that of a row of a batch per run,
+    which states no sequence, is the run's sequence in ``runs``, its own key if
+    none. The background is the I(Q) of the can's row in a batch per run, and of
+    the one row of the can's sequence in a batch of :func:`combined`, and ``can``
+    is the key of that row. If there is no
     such row or several, if it is not done, or if the can is in the sequence of
     the sample, ``background`` is empty and ``can`` is the run stated.
     """
@@ -420,43 +412,38 @@ RUNS = RowSource(
     'same run. name is the title of the file. role, sample, can and sequence '
     'are taken from the metadata of the file when the row is added; a person '
     'edits them in the batch. sequence is the run number of the first run of '
-    'the runs measured to be combined.',
+    'the runs measured to be combined. verdict is empty, for a person to judge '
+    'the I(Q) of each sample or can run good, undecided or bad.',
 )
 """A row per raw run, made by :func:`per_run`."""
 MEASURED_RUNS = RowSource(
     pair_by_sample,
-    fills=MeasuredFills,
+    fills=IofQFills,
     notes=MeasuredNotes,
     reads={'runs': RunsRead},
-    description='For a batch of I(Q): a row per run of role sample or '
+    description='For a batch of loki-iofq: a row per run of role sample or '
     'background in the batch of the runs, keyed as its row there, with its '
     'role. Its transmission is the run of role transmission with the same '
     'sample in the batch of the runs; of several, the one with the highest run '
     'number, whether measured before or after the run. A run without a sample '
-    'name has no transmission run. verdict is empty, for a person to judge the '
-    'I(Q) of each run good, undecided or bad.',
+    'name has no transmission run.',
 )
 """A row per sample run and can run, paired by :func:`pair_by_sample`."""
 COMBINED = RowSource(
     combined,
-    fills=CombinedFills,
+    fills=IofQFills,
     notes=CombinedNotes,
-    reads={
-        'runs': SequenceRead,
-        'iofq': FromBatch(JudgedRead, chosen_by='verdict'),
-    },
-    description='For a batch of loki-iofq-combined: per sequence of the runs in '
-    'a batch of I(Q), such as one of measured-runs, a row of the runs judged '
-    'good. A row is keyed by its runs, such as 60337-60339+60341, or by '
-    'the first and the last if the key is long, such as 60337...60535 (100 '
-    'runs, 1f0c9a). '
-    'The batch of the runs states the sequences. A run without a sequence, or '
-    'without a row in the batch of the runs, is in the sequence of its own run '
-    'number. The row is incomplete if its runs have different roles or sample '
-    'names, or if its sequence is a run that states another sequence. '
-    'transmission is empty if its runs have different transmission runs. '
-    'After a verdict changes, Add rows offers the new choice of runs; the '
-    'earlier rows keep their runs and results.',
+    reads={'runs': JudgedRunsRead},
+    description='For a batch of loki-iofq: per sequence of the runs of role '
+    'sample or background in the batch of the runs, a row of the runs whose '
+    'verdict is good, with their transmission run as measured-runs pairs it. A '
+    'row is keyed by its runs, such as 60337-60339+60341, or by the first and '
+    'the last if the key is long, such as 60337...60535 (100 runs, 1f0c9a). A '
+    'run without a sequence is in the sequence of its own run number. The row '
+    'is incomplete if its runs have different roles or sample names, or if its '
+    'sequence is a run that states another sequence. After a verdict changes, Add '
+    'rows offers the new choice of runs; the earlier rows keep their runs and '
+    'results.',
 )
 """A row of the good runs of a sequence, made by :func:`combined`."""
 SUBTRACTED = RowSource(
@@ -465,16 +452,15 @@ SUBTRACTED = RowSource(
     notes=SubtractedNotes,
     reads={'runs': CansRead, 'iofq': IofQRead},
     description='For a batch of loki-subtract: a row per row of role sample '
-    'whose I(Q) is done in a batch of loki-iofq or loki-iofq-combined, such as '
-    'one of measured-runs or combined, keyed as there, with its name. sample '
-    'is that I(Q). The runs of the sequence of the row state its can in the '
-    'column can of the batch of the runs; a run without a sequence is one of '
-    'its own. background is the I(Q) of the row of the can in a batch of I(Q) '
-    'per run, and of the one row of the sequence of the can '
-    'in a batch of combined I(Q); can is the key of that row. The row is '
-    'incomplete if there is no such row or several, until it is done, if no '
-    'can is stated or several are, and if the can is in the sequence of the '
-    'sample.',
+    'whose I(Q) is done in a batch of loki-iofq, such as one of measured-runs '
+    'or combined, keyed as there, with its name. sample is that I(Q). The runs '
+    'of the sequence of the row state its can in the column can of the batch of '
+    'the runs; a run without a sequence is one of its own. background is the '
+    'I(Q) of the row of the can in a batch whose rows state no sequence, such '
+    'as one of measured-runs, and of the one row of the sequence of the can in '
+    'a batch of combined; can is the key of that row. The row is incomplete if '
+    'there is no such row or several, until it is done, if no can is stated or '
+    'several are, and if the can is in the sequence of the sample.',
 )
 """A row per sample done in a batch of I(Q), made by :func:`subtracted`."""
 SOURCES = {
@@ -484,7 +470,7 @@ SOURCES = {
     'subtracted': SUBTRACTED,
 }
 """The sources of LoKI's batches, by name."""
-STAGED = frozenset({IOFQ.name, COMBINED_IOFQ.name})
+STAGED = frozenset({IOFQ.name})
 """
 The specs whose batches run through one stage, so that what does not depend on the
 run, such as the monitors of the empty beam, is computed once.

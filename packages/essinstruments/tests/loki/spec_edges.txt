@@ -1,6 +1,3 @@
-loki-beam-centre/v3:centre -> loki-iofq-combined/v1:beam_centre
-loki-beam-centre/v3:centre -> loki-iofq/v6:beam_centre
-loki-iofq-combined/v1:iofq -> loki-subtract/v2:background
-loki-iofq-combined/v1:iofq -> loki-subtract/v2:sample
-loki-iofq/v6:iofq -> loki-subtract/v2:background
-loki-iofq/v6:iofq -> loki-subtract/v2:sample
+loki-beam-centre/v3:centre -> loki-iofq/v7:beam_centre
+loki-iofq/v7:iofq -> loki-subtract/v2:background
+loki-iofq/v7:iofq -> loki-subtract/v2:sample

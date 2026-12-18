@@ -14,7 +14,7 @@ from ess.sans.types import Measurement, SampleRun
 
 from ess.apps.writers import DatasetMetadata, Writer
 
-from .specs import COMBINED_IOFQ, IOFQ, SUBTRACT
+from .specs import IOFQ, SUBTRACT
 
 
 def _nxcansas(
@@ -43,4 +43,4 @@ NXCANSAS = Writer(
     write=_nxcansas,
 )
 
-WRITERS = {spec.name: [NXCANSAS] for spec in (IOFQ, COMBINED_IOFQ, SUBTRACT)}
+WRITERS = {spec.name: [NXCANSAS] for spec in (IOFQ, SUBTRACT)}
