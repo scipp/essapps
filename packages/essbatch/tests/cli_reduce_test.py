@@ -268,6 +268,37 @@ def test_a_table_given_to_the_command_takes_the_place_of_an_edit_of_an_app(
         assert batch.table().loc['row-1', 'sample'] == 'run:2'
 
 
+def test_a_table_given_without_a_template_keeps_the_settings_of_the_batch(
+    command: list[str], reduced_once: Path
+) -> None:
+    runs = write_rows(reduced_once, ['1', '3'])
+
+    assert main([*command, 'reduce', str(runs), '-l', 'x']) == 0
+
+    with app(reduced_once) as batch:
+        assert batch.table().loc['row-1', 'sample'] == 'run:3'
+        assert batch.settings['offset'] == {'value': 0.5}
+
+
+@pytest.mark.parametrize(
+    'names', [['runs.txt'], ['t.yaml', 'runs.txt'], ['t.yaml', 'u.yaml']]
+)
+def test_main_refuses_a_file_that_is_not_one_template_and_one_table(
+    command: list[str],
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    names: list[str],
+) -> None:
+    for name in names:
+        (folder / name).write_text('')
+
+    with pytest.raises(SystemExit) as exit_:
+        main([*command, 'reduce', *(str(folder / n) for n in names), '-l', 'x'])
+
+    assert exit_.value.code == 2
+    assert 'a TEMPLATE is a file of .yaml' in capsys.readouterr().err
+
+
 def test_a_value_of_the_template_at_a_column_is_that_of_each_empty_cell(
     command: list[str], folder: Path
 ) -> None:

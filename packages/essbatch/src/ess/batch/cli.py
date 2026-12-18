@@ -119,6 +119,7 @@ A first session, in this order. Each command has its own --help:
                                   # from the row KEY on (or --last KEY, or all), and
                                   # reduce them; --later: none now; it does not follow
     $B reduce t.yaml runs.csv -l water   # or of a table file of your own
+    $B reduce runs.csv -l water   # a new table file for water, with its settings
     $B batches                    # the batches, with how many rows are reduced
     $B show -l water              # the batch table of water, with each row's status
     $B reduce -l water --remaining       # reduce the rows that are not done
@@ -798,7 +799,8 @@ def _reduce(given: _Context) -> pd.DataFrame:
     """
     args, client = given.args, given.client
     label = args.label
-    template = None if args.template is None else load_template(args.template)
+    template_file, table_file = _template_and_table(args)
+    template = None if template_file is None else load_template(template_file)
     manager = given.manager
     batch = manager.batch(label) if label in manager.headers() else None
     if batch is not None and args.source is not None:
@@ -809,8 +811,8 @@ def _reduce(given: _Context) -> pd.DataFrame:
         raise ValueError(f'{label}: no batch has the label, so give a template')
     else:
         spec = manager.spec_named(template.spec.name)
-    if args.table is not None:
-        rows = read_table(args.table, spec.params, plain_outputs(spec))
+    if table_file is not None:
+        rows = read_table(table_file, spec.params, plain_outputs(spec))
     elif batch is not None:
         rows = batch.table()
     elif args.source is None:
@@ -827,7 +829,7 @@ def _reduce(given: _Context) -> pd.DataFrame:
         try:
             settings = checked_settings(spec, template)
         except ValueError as error:
-            given = [str(args.template)] if args.template else []
+            given = [str(template_file)] if template_file else []
             given += ['--set'] if args.set else []
             raise ValueError(f'{" and ".join(given)}: {error}') from None
     made = batch is None
@@ -1503,14 +1505,17 @@ def _clear_check(args: argparse.Namespace) -> str | None:
     return None
 
 
+_TEMPLATE_SUFFIXES = ('.yaml', '.yml', '.json')
+
+
 def _reduce_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         'template',
         metavar='TEMPLATE',
         type=_existing,
         nargs='?',
-        help='a template, YAML (see the command template); without it, the '
-        'settings of the batch',
+        help='a template, YAML (see the command template), of '
+        f'{", ".join(_TEMPLATE_SUFFIXES)}; without it, the settings of the batch',
     )
     command.add_argument(
         'table',
@@ -1519,7 +1524,8 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         nargs='?',
         help=f'the batch table: a table file of {", ".join(SUFFIXES)} with a '
         'column key and a column per parameter that differs between rows; '
-        'without it, that of the batch',
+        'without it, that of the batch. Given alone, it is told from TEMPLATE '
+        'by its suffix',
     )
     _label(command, required=True, help='the label of the batch')
     command.add_argument(
@@ -1564,6 +1570,25 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         'of TEMPLATE, else of the settings of the batch; repeatable',
     )
     _print_record_argument(command)
+
+
+def _template_and_table(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
+    """
+    The files TEMPLATE and TABLE of reduce, told apart by suffix, so that a
+    table given alone is not taken for the template.
+    """
+    given = [f for f in (args.template, args.table) if f is not None]
+    templates = [f for f in given if f.suffix in _TEMPLATE_SUFFIXES]
+    tables = [f for f in given if f.suffix in SUFFIXES]
+    kinds = (
+        f'a TEMPLATE is a file of {", ".join(_TEMPLATE_SUFFIXES)}, '
+        f'a TABLE of {", ".join(SUFFIXES)}'
+    )
+    if other := [str(f) for f in given if f not in templates and f not in tables]:
+        raise _UsageError(f'{", ".join(other)}: {kinds}')
+    if len(templates) > 1 or len(tables) > 1:
+        raise _UsageError(f'{" and ".join(map(str, given))}: {kinds}; give one each')
+    return next(iter(templates), None), next(iter(tables), None)
 
 
 def _setting(text: str) -> tuple[str, Any]:
@@ -1732,7 +1757,11 @@ def _one_of(first: str, second: str) -> Callable[[argparse.Namespace], str | Non
 def _reduce_check(args: argparse.Namespace) -> str | None:
     if args.settings_changed and not args.remaining:
         return '--settings-changed needs --remaining'
-    if args.table is not None and args.source:
+    try:
+        _, table = _template_and_table(args)
+    except _UsageError as error:
+        return str(error)
+    if table is not None and args.source:
         return 'give a table file or --source, not both'
     if args.source is None and (args.first or args.last or args.later):
         return '--first, --last and --later pick rows of --source'

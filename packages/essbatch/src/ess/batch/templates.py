@@ -44,7 +44,10 @@ def load_template(path: Path) -> Template:
         # ``params:`` with nothing under it, as in a template to fill in whose
         # every parameter is still commented out.
         data = {k: v for k, v in data.items() if k != 'params'}
-    return template_of(data)
+    try:
+        return template_of(data)
+    except ValueError as error:
+        raise ValueError(f'{path}: {error}') from None
 
 
 def checked_settings(
