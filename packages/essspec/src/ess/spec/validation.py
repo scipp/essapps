@@ -11,6 +11,10 @@ Validation of a request's parameters, one at a time, in two phases.
   data of each reference to an output. :func:`validated` validates a
   parameter by the params model from what the record stores.
 
+:func:`check_request_value` is the request phase without the files resolved
+or the references checked: what the spec rejects in the value itself, such as
+a setting stored before its files exist.
+
 A spec checks its defaults with the same two functions. An error is a
 :class:`~ess.spec.refs.ParamsError` that states the position of each problem
 in the params, such as ``reduction.bins`` or ``runs[1]``.
@@ -127,6 +131,28 @@ def validate_request_value(
         if isinstance(ref, OutputRef)
     ]
     return stored, reads
+
+
+def check_request_value(
+    model: type[BaseModel], name: str, value: Any, table: bool = False
+) -> None:
+    """
+    Validate a parameter as :func:`validate_request_value` does, without
+    resolving its files or checking its references to outputs.
+
+    So it rejects only what the spec rejects in the value itself: its type,
+    bounds and lengths, and the validators of a field or of a group that holds
+    no file field and no ``Referenced[...]``. A file that is not known, or a
+    record that does not exist, passes. ``model``, ``name``, ``value`` and
+    ``table`` are as for :func:`validate_request_value`.
+
+    Raises
+    ------
+    ess.spec.refs.ParamsError
+        At the position of each problem.
+    """
+    one = request_types.single_field_request_model(model, name, table)
+    _validate_located(one, name, _paths_as_files(_ANY.dump_python(value)), {})
 
 
 def _paths_as_files(value: Any) -> Any:

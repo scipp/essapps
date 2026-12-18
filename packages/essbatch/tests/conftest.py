@@ -288,7 +288,6 @@ MODULE = (
     + '''
 import os
 import signal
-from typing import Annotated
 
 from dataclasses import replace
 
@@ -296,7 +295,7 @@ import pandas as pd
 from ess.batch import App, FilesTable, RowSource
 from ess.apps.testing import StagedFunction, read_file
 from ess.spec import RunFile, WorkflowSpec, function_binding
-from pydantic import AfterValidator, BaseModel
+from pydantic import BaseModel, model_validator
 from ess.spec import Referenced
 
 
@@ -382,15 +381,22 @@ def _shift(params: ShiftParams) -> Outputs:
 LOCKED = []  # folders that validating cli-lock makes read-only
 
 
-def _lock(value: str) -> str:
-    for path in LOCKED:
-        path.chmod(0o500)
-    raise ValueError('locked')
+class Lock(BaseModel):
+    # A group that holds a file: its validator runs only when a row is
+    # checked, with the file's path, so the settings are stored.
+    run: RunFile
+    word: str
+
+    @model_validator(mode='after')
+    def _lock(self) -> 'Lock':
+        for path in LOCKED:
+            path.chmod(0o500)
+        raise ValueError('locked')
 
 
 class LockParams(BaseModel):
     sample: RunFile
-    lock: Annotated[str, AfterValidator(_lock)]
+    lock: Lock
 
 
 LOCK = WorkflowSpec(

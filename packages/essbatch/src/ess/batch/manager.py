@@ -25,7 +25,7 @@ from typing import Any
 import pandas as pd
 
 from ess.apps.client import Client
-from ess.apps.errors import error_text
+from ess.apps.errors import SubmitError, error_text
 from ess.apps.records import Record, Status
 from ess.spec import WorkflowSpec
 
@@ -113,7 +113,8 @@ class BatchManager:
         Make a batch, write it to the definitions, and return its ``Batch``.
 
         Nothing is written if a check fails. If the definitions reject a
-        write, the entries written are deleted.
+        write, or the batch refuses the settings, the entries written are
+        deleted.
 
         Parameters
         ----------
@@ -139,6 +140,8 @@ class BatchManager:
         ------
         ValueError
             As :meth:`check` and :meth:`~.reduction.Batch.set_table` raise.
+        SubmitError
+            If the batch refuses the settings (:attr:`~.reduction.Batch.settings`).
         """
         self.check(spec, title=title, label=label)
         if label is None:
@@ -163,7 +166,7 @@ class BatchManager:
             batch.settings = batch.settable(settings)
             HEADER.save(self.definitions, label, header)
             written.insert(0, HEADER.key(label))
-        except DefinitionWriteError:
+        except (DefinitionWriteError, SubmitError):
             with suppress(DefinitionWriteError):  # the first error is what to say
                 for key in written:
                     self.definitions.delete(key)

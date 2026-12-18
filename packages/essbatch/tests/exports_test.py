@@ -34,6 +34,7 @@ from scitacean.testing.client import FakeClient
 from scitacean.testing.transfer import FakeFileTransfer, FakeUploadConnection
 
 from ess.apps import Client, Listing, Workspace
+from ess.apps.errors import SubmitError
 from ess.apps.fields import Fields
 from ess.apps.folder import FolderStore
 from ess.apps.log import Log
@@ -436,10 +437,8 @@ def test_a_format_whose_writer_is_gone_names_it(world: World) -> None:
 def test_a_dataset_name_with_another_placeholder_or_none_is_refused(
     world: World, name: str, message: str
 ) -> None:
-    batch = world.export('files', settings={'dataset_name': name})
-
     with pytest.raises(ValueError, match=message):
-        batch.reduce(['1'])
+        world.export('files', settings={'dataset_name': name})
 
 
 def test_removing_a_files_export_batch_removes_its_folders_and_nothing_else(
@@ -566,6 +565,24 @@ def test_a_pi_the_catalogue_cannot_name_is_none(
     assert principal_investigator(_catalogue(scicat)('p1'), 'p1') is None
 
 
+@pytest.mark.parametrize(
+    ('contact', 'missing'),
+    [
+        (Person(name='Ada Lovelace', email=''), 'contact_email'),
+        (Person(name='', email='ada@example.org'), 'owner'),
+    ],
+    ids=['no email', 'no name'],
+)
+def test_a_catalogue_export_of_a_pi_without_a_name_or_email_misses_it(
+    world: World, contact: Person, missing: str
+) -> None:
+    batch = create_export(world.intake, 'scaled', 'catalogue', contact=contact)
+
+    assert missing not in batch.settings
+    with pytest.raises(SubmitError, match=missing):
+        batch.reduce(['1'])
+
+
 def test_a_row_without_a_name_names_its_dataset_by_its_key(
     world: World, scicat: FakeClient
 ) -> None:
@@ -687,9 +704,17 @@ def test_a_row_exported_stays_exported_when_the_template_changes(
 def test_a_row_exported_stays_final_while_the_settings_are_rejected(
     world: World,
 ) -> None:
-    batch = world.export('catalogue')
-    world.run(batch)
-    batch.settings = {**batch.settings, 'owner': ''}
+    exported = world.export('catalogue')
+    world.run(exported)
+    # As settings.json written by hand may hold them: an assignment refuses them.
+    batch = Batch(
+        world.client,
+        exported.spec,
+        label=exported.label,
+        settings={**exported.settings, 'owner': ''},
+        table=exported.table(),
+        source_columns=exported.source_columns,
+    )
 
     states, problems = batch.shown()
 

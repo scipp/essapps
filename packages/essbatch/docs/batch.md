@@ -549,6 +549,7 @@ A table has no word for `None`: an empty cell has the value `None` only by the l
 
 ```python
 batch.settings = {'thickness': 2.0, 'q': {...}}  # one setting per parameter
+batch.settings = {'thickness': -1.0}              # SubmitError: the spec rejects it; nothing is stored
 batch.make_column('thickness')                    # rows may set their own; no cell is filled, the setting stays
 table = batch.table(); table.loc['60340', 'thickness'] = 1.5; batch.set_table(table)
 batch.cells(['60339', '60340'])                   # {'60339': {..., 'thickness': 2.0}, '60340': {..., 'thickness': 1.5}}

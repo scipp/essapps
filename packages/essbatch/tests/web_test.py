@@ -50,6 +50,7 @@ from pydantic import BaseModel, Field, create_model
 from ess.apps import Client, Record, local
 from ess.apps.folder import open_folder
 from ess.apps.plotting import Curve, Curves, Image, Images, Marker, Values, View
+from ess.apps.records import Template
 from ess.apps.testing import CountingClient, FakeFiles
 from ess.apps.writers import SCIPP_HDF5
 from ess.spec import (
@@ -725,13 +726,15 @@ def test_a_refusal_of_a_cell_stays_when_other_settings_are_applied(
 
 
 def test_a_refusal_of_a_setting_goes_when_settings_are_applied(
-    http: TestClient,
+    http: TestClient, batch: Batch
 ) -> None:
-    bins(http, 0)
+    toys.refuse_at_submit(batch)
     assert http.post('/api/reduce', json={'which': 'remaining'}).status_code == 422
     assert [r['request_key'] for r in state(http)['submit_errors']] == [None]
 
-    applied = bins(http, 3)
+    choose = {'path': ['offset'], 'op': 'choose', 'value': 'Given'}
+    http.post('/api/settings', json=choose)
+    applied = http.post('/api/settings/apply').json()
 
     assert applied['submit_errors'] == []
 
@@ -1200,40 +1203,80 @@ def test_apply_is_refused_while_the_form_misses_something(
     assert {r['status'] for r in shown['rows'][:2]} == {'done'}
 
 
-def test_a_setting_refused_is_marked_at_its_field_before_reducing(
-    http: TestClient, client: Client
+def test_apply_is_refused_for_a_setting_that_the_spec_rejects(
+    http: TestClient, client: Client, batch: Batch
 ) -> None:
     reduced(http, client)
+    draft(http, 0)
 
-    bins(http, 0)
+    applied = http.post('/api/settings/apply')
 
+    assert applied.status_code == 422
+    assert applied.json()['message'].startswith('Not applied: ')
+    assert 'greater than' in applied.json()['message']
     shown = state(http)
     (binning, *_) = shown['settings']
     assert binning['child']['children'][0]['path'] == BINS
     assert 'greater than' in binning['child']['children'][0]['problem']
+    assert shown['settings_unapplied'] is True
+    assert batch.settings == {}
+    assert statuses(http) == {'1': 'done', '2': 'done', '3': 'incomplete'}
+
+
+def test_a_stored_setting_that_the_spec_rejects_is_shown_and_refuses_apply(
+    client: Client,
+    definitions: DefinitionStore,
+    label: str,
+    sample: Measure,
+) -> None:
+    # As settings.json written by hand, or by an older version, may hold it.
+    sample(1, 'water')
+    stored = Template(
+        STAGED, params={'binning': {'bins': 0}}, blanks=['sample', 'transmission']
+    )
+    SETTINGS.save(definitions, label, stored)
+    manager = BatchManager(client, definitions=definitions, staged=toys.STAGED_NAMES)
+    http = opened(Pages(Intake(manager, sources=toys.SOURCES), views=VIEWS), label)
+
+    shown = state(http)
+    http.post('/api/settings', json={'path': ['thickness'], 'op': 'set', 'value': 2})
+    applied = http.post('/api/settings/apply')
+
     assert 'greater than' in shown['settings_problem']
-    assert statuses(http) == {'1': 'outdated', '2': 'outdated', '3': 'incomplete'}
-    assert http.post('/api/reduce', json={'which': 'remaining'}).status_code == 422
+    assert 'greater than' in form_problem(shown)
+    assert applied.status_code == 422
+    assert applied.json()['message'].startswith('Not applied: Binning')
+    assert 'greater than' in applied.json()['message']
+    assert form_problem(state(http)).count('greater than') == 1
+    assert manager.batch(label).settings == {'binning': {'bins': 0}}
 
 
-def test_a_refused_setting_is_marked_only_while_the_form_shows_it(
+def form_problem(shown: dict[str, Any]) -> str:
+    """The problem that the form marks at the number of bins."""
+    (binning, *_) = shown['settings']
+    return binning['child']['children'][0]['problem'] or ''
+
+
+def test_a_setting_refused_at_apply_is_marked_only_while_the_form_shows_it(
     http: TestClient,
 ) -> None:
-    bins(http, 0)
+    draft(http, 0)
+    http.post('/api/settings/apply')
 
     other = http.post(
         '/api/settings', json={'path': ['offset'], 'op': 'choose', 'value': 'Given'}
     ).json()
     edited = draft(http, 3)
+    again = draft(http, 0)
     discarded = http.post('/api/settings/discard').json()
 
     def problem(shown: dict[str, Any]) -> str | None:
         return shown['settings'][0]['child']['children'][0]['problem']
 
     assert 'greater than' in (problem(other) or '')
-    assert 'greater than' in (other['settings_problem'] or '')
-    assert (problem(edited), edited['settings_problem']) == (None, None)
-    assert 'greater than' in (problem(discarded) or '')
+    assert problem(edited) is None
+    assert 'greater than' in (problem(again) or '')
+    assert problem(discarded) is None
 
 
 def test_a_list_of_choices_is_a_box_per_choice_in_the_form_and_not_a_cell(
@@ -3551,7 +3594,8 @@ def test_a_row_that_arrives_in_a_new_batch_that_follows_takes_a_setting_ticked(
 def test_a_column_that_the_rows_fill_keeps_its_cells_over_a_setting_of_its_name(
     http: TestClient, manager: BatchManager, way: str, kept: bool
 ) -> None:
-    manager.create(STAGED.name, title='X', settings={'sample': 'run:1'}, label='x')
+    settings = {'sample': FileRef(file='run:1')}
+    manager.create(STAGED.name, title='X', settings=settings, label='x')
 
     if way == 'source':
         sent = new_batch(

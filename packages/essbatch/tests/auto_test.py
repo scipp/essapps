@@ -51,6 +51,7 @@ from .toys import (
     edit,
     from_pairs,
     pair,
+    refuse_at_submit,
     rows,
     step_on,
     unreachable,
@@ -475,10 +476,10 @@ def test_refused_settings_refuse_every_ready_row_without_a_result_until_they_cha
     sample(3, 'dmso', partner=False)
     sample(4, 'd2o')
 
-    loop.batch.settings = {'binning': {'bins': 0}}
+    refuse_at_submit(loop.batch)
     assert loop.step() == {}
     assert loop.submit_errors == dict.fromkeys(
-        ['2', '4'], 'binning.bins: Input should be greater than or equal to 1'
+        ['2', '4'], f'offset: unknown record or accumulator {"0" * 32}'
     )
 
     loop.batch.settings = SETTINGS

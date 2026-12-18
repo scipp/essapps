@@ -27,6 +27,7 @@ from ess.batch.definition import (
 )
 
 from ess.apps import Client, Request, Stage, Workspace, file
+from ess.apps.errors import SubmitError
 from ess.apps.testing import FakeFiles, FakeStore, StagedFunction
 from ess.spec import function_binding
 
@@ -493,6 +494,34 @@ def test_a_batch_whose_header_is_refused_is_not_made(
     assert refusing.labels() == []
     refusing.part = None
     assert manager.create('plain', title='Morning', label='c').label == 'c'
+
+
+def test_a_batch_whose_settings_the_spec_rejects_is_not_made(
+    manager: BatchManager, client: Client, refusing: Refusing, sample: Measure
+) -> None:
+    sample(1, 'water')
+    bad = {'binning': {'bins': 0}}
+
+    with pytest.raises(SubmitError, match='greater than or equal to 1'):
+        manager.create('plain', title='Morning', table=rows(client), settings=bad)
+    assert manager.headers() == {}
+    assert refusing.labels() == []
+
+
+def test_a_batch_whose_settings_are_rejected_and_whose_table_is_kept_says_why(
+    manager: BatchManager, client: Client, refusing: Refusing, sample: Measure
+) -> None:
+    sample(1, 'water')
+    refusing.kept = 'table'
+    bad = {'binning': {'bins': 0}}
+
+    # The rejection of the settings is what to say, not that of the cleanup.
+    with pytest.raises(SubmitError, match='greater than or equal to 1'):
+        manager.create(
+            'plain', title='Morning', table=rows(client), settings=bad, label='b'
+        )
+    assert manager.headers() == {}
+    assert refusing.labels() == ['b']  # the table, without a header
 
 
 def test_the_header_of_a_batch_is_written_after_its_tables(

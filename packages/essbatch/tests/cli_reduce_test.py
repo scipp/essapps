@@ -953,8 +953,9 @@ def test_set_without_a_template_changes_a_setting_of_the_batch_and_reduces_again
     [
         ('nothing=1', '--set nothing: cli-toy has no such parameter'),
         ('offset=nope', "--set: offset: 'nope' names no output"),
+        ('offset={value: nope}', 'offset.value: Input should be a valid number'),
     ],
-    ids=['unknown-name', 'invalid-value'],
+    ids=['unknown-name', 'invalid-value', 'value-the-spec-rejects'],
 )
 def test_set_of_an_unknown_parameter_or_an_invalid_value_is_refused_changing_nothing(
     command: list[str],
@@ -1053,7 +1054,10 @@ def test_a_reduce_whose_new_batch_cannot_be_removed_says_why_it_was_refused(
     command: list[str], folder: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     template = folder / 'lock.yaml'
-    template.write_text('spec: {name: cli-lock, version: 1}\nparams: {lock: x}\n')
+    template.write_text(
+        'spec: {name: cli-lock, version: 1}\n'
+        "params: {lock: {run: {'@ref': file, file: 'run:1001'}, word: x}}\n"
+    )
     labels = folder / 'definitions' / 'labels'
     import_module('cli_toys_batch_files').LOCKED.append(labels / 'a')
     reduce = ['reduce', str(template), '--source', 'pairs', '-l', 'a']

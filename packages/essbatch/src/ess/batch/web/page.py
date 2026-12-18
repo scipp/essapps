@@ -474,10 +474,13 @@ class Page:
         applied = self.draft.at_applied(e for e in unusable if e.loc not in asked)
         problem = view.settings_problem([*missing, *applied], self.draft.unfit, titles)
         unapplied = self.draft.unapplied()
-        marks = self.draft.at_applied(
-            e
-            for e in (*unusable, *self._submit_errors)
-            if not e.request_key and e.loc not in asked
+        marks = (
+            self.draft.at_applied(
+                e
+                for e in (*unusable, *self._submit_errors)
+                if not e.request_key and e.loc not in asked
+            )
+            + self.draft.at_refused()
         )
         header = self.pages.intake.manager.headers()[self.label]
         listed = self.pages.batches().rows
@@ -1050,13 +1053,23 @@ class Page:
 
     @_action
     def apply_settings(self) -> str:
-        """Set the batch's settings to those of the form, unless one is missing."""
+        """
+        Set the batch's settings to those of the form, unless one is missing or
+        the batch refuses one. The form marks a refused setting at its field
+        while it holds the value refused.
+        """
         given, missing = self.draft.params_and_missing()
         if missing:
             raise Rejected(
                 f'Not applied: {view.field_errors_text(missing, self._titles)}.'
             )
-        self.batch.settings = given
+        try:
+            self.batch.settings = given
+        except SubmitError as error:
+            self.draft.refuse(given, error.errors)
+            raise Rejected(
+                f'Not applied: {view.field_errors_text(error.errors, self._titles)}.'
+            ) from None
         self._show_settings()
         # An error of a setting belonged to the settings replaced, and Follow
         # tries every row again with these at its next step.

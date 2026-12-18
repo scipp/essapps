@@ -37,7 +37,8 @@ from pydantic_core import to_json
 from ess.apps.client import Client, Stage
 from ess.apps.errors import FieldError, NotCleared, SubmitError
 from ess.apps.records import Record, SpecId, Status, Template
-from ess.spec import WorkflowSpec, field_types
+from ess.spec import WorkflowSpec, field_types, validation
+from ess.spec.refs import ParamsError
 
 from . import definition, state
 from .definition import DefinitionStore
@@ -347,7 +348,11 @@ class Batch:
 
         An assignment raises ``ValueError``, and changes nothing, for a value
         at :attr:`source_columns`: use :meth:`settable` for settings from
-        elsewhere.
+        elsewhere. It raises ``SubmitError``, and changes nothing, for a value
+        that the spec rejects, such as ``bins: 0`` where the spec takes at
+        least 1 (:func:`ess.spec.validation.check_request_value`). A file that
+        is not known yet, or a reference to a record that failed, is stored,
+        and is a problem only when :meth:`state` resolves it.
         """
         return MappingProxyType(copy.deepcopy(self._settings))
 
@@ -358,6 +363,7 @@ class Batch:
                 f'the source of the batch fills {", ".join(at)}: an empty cell '
                 'there makes the row incomplete, so it takes no setting'
             )
+        self._check_values(settings)
         settings = copy.deepcopy(dict(settings))
         self._save(settings)
         self._settings = settings
@@ -365,6 +371,27 @@ class Batch:
             self.spec, params=settings, blanks=self.parameter_columns
         )
         self._revision += 1
+
+    def _check_values(self, settings: Mapping[str, Any]) -> None:
+        """
+        Raise ``SubmitError``, naming every value of ``settings`` that the spec
+        rejects, if there is one.
+
+        A setting of a table (:attr:`~ess.spec.WorkflowSpec.tables`) holds the
+        whole table, so it is checked with the length limits, as a plain
+        request checks it. That its rows are distinct is checked at submit.
+        """
+        params, errors = self.spec.params, []
+        for name, value in settings.items():
+            if name not in params.model_fields:
+                errors.append(((name,), f'not a parameter of {self.spec.name}'))
+                continue
+            try:
+                validation.check_request_value(params, name, value)
+            except ParamsError as error:
+                errors.extend(error.errors)
+        if errors:
+            raise SubmitError.of(ParamsError(errors))
 
     def make_column(self, name: str) -> None:
         """
@@ -392,7 +419,9 @@ class Batch:
 
         Raises ``ValueError`` if ``name`` is not a column or is one of
         :attr:`source_columns`, if the table has no row ``key``, or if ``key``
-        is not given and the rows use different values. Raises
+        is not given and the rows use different values. Raises ``SubmitError``,
+        and changes nothing, if the spec rejects the value of the cell as a
+        setting (:attr:`settings`). Raises
         :class:`~.definition.DefinitionWriteError` if the definitions reject a
         write.
         """
