@@ -89,16 +89,15 @@ function countsOf(label) {
 const totalOf = (n) => Object.values(n ?? {}).reduce((sum, k) => sum + k, 0);
 
 // Where the rows of `batch` come from, as data: the name of its row source,
-// and the label and title of the batch of each read, both null for a removed
-// one, with the column that chooses the rows if it is read only for that.
+// and the label and title of the batch of each read, null for a removed one.
 // Null for a batch made without a row source.
 function readsOf(batch, batches) {
   if (!batch?.row_source) return null;
   return {
     source: batch.export ? EXPORTS[batch.export] : batch.row_source,
-    reads: Object.entries(batch.upstream).map(([name, label]) => {
+    reads: Object.values(batch.upstream).map((label) => {
       const read = batches.find((b) => b.label === label);
-      return {label: read ? label : null, title: read?.title ?? null, chosenBy: batch.chosen_by[name] ?? null};
+      return read ? {label, title: read.title} : null;
     }),
   };
 }

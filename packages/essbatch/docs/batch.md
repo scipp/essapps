@@ -132,11 +132,11 @@ runs.table()
 # ...
 # 60340  run:60340  sample        sample A  <NA>
 intake.rows_of('measured-runs', upstream={'runs': 'runs'})   # what the source makes now
-#        name      run        transmission
+#        name      run          transmission
 # key
-# 60337  water     run:60337  run:60305
+# 60337  water     [run:60337]  run:60305
 # ...
-# 60340  sample A  run:60340  run:60307
+# 60340  sample A  [run:60340]  run:60307
 batch = intake.create('loki-iofq', title='Afternoon', source='measured-runs',
                       upstream={'runs': 'runs'}, choose=Range(first='60339'),
                       label='afternoon', follow=True)
@@ -282,7 +282,7 @@ RUNS = RowSource(
 - The index is the key, as text. A number as key is rejected: write `str(run)`.
 - The columns are the fields of `fills` and `notes`. A column without a field is rejected.
 - A field of `fills` without a column is an empty column, so each row is incomplete.
-- A field of `notes` without a column is a note of the person, such as a verdict on a result. A batch made from the source has its column, empty in each row added, for a person to fill in, such as by choosing the verdict on the page. `intake.changed_rows` does not compare it, and a replace does not change it ([Follow](#follow)). A note column that the function returns is the source's, also where its cells are empty.
+- A field of `notes` without a column is a note of the person, such as a verdict on a run in the batch "Runs". A batch made from the source has its column, empty in each row added, for a person to fill in, such as by choosing the verdict on the page. `intake.changed_rows` does not compare it, and a replace does not change it ([Follow](#follow)). A note column that the function returns is the source's, also where its cells are empty.
 - Each column has the dtype of its field ([Cells and their dtypes](#cells-and-their-dtypes)). A cell of another type is rejected, not converted: write `str(can)` for a can that the metadata states as a number. A model whose field no column can hold is rejected when the `RowSource` is made.
 - `description` tells a person what a row is and how the source pairs the files, such as which transmission run a sample run gets when several fit. A person cannot read the code to check a pairing; `essbatch sources` prints it.
 
@@ -315,8 +315,8 @@ class RunsRead(BaseModel):
     role: str | None
     sample: str | None
 
-class MeasuredFills(BaseModel):
-    run: RunFile
+class IofQFills(BaseModel):
+    run: list[RunFile]
     transmission: TransmissionRunFile
 
 class MeasuredNotes(BaseModel):
@@ -333,17 +333,17 @@ def pair_by_sample(runs: pd.DataFrame) -> pd.DataFrame:
     transmission = dict(zip(transmissions['sample'], transmissions['run']))
     samples = runs[role == 'sample']
     return pd.DataFrame(
-        {'name': samples['sample'], 'run': samples['run'],
+        {'name': samples['sample'], 'run': samples['run'].map(lambda run: [run]),
          'transmission': samples['sample'].map(transmission)},   # empty if none is listed
         index=samples.index,
     )
-    #        name   run        transmission
+    #        name   run          transmission
     # key
-    # 60339  water  run:60339  run:60305
+    # 60339  water  [run:60339]  run:60305
 
 MEASURED_RUNS = RowSource(
     pair_by_sample,
-    fills=MeasuredFills,
+    fills=IofQFills,
     notes=MeasuredNotes,
     reads={'runs': RunsRead},
 )
@@ -363,8 +363,6 @@ A source that makes a row per row of the batch of the runs, such as `measured-ru
 A field typed `Referenced[T]`, with no union and no `| None`, reads an output of the batch: its cell refers to that output of the result of the row, such as `'r1.iofq'`.
 The cell is empty until the row has status `done`.
 A source that reads the results of other statuses wraps its model in `FromBatch`: `reads={'results': FromBatch(ResultsRead, statuses=('done', 'settings changed'))}`.
-A source that reads a batch only to choose rows states the column that chooses them: LoKI's `combined` combines the runs whose I(Q) a person judged good, and reads `'iofq': FromBatch(JudgedRead, chosen_by='verdict')`.
-The page then shows its rows as made from the batch of the runs, chosen by the verdict in "I(Q)".
 The source can read a batch of a spec that has exactly one whole output whose type fits each such field.
 A spec with no such output, or with several, cannot be read, and `intake.create` raises.
 If two outputs fit, give one of them a type of its own, as `loki-subtract` gives its output the type `SubtractedIofQ`.
