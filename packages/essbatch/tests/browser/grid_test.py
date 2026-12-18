@@ -649,6 +649,8 @@ def test_a_view_chosen_draws_one_row_with_a_curve_per_label_and_stays_at_a_reloa
 ) -> None:
     page.click('#reduce')
     client.wait(client.records())
+    # The plot shows a result before the row is done, and the legend then names the row.
+    page.wait_for_selector('.chip.st-done .n:text-is("3")')
     page.wait_for_selector('#plot .main-svg')
 
     choose_view(page, 'By label')
