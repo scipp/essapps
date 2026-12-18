@@ -228,7 +228,8 @@ def combined(runs: pd.DataFrame) -> pd.DataFrame:
     ``run`` is empty, so that the row is incomplete, if the runs of the row
     differ in ``name`` or ``role``, so that a sample is never combined with a
     can, or if the sequence is a run that states another sequence.
-    ``transmission`` is empty if the runs differ in it.
+    ``transmission`` is that of the sample name, so it is empty if the runs
+    differ in ``name``.
     """
     sequence = _sequences(runs)
     paired = pair_by_sample(runs)
@@ -236,8 +237,7 @@ def combined(runs: pd.DataFrame) -> pd.DataFrame:
     rows: dict[str, dict[str, object]] = {}
     for of, together in good.groupby(sequence[good.index], sort=False):
         agreed = {
-            name: together[name].nunique(dropna=False) == 1
-            for name in ('transmission', 'name', 'role')
+            name: together[name].nunique(dropna=False) == 1 for name in ('name', 'role')
         }
         first = together.iloc[0]
         chained = sequence.get(of, of) != of  # such as 3 -> 2 -> 1
@@ -246,6 +246,8 @@ def combined(runs: pd.DataFrame) -> pd.DataFrame:
             'run': [run for one in together['run'] for run in one]
             if one_sample
             else None,
+            # pair_by_sample finds the transmission run by the sample name.
+            'transmission': first['transmission'] if agreed['name'] else None,
             **{name: first[name] if same else None for name, same in agreed.items()},
             'sequence': of,
         }
@@ -439,8 +441,7 @@ COMBINED = RowSource(
     'the last if the key is long, such as 60337...60535 (100 runs, 1f0c9a). A '
     'run without a sequence is in the sequence of its own run number. The row '
     'is incomplete if its runs have different roles or sample names, or if its '
-    'sequence is a run that states another sequence. transmission is empty if '
-    'its runs have different transmission runs. After a verdict changes, Add '
+    'sequence is a run that states another sequence. After a verdict changes, Add '
     'rows offers the new choice of runs; the earlier rows keep their runs and '
     'results.',
 )
