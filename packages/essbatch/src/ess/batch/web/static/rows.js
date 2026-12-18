@@ -4,7 +4,7 @@ import {$, closeMenus, h, openMenu, query, redraw, toast} from './dom.js';
 import {Grid, cellColumns, statusClass, statusColumn, titled} from './tables.js';
 import {sourceTable} from './list.js';
 import {CHIPS, VERBING, count, exportMethodOf, remember, selectedRows, verbed, view} from './view.js';
-import {act, download, request} from './server.js';
+import {act, actOn, download, request} from './server.js';
 import {NOT_REMOVED, clearOutputs, confirmedUpload, reduceSettingsChanged, renderPane, replaceChanges, showTab} from './pane.js';
 
 let rows; // the Grid of the rows
@@ -126,6 +126,7 @@ function gridColumns(state) {
     tooltip: (event, cell) => cell.getValue(),
   };
   const notes = cellColumns(state.notes, {current: () => view.state.notes, say: showMessage});
+  const shown = cellColumns(state.shown, {current: () => view.state.shown, say: showMessage, at: 'shown'});
   const cells = cellColumns(state.columns, {
     current: () => view.state.columns,
     say: showMessage,
@@ -142,8 +143,11 @@ function gridColumns(state) {
     tooltip: (event, cell) => cell.getValue(),
   }));
   return {
-    columns: [named, ...notes, ...cells, statusColumn, ...outputs],
-    edits: Object.fromEntries([...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c])),
+    columns: [named, ...notes, ...shown, ...cells, statusColumn, ...outputs],
+    edits: Object.fromEntries([
+      ...[...state.notes, ...state.columns].map((c) => [`cells.${c.name}.value`, c]),
+      ...state.shown.map((c) => [`shown.${c.name}.value`, c]),
+    ]),
   };
 }
 
@@ -152,8 +156,8 @@ function gridColumns(state) {
 function showColumns(state) {
   // Options are not compared: an editor reads them when it opens (`current`).
   const shown = JSON.stringify(
-    [state.notes, state.columns, state.output_columns].map((columns) =>
-      columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source]),
+    [state.notes, state.shown, state.columns, state.output_columns].map((columns) =>
+      columns.map((c) => [c.name, c.title, c.description, c.editor?.type, c.default, c.default_full_text, c.from_source, c.home_title]),
     ),
   );
   if (shown === columnsShown) return;
@@ -171,6 +175,7 @@ function build(state) {
     ...gridColumns(state),
     placeholder: NO_ROWS,
     edit: async (key, column, value) => {
+      if (column.home) return editHome(key, column, value);
       const keys = await editedRows(key, column, value);
       return keys !== null && act('cells', {keys, column: column.name, value});
     },
@@ -209,6 +214,13 @@ function editedRows(key, column, value) {
   return new Promise((resolve) => {
     dialog.onclose = () => resolve({one: [key], all: [...selected], '': null}[dialog.returnValue]);
   });
+}
+
+// An edit of a column shown from a batch read writes the value to the row that
+// the cell links to there, for the row edited only.
+function editHome(key, column, value) {
+  const {home} = view.state.rows.find((row) => row.key === key).shown[column.name];
+  return actOn(column.home, 'cells', {keys: [home], column: column.home_column, value});
 }
 
 // Downloads the results of `rows` in `format` as a zip, after a confirmation

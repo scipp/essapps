@@ -1,7 +1,7 @@
 // Every request to the server: the order in which actions are sent, and
 // which answers are dropped. No element of the page.
 import {get, post, query, save} from './dom.js';
-import {view} from './view.js';
+import {batchUrl, view} from './view.js';
 
 // What app.js hands over once (see `connect`): `render` draws a state that
 // `refresh` fetched, `acted` draws the state that an action returned, and
@@ -61,6 +61,17 @@ function act(url, body = {}, say = showMessage) {
   return queued(() => perform(url, body, said, page, at));
 }
 
+// Posts an action to the batch `label`, whose page is not shown, after the
+// actions sent before, then fetches the state of the batch shown, which shows
+// what the action changed. Returns whether it was done.
+function actOn(label, url, body, say = showMessage) {
+  return queued(async () => {
+    const done = await request(url, {body, say, page: batchUrl(label)});
+    await refresh().catch(() => {});
+    return done !== null;
+  });
+}
+
 async function perform(url, body, say, page, at) {
   const state = await request(url, {body, say, page});
   if (at !== changes) return null;
@@ -116,4 +127,4 @@ function setPage(href) {
   here = href;
 }
 
-export {Offline, Unshown, connect, pageUrl, changeCount, changeBatch, setPage, queued, request, act, download, refresh};
+export {Offline, Unshown, connect, pageUrl, changeCount, changeBatch, setPage, queued, request, act, actOn, download, refresh};

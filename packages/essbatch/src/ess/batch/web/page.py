@@ -40,6 +40,7 @@ import functools
 import io
 import uuid
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -54,7 +55,7 @@ from ess.apps.records import Status
 from ess.apps.texts import PlainValue, column
 from ess.spec import WorkflowSpec
 
-from .. import frames, plots
+from .. import frames, lineage, plots
 from ..export import (
     by_writer,
     export_method,
@@ -71,6 +72,7 @@ from ..table import (
     NAME,
     as_request,
     cell_of,
+    cell_text,
     distinct_row_names,
     plain_outputs,
     plain_value,
@@ -81,7 +83,13 @@ from ..table import (
 from ..templates import checked_settings, load_template, settings_text
 from . import forms, view
 from .draft import Draft
-from .errors import Rejected, reject_on_error, reject_on_write_error, request_error_text
+from .errors import (
+    NotFound,
+    Rejected,
+    reject_on_error,
+    reject_on_write_error,
+    request_error_text,
+)
 from .models import (
     Cell,
     CellEdit,
@@ -95,6 +103,8 @@ from .models import (
     Reduce,
     Row,
     RowDetail,
+    ShownCell,
+    ShownColumn,
     SourceRows,
     State,
     Value,
@@ -122,6 +132,37 @@ _NO_TEXT = _Texts('', '')
 
 def _rows(n: int) -> str:
     return f'{n} row{"s" * (n != 1)}'
+
+
+def _shown_cell(
+    linked: Sequence[tuple[str, Any]], one: Callable[[str, Any], ShownCell]
+) -> ShownCell:
+    """
+    The cell of a column shown from the rows ``linked``, the key and the cell
+    of each (:class:`~ess.batch.lineage.ShownColumn`); ``one`` makes the cell
+    of a single row::
+
+        []                                       # empty
+        [('1', 'good')]                          # one('1', 'good')
+        [('1', 'good'), ('2', 'good')]           # good
+        [('1', 'good'), ('2', 'bad'), ('3', 'good')]   # good (2), bad (1)
+
+    The cell of several rows has the cell of each row as its full text.
+    """
+    if not linked:
+        return ShownCell()
+    if len(linked) == 1:
+        return one(*linked[0])
+    texts = [cell_text(cell) for _, cell in linked]
+    counted = Counter(texts)
+    if len(counted) == 1:
+        text = texts[0]
+    else:
+        text = ', '.join(f'{t or "empty"} ({n})' for t, n in counted.most_common())
+    full = '\n'.join(
+        f'{key}: {t or "empty"}' for (key, _), t in zip(linked, texts, strict=True)
+    )
+    return ShownCell(text=text, full_text=full)
 
 
 def _outputs_view(spec: WorkflowSpec[Any, Any]) -> View:
@@ -197,6 +238,9 @@ class Page:
         # The plain outputs of each completed record, read once, by record
         # ID: a record does not change once completed.
         self._outputs: dict[str, dict[str, PlainValue]] = {}
+        # The columns shown from batches read; a batch's source and the
+        # batches it reads do not change.
+        self._linked = lineage.linked_columns(pages.intake, label)
         self.revision = 1
         self.start = uuid.uuid4().hex[:8]
         # What :meth:`_live` returned at the last change of the revision.
@@ -285,7 +329,15 @@ class Page:
             pages.intake.manager.revision,
             pages.intake.following,
             pages.last_step.token(self.label),
+            *map(self._revision_of, {home for _, home in self._linked.values()}),
         )
+
+    def _revision_of(self, label: str) -> int | None:
+        """The revision of the batch ``label``, ``None`` if it cannot be loaded."""
+        try:
+            return self.pages.intake.manager.batch(label).revision
+        except (KeyError, ValueError):
+            return None
 
     def _new_revision(self) -> None:
         self.revision += 1
@@ -369,6 +421,7 @@ class Page:
             {c: cell_of(v) for c, v in batch.empty().items() if v is not None},
         )
         shown, shown_defaults = self._shown(given, defaults)
+        linked_columns, linked = self._linked_cells()
         rows = [
             self._row(
                 key,
@@ -382,6 +435,7 @@ class Page:
                 failures,
                 lambda label: batches.get(label, label),
                 {n: texts[key] for n, (_, texts) in outputs.items() if key in texts},
+                {n: cells.get(key, ShownCell()) for n, cells in linked.items()},
             )
             for key, cells in table.to_dict('index').items()
         ]
@@ -445,6 +499,7 @@ class Page:
                 )
                 for n, (title, _) in outputs.items()
             ],
+            shown=linked_columns,
             rows=rows,
             counts=view.counts(states),
             action=view.action(
@@ -570,6 +625,7 @@ class Page:
         failures: Mapping[str, str],
         title: Callable[[str], str],
         outputs: Mapping[str, str],
+        linked: Mapping[str, ShownCell],
     ) -> Row:
         titles = self._titles
         problems = view.problems(key, (*state.problems, *self._submit_errors), titles)
@@ -589,6 +645,7 @@ class Page:
             result=view.result(state),
             newer=frames.newer_text(state, title),
             outputs=dict(outputs),
+            shown=dict(linked),
             cells={
                 **{
                     c.name: self._note_cell(c.name, cells[c.name])
@@ -606,6 +663,60 @@ class Page:
                 },
             },
         )
+
+    def _linked_cells(
+        self,
+    ) -> tuple[list[ShownColumn], dict[str, dict[str, ShownCell]]]:
+        """
+        The columns shown from batches read
+        (:func:`~ess.batch.lineage.shown_columns`), and by column the cell of
+        each row that links to a row, by key.
+        """
+        titles = self.pages.titles()
+        found = lineage.shown_columns(self.pages.intake, self.label)
+        made = [self._linked_column(n, shown, titles) for n, shown in found.items()]
+        return [c for c, _ in made], {c.name: cells for c, cells in made}
+
+    def _linked_column(
+        self, name: str, shown: lineage.ShownColumn, titles: Mapping[str, str]
+    ) -> tuple[ShownColumn, dict[str, ShownCell]]:
+        """
+        The column ``name`` shown from the batch read ``shown.label``, with the
+        title, description and editor of its note there, and its cells by key.
+        """
+        try:
+            home: Page | None = self.pages.page(shown.label)
+        except (NotFound, Rejected):  # removed, or cannot be loaded
+            home = None
+        notes = {} if home is None else {c.name: c for c in home.notes()}
+        note = notes.get(shown.column)
+
+        def one(key: str, cell: Any) -> ShownCell:
+            if home is None or note is None or note.editor is None:
+                return ShownCell(text=cell_text(cell), full_text=cell_text(cell))
+            made = home.note_cell(shown.column, cell)
+            return ShownCell(**made.model_dump(), home=key)
+
+        column = ShownColumn(
+            name=name,
+            title=shown.column if note is None else note.title,
+            description=None if note is None else note.description,
+            editor=None if note is None else note.editor,
+            home=shown.label,
+            home_title=titles.get(shown.label, shown.label),
+            home_column=shown.column,
+        )
+        return column, {key: _shown_cell(rows, one) for key, rows in shown.rows.items()}
+
+    @_locked
+    def notes(self) -> list[Column]:
+        """The note columns, as :class:`~.models.State` ``notes`` holds them."""
+        return self._note_columns
+
+    @_locked
+    def note_cell(self, name: str, cell: Any) -> Cell:
+        """The cell of the note ``name`` that holds ``cell``."""
+        return self._note_cell(name, cell)
 
     def _note_cell(self, name: str, cell: Any) -> Cell:
         """The cell of the note ``name`` that holds ``cell``."""
