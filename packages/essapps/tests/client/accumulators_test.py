@@ -5,6 +5,7 @@
 """Accumulators: states, reads, release, drivers, several tables."""
 
 import gc
+import logging
 import re
 import threading
 from collections.abc import Callable, Mapping
@@ -671,6 +672,27 @@ def test_a_push_that_fails_to_add_stops_the_accumulator(
     assert before == toys.Amount(value=1.0)
 
 
+def test_a_failed_push_is_logged_with_its_traceback(
+    summed: Client,
+    summed_loads: list[Record],
+    summing: toys.Sum,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    total = toys.total_accumulator(summed)
+    total.push(parts=[summed_loads[0].ref('value')])
+    summed.output(total, 'value')
+    summing.failing = True
+    total.push(parts=[summed_loads[1].ref('value')])
+
+    with pytest.raises(NotReadable):
+        summed.output(total, 'value')
+
+    (logged,) = [r for r in caplog.records if r.exc_info]
+    assert logged.exc_info is not None
+    assert isinstance(logged.exc_info[1], ValueError)
+    assert f'accumulator {total.id}' in logged.getMessage()
+
+
 def test_an_accumulator_returns_at_once_and_stops_if_it_fails_to_open(
     files: FakeFiles,
 ) -> None:
@@ -689,12 +711,16 @@ def test_an_accumulator_returns_at_once_and_stops_if_it_fails_to_open(
 
 
 def test_a_stopped_driver_is_dropped_before_the_accumulator_is_released(
-    in_place: Client, loads: list[Record], subtracting: toys.Subtracting
+    in_place: Client,
+    loads: list[Record],
+    subtracting: toys.Subtracting,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = in_place
     sides = toys.sides_accumulator(client)
     sides.push(samples=[loads[0].ref('value')])
     client.output(sides)  # the first push is added
+    caplog.set_level(logging.CRITICAL)  # a captured traceback keeps the driver
     subtracting.refusing = True
     sides.push(samples=[loads[1].ref('value')])  # fails to add
 
