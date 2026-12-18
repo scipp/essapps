@@ -55,10 +55,10 @@ jobs:
       - name: Install the packages
         run: >-
           uv pip install
-          -e packages/essspec[test]
-          -e packages/essapps[test]
-          -e packages/essbatch[test]
-          -e packages/essinstruments[test]
+          -e 'packages/essspec[test]'
+          -e 'packages/essapps[test]'
+          -e 'packages/essbatch[test]'
+          -e 'packages/essinstruments[test]'
       - run: playwright install chromium
       - run: sh packages/essbatch/src/ess/batch/web/static/vendor.sh
       - run: pytest -n logical packages/essspec/tests
