@@ -1,0 +1,71 @@
+[workspace]
+name = "essapps"
+channels = ["conda-forge"]
+# Scipp requires macOS 14 or newer.
+platforms = [
+    "linux-64",
+    { platform = "osx-arm64", macos = "14.0" },
+]
+requires-pixi = ">=0.71.3"
+exclude-newer = "14d"
+# The conda packages here (Python, Graphviz) are not on PyPI, so pixi needs no
+# mapping between the two. Fetching it fails behind a firewall.
+conda-pypi-map = { conda-forge = false }
+
+[dependencies]
+python = "3.12.*"
+graphviz = "*"  # dot, which draws the workflow maps
+
+[pypi-exclude-newer]
+scipp = "0m"
+scippnexus = "0m"
+plopp = "0m"
+sciline = "0m"
+essreduce = "0m"
+esssans = "0m"
+
+# ==================== Parameterized tasks ====================
+
+[tasks.test]
+cmd = "pytest -n auto packages/{{ package }}/tests/"
+args = ["package"]
+
+# ==================== Package features ====================
+
+[feature.essspec.pypi-dependencies]
+essspec = { path = "packages/essspec", editable = true, extras = ["test"] }
+
+# essapps (depends on essspec)
+[feature.essapps.pypi-dependencies]
+essapps = { path = "packages/essapps", editable = true, extras = ["test"] }
+
+# essbatch (depends on essapps)
+[feature.essbatch.pypi-dependencies]
+essbatch = { path = "packages/essbatch", editable = true, extras = ["test"] }
+
+# essinstruments (depends on essbatch)
+[feature.essinstruments.pypi-dependencies]
+essinstruments = { path = "packages/essinstruments", editable = true, extras = ["test"] }
+
+# ==================== Lint feature ====================
+
+[feature.lint.pypi-dependencies]
+pre-commit = "*"
+
+[feature.lint.tasks]
+lint = "pre-commit run --all-files --show-diff-on-failure"
+
+# ==================== Environments ====================
+
+[environments]
+# Default: all packages with test extras
+default = { features = ["essspec", "essapps", "essbatch", "essinstruments"], solve-group = "default" }
+
+# Per-package test environments (include the features of the packages they depend on)
+essspec = { features = ["essspec"], solve-group = "default" }
+essapps = { features = ["essapps", "essspec"], solve-group = "default" }
+essbatch = { features = ["essbatch", "essapps", "essspec"], solve-group = "default" }
+essinstruments = { features = ["essinstruments", "essbatch", "essapps", "essspec"], solve-group = "default" }
+
+# Lint environment (standalone, no package deps)
+lint = { features = ["lint"], solve-group = "lint" }
