@@ -63,3 +63,20 @@ def test_an_edit_of_a_cell_shown_asks_whether_to_write_all_rows_checked(
 
     verdicts = intake.manager.batch('runs').table()['verdict']
     assert verdicts[['1', '2']].tolist() == ['bad', 'bad']
+
+
+def test_a_cell_shown_whose_value_is_no_longer_an_option_is_emptied_there(
+    browser: Any, intake: Intake
+) -> None:
+    runs = intake.manager.batch('runs')
+    table = runs.table()
+    table.loc['2', 'verdict'] = 'gone'
+    runs.set_table(table)
+    with chain_page(browser, Pages(intake, interval=0.2), 'pairs') as page:
+        row = page.locator('#rows .tabulator-row', has_text='sds')
+        shown = row.locator('.tabulator-cell[tabulator-field="shown.verdict.value"]')
+        shown.filter(has_text='gone').click()
+        page.click('.choices [role=option].clear')
+        shown.filter(has_text='—').wait_for()
+
+    assert intake.manager.batch('runs').table()['verdict'].isna()['2']

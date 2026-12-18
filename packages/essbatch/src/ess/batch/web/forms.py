@@ -342,20 +342,23 @@ def edited(fields: Fields) -> list[str]:
 def cell(field: Field, value: Any) -> Any:
     """
     Where the editor of a cell holding ``value`` starts: the label of the
-    option for a picker, ``None`` if empty.
+    option for a picker, ``value`` as text if it is none of the options,
+    ``None`` if empty.
     """
     inner, _ = _inner(field)
     if value is UNSET or value is None or not isinstance(inner, Input):
         return None
     if not inner.options:
         return value
-    return inner.label_of(value)
+    label = inner.label_of(value)
+    return str(value) if label is None else label
 
 
 def note_cell(field: Field, cell: Any) -> Any:
     """
     Where the editor of a note cell holding ``cell``, a cell of the batch
-    table, starts: the label of the option whose cell it is for a picker.
+    table, starts: the label of the option whose cell it is for a picker,
+    ``cell`` as text if it is no option's.
     """
     inner, _ = _inner(field)
     if cell is None or not isinstance(inner, Input):
@@ -364,7 +367,7 @@ def note_cell(field: Field, cell: Any) -> Any:
         return cell
     return next(
         (k for k, v in inner.options.items() if v is not UNSET and cell_of(v) == cell),
-        None,
+        str(cell),
     )
 
 

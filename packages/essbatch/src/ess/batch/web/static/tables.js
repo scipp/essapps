@@ -145,12 +145,12 @@ function cellEditor(column, options, say, at) {
       // An option clicked while nothing is typed is a choice, not an empty cell.
       if (picked !== undefined) return picked === held.value ? cancel() : success(picked);
       if (text === '') return held.value == null ? cancel() : success(null);
+      if (type === 'select' && value !== undefined) return value === held.value ? cancel() : success(value);
+      if (text === start) return cancel();
       if (type === 'select') {
-        if (value !== undefined) return value === held.value ? cancel() : success(value);
         say(`${column.title}: no option matches ${text}, so nothing was written.`);
         return cancel();
       }
-      if (text === start) return cancel();
       if (type === 'number' && !Number.isFinite(Number(text))) {
         say(`${column.title}: ${text} is not a number, so nothing was written.`);
         return cancel();
