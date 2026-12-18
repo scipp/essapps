@@ -6,6 +6,27 @@ The tests need Playwright, a Chromium, and the page's libraries (see
 ``static/vendor.sh``). Without one of them the tests skip (the fixture ``browser``
 checks), except where the environment variable ``CI`` is set (GitHub Actions sets it):
 there they fail, so that a broken install step cannot turn them off.
+
+The page draws what three kinds of request bring, each at its own time:
+
+- the state of the batch shown, every second;
+- the counts of the other batches, every two seconds: their numbers in the list of
+  batches and in the pills of the network, the placeholders and the unmet needs;
+- the answer of a request that the page sends after it drew a state, such as
+  ``api/row`` for the tab Row and ``api/plot`` for the curves.
+
+On a busy machine these arrive in any order, and a change made on the server is on
+the page only with the next of them. ``assert page.inner_text(...)`` reads once. So
+a test waits for each value it reads, with the value in the selector::
+
+    page.wait_for_selector('#tab-row .pill:text-is("settings changed")')
+
+A wait for another element covers the read only if the same draw brings both. A test
+that does not wait like this fails on some runs only.
+
+The server answers in its own thread and holds ``Pages.lock`` for each request. A test
+that adds rows to a batch while a page is open holds it too (``with pages.lock:``):
+a poll that reads the batch while its table is replaced answers with status 500.
 """
 
 import os
@@ -15,6 +36,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -204,12 +226,12 @@ def add_rows(page: Any, item: str) -> None:
     page.click(item)
 
 
-HOLD = """part => {
+HOLD = """end => {
   window.held = [];
   const fetched = window.fetch;
   window.fetch = async (url, init) => {
     const response = await fetched(url, init);
-    if (!String(url).includes(part)) return response;
+    if (!new URL(url, location.href).pathname.endsWith(end)) return response;
     const copy = new Response(await response.blob(), response);
     return new Promise((release) => window.held.push(() => release(copy)));
   };
@@ -222,9 +244,14 @@ RELEASE = """async i => {
 }"""
 
 
-def hold(page: Any, part: str) -> None:
-    """Keep the answers of the requests whose URL holds ``part`` until released."""
-    page.evaluate(HOLD, part)
+def hold(page: Any, end: str) -> None:
+    """
+    Keep the answers of the requests whose path ends with ``end`` until released.
+
+    ``'api/batch'`` holds no answer of ``api/batches/counts``, which the page
+    requests every two seconds.
+    """
+    page.evaluate(HOLD, end)
 
 
 def held(page: Any, n: int) -> None:
@@ -282,18 +309,29 @@ def reduce_rows(page: Any, url: str, client: Client, *keys: str) -> None:
     page.wait_for_selector(f'.chip.st-done .n:text-is("{len(keys)}")')
 
 
-def asked(page: Any, part: str, seconds: float) -> int:
-    """The number of requests whose URL holds ``part`` in the next ``seconds``."""
-    urls: list[str] = []
+STARTS = """part => {
+  window.starts = [];
+  const fetched = window.fetch;
+  window.fetch = (url, init) => {
+    if (String(url).includes(part)) window.starts.push(performance.now() / 1000);
+    return fetched(url, init);
+  };
+}"""
 
-    def heard(request: Any) -> None:
-        if part in request.url:
-            urls.append(request.url)
 
-    page.on('request', heard)
-    page.wait_for_timeout(seconds * 1000)
-    page.remove_listener('request', heard)
-    return len(urls)
+def gaps(page: Any, part: str, n: int) -> list[float]:
+    """
+    The seconds from each of the next requests whose URL holds ``part`` to the
+    one after it, ``n`` of them, by the clock of the page.
+
+    A timer of the page never fires early, however busy the machine is, so a
+    lower bound on a gap holds on any machine. A number of requests in a time
+    span of the test does not.
+    """
+    page.evaluate(STARTS, part)
+    page.wait_for_function(f'window.starts.length > {n}')
+    starts = page.evaluate('window.starts')[: n + 1]
+    return [later - sooner for sooner, later in pairwise(starts)]
 
 
 def make_second(intake: Intake, *, follow: bool = False) -> str:
@@ -378,11 +416,18 @@ def again_of(intake: Intake, before: str, label: str, title: str) -> None:
 
 @contextmanager
 def chain_page(browser: Any, pages: Pages, label: str) -> Iterator[Any]:
-    """The page of the batch ``label`` of ``pages``."""
+    """
+    The page of the batch ``label`` of ``pages``, with the counts of the other
+    batches drawn. ``pages`` needs a second batch.
+    """
     with serve(create_app(pages)) as root:
         page = watched(browser)
         page.goto(f'{root}batches/{label}/')
         page.wait_for_selector('#network .net-node.shown')
+        # The first count arrives after the first state. It adds the number of
+        # rows to the other pills, and the placeholders.
+        counted = '#network .net-node:not(.shown, .placeholder) .n'
+        page.wait_for_selector(counted, state='attached')
         yield page
         page.close()
     assert page.errors == []

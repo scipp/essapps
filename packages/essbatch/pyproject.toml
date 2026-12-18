@@ -73,6 +73,10 @@ filterwarnings = [
   "error",
   # Starlette 1.10's test client asks for httpx2 in place of httpx.
   "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+  # FastAPI ignores this warning itself, in a warnings.catch_warnings block, while
+  # it builds a route at the first request. The block does not hold if another
+  # thread leaves one of its own meanwhile: that restores the filters of pytest.
+  "ignore::pydantic.warnings.UnsupportedFieldAttributeWarning",
 ]
 
 [tool.mypy]

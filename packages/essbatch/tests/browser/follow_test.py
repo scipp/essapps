@@ -16,9 +16,9 @@ from ..toys import STAGED, Measure
 from .conftest import (
     PILLS,
     add_rows,
-    asked,
     cell,
     chain_page,
+    gaps,
     pill,
     pills,
     reduce_rows,
@@ -239,9 +239,10 @@ def test_the_row_tab_states_the_status_and_the_record_that_a_poll_brings(
     assert page.request.post(f'{url}api/settings', data=change).ok
     assert page.request.post(f'{url}api/settings/apply').ok
 
-    page.wait_for_selector('#tab-row .differs')
-    assert page.inner_text('#tab-row .row-head .pill') == 'settings changed'
-    assert page.inner_text('#tab-row .differs').endswith(' in Binning.')
+    # The tab takes the status from the state and the rest from api/row, so
+    # one can arrive before the other.
+    page.wait_for_selector('#tab-row .row-head .pill:text-is("settings changed")')
+    page.wait_for_selector('#tab-row .differs:has-text(" in Binning.")')
 
 
 def test_the_rows_are_counted_every_two_seconds_in_each_view(
@@ -253,12 +254,11 @@ def test_the_rows_are_counted_every_two_seconds_in_each_view(
 
     client.wait(batch.reduce(['1']))
 
-    page.wait_for_selector('#batches .pill.st-done:text-is("1 done")', timeout=5000)
+    page.wait_for_selector('#batches .pill.st-done:text-is("1 done")')
     rows_view(page)
-    # From one count on: a window that starts before a count can hold two.
-    with page.expect_request('**/api/batches/counts'):
-        pass
-    assert asked(page, '/api/batches/counts', seconds=2.5) == 1
+    between = gaps(page, '/api/batches/counts', 2)
+    assert all(gap >= 2 for gap in between)
+    assert min(between) < 3
 
 
 def test_a_count_that_fails_says_why_in_the_batches_view_and_shows_no_counts(
@@ -313,7 +313,8 @@ def test_a_count_that_fails_outside_the_batches_view_shows_no_message(
     refused = {'message': 'Cannot count.'}
     page.route('**/api/batches/counts', lambda r: r.fulfill(status=422, json=refused))
 
-    assert asked(page, '/api/batches/counts', seconds=2.5) >= 1
+    with page.expect_console_message(lambda said: said.text == 'Cannot count.'):
+        pass
 
     assert page.is_hidden('#message')
     page.unroute('**/api/batches/counts')

@@ -203,6 +203,7 @@ def test_the_panel_of_a_batch_and_of_a_placeholder_states_the_unmet_needs(
     unmet = '#network-panel .unmet li'
     to_batch(demo_page, 'Subtracted')
     expand(demo_page)
+    demo_page.wait_for_selector(unmet)  # with the counts, not with the state
     of_batch = demo_page.locator(unmet).all_inner_texts()
 
     pill(demo_page, '+ Subtract the can').click()
@@ -348,13 +349,14 @@ def test_a_person_saves_a_title_and_a_description(
 
 
 def test_a_title_typed_and_not_saved_stays_while_rows_arrive(
-    page: Any, batch: Batch, sample: Measure, client: Client
+    page: Any, pages: Pages, batch: Batch, sample: Measure, client: Client
 ) -> None:
     page.click('[data-tab=batch]')
     page.fill('#batch-title', 'Typed')
 
     sample(4, 'r4')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
 
     page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
     assert page.input_value('#batch-title') == 'Typed'

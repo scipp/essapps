@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 from ess.batch import Batch, BatchManager, Intake
+from ess.batch.web import Pages
 
 from ess.apps import Client
 from ess.apps.testing import FakeFiles
@@ -672,12 +673,13 @@ def test_the_legend_and_the_title_add_the_key_to_a_name_that_two_rows_have(
 
     toys.edit(batch, '2', name='water')
 
+    # The names of the curves are in the answer of api/plot and the names in the
+    # legend in the state, so one can arrive before the other.
     page.wait_for_function(f"{PLOT}?.data?.[1]?.name === 'water (2)'")
-    assert page.locator('#legend .name').all_inner_texts() == [
-        'water (1)',
-        'water (2)',
-        'oil',
-    ]
+    page.wait_for_function(
+        "[...document.querySelectorAll('#legend .name')].map((n) => n.textContent)"
+        ".join() === 'water (1),water (2),oil'"
+    )
     choose_view(page, 'By label')
     page.wait_for_selector('#plot-title:text-is("Total of oil")')
     name_of(page, 'water').first.click()
@@ -746,12 +748,13 @@ def test_a_curve_view_asks_no_plot_when_another_selected_row_becomes_active(
 
 
 def test_the_choice_of_the_view_keeps_the_focus_and_its_value_while_rows_arrive(
-    page: Any, batch: Batch, sample: Measure, client: Client
+    page: Any, pages: Pages, batch: Batch, sample: Measure, client: Client
 ) -> None:
     choose_view(page, 'By label')
 
     sample(4, 'r4')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
 
     page.wait_for_selector('#rows .tabulator-row:has-text("r4")')
     assert page.evaluate('document.activeElement.dataset.key') == 'By label'

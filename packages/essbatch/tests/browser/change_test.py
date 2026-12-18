@@ -20,10 +20,10 @@ from .conftest import (
     PILLS,
     SHOWN,
     add_rows,
-    asked,
     cell,
     chain_page,
     editor,
+    gaps,
     held,
     hold,
     make_second,
@@ -432,7 +432,12 @@ def test_the_focus_on_a_title_in_the_list_stays_when_a_batch_is_made_elsewhere(
 
 
 def test_the_list_states_the_title_and_the_counts_that_a_poll_brings(
-    page: Any, batch: Batch, sample: Measure, client: Client, manager: BatchManager
+    page: Any,
+    pages: Pages,
+    batch: Batch,
+    sample: Measure,
+    client: Client,
+    manager: BatchManager,
 ) -> None:
     page.click('[data-view=batches]')
     listed = page.locator('#batches tr[aria-current=page]')
@@ -440,7 +445,8 @@ def test_the_list_states_the_title_and_the_counts_that_a_poll_brings(
 
     manager.change('scan', title='Morning', description='Changed')
     sample(4, 'r4')
-    batch.set_table(toys.rows(client))
+    with pages.lock:
+        batch.set_table(toys.rows(client))
 
     listed.locator('.pill:text-is("4 ready")').wait_for()
     assert listed.locator('td.n').inner_text() == '4 rows'
@@ -493,7 +499,7 @@ def test_a_change_while_the_server_does_not_answer_says_so_and_shows_no_batch(
 def test_a_refused_header_of_the_batch_before_is_the_message_of_the_page(
     second: str, page: Any
 ) -> None:
-    hold(page, 'api/batch')  # also the list and its counts, which do not matter
+    hold(page, 'api/batch')
     page.click('[data-tab=batch]')
     page.fill('#batch-title', ' ')
     page.click('#batch-form [type=submit]')
@@ -517,7 +523,7 @@ def test_a_refused_table_of_the_batch_before_is_the_message_of_the_page(
 ) -> None:
     bad = tmp_path / 'bad.csv'
     bad.write_text('name,thickness\nwater,1\n')
-    hold(page, 'api/table?')
+    hold(page, 'api/table')
     page.set_input_files('#pick-table', bad)
     held(page, 1)
 
@@ -547,7 +553,8 @@ def test_one_poll_runs_after_changes_from_the_root_or_a_batch_not_shown(
     page.go_back()
     shows(page, 'Scan')
 
-    assert asked(page, '/api/state', seconds=3) <= 4
+    # With two polls, a state would be requested less than a second after another.
+    assert all(gap >= 1 for gap in gaps(page, '/api/state', 3))
     assert page.evaluate(KEPT)
     page.close()
     assert page.errors == []
