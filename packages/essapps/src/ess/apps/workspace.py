@@ -137,6 +137,7 @@ as its plain request.
 from __future__ import annotations
 
 import copy
+import functools
 import importlib.metadata
 import logging
 import threading
@@ -243,14 +244,20 @@ def _log_failure(error: Exception, what: str) -> None:
         logger.error(what, exc_info=error)
 
 
-def installed_software() -> list[str]:
-    """The installed Python distributions as ``name==version``, sorted."""
+@functools.cache
+def installed_software() -> tuple[str, ...]:
+    """
+    The installed Python distributions as ``name==version``, sorted.
+
+    Read at the first call in a process. A distribution upgraded later does not
+    change the modules that the process has imported.
+    """
     found = {
         d.name.lower(): d.version
         for d in importlib.metadata.distributions()
         if d.name  # a dist-info folder left without its metadata has none
     }
-    return [f'{name}=={version}' for name, version in sorted(found.items())]
+    return tuple(f'{name}=={version}' for name, version in sorted(found.items()))
 
 
 def _outputs_of(
