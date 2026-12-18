@@ -32,17 +32,13 @@ function latest(placed, recent) {
   return placed.reduce((best, batch) => (rank(batch) < rank(best) ? batch : best));
 }
 
-// The batches that `batch` reads, as {label, chosen}: `chosen` if it reads the
-// batch only to choose rows.
-const batchesRead = (batch) => Object.entries(batch?.upstream ?? {}).map(([name, label]) => ({label, chosen: name in batch.chosen_by}));
-
-// The labels of the chain of `shown`: the batches its rows are made from,
-// directly or through others; `shown`; then, downstream, the batch placed under the one
+// The labels of the chain of `shown`: the batches it reads, directly or
+// through others; `shown`; then, downstream, the batch placed under the one
 // before that was shown latest, until none is. An export batch is no step
 // downstream.
 function chainOf(shown, batches, recent) {
   const byLabel = new Map(batches.map((b) => [b.label, b]));
-  const reads = (label) => batchesRead(byLabel.get(label)).filter((r) => !r.chosen).map((r) => r.label);
+  const reads = (label) => Object.values(byLabel.get(label)?.upstream ?? {});
   const chain = new Set([shown]);
   for (const todo = reads(shown); todo.length; ) {
     const label = todo.pop();
@@ -71,8 +67,7 @@ function chainOf(shown, batches, recent) {
 //   nodes: {key, column, row, chain, batch | placeholder}, `column` counting
 //     only the columns that hold a node; in the order of reading, by row,
 //     then by column, which is the order of Tab
-//   edges: {from, to, chain, dashed, chosen} between the keys of two nodes;
-//     `chosen` if `to` reads `from` only to choose rows
+//   edges: {from, to, chain, dashed} between the keys of two nodes
 //   rows: the rows of the chain; columns: the workflows of each column; size
 // In each column the batches of the chain come first. The other batches start
 // below the rows of the chain, by workflow; each group is in list order. The
@@ -125,9 +120,9 @@ export function layout({batches, columns, exportColumn, placeholders, shown, rec
 
   const edges = [];
   for (const n of nodes) {
-    const reads = n.batch ? batchesRead(n.batch) : [{label: n.placeholder.after, chosen: false}];
-    for (const {label: from, chosen} of reads.filter((r) => byKey.has(r.label))) {
-      edges.push({from, to: n.key, chain: n.chain && byKey.get(from).chain && !chosen, dashed: !n.batch, chosen});
+    const reads = n.batch ? Object.values(n.batch.upstream) : [n.placeholder.after];
+    for (const from of reads.filter((l) => byKey.has(l))) {
+      edges.push({from, to: n.key, chain: n.chain && byKey.get(from).chain, dashed: !n.batch});
     }
   }
   nodes.sort((a, b) => a.row - b.row || a.column - b.column);
@@ -330,7 +325,7 @@ export function drawNetwork(box, net, {text, click, open}) {
   for (const here of Object.values(groups).toSorted((p, q) => p[0].chain - q[0].chain)) {
     const drawn = here.map((e) => {
       const hidden = (beyond(byKey.get(e.from)) || beyond(byKey.get(e.to))) && 'beyond';
-      return {d: pathOf(e.points), hidden, classes: [e.chain && 'chain', e.dashed && 'dashed', e.chosen && 'chosen', hidden]};
+      return {d: pathOf(e.points), hidden, classes: [e.chain && 'chain', e.dashed && 'dashed', hidden]};
     });
     lines.append(
       ...drawn.map(({d, hidden}) => s('path', {d, class: ['casing', hidden].filter(Boolean).join(' ')})),

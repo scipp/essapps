@@ -65,7 +65,6 @@ from ess.spec.scipp_types import ScalarVariable
 from . import toys
 from .toys import (
     CHAINED,
-    CHOOSING,
     FIND,
     FROM_RUNS,
     PLAIN,
@@ -2859,7 +2858,6 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
-            'chosen_by': {},
             'placed_under': None,
             'export': None,
         },
@@ -2873,7 +2871,6 @@ def test_the_batches_view_lists_every_batch_and_the_one_that_follows(
             'proposal': 'p1',
             'row_source': 'pairs',
             'upstream': {},
-            'chosen_by': {},
             'placed_under': None,
             'export': None,
         },
@@ -4126,57 +4123,6 @@ def test_a_poll_shows_a_new_batch_that_reads_the_batch_shown(
 
 
 # The header network
-
-
-@pytest.fixture
-def chosen(read_again: Pages) -> Pages:
-    """
-    ``read_again`` with Paired (``paired``) of Runs, and Picked (``picked``), whose rows
-    are those of Runs that Paired chooses. Their workflows have one column.
-    """
-    intake = Intake(read_again.intake.manager, sources=CHOOSING)
-    intake.create(
-        STAGED.name,
-        title='Paired',
-        source='paired',
-        upstream={'runs': 'runs'},
-        label='paired',
-    )
-    intake.create(
-        PLAIN.name,
-        title='Picked',
-        source='picked',
-        upstream={'runs': 'runs', 'by': 'paired'},
-        label='picked',
-    )
-    return Pages(intake)
-
-
-def test_a_batch_read_only_to_choose_rows_places_no_batch_and_moves_no_column(
-    chosen: Pages,
-) -> None:
-    listed = chosen.batches().rows
-    (picked,) = [b for b in listed if b.label == 'picked']
-
-    assert picked.upstream == {'runs': 'runs', 'by': 'paired'}
-    assert picked.chosen_by == {'by': 'sample'}
-    assert picked.placed_under == 'runs'
-    columns = chosen.network(listed).columns
-    mapped = workspace_map(chosen.intake).nodes
-    assert columns[FIND.name] < columns[STAGED.name] == columns[PLAIN.name]
-    assert columns.items() >= {n.name: n.column for n in mapped}.items()
-
-
-def test_no_placeholder_comes_after_a_batch_read_only_to_choose_rows(
-    chosen: Pages,
-) -> None:
-    # Without again, which reads any batch that picked can choose by.
-    sources = {name: CHOOSING[name] for name in ('runs', 'paired', 'picked')}
-    pages = Pages(Intake(chosen.intake.manager, sources=sources))
-
-    offered = pages.counts().placeholders
-
-    assert [p for p in offered if p.after == 'paired'] == []
 
 
 def test_the_network_has_the_columns_of_the_map_with_specs_without_batches(

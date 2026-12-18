@@ -46,25 +46,19 @@ function showBatches(listed) {
 
 // Where the rows of a batch come from, `from` as `readsOf` returns it, as
 // nodes: the name of its row source and a link to each batch read, or with
-// `linked` false its title: "combined of Runs, chosen by verdict in I(Q)".
-// None for a batch made without a row source.
+// `linked` false its title. None for a batch made without a row source.
 function rowsFrom(from, linked = true) {
   if (!from) return [];
-  const titled = (upstream) => {
-    if (!upstream.label) return 'a removed batch';
+  const read = from.reads.map((upstream) => {
+    if (!upstream) return 'a removed batch';
     if (!linked) return upstream.title;
     const open = (event) => {
       event.stopPropagation(); // a click on the row would show the batch of the row
       onChoose(() => choose(upstream.label))(event);
     };
     return h('a', {href: batchUrl(upstream.label), 'data-key': upstream.label, text: upstream.title, onclick: open});
-  };
-  const [made, chosen] = [from.reads.filter((r) => !r.chosenBy), from.reads.filter((r) => r.chosenBy)];
-  return [
-    from.source,
-    ...made.flatMap((r, i) => [i ? ' and ' : ' of ', titled(r)]),
-    ...chosen.flatMap((r) => [`, chosen by ${r.chosenBy} in `, titled(r)]),
-  ];
+  });
+  return [from.source, ...read.flatMap((table, i) => [i ? ' and ' : ' of ', table])];
 }
 
 // The list of batches, with their counts or why a count failed.

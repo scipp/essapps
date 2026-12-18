@@ -271,8 +271,7 @@ column[w] = max(column[p] + 1 for p -> w)      # otherwise
 column[w] = 1 + max(every column)              # w is joined by no link
 ```
 
-A batch read links the workflow of the batch read to the workflow of the batch that reads it, except a batch read only to choose rows (`FromBatch.chosen_by`).
-For example, "Combined I(Q)" is reduced from the runs, chosen by the verdicts in "I(Q)": it stands in the column of "I(Q)", since it uses no result of it.
+A batch read links the workflow of the batch read to the workflow of the batch that reads it.
 These links follow from the batches made, not from the specs: a source does not name the spec of a batch that it reads, and whether it can read one depends on the columns of that batch's table.
 Without them, the workflow of the batch of the runs would be joined by no link, and so last.
 
@@ -282,7 +281,6 @@ A line goes from each batch to each batch whose row source reads it (`BatchRow.u
 - Between two columns it runs up or down in the gutter; past a column it runs along a row without a pill there, or in the gap between two rows.
 - The lines of one batch to the batches of one column share a track and split in the gutter before that column.
 - In each gutter and on each track the lines of one batch share a lane, and the lanes are side by side in the order with the fewest crossings.
-- The line from a batch read only to choose rows is dotted, and never a line of the chain.
 - Where lines of two batches cross, the one on top has a gap on each side; the lines of the chain are on top.
 
 A pill has two lines.
@@ -293,7 +291,7 @@ A dashed pill such as "+ Subtract the can" is a placeholder of a batch not made 
 Its second line, such as `after I(Q) 2`, and a dashed line name the batch that it would read, if any.
 The placeholder "+ Export" comes after the batch shown, in the first row of pills of the column of the export batches, if **+ Export** offers a method (`State.export_methods`).
 
-The *chain* of the batch shown holds the batches that its rows are made from, directly or through others, the batch shown, and the path downstream (below); its lines have the accent colour.
+The *chain* of the batch shown holds the batches that it reads, directly or through others, the batch shown, and the path downstream (below); its lines have the accent colour.
 In each column the batches of the chain come first, in list order.
 The other batches start in the row of pills after the chain, by workflow, each workflow in list order; the placeholders come last.
 The export batches follow "+ Export" by the row of the batch they read, then from right to left, so that their lines cross less.
@@ -323,7 +321,7 @@ The panel of a batch or of a placeholder also states the unmet needs of its work
 **Make** replaces that entry with the new batch, so Back from the new batch also returns to the view before.
 The panel of "+ Export" has **+ Export**.
 
-The batches that a batch reads are those of `Intake.upstream`, here without those read only to choose rows.
+The batches that a batch reads are those of `Intake.upstream`.
 Levels order the batches that a batch reads, directly or through others: one that reads none of them is on the first level, any other one level after the last level of those that it reads.
 A read that would close a cycle does not count.
 
