@@ -60,7 +60,6 @@ def test_main_returns_3_if_a_row_failed(
     assert list(read_text(out)['status']) == ['done', 'failed']
 
 
-@pytest.mark.parametrize('remaining', [[], ['--remaining']])
 @pytest.mark.parametrize('sample', ['', '99'])
 def test_main_returns_2_and_says_why_if_a_row_cannot_run(
     command: list[str],
@@ -68,16 +67,32 @@ def test_main_returns_2_and_says_why_if_a_row_cannot_run(
     folder: Path,
     capsys: pytest.CaptureFixture[str],
     sample: str,
-    remaining: list[str],
 ) -> None:
     runs = write_rows(folder, ['1', sample])
 
-    code = main(
-        [*command, 'reduce', str(cli_template), str(runs), '-l', 'x', *remaining]
-    )
+    code = main([*command, 'reduce', str(cli_template), str(runs), '-l', 'x'])
 
     assert code == 2
     assert 'row-1' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('sample', ['', '99'])
+def test_main_with_remaining_reduces_the_rows_that_can_run_and_says_why_not_others(
+    command: list[str],
+    cli_template: Path,
+    folder: Path,
+    capsys: pytest.CaptureFixture[str],
+    sample: str,
+) -> None:
+    runs = write_rows(folder, ['1', sample])
+    out = folder / 'results.csv'
+    args = [str(cli_template), str(runs), '-l', 'x', '--remaining', '-o', str(out)]
+
+    code = main([*command, 'reduce', *args])
+
+    assert code == 3
+    assert list(read_text(out)['status']) == ['done', 'incomplete']
+    assert '  row-1: sample: ' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('remaining', [[], ['--remaining']])

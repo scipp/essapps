@@ -106,7 +106,8 @@ def reduce_batch(
     ----------
     remaining:
         Reduce only the rows that :func:`~.state.left_to_reduce` returns. It
-        leaves the rows with status ``settings changed``.
+        leaves the rows with status ``settings changed``, and the rows that
+        cannot run, with status ``incomplete``.
     settings_changed:
         With ``remaining``, also reduce the rows with status ``settings
         changed`` (:func:`~.state.with_changed_settings`).
@@ -114,7 +115,8 @@ def reduce_batch(
     Raises
     ------
     SubmitError
-        If a row cannot run or the settings are invalid. Nothing is submitted.
+        If the settings are invalid, or, without ``remaining``, a row cannot
+        run. Nothing is submitted.
     ValueError
         If a parameter column has the name of a column of :data:`RESULT`.
     """
@@ -130,9 +132,11 @@ def reduce_batch(
         client.wait([s.record for s in found if s.record])
         states = batch.state(keys)
         left = {k for w in which for k in to_reduce(states, w)}
-        # A row that cannot run is passed too, so that reduce raises for it by
-        # key.
-        picked = [k for k, s in states.items() if k in left or s.problems]
+        # Without remaining, a row that cannot run is passed too, so that reduce
+        # raises for it by key.
+        picked = [
+            k for k, s in states.items() if k in left or (s.problems and not remaining)
+        ]
         client.wait(batch.reduce(picked))
     except KeyboardInterrupt:
         batch.cancel()

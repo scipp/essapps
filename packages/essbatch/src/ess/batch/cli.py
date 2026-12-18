@@ -276,9 +276,9 @@ Exit status:
     0    done; after reduce or follow, every row of the batches is done
     1    an error, such as a folder that another process holds
     2    rejected, so nothing ran: a wrong command line, template or table
-         file, or a row that cannot be reduced or exported
+         file, or a row that cannot be reduced (without --remaining) or exported
     3    reduce, export-batch or follow left a row not done, such as one that
-         failed; or --print-record found no row that is done
+         failed or is incomplete; or --print-record found no row that is done
     130  follow ended at once by a second SIGINT (143: SIGTERM, 129: SIGHUP)
 
 One process works on a folder at a time: a command fails on a folder that
@@ -907,13 +907,20 @@ def _count(number: int, noun: str) -> str:
 def _reduced(result: pd.DataFrame) -> int:
     """
     The exit status of reduce: 3 if a row is not done. It reports the rows with
-    status ``settings changed`` on stderr.
+    status ``settings changed`` or ``incomplete`` on stderr.
     """
-    # Only --remaining without --settings-changed leaves such rows.
+    # Only --remaining leaves such rows: without it, an incomplete row is refused.
     if left := int((result['status'] == 'settings changed').sum()):
         sys.stderr.write(
             f'left {_count(left, "row")} with status settings changed: '
             'add --settings-changed to reduce them\n'
+        )
+    incomplete = result.loc[result['status'] == 'incomplete', 'failure']
+    if len(incomplete):
+        sys.stderr.write(
+            f'left {_count(len(incomplete), "row")} with status incomplete, '
+            'which cannot be reduced:\n'
+            + ''.join(f'  {key}: {why}\n' for key, why in incomplete.items())
         )
     return 0 if all(result['status'] == 'done') else 3
 
@@ -1539,7 +1546,7 @@ def _reduce_arguments(command: argparse.ArgumentParser) -> None:
         action='store_true',
         help=(
             'reduce only the rows that are not done, except those with status '
-            'settings changed'
+            'settings changed or incomplete'
         ),
     )
     command.add_argument(
@@ -1842,8 +1849,9 @@ _COMMANDS = {
         'of text or a number. An invalid '
         'TEMPLATE or TABLE changes nothing. If a row then cannot be submitted, '
         'nothing is reduced: a new batch is removed again, and a batch that '
-        'exists keeps the TEMPLATE and TABLE given. Earlier records stay in the '
-        'folder.',
+        'exists keeps the TEMPLATE and TABLE given. With --remaining, the rows '
+        'that cannot be reduced are left instead and listed on stderr with why, '
+        'and the others are reduced. Earlier records stay in the folder.',
         arguments=_reduce_arguments,
         check=_reduce_check,
         status=_reduced,
