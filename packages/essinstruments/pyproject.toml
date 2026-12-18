@@ -36,7 +36,9 @@ loki = [
     # A commit of scipp/ess#964, for MergedRuns. Replace by the release of
     # essreduce that contains it.
     "essreduce @ git+https://github.com/scipp/ess@b9a1faaaf7afbf99cfbd940014ba4fa99c0951cf#subdirectory=packages/essreduce",
-    "esssans>=26.11.0",
+    # esssans 26.12 reads DetectorMasks from essreduce>26.12.0, which the commit
+    # above does not have. Remove the bound together with the commit.
+    "esssans>=26.11.0,<26.12",
     "ipywidgets",  # ess.loki imports it (bank_viewer) but esssans does not declare it
     "essspec[sciline]",
     # LokiWorkflow unwraps frames with essreduce's numba backend, which essreduce
