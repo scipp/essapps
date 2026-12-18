@@ -54,11 +54,13 @@ A local workspace also gets a chain of two batches:
 Runs measured to be combined are a sequence. The cell sequence of "Runs" holds
 the run number of the first run of the sequence; a run with an empty cell is in
 the sequence of its own run number. No file states it, so a person writes it
-into "Runs", or into the run table of a local workspace. After looking at the
-I(Q) of each run in "I(Q)", a person sets its cell verdict in "Runs" to good,
-undecided or bad. Only good runs are combined. An empty verdict means that
-nobody has looked at the run yet, and undecided that somebody has, and will
-decide later. The source leaves the verdict empty, and replacing a row keeps it.
+into "Runs", or into the run table of a local workspace. The verdict on a run is
+a note of "Runs": good, undecided or bad. The page of "I(Q)" shows the verdict of
+the run of each row from "Runs", so a person who looks at the I(Q) of a run sets
+it there, and the edit is written to "Runs". Only good runs are combined. An
+empty verdict means that nobody has looked at the run yet, and undecided that
+somebody has, and will decide later. The source leaves the verdict empty, and
+replacing a row keeps it.
 
 A batch of combined I(Q) is a batch of the workflow I(Q) whose rows hold the
 good runs of a sequence. It is not among the first batches, since it needs the
@@ -68,14 +70,16 @@ settings of "I(Q)". Per sequence, it has a row of the good runs read as one run
 (:func:`~.batch.combined`). A row is keyed by its runs, such as
 ``60337-60339+60341``, so another choice of runs is another row: after a verdict
 changes, "Add rows" offers it, and the earlier rows keep their runs and results
-until a person removes them. The batch does not follow, since nothing tells when
-a sequence is complete. A batch of ``subtracted`` reads either batch of I(Q)
-(:func:`~.batch.subtracted`); one that reads the combined I(Q) is made with "New
-batch" too. The can of a row is the one can that the runs of its sequence state,
-and in a batch that reads the combined I(Q), the background is the row of the
-sequence of the can. If that sequence has several rows, after its verdicts
-changed, the background is empty until a person chooses it or removes the rows
-of the can not wanted.
+until a person removes them. Its page shows the verdicts of the runs of each row
+too. A row of several runs shows their verdict, or each verdict with its count,
+such as ``good (2), bad (1)``, and sets none. The batch does not follow, since
+nothing tells when a sequence is complete. A batch of ``subtracted`` reads either
+batch of I(Q) (:func:`~.batch.subtracted`); one that reads the combined I(Q) is
+made with "New batch" too. The can of a row is the one can that the runs of its
+sequence state, and in a batch that reads the combined I(Q), the background is
+the row of the sequence of the can. If that sequence has several rows, after its
+verdicts changed, the background is empty until a person chooses it or removes
+the rows of the can not wanted.
 
 An export of I(Q) or of "Subtracted", made by "+ Export" or ``essbatch
 export-batch``, writes NXcanSAS (:mod:`.writers`) or scipp HDF5, and so does the
