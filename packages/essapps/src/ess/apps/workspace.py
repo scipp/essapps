@@ -138,6 +138,7 @@ from __future__ import annotations
 
 import copy
 import importlib.metadata
+import logging
 import threading
 import uuid
 from collections import Counter, deque
@@ -207,9 +208,16 @@ from .views import Views
 
 type Spec = WorkflowSpec[Any, Any]
 
+logger = logging.getLogger(__name__)
+
 
 class _Failure(Exception):
     """A failure in the call phase whose message the workspace writes."""
+
+
+def _is_for_a_person(error: Exception) -> bool:
+    """Whether the message of the error was written for a person."""
+    return isinstance(error, _Failure | ParamsError | SubmitError | NotReadable)
 
 
 def _reason(error: Exception) -> str:
@@ -217,10 +225,22 @@ def _reason(error: Exception) -> str:
     The failure text of an error: its message if it was written for a person,
     else its type and message, such as ``KeyError: 'counts'``.
     """
-    if isinstance(error, _Failure | ParamsError | SubmitError | NotReadable):
+    if _is_for_a_person(error):
         return str(error)
     text = str(error)
     return f'{type(error).__name__}: {text}' if text else type(error).__name__
+
+
+def _log_failure(error: Exception, what: str) -> None:
+    """
+    Log the failure of ``what``: with its traceback if it is a defect or an
+    error of the environment, as a warning without one if the message was
+    written for a person.
+    """
+    if _is_for_a_person(error):
+        logger.warning('%s: %s', what, error)
+    else:
+        logger.error(what, exc_info=error)
 
 
 def installed_software() -> list[str]:
@@ -979,6 +999,7 @@ class Workspace(WorkspaceProtocol):
         try:
             outputs = plan.compute()
         except Exception as error:  # any failure of a workflow is recorded
+            _log_failure(error, f'record {record_id} failed')
             with self._changed:
                 self._finish_locked(
                     record_id, Status.FAILED, _reason(error), ran_here=True
@@ -1172,6 +1193,7 @@ class Workspace(WorkspaceProtocol):
             for name, value in values.items():
                 store.write(record_id, name, value)
         except Exception as error:  # any failure of a write is logged
+            _log_failure(error, f'the write of record {record_id} failed')
             return _reason(error)
         return None
 
@@ -1736,6 +1758,7 @@ class Workspace(WorkspaceProtocol):
                 for table, rows in typed.items():
                     acc.driver.push(table, rows)
         except Exception as error:  # the binding rejects the values or rows
+            _log_failure(error, f'accumulator {acc.id}: {acc.step} failed')
             with self._changed:
                 self._stop_locked(acc, f'{acc.step} failed: {_reason(error)}')
             return

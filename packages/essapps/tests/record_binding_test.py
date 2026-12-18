@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Scipp contributors (https://github.com/scipp)
 """A binding that receives its record and a client (``RecordBinding``)."""
 
+import logging
 import shutil
 import threading
 import time
@@ -15,6 +16,7 @@ from pydantic import BaseModel
 from ess.apps import (
     Client,
     NotCleared,
+    NotReadable,
     Record,
     RecordBinding,
     Status,
@@ -205,7 +207,9 @@ def test_the_workspace_reads_no_output_for_a_record_binding(
 
 
 def test_what_a_record_binding_raises_fails_its_record(
-    client: Client, files: FakeFiles, report: Report
+    client: Client,
+    files: FakeFiles,
+    report: Report,
 ) -> None:
     found = _found(client, files)
     report.compute_record = lambda record, client: 1 / 0  # type: ignore[method-assign]
@@ -213,6 +217,50 @@ def test_what_a_record_binding_raises_fails_its_record(
 
     assert client.wait(record) is Status.FAILED
     assert client.failure(record) == 'ZeroDivisionError: division by zero'
+
+
+def _raise(error: Exception) -> Callable[..., Any]:
+    def raises(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    return raises
+
+
+def test_a_failed_record_is_logged_with_its_traceback(
+    client: Client,
+    files: FakeFiles,
+    report: Report,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    found = _found(client, files)
+    report.compute_record = _raise(ZeroDivisionError('division by zero'))  # type: ignore[method-assign]
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+
+    client.wait(record)
+
+    (logged,) = [r for r in caplog.records if r.exc_info]
+    assert logged.exc_info is not None
+    assert isinstance(logged.exc_info[1], ZeroDivisionError)
+    assert record.id in logged.getMessage()
+
+
+def test_a_failure_written_for_a_person_is_logged_without_a_traceback(
+    client: Client,
+    files: FakeFiles,
+    report: Report,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    found = _found(client, files)
+    report.compute_record = _raise(NotReadable('the file is gone'))  # type: ignore[method-assign]
+    record = client.submit(REPORT, params={'result': found.ref('amount')})
+
+    client.wait(record)
+
+    (logged,) = [r for r in caplog.records if r.name == 'ess.apps.workspace']
+    assert logged.levelno == logging.WARNING
+    assert logged.exc_info is None
+    assert record.id in logged.getMessage()
+    assert 'the file is gone' in logged.getMessage()
 
 
 def test_a_submission_to_a_record_binding_is_checked_as_any_other(

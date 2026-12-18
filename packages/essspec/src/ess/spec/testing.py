@@ -336,7 +336,7 @@ def _scipp_arrays(value: Any, at: str) -> Iterator[tuple[str, Any]]:
     import scipp as sc
 
     if isinstance(value, sc.Variable):
-        if value.bins is not None:
+        if value.is_binned:
             yield from _arrays(value.bins.constituents['data'], f'{at}.bins')
             return
         yield from _arrays(value.values, f'{at}.values')
